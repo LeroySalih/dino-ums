@@ -1,0 +1,33 @@
+# HTTPS for both hostnames. Caddy gets and renews certificates itself.
+{
+	email {$ACME_EMAIL}
+	{$CADDY_GLOBAL_OPTIONS}
+}
+
+(common) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
+
+# Keycloak: sign-in pages and OIDC endpoints are public. The admin console,
+# admin API and the master realm answer only to KC_ADMIN_ALLOW_IPS.
+# UMS calls the admin API inside Docker, so it is not affected.
+{$AUTH_DOMAIN} {
+	import common
+	@admin {
+		path /admin /admin/* /realms/master /realms/master/*
+		not remote_ip {$KC_ADMIN_ALLOW_IPS}
+	}
+	respond @admin 404
+	reverse_proxy keycloak:8080
+}
+
+{$UMS_DOMAIN} {
+	import common
+	reverse_proxy ums:4000
+}

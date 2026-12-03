@@ -20,5 +20,8 @@ export const config = {
     clientSecret: env("KC_UMS_CLIENT_SECRET", "ums-backend-dev-secret"),
   },
   // Keycloak client id -> UMS app code, for clients allowed to get context tokens.
-  apps: { "dino-lite": "dino" },
+  // UMS_APPS="clientId=appCode,clientId=appCode", e.g. "dino=dino".
+  apps: Object.fromEntries(
+    env("UMS_APPS", "dino-lite=dino").split(",").map((p) => p.trim()).filter(Boolean).map((p) => p.split("=").map((s) => s.trim())),
+  ),
 };

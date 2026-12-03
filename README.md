@@ -12,6 +12,11 @@ Status: **design draft**. Start with
 DINO-like test app with fake DINO data) for trying sign-in and the DINO
 migration. It does not touch the real DINO or Kerf.
 
+[`deploy/`](deploy/README.md) runs UMS + Keycloak in production on one
+Ubuntu server with Docker Compose: HTTPS, secrets in an uncommitted `.env`,
+nightly backups that stay in the Kingdom, and a deploy, upgrade and restore
+guide.
+
 Hard constraints:
 
 - All data and hosting stay in Saudi Arabia.
