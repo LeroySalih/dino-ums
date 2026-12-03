@@ -1,0 +1,16 @@
+{
+  "name": "dino-lite",
+  "private": true,
+  "type": "module",
+  "description": "Test stand-in for DINO: signs in through Keycloak + UMS, and holds a fake DINO database",
+  "scripts": {
+    "start": "node src/server.js",
+    "seed:generate": "node scripts/generate-seed.js > db/seed.sql"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "express": "^5.1.0",
+    "jose": "^6.0.11",
+    "pg": "^8.16.0"
+  }
+}

@@ -1,0 +1,218 @@
+// UMS testbed API: the slice of docs/design/03-api.md that signing in to an
+// app needs, plus class rosters and PIN pupils.
+import express from "express";
+import { createRemoteJWKSet, jwtVerify, SignJWT } from "jose";
+import { randomUUID } from "node:crypto";
+import { config } from "./config.js";
+import { pool, query, tx } from "./db.js";
+import { migrate } from "./migrate.js";
+import { signingKey } from "./keys.js";
+import { capsFor, capacityForClass } from "./caps.js";
+import { audit, createPinPupil, resetPin } from "./people.js";
+
+const kc = config.keycloak;
+const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
+const kcJwks = createRemoteJWKSet(new URL(`${kc.internalUrl}/realms/${kc.realm}/protocol/openid-connect/certs`));
+
+const app = express();
+app.use(express.json());
+
+const fail = (status, error, message) => Object.assign(new Error(message), { status, code: error });
+
+// --- auth -----------------------------------------------------------------
+
+function bearer(req) {
+  const h = req.headers.authorization ?? "";
+  if (!h.startsWith("Bearer ")) throw fail(401, "no_token", "Bearer token required");
+  return h.slice(7);
+}
+
+/** A Keycloak access token: who signed in (account level, no group yet). */
+async function keycloakAuth(req, _res, next) {
+  try {
+    const { payload } = await jwtVerify(bearer(req), kcJwks, { issuer: kcIssuer });
+    const appCode = config.apps[payload.azp];
+    if (!appCode) throw fail(403, "unknown_client", `client ${payload.azp} may not use UMS`);
+    const acc = await query(`select * from account where keycloak_sub = $1`, [payload.sub]);
+    if (!acc.rowCount) throw fail(403, "no_account", "Signed in to Keycloak, but UMS has no account for this user");
+    if (acc.rows[0].status !== "active") throw fail(403, "account_not_active", `Account is ${acc.rows[0].status}`);
+    req.kc = payload;
+    req.app_code = appCode;
+    req.account = acc.rows[0];
+    next();
+  } catch (e) {
+    next(e.status ? e : fail(401, "bad_token", e.message));
+  }
+}
+
+/** A UMS context token: one person in one group, with capacities. */
+async function contextAuth(req, _res, next) {
+  try {
+    const key = await signingKey();
+    const { payload } = await jwtVerify(bearer(req), key.publicKey, { issuer: config.publicUrl, typ: "at+jwt" });
+    req.ctx = payload;
+    next();
+  } catch (e) {
+    next(e.status ? e : fail(401, "bad_token", e.message));
+  }
+}
+
+// --- session and context ---------------------------------------------------
+
+app.get("/health", async (_req, res) => {
+  await query("select 1");
+  res.json({ ok: true });
+});
+
+app.get("/.well-known/jwks.json", async (_req, res) => {
+  res.json({ keys: [(await signingKey()).publicJwk] });
+});
+
+app.get("/v1/me", keycloakAuth, (req, res) => {
+  const a = req.account;
+  res.json({ id: a.id, email: a.email, username: a.username, display_name: a.display_name, locale: a.locale, status: a.status, is_platform_admin: a.is_platform_admin });
+});
+
+app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
+  const persons = (await query(
+    `select p.id as person_id, g.id as group_id, g.name, g.kind
+       from person p join "group" g on g.id = p.group_id
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' order by g.name`, [req.account.id])).rows;
+  const groups = [];
+  for (const p of persons) {
+    const schools = (await query(`select id, name, short_code from school where group_id = $1 and not is_personal order by name`, [p.group_id])).rows;
+    groups.push({ group_id: p.group_id, name: p.name, kind: p.kind, person_id: p.person_id, schools, caps: await capsFor(pool, p.person_id) });
+  }
+  res.json({ groups });
+});
+
+app.post("/v1/context", keycloakAuth, async (req, res) => {
+  let groupId = req.body?.group_id;
+  const persons = (await query(
+    `select p.* from person p join "group" g on g.id = p.group_id
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active'`, [req.account.id])).rows;
+  if (!groupId) {
+    if (persons.length !== 1) throw fail(409, "group_required", `This account is in ${persons.length} groups; send group_id`);
+    groupId = persons[0].group_id;
+  }
+  const person = persons.find((p) => p.group_id === groupId);
+  if (!person) throw fail(403, "not_in_group", "This account has no active person in that group");
+
+  const caps = await capsFor(pool, person.id);
+  const ent = (await query(
+    `select coalesce(max(s.starts_at), now()) as v from subscription s where s.group_id = $1 and s.status = 'active'`, [groupId])).rows[0].v;
+  const key = await signingKey();
+  const token = await new SignJWT({ acct: req.account.id, grp: groupId, caps, ent: new Date(ent).toISOString(), sid: req.kc.sid })
+    .setProtectedHeader({ alg: "RS256", typ: "at+jwt", kid: key.kid })
+    .setIssuer(config.publicUrl)
+    .setAudience(req.app_code)
+    .setSubject(person.id)
+    .setIssuedAt()
+    .setNotBefore("0s")
+    .setExpirationTime(`${config.contextTokenSeconds}s`)
+    .setJti(randomUUID())
+    .sign(key.privateKey);
+
+  // One login event per context issued (design: logins are activity events).
+  await query(`update account set last_login_at = now() where id = $1`, [req.account.id]);
+  await query(
+    `insert into activity_event (app_code, idempotency_key, group_id, person_id, event_type, occurred_at)
+     values ($1, $2, $3, $4, 'login', now())`, [req.app_code, `ums:context:${randomUUID()}`, groupId, person.id]);
+
+  res.json({ context_token: token, token_type: "Bearer", expires_in: config.contextTokenSeconds });
+});
+
+// --- reads with a context token -------------------------------------------
+
+app.get("/v1/me/person", contextAuth, async (req, res) => {
+  const p = (await query(
+    `select p.id, p.given_name, p.family_name, g.name as group_name, g.kind as group_kind
+       from person p join "group" g on g.id = p.group_id where p.id = $1`, [req.ctx.sub])).rows[0];
+  res.json(p);
+});
+
+app.get("/v1/me/classes", contextAuth, async (req, res) => {
+  const rows = (await query(
+    `select c.id, c.code, c.name, c.subject, c.year_group, c.academic_year, cm.role, s.name as school_name, s.id as school_id
+       from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id
+      where cm.person_id = $1 and cm.status = 'active' and c.status = 'active' order by c.code`, [req.ctx.sub])).rows;
+  res.json({ classes: rows });
+});
+
+app.get("/v1/me/children", contextAuth, async (req, res) => {
+  const rows = (await query(
+    `select p.id as person_id, p.given_name, p.family_name, g.relationship, g.can_view_progress,
+            coalesce((select json_agg(json_build_object('code', c.code, 'name', c.name) order by c.code)
+                        from class_member cm join class c on c.id = cm.class_id
+                       where cm.person_id = p.id and cm.role = 'pupil' and cm.status = 'active' and c.status = 'active'), '[]') as classes
+       from guardianship g join person p on p.id = g.pupil_person_id
+      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' order by p.given_name`, [req.ctx.sub])).rows;
+  res.json({ children: rows });
+});
+
+async function loadClass(id) {
+  const cls = (await query(`select * from class where id = $1`, [id])).rows[0];
+  if (!cls) throw fail(404, "not_found", "No such class");
+  return cls;
+}
+
+app.get("/v1/classes/:id/members", contextAuth, async (req, res) => {
+  const cls = await loadClass(req.params.id);
+  if (cls.group_id !== req.ctx.grp) throw fail(404, "not_found", "No such class");
+  const capacity = capacityForClass(req.ctx.caps, cls);
+  if (!capacity) throw fail(403, "forbidden", "Only the class's teachers or a school admin can see its roster");
+  const members = (await query(
+    `select p.id as person_id, p.given_name, p.family_name, cm.role, a.email, a.username, m.pupil_code
+       from class_member cm join person p on p.id = cm.person_id join account a on a.id = p.account_id
+       left join membership m on m.person_id = p.id and m.school_id = $2 and m.role = 'pupil' and m.status = 'active'
+      where cm.class_id = $1 and cm.status = 'active' order by cm.role desc, p.family_name, p.given_name`, [cls.id, cls.school_id])).rows;
+  res.json({ class: { id: cls.id, code: cls.code, name: cls.name }, capacity, members });
+});
+
+// --- writes with a context token ------------------------------------------
+
+app.post("/v1/classes/:id/pupils", contextAuth, async (req, res) => {
+  const cls = await loadClass(req.params.id);
+  if (cls.group_id !== req.ctx.grp) throw fail(404, "not_found", "No such class");
+  const capacity = capacityForClass(req.ctx.caps, cls);
+  if (!capacity) throw fail(403, "forbidden", "Only the class's teachers or a school admin can add pupils");
+  const list = Array.isArray(req.body) ? req.body : [req.body];
+  if (!list.length || list.length > 60) throw fail(400, "bad_request", "Send 1 to 60 pupils");
+  const school = (await query(`select * from school where id = $1`, [cls.school_id])).rows[0];
+  const created = [];
+  for (const p of list) {
+    if (!p?.given_name) throw fail(400, "bad_request", "given_name is required");
+    const row = await tx(async (db) => {
+      const r = await createPinPupil(db, { school, classId: cls.id, given: p.given_name, family: p.family_name, pupilCode: p.pupil_id, addedBy: req.ctx.sub });
+      await audit(db, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId: cls.group_id,
+        action: "pupil.create_pin", targetType: "person", targetId: r.person_id, after: { class: cls.code, username: r.username } });
+      return r;
+    });
+    created.push(row);
+  }
+  res.status(201).json({ pupils: created, note: "PINs are shown once. Print the cards now." });
+});
+
+app.post("/v1/persons/:id/pin", contextAuth, async (req, res) => {
+  const classes = (await query(
+    `select c.* from class_member cm join class c on c.id = cm.class_id
+      where cm.person_id = $1 and cm.role = 'pupil' and cm.status = 'active' and c.group_id = $2`, [req.params.id, req.ctx.grp])).rows;
+  const capacity = classes.map((c) => capacityForClass(req.ctx.caps, c)).find(Boolean);
+  if (!capacity) throw fail(403, "forbidden", "Only a teacher of one of the pupil's classes, or a school admin, can reset a PIN");
+  const r = await resetPin(pool, req.params.id);
+  await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId: req.ctx.grp,
+    action: "pupil.reset_pin", targetType: "person", targetId: req.params.id });
+  res.json({ ...r, note: "Shown once." });
+});
+
+// --- errors ----------------------------------------------------------------
+
+app.use((err, _req, res, _next) => {
+  const status = err.status ?? 500;
+  if (status >= 500) console.error(err);
+  res.status(status).json({ error: err.code ?? "internal", message: err.message });
+});
+
+await migrate({ log: (m) => console.log(`[migrate] ${m}`) });
+await signingKey();
+app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));

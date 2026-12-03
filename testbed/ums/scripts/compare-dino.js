@@ -1,0 +1,70 @@
+// Shadow check (migration phase 2): compares DINO's people and class rosters
+// with UMS and lists every difference. Exit code 1 if any.
+//   npm run compare:dino
+import pg from "pg";
+import { pool } from "../src/db.js";
+
+const SCHOOL_CODE = process.env.IMPORT_SCHOOL_CODE ?? "westfield";
+const dino = new pg.Client({ connectionString: process.env.DINO_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/dino" });
+await dino.connect();
+await dino.query("begin read only");
+
+const diffs = [];
+const diff = (m) => diffs.push(m);
+
+const school = (await pool.query(`select * from school where short_code = $1`, [SCHOOL_CODE])).rows[0];
+if (!school) { console.error(`No school ${SCHOOL_CODE} in UMS. Run the import first.`); process.exit(1); }
+
+// People: every DINO profile is a person with the same id, names and status.
+const profiles = (await dino.query(`select p.*, coalesce(array_agg(lower(r.role_id)) filter (where r.role_id is not null), '{}') as roles
+  from profiles p left join user_roles r on r.user_id = p.user_id group by p.user_id`)).rows;
+const persons = new Map((await pool.query(
+  `select p.*, a.email from person p join account a on a.id = p.account_id where p.group_id = $1`, [school.group_id])).rows.map((r) => [r.id, r]));
+const roleOf = new Map();
+for (const p of profiles) {
+  const roles = [...p.roles];
+  if (p.is_teacher && !roles.includes("teacher")) roles.push("teacher");
+  if (!roles.length) roles.push("pupil");
+  roleOf.set(p.user_id, roles);
+  const u = persons.get(p.user_id);
+  const name = `${p.first_name} ${p.last_name}`;
+  if (!u) { diff(`person missing in UMS: ${name} (${p.user_id})`); continue; }
+  if ((u.given_name ?? null) !== (p.first_name ?? null) || (u.family_name ?? null) !== (p.last_name ?? null)) diff(`name differs for ${p.user_id}: DINO "${name}", UMS "${u.given_name} ${u.family_name}"`);
+  if ((p.email ?? "").toLowerCase() !== (u.email ?? "")) diff(`email differs for ${name}: DINO ${p.email}, UMS ${u.email}`);
+  const want = p.active === false ? "left" : "active";
+  if (u.status !== want) diff(`status differs for ${name}: DINO ${want}, UMS ${u.status}`);
+}
+
+// Rosters: DINO's group_membership (and timetabled teachers) vs UMS active class places.
+const isStaff = (id) => (roleOf.get(id) ?? []).some((r) => r === "teacher" || r === "admin");
+const isPupil = (id) => { const r = roleOf.get(id) ?? []; return r.includes("pupil") && !r.some((x) => ["teacher", "admin", "technician"].includes(x)); };
+const active = new Set(profiles.filter((p) => p.active !== false).map((p) => p.user_id));
+const expected = new Map();
+const put = (code, id, role) => { if (!expected.has(code)) expected.set(code, new Set()); expected.get(code).add(`${role}:${id}`); };
+for (const m of (await dino.query(`select * from group_membership`)).rows) {
+  if (!active.has(m.user_id)) continue;
+  if (isPupil(m.user_id)) put(m.group_id, m.user_id, "pupil"); else if (isStaff(m.user_id)) put(m.group_id, m.user_id, "teacher");
+}
+for (const t of (await dino.query(`select distinct teacher_id, group_id from timetable_slot_groups where group_id is not null`)).rows) {
+  if (active.has(t.teacher_id) && (roleOf.get(t.teacher_id) ?? []).includes("teacher")) put(t.group_id, t.teacher_id, "teacher");
+}
+const groups = (await dino.query(`select group_id from groups`)).rows.map((r) => r.group_id);
+const name = (id) => { const p = profiles.find((x) => x.user_id === id); return p ? `${p.first_name} ${p.last_name}` : id; };
+for (const code of groups) {
+  const cls = (await pool.query(`select id from class where school_id = $1 and code = $2`, [school.id, code])).rows[0];
+  if (!cls) { diff(`class missing in UMS: ${code}`); continue; }
+  const got = new Set((await pool.query(`select role || ':' || person_id as k from class_member where class_id = $1 and status = 'active'`, [cls.id])).rows.map((r) => r.k));
+  const want = expected.get(code) ?? new Set();
+  for (const k of want) if (!got.has(k)) diff(`${code}: ${k.split(":")[0]} ${name(k.split(":")[1])} is in DINO, not in UMS`);
+  for (const k of got) if (!want.has(k)) diff(`${code}: ${k.split(":")[0]} ${name(k.split(":")[1])} is in UMS, not in DINO`);
+}
+
+await dino.end();
+await pool.end();
+console.log(`Compared ${profiles.length} people and ${groups.length} classes.`);
+if (diffs.length) {
+  console.log(`${diffs.length} difference(s):`);
+  for (const d of diffs) console.log(`  - ${d}`);
+  process.exit(1);
+}
+console.log("No differences.");

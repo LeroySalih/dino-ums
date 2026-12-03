@@ -5,8 +5,12 @@ classes, teachers, pupils, parents, subscriptions and activity history.
 It takes these over from DINO (planner-004) so that DINO, and later other
 apps such as Kerf, share one roster and one sign-in.
 
-Status: **design draft**. No implementation yet. Start with
+Status: **design draft**. Start with
 [`docs/design/README.md`](docs/design/README.md).
+
+[`testbed/`](testbed/README.md) is a runnable stand-in (Keycloak + UMS + a
+DINO-like test app with fake DINO data) for trying sign-in and the DINO
+migration. It does not touch the real DINO or Kerf.
 
 Hard constraints:
 

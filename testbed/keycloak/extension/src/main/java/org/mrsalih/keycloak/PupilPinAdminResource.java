@@ -1,0 +1,61 @@
+package org.mrsalih.keycloak;
+
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import java.util.Map;
+import org.keycloak.credential.CredentialProvider;
+import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.RealmModel;
+import org.keycloak.models.UserModel;
+import org.keycloak.representations.AccessToken;
+import org.keycloak.services.managers.AppAuthManager;
+import org.keycloak.services.managers.AuthenticationManager;
+
+/**
+ * POST /realms/{realm}/pupil-pin/users/{userId}/pin   {"pin": "123456"}
+ *
+ * Lets UMS set or reset a pupil's PIN. The caller needs a bearer token from
+ * this realm carrying realm-management/manage-users (UMS's service account).
+ * The standard admin API cannot set a custom credential type, hence this.
+ */
+public class PupilPinAdminResource {
+
+    private final KeycloakSession session;
+
+    public PupilPinAdminResource(KeycloakSession session) {
+        this.session = session;
+    }
+
+    @POST
+    @Path("users/{userId}/pin")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response setPin(@PathParam("userId") String userId, Map<String, String> body) {
+        AuthenticationManager.AuthResult auth = new AppAuthManager.BearerTokenAuthenticator(session).authenticate();
+        if (auth == null) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        AccessToken.Access rm = auth.token().getResourceAccess("realm-management");
+        if (rm == null || !rm.isUserInRole("manage-users")) {
+            return Response.status(Response.Status.FORBIDDEN).build();
+        }
+        String pin = body == null ? null : body.get("pin");
+        if (pin == null || !pin.matches("\\d{4,8}")) {
+            return Response.status(Response.Status.BAD_REQUEST)
+                .entity(Map.of("error", "pin_format", "message", "PIN must be 4 to 8 digits"))
+                .type(MediaType.APPLICATION_JSON).build();
+        }
+        RealmModel realm = session.getContext().getRealm();
+        UserModel user = session.users().getUserById(realm, userId);
+        if (user == null) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        PinCredentialProvider provider = (PinCredentialProvider)
+            session.getProvider(CredentialProvider.class, PinCredentialProviderFactory.ID);
+        provider.setPin(realm, user, pin);
+        return Response.noContent().build();
+    }
+}
