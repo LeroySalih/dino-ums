@@ -32,8 +32,9 @@ UMS has no admin screens yet. Once deployed, the service runs and people can
 sign in to Keycloak. Schools, classes, memberships, guardians and plans can be
 managed from Claude through the [admin connector](#claude-admin-connector);
 creating logins for people (teachers, PIN pupils) still needs the apps or
-scripts. Moving real DINO data in (`npm run import:dino`) is a later
-step, and does not happen until DINO is ready for it.
+scripts. Copying DINO's people and classes in (without changing DINO) is
+in [docs/runbooks/dino-migration.md](../docs/runbooks/dino-migration.md):
+`scripts/dino-snapshot.sh`, then `scripts/dino-import.sh`.
 
 ## 1. Before you start
 
