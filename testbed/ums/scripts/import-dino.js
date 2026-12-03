@@ -147,6 +147,21 @@ async function ensureSchool(db) {
 }
 
 const short = who;
+
+// Keycloak's person-name-prohibited-characters validator (realm user profile)
+// refuses these in firstName/lastName. Keycloak's copy of a name is only for
+// display; UMS keeps the name exactly as DINO has it.
+const KC_NAME_BAD = /[<>&"$%!#?§;*~/\\|^=[\]{}()\x00-\x1F\x7F]/g;
+function keycloakName(p, field) {
+  const v = p[field];
+  if (v == null) return undefined;
+  const clean = v.replace(KC_NAME_BAD, " ").replace(/\s+/g, " ").trim();
+  if (clean !== v.trim()) {
+    bump("keycloak_names_cleaned");
+    warn(`${p.user_id}: ${field === "first_name" ? "first" : "last"} name has characters Keycloak refuses; Keycloak gets a cleaned copy, UMS keeps it as it is`);
+  }
+  return clean || undefined;
+}
 const csv = (v) => (/[",\n]/.test(v ?? "") ? `"${String(v).replace(/"/g, '""')}"` : (v ?? ""));
 
 function academicYear(code) {
@@ -204,12 +219,23 @@ async function upsertPerson(db, school, p, roles, sharedHashes) {
       // bulk-reset password (each real hash has its own salt): make them change it.
       const sharedHash = !!email && sharedHashes.has(p.password_hash);
       if (sharedHash) bump("shared_password_hash_must_change");
-      kcId = await keycloak.createUser({
-        username, email, firstName: p.first_name, lastName: p.last_name,
+      const kcUser = {
+        username, email, firstName: keycloakName(p, "first_name"), lastName: keycloakName(p, "last_name"),
         enabled: status === "active",
         password: email ? { bcrypt: p.password_hash } : undefined,
         requiredActions: email && (p.must_change_password || sharedHash) ? ["UPDATE_PASSWORD"] : [],
-      });
+      };
+      try {
+        kcId = await keycloak.createUser(kcUser);
+      } catch (e) {
+        // Belt and braces, in case this Keycloak refuses more than KC_NAME_BAD:
+        // retry once with letters, marks, digits, spaces, apostrophes, dots and dashes only.
+        if (!/person-name-invalid-character/.test(e.message)) throw e;
+        const strict = (v) => v?.replace(/[^\p{L}\p{M}\p{N} .'\-]/gu, " ").replace(/\s+/g, " ").trim() || undefined;
+        warn(`${p.user_id}: Keycloak refused this name; retried with a plainer copy (UMS keeps it as it is)`);
+        bump("keycloak_names_cleaned_strict");
+        kcId = await keycloak.createUser({ ...kcUser, firstName: strict(kcUser.firstName), lastName: strict(kcUser.lastName) });
+      }
       createdKeycloakUsers.push(kcId);
       bump(email ? "keycloak_users_bcrypt" : "keycloak_users_pin");
       if (!email) {
