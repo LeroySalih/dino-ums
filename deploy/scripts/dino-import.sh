@@ -20,7 +20,15 @@ case "$mode" in
   *) sed -n '2,15p' "$0"; exit 2 ;;
 esac
 
-envval() { { grep -E "^$1=" .env || true; } | tail -n 1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"; }
+# Value of KEY in .env: last line wins; strips a CR, an unquoted " # comment",
+# surrounding spaces and one pair of quotes.
+envval() {
+  { grep -E "^[[:space:]]*$1=" .env || true; } | tail -n 1 | cut -d= -f2- | tr -d '\r' \
+    | sed -E -e 's/^[[:space:]]+//' \
+             -e '/^["'"'"']/!s/[[:space:]]+#.*$//' \
+             -e 's/[[:space:]]+$//' \
+             -e 's/^"(.*)"$/\1/' -e "s/^'(.*)'\$/\\1/"
+}
 for k in IMPORT_SCHOOL_NAME IMPORT_SCHOOL_CODE IMPORT_SCHOOL_DOMAIN IMPORT_PLATFORM_ADMIN_EMAILS UMS_DB_PASSWORD; do
   [[ -n "$(envval "$k")" ]] || { echo "Set $k in .env first (see .env.example)."; exit 1; }
 done

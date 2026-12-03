@@ -46,7 +46,14 @@ if [[ $# -ge 1 ]]; then
 else
   [[ -n "${SSH_AUTH_SOCK:-}" ]] || { echo "No SSH agent here. Connect with: ssh -A ums   (then run this again)"; exit 1; }
   echo "Fetching DINO's hourly backup from $BACKUP_HOST ..."
-  scp -q -P "$BACKUP_PORT" -o BatchMode=yes "$BACKUP_HOST:$BACKUP_PATH" "$tmp/dino.dump.gz.gpg"
+  # No -q: ssh's own error (host key, permission, network) must show. The
+  # first connection from this server records the backup server's host key.
+  if ! scp -P "$BACKUP_PORT" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+      "$BACKUP_HOST:$BACKUP_PATH" "$tmp/dino.dump.gz.gpg"; then
+    echo "Could not fetch the backup. Test the connection with:"
+    echo "  ssh -v -p $BACKUP_PORT $BACKUP_HOST ls -l $BACKUP_PATH"
+    exit 1
+  fi
   src="$tmp/dino.dump.gz.gpg"
   echo "Backup taken at: $(date -u -r "$src" '+%Y-%m-%d %H:%M UTC') (file time)"
 fi
