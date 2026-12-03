@@ -1,7 +1,8 @@
 // Shadow check (migration phase 2): compares DINO's people and class rosters
 // with UMS and lists every difference. Exit code 1 if any.
 //   npm run compare:dino
-//   npm run compare:dino -- --leavers=skip   when the import left DINO's inactive accounts out
+//   npm run compare:dino -- --leavers=import   when the import brought DINO's inactive accounts in
+//   (default --leavers=skip: inactive accounts not in UMS are expected to be missing)
 // Output names people only as user_id plus first name and family initial, and
 // never prints emails, so it can be shared safely.
 import pg from "pg";
@@ -11,7 +12,7 @@ if (process.env.NODE_ENV === "production" && (!process.env.IMPORT_SCHOOL_CODE ||
   console.error("NODE_ENV=production: set IMPORT_SCHOOL_CODE and DINO_DATABASE_URL (the testbed defaults are refused).");
   process.exit(1);
 }
-const SKIP_LEAVERS = process.argv.includes("--leavers=skip");
+const SKIP_LEAVERS = !process.argv.includes("--leavers=import");
 const SCHOOL_CODE = process.env.IMPORT_SCHOOL_CODE ?? "westfield";
 const short = (p) => `${p.user_id} (${[p.first_name, p.last_name ? `${p.last_name[0]}.` : null].filter(Boolean).join(" ") || "no name"})`;
 const dino = new pg.Client({ connectionString: process.env.DINO_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/dino" });
@@ -27,7 +28,11 @@ if (!school) { console.error(`No school ${SCHOOL_CODE} in UMS. Run the import fi
 // People: every DINO profile is a person with the same id, names and status.
 let profiles = (await dino.query(`select p.*, coalesce(array_agg(lower(r.role_id)) filter (where r.role_id is not null), '{}') as roles
   from profiles p left join user_roles r on r.user_id = p.user_id group by p.user_id`)).rows;
-if (SKIP_LEAVERS) profiles = profiles.filter((p) => p.active !== false);
+if (SKIP_LEAVERS) {
+  const inUms = new Set((await pool.query(`select id::text from person where id::text = any($1)`,
+    [profiles.filter((p) => p.active === false).map((p) => p.user_id)])).rows.map((r) => r.id));
+  profiles = profiles.filter((p) => p.active !== false || inUms.has(p.user_id));
+}
 const persons = new Map((await pool.query(
   `select p.*, a.email from person p join account a on a.id = p.account_id where p.group_id = $1`, [school.group_id])).rows.map((r) => [r.id, r]));
 const roleOf = new Map();

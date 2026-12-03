@@ -5,7 +5,9 @@
 //
 //   npm run import:dino                     import
 //   npm run import:dino -- --dry-run        do it all in a transaction, roll back, touch nothing in Keycloak
-//   npm run import:dino -- --leavers=skip   leave out DINO's inactive accounts (default: import them as 'left')
+//   npm run import:dino -- --leavers=import also bring in DINO's inactive accounts, as 'left'.
+//        Default (--leavers=skip): inactive accounts are left out, except people
+//        already in UMS, who are still marked 'left' when they leave DINO.
 //   npm run import:dino -- --activate-guardians
 //        testbed only: also make parent logins from father_email/mother_email
 //        (password GUARDIAN_TEST_PASSWORD) and active guardianships, so parent
@@ -35,7 +37,7 @@ import { audit, newPin, newPupilCode, ensureMembership, ensureClassMember } from
 const args = new Set(process.argv.slice(2));
 const DRY = args.has("--dry-run");
 const ACTIVATE_GUARDIANS = args.has("--activate-guardians");
-const LEAVERS = [...args].find((a) => a.startsWith("--leavers="))?.split("=")[1] ?? "import";
+const LEAVERS = [...args].find((a) => a.startsWith("--leavers="))?.split("=")[1] ?? "skip";
 if (!["import", "skip"].includes(LEAVERS)) {
   console.error("--leavers must be import or skip");
   process.exit(1);
@@ -258,7 +260,10 @@ async function main() {
   console.log(`  read DINO: ${dino.profiles.length} profiles, ${dino.groups.length} classes, ${dino.membership.length} class memberships`);
   if (LEAVERS === "skip") {
     const before = dino.profiles.length;
-    dino.profiles = dino.profiles.filter((p) => p.active !== false);
+    // Someone already in UMS who has since left DINO is kept, so they become 'left'.
+    const inactive = dino.profiles.filter((p) => p.active === false).map((p) => p.user_id);
+    const known = new Set((await pool.query(`select id::text from person where id::text = any($1)`, [inactive])).rows.map((r) => r.id));
+    dino.profiles = dino.profiles.filter((p) => p.active !== false || known.has(p.user_id));
     bump("leavers_skipped", before - dino.profiles.length);
   }
   if (!DRY) {

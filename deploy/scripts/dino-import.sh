@@ -3,9 +3,9 @@
 # scripts/dino-snapshot.sh). Run from deploy/ on the UMS server.
 # Runbook: docs/runbooks/dino-migration.md.
 #
-#   scripts/dino-import.sh dry-run [--leavers=skip]   full import in a transaction, rolled back
-#   scripts/dino-import.sh import  [--leavers=skip]   the real import (asks first)
-#   scripts/dino-import.sh compare [--leavers=skip]   shadow check: lists every difference
+#   scripts/dino-import.sh dry-run [--leavers=import]   full import in a transaction, rolled back
+#   scripts/dino-import.sh import  [--leavers=import]   the real import (asks first)
+#   scripts/dino-import.sh compare [--leavers=import]   shadow check: lists every difference
 #
 # Settings come from .env: IMPORT_SCHOOL_NAME, IMPORT_SCHOOL_CODE,
 # IMPORT_SCHOOL_DOMAIN, IMPORT_COUNTRY, IMPORT_PLATFORM_ADMIN_EMAILS.

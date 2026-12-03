@@ -23,7 +23,7 @@ a chat with Claude.
 | Roles | memberships: teacher, technician, school_admin; pupil only when the person has no staff role |
 | `groups` | classes (`code` = DINO's `group_id`), archived if inactive |
 | `group_membership`, timetable | class places (pupil or teacher) |
-| `active = false` (leavers, merged-away accounts) | person `left`, see "Leavers" below |
+| `active = false` (leavers, merged-away accounts) | left out, see "Leavers" below |
 | `father_email`, `mother_email` | guardian invitations, **not sent** (nothing emails anyone) |
 | `pupil_sign_in_history` | login activity events |
 
@@ -172,7 +172,7 @@ before cut-over. Re-runs match on DINO's ids, so they are safe:
 
 - new people and classes are added; changed names, emails, roles and class
   lists are updated;
-- people who left in DINO become `left`, and their logins are disabled;
+- people who left in DINO since an earlier run become `left`, their logins are disabled and their class places end;
 - passwords and PINs set by an earlier run are **not** changed. So a DINO
   password changed after the first import is not in Keycloak yet. This only
   matters at sign-in cut-over, which will add a final password refresh step;
@@ -189,12 +189,15 @@ before cut-over. Re-runs match on DINO's ids, so they are safe:
 
 ## Leavers
 
-DINO's inactive accounts (leavers and merged-away duplicates) come in as
-`left`: their logins are disabled and they hold no class places. UMS deletes
-nobody yet: there is no deletion job, and the 90-day clock starts only when
-you decide (open question 5). `scripts/dino-import.sh dry-run --leavers=skip`
-shows the import without them; pass the same flag to `import` and `compare`
-if you choose to leave them out.
+Decided Dec 3, 2026: DINO's inactive accounts (leavers and merged-away
+duplicates) are **left out**. Their history stays in DINO with no UMS person
+behind it. The dry run shows how many as `leavers_skipped`.
+
+Someone who is already in UMS and later leaves DINO is still handled: the
+next re-run marks them `left`, disables their login and ends their class
+places. UMS deletes nobody yet (there is no deletion job; the 90-day rule is
+for later). To bring the inactive accounts in after all, as `left`, add
+`--leavers=import` to `dry-run`, `import` and `compare`.
 
 ## Not in this runbook: cut-over
 
