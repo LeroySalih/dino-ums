@@ -26,8 +26,10 @@ const school = (await pool.query(`select * from school where short_code = $1`, [
 if (!school) { console.error(`No school ${SCHOOL_CODE} in UMS. Run the import first.`); process.exit(1); }
 
 // People: every DINO profile is a person with the same id, names and status.
-let profiles = (await dino.query(`select p.*, coalesce(array_agg(lower(r.role_id)) filter (where r.role_id is not null), '{}') as roles
-  from profiles p left join user_roles r on r.user_id = p.user_id group by p.user_id`)).rows;
+// Roles are gathered in a subquery: the snapshot has no primary keys
+// (dino-snapshot.sh loads tables and rows only), so "group by p.user_id" with p.* fails there.
+let profiles = (await dino.query(`select p.*, coalesce((select array_agg(lower(r.role_id)) from user_roles r where r.user_id = p.user_id), '{}') as roles
+  from profiles p`)).rows;
 if (SKIP_LEAVERS) {
   const inUms = new Set((await pool.query(`select id::text from person where id::text = any($1)`,
     [profiles.filter((p) => p.active === false).map((p) => p.user_id)])).rows.map((r) => r.id));
