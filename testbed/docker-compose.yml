@@ -68,6 +68,19 @@ services:
     depends_on:
       ums: { condition: service_started }
 
+  # The admin connector for Claude (MCP). Locally: http://localhost:4100/mcp,
+  # for MCP Inspector. Claude itself needs a public HTTPS URL (see deploy/).
+  ums-mcp:
+    build: ./ums-mcp
+    environment:
+      MCP_PUBLIC_URL: http://localhost:4100/mcp
+      KC_PUBLIC_URL: http://localhost:8080
+      KC_INTERNAL_URL: http://keycloak:8080
+      UMS_INTERNAL_URL: http://ums:4000
+    ports: ["4100:4100"]
+    depends_on:
+      ums: { condition: service_started }
+
 volumes:
   pgdata:
   umskeys:

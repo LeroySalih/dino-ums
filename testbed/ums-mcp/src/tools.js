@@ -1,0 +1,167 @@
+// The admin tools. Each one is a thin call to the UMS admin API; UMS does the
+// permission check, the audit row and the redaction.
+import { z } from "zod";
+
+const id = (what) => z.string().uuid().describe(`${what} id (uuid)`);
+const page = {
+  limit: z.number().int().min(1).max(200).optional().describe("Max rows, default 50"),
+  offset: z.number().int().min(0).optional().describe("Rows to skip, for paging"),
+};
+const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
+
+const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
+const err = (e) => ({ content: [{ type: "text", text: e.message }], isError: true });
+
+export function registerTools(server, ums) {
+  const tool = (name, title, description, inputSchema, annotations, run) =>
+    server.registerTool(name, { title, description, inputSchema, annotations: { title, ...annotations } }, async (args) => {
+      try {
+        return ok(await run(args ?? {}));
+      } catch (e) {
+        return err(e);
+      }
+    });
+
+  // --- overview, groups, schools ---------------------------------------------
+
+  tool("ums_overview", "UMS overview",
+    "Counts across UMS: groups by kind, schools by verification, active people and memberships by role, pending approvals, classes, subscriptions by plan, activity in the last 7 days.",
+    {}, READ, () => ums("GET", "/overview"));
+
+  tool("list_groups", "List groups",
+    "Tenant groups (organisation, school, solo_teacher, personal) with counts and current plan. Solo teacher and personal groups are shown by label and owner's short name.",
+    { kind: z.enum(["organisation", "school", "solo_teacher", "personal"]).optional(),
+      status: z.enum(["active", "cancelled", "pending_deletion", "deleted"]).optional(),
+      search: z.string().max(100).optional().describe("Part of an organisation or school group name"), ...page },
+    READ, (a) => ums("GET", "/groups", { query: { kind: a.kind, status: a.status, q: a.search, limit: a.limit, offset: a.offset } }));
+
+  tool("get_group", "Get a group", "One group: its schools with member counts, group admins (short names) and recent subscriptions.",
+    { group_id: id("Group") }, READ, (a) => ums("GET", `/groups/${a.group_id}`));
+
+  tool("list_schools", "List schools",
+    "Schools (not solo teachers' personal ones) with verification state, website, email domain and member counts. Use verification=unverified to see schools waiting for approval.",
+    { verification: z.enum(["unverified", "verified", "rejected"]).optional(), group_id: id("Group").optional(),
+      search: z.string().max(100).optional().describe("Part of the school name, or the start of its short code"), ...page },
+    READ, (a) => ums("GET", "/schools", { query: { verification: a.verification, group_id: a.group_id, q: a.search, limit: a.limit, offset: a.offset } }));
+
+  tool("create_school", "Create a school",
+    "Creates a school, unverified, with email and pupil PIN sign-in on. Without group_id it is a standalone school in a new group of its own on the free plan; with group_id it joins that organisation.",
+    { name: z.string().min(2).max(200), short_code: z.string().regex(/^[a-z0-9-]{3,30}$/).describe("Lowercase code used in pupil logins, e.g. alnoor-riyadh"),
+      country_code: z.string().length(2).describe("ISO country, e.g. SA"), website: z.string().max(300).optional(),
+      email_domain: z.string().max(200).optional().describe("The school's own email domain, e.g. alnoor.edu.sa"),
+      city: z.string().max(100).optional(), group_id: id("Existing organisation group").optional() },
+    WRITE, (a) => ums("POST", "/schools", { body: a }));
+
+  tool("set_school_verification", "Verify or reject a school",
+    "Records the manual school check (website plus an email on the school's own domain). decision: verified, rejected, or unverified to undo. The note is kept in UMS.",
+    { school_id: id("School"), decision: z.enum(["verified", "rejected", "unverified"]), note: z.string().max(500).optional() },
+    WRITE, (a) => ums("POST", `/schools/${a.school_id}/verification`, { body: { decision: a.decision, note: a.note } }));
+
+  // --- classes ---------------------------------------------------------------
+
+  tool("list_classes", "List classes", "Classes in a school or group, with teacher and pupil counts. Send school_id or group_id.",
+    { school_id: id("School").optional(), group_id: id("Group").optional(), status: z.enum(["active", "archived"]).optional(), ...page },
+    READ, (a) => ums("GET", "/classes", { query: a }));
+
+  tool("create_class", "Create a class", "Creates a class in a school.",
+    { school_id: id("School"), name: z.string().min(1).max(200), code: z.string().max(50).optional(), subject: z.string().max(100).optional(),
+      year_group: z.number().int().min(0).max(14).optional(), academic_year: z.number().int().min(2000).max(2100).optional() },
+    WRITE, (a) => ums("POST", "/classes", { body: a }));
+
+  tool("update_class", "Update a class", "Renames, recodes, or archives/unarchives a class. Only the fields sent change.",
+    { class_id: id("Class"), name: z.string().min(1).max(200).optional(), code: z.string().max(50).optional(), subject: z.string().max(100).optional(),
+      year_group: z.number().int().min(0).max(14).optional(), academic_year: z.number().int().min(2000).max(2100).optional(),
+      status: z.enum(["active", "archived"]).optional() },
+    WRITE, ({ class_id, ...body }) => ums("PATCH", `/classes/${class_id}`, { body }));
+
+  tool("add_class_member", "Add a person to a class",
+    "Puts a person in a class as teacher or pupil. They must already be an active teacher or pupil at the class's school.",
+    { class_id: id("Class"), person_id: id("Person"), role: z.enum(["teacher", "pupil"]) },
+    WRITE, (a) => ums("POST", `/classes/${a.class_id}/members`, { body: { person_id: a.person_id, role: a.role } }));
+
+  tool("remove_class_member", "Remove a person from a class", "Marks a person as having left a class. Their history is kept.",
+    { class_id: id("Class"), person_id: id("Person"), role: z.enum(["teacher", "pupil"]) },
+    DESTRUCTIVE, (a) => ums("DELETE", `/classes/${a.class_id}/members/${a.person_id}`, { query: { role: a.role } }));
+
+  // --- people, memberships, accounts -----------------------------------------
+
+  tool("list_people", "List people",
+    "People in a group, school or class (send one of the three), as person_id + short name, with memberships, sign-in kind (email or pin) and guardian counts.",
+    { group_id: id("Group").optional(), school_id: id("School").optional(), class_id: id("Class").optional(),
+      role: z.enum(["school_admin", "teacher", "technician", "pupil", "guardian"]).optional(),
+      status: z.enum(["active", "left", "pending_deletion"]).optional(),
+      first_name: z.string().max(60).optional().describe("Start of a first name"), ...page },
+    READ, (a) => ums("GET", "/people", { query: a }));
+
+  tool("get_person", "Get a person",
+    "One person: short name, status, account id and status, memberships (with membership ids), classes, guardians and children.",
+    { person_id: id("Person") }, READ, (a) => ums("GET", `/people/${a.person_id}`));
+
+  tool("list_memberships", "List memberships",
+    "School memberships by status, default pending: teachers and others waiting for approval.",
+    { status: z.enum(["pending", "invited", "active", "suspended", "left", "rejected"]).optional(), school_id: id("School").optional(),
+      role: z.enum(["school_admin", "teacher", "technician", "pupil"]).optional(), ...page },
+    READ, (a) => ums("GET", "/memberships", { query: a }));
+
+  tool("change_membership", "Approve, reject, suspend or end a membership",
+    "approve (pending -> active), reject, suspend, reinstate (suspended -> active), or end (leaves the school and its classes).",
+    { membership_id: id("Membership"), action: z.enum(["approve", "reject", "suspend", "reinstate", "end"]) },
+    DESTRUCTIVE, (a) => ums("POST", `/memberships/${a.membership_id}/status`, { body: { action: a.action } }));
+
+  tool("add_membership", "Add a person to a school",
+    "Gives an existing person in the school's group an active role at the school.",
+    { person_id: id("Person"), school_id: id("School"), role: z.enum(["school_admin", "teacher", "technician", "pupil"]) },
+    WRITE, (a) => ums("POST", "/memberships", { body: a }));
+
+  tool("set_account_status", "Suspend or reactivate a login",
+    "Suspends (or reactivates) an account in UMS and Keycloak, which blocks sign-in to every app and group. Get account_id from get_person.",
+    { account_id: id("Account"), status: z.enum(["active", "suspended"]) },
+    DESTRUCTIVE, (a) => ums("POST", `/accounts/${a.account_id}/status`, { body: { status: a.status } }));
+
+  // --- guardians -------------------------------------------------------------
+
+  tool("list_guardianships", "List guardianships", "Guardian-pupil links in a group or for one person, as ids and short names.",
+    { group_id: id("Group").optional(), person_id: id("Guardian or pupil person").optional(),
+      status: z.enum(["pending", "active", "revoked"]).optional(), ...page },
+    READ, (a) => ums("GET", "/guardianships", { query: a }));
+
+  tool("link_guardian", "Link a guardian to a pupil",
+    "Makes an existing person the guardian of a pupil in the same group, active at once.",
+    { guardian_person_id: id("Guardian person"), pupil_person_id: id("Pupil person"), relationship: z.enum(["mother", "father", "guardian", "other"]) },
+    WRITE, (a) => ums("POST", "/guardianships", { body: a }));
+
+  tool("set_guardianship_status", "Confirm or revoke a guardianship", "status active confirms it; revoked ends the guardian's access to the pupil.",
+    { guardianship_id: id("Guardianship"), status: z.enum(["active", "revoked"]) },
+    DESTRUCTIVE, (a) => ums("POST", `/guardianships/${a.guardianship_id}/status`, { body: { status: a.status } }));
+
+  // --- plans -----------------------------------------------------------------
+
+  tool("list_plans", "List plans", "Plans and their per-app features.", {}, READ, () => ums("GET", "/plans"));
+
+  tool("set_group_plan", "Change a group's plan",
+    "Ends the group's current subscription and starts one on the given plan. Entitlements are per group.",
+    { group_id: id("Group"), plan_code: z.string().max(50), ends_at: z.string().optional().describe("ISO date, optional end"),
+      billing_ref: z.string().max(200).optional() },
+    WRITE, ({ group_id, ...body }) => ums("PUT", `/groups/${group_id}/subscription`, { body }));
+
+  // --- activity, audit, migrations -------------------------------------------
+
+  tool("activity_summary", "Activity summary",
+    "Counts of app activity (logins, starts, completions, scores) for all of UMS or one group, school or class: totals, by type, by app, by day, distinct people, average score. Default: last 30 days.",
+    { group_id: id("Group").optional(), school_id: id("School").optional(), class_id: id("Class").optional(),
+      from: z.string().optional().describe("ISO date"), to: z.string().optional().describe("ISO date") },
+    READ, (a) => ums("GET", "/activity/summary", { query: a }));
+
+  tool("audit_log", "Audit log",
+    "Recent audit entries (newest first): when, actor ids, capacity, app, action, target, outcome. Admin reads are hidden unless include_reads is true. Change details stay in UMS.",
+    { group_id: id("Group").optional(), action: z.string().max(100).optional().describe("Action prefix, e.g. admin.school"),
+      actor_account_id: id("Actor account").optional(), target_id: z.string().uuid().optional(), since: z.string().optional(),
+      outcome: z.enum(["ok", "refused", "error"]).optional(), include_reads: z.boolean().optional(), ...page },
+    READ, (a) => ums("GET", "/audit", { query: a }));
+
+  tool("migration_status", "Migration status",
+    "Applied UMS schema migrations and recent DINO import runs (counts and warning counts). Running an import is done on the server, not from here.",
+    {}, READ, () => ums("GET", "/migrations"));
+}

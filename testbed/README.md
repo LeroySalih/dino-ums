@@ -10,6 +10,7 @@ real DINO.
 | `dino-lite` | http://localhost:3000 | A stand-in for DINO. Signs in through Keycloak, gets a context token from UMS, and checks that the person id matches its own (fake) DINO data. Teachers can see rosters, add PIN pupils and reset PINs. |
 | `ums` | http://localhost:4000 | The UMS service: the design's tables, `/v1/me/groups`, `/v1/context` (context tokens), rosters, PIN pupils, plus the import and compare scripts. |
 | `keycloak` | http://localhost:8080 | Keycloak 26.8.2, realm `mrsalih`, with our extension (below). Admin console: `admin` / `admin`. |
+| `ums-mcp` | http://localhost:4100/mcp | The admin connector for Claude (MCP), over UMS's `/v1/admin` API. See [`ums-mcp/README.md`](ums-mcp/README.md). |
 | `postgres` | localhost:5433 | Databases `keycloak`, `ums`, and `dino` (fake DINO data). |
 
 ## Run it
@@ -136,6 +137,10 @@ node e2e/smoke.cjs
 It signs in 11 ways through DINO-lite (all the rows of the logins table
 above, plus wrong password, wrong PIN, and a teacher making a new PIN pupil
 who then signs in).
+
+For the admin connector, `node ums-mcp/test/e2e.js` (after `npm ci` in
+`ums-mcp`) signs in the way Claude does and calls all 25 tools: see
+[`ums-mcp/README.md`](ums-mcp/README.md).
 
 ## Not in the testbed
 

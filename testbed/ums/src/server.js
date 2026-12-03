@@ -9,6 +9,7 @@ import { migrate } from "./migrate.js";
 import { signingKey } from "./keys.js";
 import { capsFor, capacityForClass } from "./caps.js";
 import { audit, createPinPupil, resetPin } from "./people.js";
+import { admin } from "./admin.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -204,6 +205,10 @@ app.post("/v1/persons/:id/pin", contextAuth, async (req, res) => {
     action: "pupil.reset_pin", targetType: "person", targetId: req.params.id });
   res.json({ ...r, note: "Shown once." });
 });
+
+// --- platform admin (used by the MCP server, ../ums-mcp) --------------------
+
+app.use("/v1/admin", admin);
 
 // --- errors ----------------------------------------------------------------
 

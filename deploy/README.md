@@ -9,6 +9,7 @@ Docker Compose:
 | `keycloak` | Keycloak 26.8.2 in production mode, with the UMS extension (bcrypt password import, pupil PIN sign-in). Realm `mrsalih`. |
 | `ums` | The UMS API (`NODE_ENV=production`). |
 | `postgres` | PostgreSQL 16. Separate databases and logins for Keycloak and UMS. Not reachable from outside. |
+| `ums-mcp` | The admin connector for Claude ([`../testbed/ums-mcp`](../testbed/ums-mcp/README.md)), at `https://<UMS_DOMAIN>/mcp`. Holds no data; forwards to UMS's admin API. |
 | `backup` | Backs up both databases and UMS's signing key every night, keeps 14 days, optionally copies them to a second server. |
 
 The images are built from the same code as [`../testbed`](../testbed/README.md),
@@ -18,15 +19,20 @@ run when `NODE_ENV=production`.
 
 All data stays on this server, and on a second backup server only if you name
 one. Choose a VPS hosted in Saudi Arabia, and a backup server in Saudi Arabia
-too. Nothing in this stack sends personal data to any outside service. The only
-outside calls are Docker image downloads and Let's Encrypt, which sees the two
-hostnames and nothing else (see [Certificates](#certificates) to avoid it).
+too. Nothing in this stack sends personal data to any outside service on its
+own. The only outside calls are Docker image downloads and Let's Encrypt, which
+sees the two hostnames and nothing else (see [Certificates](#certificates) to
+avoid it). The one exception is what a platform admin asks for through the
+Claude connector: see [Claude admin connector](#claude-admin-connector) for
+exactly what leaves the server that way.
 
 ## What it does not do yet
 
 UMS has no admin screens yet. Once deployed, the service runs and people can
-sign in to Keycloak, but adding schools, classes and people still needs the
-API or scripts. Moving real DINO data in (`npm run import:dino`) is a later
+sign in to Keycloak. Schools, classes, memberships, guardians and plans can be
+managed from Claude through the [admin connector](#claude-admin-connector);
+creating logins for people (teachers, PIN pupils) still needs the apps or
+scripts. Moving real DINO data in (`npm run import:dino`) is a later
 step, and does not happen until DINO is ready for it.
 
 ## 1. Before you start
@@ -102,6 +108,55 @@ change the `ums-backend` client's secret to match, then
 "Forgot password" is off, because Keycloak would need an email server. Before
 turning it on (Realm settings, Login), set up SMTP under Realm settings, Email
 with a mail provider that keeps data in Saudi Arabia.
+
+## Claude admin connector
+
+`ums-mcp` lets a platform admin run UMS from Claude (claude.ai chats and
+projects) as a custom connector. Sign-in is through this Keycloak, and every
+call goes through UMS's admin API (`/v1/admin`), which checks that you are a
+platform admin and writes an audit row (capacity `platform_admin`, app
+`ums-admin`) for every call, reads included.
+
+**What Claude sees.** Tool results pass through Claude's servers, which are
+outside Saudi Arabia. So UMS cuts every result down before it leaves, in SQL:
+ids, codes, counts, statuses, dates, school names, websites and email
+domains, and people only as **first name + family initial** ("Sara A.").
+Never emails, usernames, full names, PINs or birth dates, and no audit
+before/after details. Solo teachers' groups are shown as "Solo teacher: Sam T."
+because their names are usually a person's name. There is no option to
+reveal more. Things you type into Claude (a school's name, a first name to
+search for) do go to Claude.
+
+**Set it up** (once):
+
+1. Make yourself a platform admin. If your login already exists in Keycloak:
+
+   ```sh
+   docker compose exec ums node scripts/make-platform-admin.js you@example.sa
+   ```
+
+   If not, add `--create`: it makes the Keycloak user and prints a one-time
+   password that you change at first sign-in. `--revoke` takes it away.
+2. In Claude: Settings, Connectors, Add custom connector.
+   - URL: `https://<UMS_DOMAIN>/mcp`
+   - OAuth: use your own OAuth client. Client ID `claude-ums-mcp`, client
+     secret `CLAUDE_MCP_CLIENT_SECRET` from `.env`.
+3. Connect, sign in with your Keycloak login, and ask Claude something like
+   "show me schools waiting for verification".
+
+The realm file creates the `claude-ums-mcp` client on first start. If your
+realm already existed before this connector was added, create it by hand in
+the admin console (Clients, Create client): client ID `claude-ums-mcp`,
+client authentication on, standard flow only, valid redirect URI
+`https://claude.ai/api/mcp/auth_callback`, PKCE method S256 (Advanced), and
+under Client scopes, `claude-ums-mcp-dedicated`, Add mapper, By configuration,
+Audience, with included custom audience `https://<UMS_DOMAIN>/mcp` and "Add
+to access token" on. Copy its secret into `.env` as `CLAUDE_MCP_CLIENT_SECRET`.
+
+Anyone in the realm can complete the sign-in, but UMS refuses every tool for
+an account that is not a platform admin (and audits the refusal). Claude
+reaches the server from `160.79.104.0/21`; if you put a firewall rule in front
+of port 443, allow that range for both hostnames.
 
 ## 3. Upgrades
 

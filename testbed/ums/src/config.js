@@ -19,6 +19,13 @@ export const config = {
     clientId: env("KC_UMS_CLIENT_ID", "ums-backend"),
     clientSecret: env("KC_UMS_CLIENT_SECRET", "ums-backend-dev-secret"),
   },
+  // Platform admin API (/v1/admin, src/admin.js), used by the UMS admin MCP
+  // server. Tokens must come from one of these Keycloak clients and carry this
+  // audience (the MCP server's URL; the realm's audience mapper puts it there).
+  admin: {
+    clients: env("UMS_ADMIN_CLIENTS", "claude-ums-mcp").split(",").map((s) => s.trim()).filter(Boolean),
+    audience: env("UMS_ADMIN_AUDIENCE", "http://localhost:4100/mcp"),
+  },
   // Keycloak client id -> UMS app code, for clients allowed to get context tokens.
   // UMS_APPS="clientId=appCode,clientId=appCode", e.g. "dino=dino".
   apps: Object.fromEntries(
