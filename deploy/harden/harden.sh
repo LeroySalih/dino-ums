@@ -217,8 +217,22 @@ APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::AutocleanInterval "7";
 EOF
-systemctl enable --now unattended-upgrades >/dev/null 2>&1
-ok "security updates install daily; reboots stay manual (see guide)"
+# Some images turn these back off in a later file (apt reads apt.conf.d in
+# name order; the last file wins). If so, override from a file that sorts last.
+apt_val() { local v=""; eval "$(apt-config shell v "$1" 2>/dev/null)"; echo "$v"; }
+if [[ "$(apt_val APT::Periodic::Unattended-Upgrade)" != 1 || "$(apt_val APT::Periodic::Enable)" == 0 ]]; then
+  culprit=$(grep -lE 'APT::Periodic::(Unattended-Upgrade|Enable)' /etc/apt/apt.conf.d/* 2>/dev/null | grep -v 20auto-upgrades | tr '\n' ' ')
+  printf '%s\n' '// Written by dino-ums harden.sh: another file turned automatic updates off.' \
+    'APT::Periodic::Enable "1";' 'APT::Periodic::Update-Package-Lists "1";' 'APT::Periodic::Unattended-Upgrade "1";' \
+    > /etc/apt/apt.conf.d/99zz-ums-auto-upgrades
+  warn "automatic updates were turned off by: ${culprit:-another apt setting}; overridden in /etc/apt/apt.conf.d/99zz-ums-auto-upgrades"
+fi
+systemctl enable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1
+if [[ "$(apt_val APT::Periodic::Unattended-Upgrade)" == 1 ]]; then
+  ok "security updates install daily; reboots stay manual (see guide)"
+else
+  warn "APT::Periodic::Unattended-Upgrade is still not 1; look in /etc/apt/apt.conf.d"
+fi
 
 say "Time sync"
 timedatectl set-ntp true || warn "could not turn on NTP"

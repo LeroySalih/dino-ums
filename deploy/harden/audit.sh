@@ -52,15 +52,22 @@ if [[ -f /var/run/reboot-required ]]; then
 else
   pass "no reboot pending"
 fi
-if systemctl is-enabled --quiet unattended-upgrades 2>/dev/null && systemctl is-active --quiet unattended-upgrades 2>/dev/null; then
-  if apt-config dump 2>/dev/null | grep -q 'APT::Periodic::Unattended-Upgrade "1"'; then
-    pass "automatic security updates on"
-  else
-    fail "unattended-upgrades is running but APT::Periodic::Unattended-Upgrade is not 1"
-  fi
-else
+# Effective values (apt reads apt.conf.d in name order; the last file wins).
+apt_val() { local v=""; eval "$(apt-config shell v "$1" 2>/dev/null)"; echo "$v"; }
+apt_src() { grep -lE "^[^/]*$1" /etc/apt/apt.conf /etc/apt/apt.conf.d/* 2>/dev/null | tr '\n' ' '; }
+uu=$(apt_val APT::Periodic::Unattended-Upgrade); en=$(apt_val APT::Periodic::Enable)
+if ! systemctl is-enabled --quiet unattended-upgrades 2>/dev/null; then
   fail "automatic security updates (unattended-upgrades) are off"
+elif [[ "$en" == 0 ]]; then
+  fail "APT::Periodic::Enable is 0, so no automatic updates run (set in: $(apt_src 'APT::Periodic::Enable'))"
+elif [[ "$uu" != 1 ]]; then
+  fail "APT::Periodic::Unattended-Upgrade is '${uu:-unset}', want 1 (files that set it: $(apt_src 'APT::Periodic::Unattended-Upgrade')). Re-run harden.sh phase 1, which now overrides it"
+else
+  pass "automatic security updates on"
 fi
+for t in apt-daily.timer apt-daily-upgrade.timer; do
+  systemctl is-enabled --quiet "$t" 2>/dev/null || warn "$t is not enabled (it starts the daily updates)"
+done
 last=$(ls -t /var/log/unattended-upgrades/unattended-upgrades.log* 2>/dev/null | head -1)
 if [[ -n "$last" ]]; then
   age_days=$(( ( $(date +%s) - $(stat -c %Y "$last") ) / 86400 ))
