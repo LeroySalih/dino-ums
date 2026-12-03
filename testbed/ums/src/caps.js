@@ -1,0 +1,44 @@
+// A person's capacities in their group, as they go into the context token.
+// One entry per capacity, never merged (docs/design/02-auth-and-tokens.md).
+import { config } from "./config.js";
+
+export async function capsFor(db, personId) {
+  const caps = [];
+
+  const memberships = (await db.query(
+    `select m.role, m.school_id from membership m where m.person_id = $1 and m.status = 'active' order by m.role`,
+    [personId])).rows;
+
+  for (const m of memberships) {
+    if (m.role === "teacher" || m.role === "pupil") {
+      const classes = (await db.query(
+        `select cm.class_id from class_member cm join class c on c.id = cm.class_id
+          where cm.person_id = $1 and cm.role = $2 and cm.status = 'active' and c.school_id = $3 and c.status = 'active'
+          order by c.code`, [personId, m.role, m.school_id])).rows.map((r) => r.class_id);
+      caps.push({ r: m.role, school: m.school_id, classes: classes.length > config.capClassLimit ? "*" : classes });
+    } else {
+      caps.push({ r: m.role, school: m.school_id });
+    }
+  }
+
+  const pupils = (await db.query(
+    `select g.pupil_person_id from guardianship g join person p on p.id = g.pupil_person_id
+      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active'`, [personId])).rows.map((r) => r.pupil_person_id);
+  if (pupils.length) caps.push({ r: "guardian", pupils });
+
+  const groupRoles = (await db.query(`select role from group_role where person_id = $1`, [personId])).rows;
+  for (const g of groupRoles) caps.push({ r: `group_${g.role}` });
+
+  return caps;
+}
+
+/** The first capacity that lets this caller act for a class, or null. */
+export function capacityForClass(caps, cls, { teacherOnly = false } = {}) {
+  for (const c of caps) {
+    if (c.r === "teacher" && (c.classes === "*" ? c.school === cls.school_id : c.classes.includes(cls.id))) return `teacher:class:${cls.id}`;
+  }
+  if (!teacherOnly) {
+    for (const c of caps) if (c.r === "school_admin" && c.school === cls.school_id) return `school_admin:school:${cls.school_id}`;
+  }
+  return null;
+}

@@ -1,0 +1,73 @@
+# UMS testbed: Keycloak + UMS + DINO-lite (a stand-in for DINO) + PostgreSQL.
+# Nothing here talks to the real DINO or Kerf. See README.md.
+name: ums-testbed
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+    ports: ["5433:5432"]          # 5433 on the host, so a local postgres is left alone
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+      - ./dino-lite/db:/seed/dino:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 3s
+      retries: 20
+
+  keycloak:
+    build: ./keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: postgres
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Browsers use localhost:8080; containers reach keycloak:8080.
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      retries: 40
+
+  ums:
+    build: ./ums
+    environment: &ums-env
+      UMS_DATABASE_URL: postgres://postgres:postgres@postgres:5432/ums
+      UMS_PUBLIC_URL: http://localhost:4000
+      KC_PUBLIC_URL: http://localhost:8080
+      KC_INTERNAL_URL: http://keycloak:8080
+      DINO_DATABASE_URL: postgres://postgres:postgres@postgres:5432/dino
+    ports: ["4000:4000"]
+    volumes:
+      - umskeys:/app/data
+      - ./ums/out:/app/out        # PIN cards from the import land here
+    depends_on:
+      postgres: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+
+  dino-lite:
+    build: ./dino-lite
+    environment:
+      DINO_LITE_URL: http://localhost:3000
+      KC_PUBLIC_URL: http://localhost:8080
+      KC_INTERNAL_URL: http://keycloak:8080
+      UMS_PUBLIC_URL: http://localhost:4000
+      UMS_INTERNAL_URL: http://ums:4000
+      DINO_DATABASE_URL: postgres://postgres:postgres@postgres:5432/dino
+    ports: ["3000:3000"]
+    depends_on:
+      ums: { condition: service_started }
+
+volumes:
+  pgdata:
+  umskeys:
