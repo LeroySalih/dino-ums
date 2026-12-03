@@ -37,7 +37,11 @@ step, and does not happen until DINO is ready for it.
 
 ## 1. Before you start
 
-- An Ubuntu server (22.04 or 24.04) with at least 2 CPUs, 4 GB RAM and 40 GB
+- **Harden the server first** with [`harden/harden.sh`](harden/README.md):
+  admin user with your SSH key, SSH on port 223 with keys only, ufw,
+  fail2ban, automatic security updates, time sync, swap, and Docker. It does
+  the Docker and firewall points below for you.
+- An Ubuntu server (22.04, 24.04 or 26.04) with at least 2 CPUs, 4 GB RAM and 40 GB
   disk. Keycloak alone wants about 1 GB.
 - Docker Engine and the Compose plugin:
   [docs.docker.com/engine/install/ubuntu](https://docs.docker.com/engine/install/ubuntu/).
