@@ -63,6 +63,16 @@ const SCHOOL = {
   domain: env("IMPORT_SCHOOL_DOMAIN", "westfield.test"),
   country: env("IMPORT_COUNTRY", "SA"),
 };
+for (const [k, v, ok, want] of [
+  ["IMPORT_COUNTRY", SCHOOL.country, /^[A-Z]{2}$/, "two capital letters, e.g. SA"],
+  ["IMPORT_SCHOOL_CODE", SCHOOL.code, /^[a-z0-9][a-z0-9-]{0,31}$/, "lower-case letters, digits and dashes"],
+  ["IMPORT_SCHOOL_DOMAIN", SCHOOL.domain, /^[a-z0-9.-]+\.[a-z]{2,}$/i, "a domain like school.edu.sa"],
+]) {
+  if (!ok.test(v)) {
+    console.error(`${k} is ${JSON.stringify(v)}; it must be ${want}. Check .env for stray spaces, quotes or comments.`);
+    process.exit(1);
+  }
+}
 const PLATFORM_ADMINS = env("IMPORT_PLATFORM_ADMIN_EMAILS", "leroy@westfield.test").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 const GUARDIAN_PASSWORD = env("GUARDIAN_TEST_PASSWORD", "Parent-test-1");
 
