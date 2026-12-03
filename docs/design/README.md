@@ -1,0 +1,59 @@
+# DINO-UMS design
+
+Draft for review. Each file is short enough to read on its own.
+
+| File | What it covers |
+|---|---|
+| [01-data-model.md](01-data-model.md) | Tables, keys and constraints (PostgreSQL) |
+| [02-auth-and-tokens.md](02-auth-and-tokens.md) | Keycloak, sign-in methods, group context, the token apps receive, permissions by capacity |
+| [03-api.md](03-api.md) | REST endpoints, webhooks to apps, app-to-UMS calls |
+| [04-migration-from-dino.md](04-migration-from-dino.md) | How DINO's tables map across, and the cut-over in phases |
+| [05-app-fit-kerf.md](05-app-fit-kerf.md) | Check that the design fits a second app (Kerf Sabre) |
+| [06-open-questions.md](06-open-questions.md) | Decisions still needed from Leroy |
+
+## Vocabulary
+
+DINO and UMS both say "group", and they mean different things. In these docs:
+
+| Word | Meaning |
+|---|---|
+| **Account** | One human's login. Lives in Keycloak (credentials) with a mirror row in UMS. Global. |
+| **Group** | The tenant. A trust, a single school, a solo teacher, or a self-signed-up pupil. Billing and entitlements attach here. |
+| **School** | A school inside a group. A standalone school is a group with one school. |
+| **Class** | A teaching group inside a school. **DINO calls these "groups"** (`groups.group_id`, e.g. `25-7A-DT`). |
+| **Person** | One account inside one group. Apps key all their data on `person_id`. |
+| **Membership** | A person's role at a school (teacher, pupil, school admin, technician), with a status. |
+| **Guardianship** | A link from a parent's person to a pupil's person in the same group. |
+| **Capacity** | The single role a person is acting in for one request, e.g. "teacher of class X" or "guardian of pupil Y". |
+
+## Agreed decisions this design rests on
+
+- Tenant = group → school → class. A standalone school is a group of one; a
+  solo teacher is a group of one; a self-signed-up pupil gets a personal group.
+- Account → person (one per account per group) → memberships and
+  guardianships. One human can be a teacher at two schools and a parent.
+- Permissions are evaluated per capacity and never merged. The audit log
+  records the capacity used. No special case for a teacher who is a guardian of
+  a pupil in their own class.
+- A token carries one group. The user picks a group after signing in when they
+  have more than one.
+- Parents are scoped to a group. Pupils move between schools inside a group;
+  leaving the group means a data export.
+- Sign-in: mr-salih.org accounts or email now; Microsoft and Google later.
+  Pupils: email (older pupils, self-signup) or a teacher-made username and PIN.
+- Pupil self-signup has a per-country age gate (consent age, consent method).
+- Teacher joining an existing school waits for admin approval or an invite.
+  New schools need a website and an email on the school's domain, and Leroy
+  approves them by hand. Likely duplicates are suggested before creation.
+- Solo teacher joining a school: the teacher picks which classes move, the
+  school admin accepts, pupil history is kept.
+- Self-signup pupil joining a teacher's class: a new person in the class's
+  group; old history stays in their personal group.
+- Retention: 90 days with export after a pupil leaves or a group cancels, then
+  permanent deletion. The audit log is kept longer.
+- Free tier with no expiry; paid tiers unlock more.
+- DINO only at launch; the API stays app-agnostic.
+- Activity history is summary events (logins, starts, completions, scores);
+  detail stays in the app. Teachers see their classes; parents see their own
+  child.
+- English first; everything i18n-ready for Arabic and right-to-left.
