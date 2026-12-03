@@ -25,6 +25,10 @@ const args = new Set(process.argv.slice(2));
 const DRY = args.has("--dry-run");
 const ACTIVATE_GUARDIANS = args.has("--activate-guardians");
 const env = (k, d) => process.env[k] ?? d;
+if (ACTIVATE_GUARDIANS && env("NODE_ENV", "") === "production") {
+  console.error("--activate-guardians gives parents a known test password; it will not run when NODE_ENV=production.");
+  process.exit(1);
+}
 const SCHOOL = {
   name: env("IMPORT_SCHOOL_NAME", "Westfield International School"),
   code: env("IMPORT_SCHOOL_CODE", "westfield"),

@@ -9,6 +9,7 @@ const dir = new URL("../migrations/", import.meta.url);
 export async function migrate({ reset = false, log = console.log } = {}) {
   const client = await pool.connect();
   try {
+    if (reset && process.env.NODE_ENV === "production") throw new Error("--reset is refused when NODE_ENV=production");
     if (reset) {
       log("reset: dropping schema public");
       await client.query("drop schema public cascade; create schema public;");

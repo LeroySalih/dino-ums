@@ -9,6 +9,10 @@ import { pool, tx } from "../src/db.js";
 import { migrate } from "../src/migrate.js";
 import { createPinPupil, ensureEmailAccount, ensurePerson, ensureMembership, ensureClassMember } from "../src/people.js";
 
+if (process.env.NODE_ENV === "production") {
+  console.error("seed:extra makes test logins with a known password; it will not run when NODE_ENV=production.");
+  process.exit(1);
+}
 const PASSWORD = process.env.UMS_TEST_PASSWORD ?? "Ums-test-1";
 await migrate({ log: () => {} });
 
