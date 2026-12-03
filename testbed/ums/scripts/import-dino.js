@@ -5,6 +5,9 @@
 //
 //   npm run import:dino                     import
 //   npm run import:dino -- --dry-run        do it all in a transaction, roll back, touch nothing in Keycloak
+//   npm run import:dino -- --leavers=import also bring in DINO's inactive accounts, as 'left'.
+//        Default (--leavers=skip): inactive accounts are left out, except people
+//        already in UMS, who are still marked 'left' when they leave DINO.
 //   npm run import:dino -- --activate-guardians
 //        testbed only: also make parent logins from father_email/mother_email
 //        (password GUARDIAN_TEST_PASSWORD) and active guardianships, so parent
@@ -12,9 +15,19 @@
 //
 // Env: DINO_DATABASE_URL, UMS_DATABASE_URL, KC_* (see src/config.js),
 //      IMPORT_SCHOOL_NAME, IMPORT_SCHOOL_CODE, IMPORT_SCHOOL_DOMAIN, IMPORT_COUNTRY,
-//      IMPORT_PLATFORM_ADMIN_EMAILS (comma separated), GUARDIAN_TEST_PASSWORD
+//      IMPORT_PLATFORM_ADMIN_EMAILS (comma separated), GUARDIAN_TEST_PASSWORD,
+//      IMPORT_OUT_DIR (where PIN cards go; default ./out)
+//
+// With NODE_ENV=production the testbed defaults are refused: DINO_DATABASE_URL,
+// the IMPORT_SCHOOL_* values, IMPORT_PLATFORM_ADMIN_EMAILS and IMPORT_OUT_DIR
+// must all be set, and IMPORT_OUT_DIR must already exist (a host folder mounted
+// into the container, so PIN cards survive `docker compose run --rm`).
+//
+// Output names people only as user_id plus first name and family initial, and
+// never prints emails, so it can be shared safely. PIN cards hold full names
+// and PINs and only ever go to the file in IMPORT_OUT_DIR.
 import pg from "pg";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, rm, access, constants } from "node:fs/promises";
 import { randomBytes, createHash } from "node:crypto";
 import { pool } from "../src/db.js";
 import { migrate } from "../src/migrate.js";
@@ -24,7 +37,22 @@ import { audit, newPin, newPupilCode, ensureMembership, ensureClassMember } from
 const args = new Set(process.argv.slice(2));
 const DRY = args.has("--dry-run");
 const ACTIVATE_GUARDIANS = args.has("--activate-guardians");
+const LEAVERS = [...args].find((a) => a.startsWith("--leavers="))?.split("=")[1] ?? "skip";
+if (!["import", "skip"].includes(LEAVERS)) {
+  console.error("--leavers must be import or skip");
+  process.exit(1);
+}
 const env = (k, d) => process.env[k] ?? d;
+const PRODUCTION = env("NODE_ENV", "") === "production";
+if (PRODUCTION) {
+  const missing = ["DINO_DATABASE_URL", "IMPORT_SCHOOL_NAME", "IMPORT_SCHOOL_CODE", "IMPORT_SCHOOL_DOMAIN",
+    "IMPORT_PLATFORM_ADMIN_EMAILS", "IMPORT_OUT_DIR"].filter((k) => !process.env[k]);
+  if (missing.length) {
+    console.error(`NODE_ENV=production: set ${missing.join(", ")} (the testbed defaults are refused). See docs/runbooks/dino-migration.md.`);
+    process.exit(1);
+  }
+}
+const OUT_DIR = env("IMPORT_OUT_DIR", "out");
 if (ACTIVATE_GUARDIANS && env("NODE_ENV", "") === "production") {
   console.error("--activate-guardians gives parents a known test password; it will not run when NODE_ENV=production.");
   process.exit(1);
@@ -52,6 +80,10 @@ const bump = (k, n = 1) => { counts[k] = (counts[k] ?? 0) + n; };
 const warnings = [];
 const warn = (m) => { warnings.push(m); console.warn(`  ! ${m}`); };
 const pinCards = [];
+const createdKeycloakUsers = []; // removed again if the import fails, so a re-run starts clean
+
+// Safe to print or share: id, first name, family initial. Never emails.
+const who = (p) => `${p.user_id} (${[p.first_name, p.last_name ? `${p.last_name[0]}.` : null].filter(Boolean).join(" ") || "no name"})`;
 
 // DINO's rule (src/lib/roles.ts effectiveRoles).
 function effectiveRoles(rows, isTeacher) {
@@ -70,6 +102,8 @@ async function readDino() {
     `select column_name from information_schema.columns where table_schema = current_schema() and table_name = 'profiles'`)).rows.map((r) => r.column_name));
   const opt = (c, d) => (cols.has(c) ? c : `${d} as ${c}`);
   const data = {
+    sharedHashes: new Set((await dino.query(
+      `select password_hash from profiles where password_hash is not null group by password_hash having count(*) > 1`)).rows.map((r) => r.password_hash)),
     profiles: (await dino.query(
       `select user_id, first_name, last_name, is_teacher, email, password_hash,
               ${opt("father_email", "null")}, ${opt("mother_email", "null")},
@@ -102,6 +136,9 @@ async function ensureSchool(db) {
   return school;
 }
 
+const short = who;
+const csv = (v) => (/[",\n]/.test(v ?? "") ? `"${String(v).replace(/"/g, '""')}"` : (v ?? ""));
+
 function academicYear(code) {
   const m = /^(\d{2})-/.exec(code);
   return m ? 2000 + Number(m[1]) : null;
@@ -121,7 +158,7 @@ async function upsertClass(db, school, g) {
   return r.rows[0];
 }
 
-async function upsertPerson(db, school, p, roles) {
+async function upsertPerson(db, school, p, roles, sharedHashes) {
   const isPupilOnly = roles.length === 1 && roles[0] === "pupil";
   const status = p.active === false ? "left" : "active";
   const existing = (await db.query(`select p.*, a.keycloak_sub, a.username from person p join account a on a.id = p.account_id where p.id = $1`, [p.user_id])).rows[0];
@@ -146,19 +183,24 @@ async function upsertPerson(db, school, p, roles) {
   if (!account) {
     let username = email;
     if (!email) {
-      if (!isPupilOnly) warn(`${p.user_id} (${p.first_name} ${p.last_name}) is staff with no email; given a PIN login like a pupil`);
+      if (!isPupilOnly) warn(`${who(p)} is staff with no email; given a PIN login like a pupil`);
       pupilCode = await newPupilCode(db, school.id, p.first_name, p.last_name);
       username = `${school.short_code}.${pupilCode}`;
     }
     const existingKc = await keycloak.findUserByUsername(username);
     let kcId = existingKc?.id;
     if (!kcId) {
+      // A bcrypt hash that several accounts share can only be a default or
+      // bulk-reset password (each real hash has its own salt): make them change it.
+      const sharedHash = !!email && sharedHashes.has(p.password_hash);
+      if (sharedHash) bump("shared_password_hash_must_change");
       kcId = await keycloak.createUser({
         username, email, firstName: p.first_name, lastName: p.last_name,
         enabled: status === "active",
         password: email ? { bcrypt: p.password_hash } : undefined,
-        requiredActions: email && p.must_change_password ? ["UPDATE_PASSWORD"] : [],
+        requiredActions: email && (p.must_change_password || sharedHash) ? ["UPDATE_PASSWORD"] : [],
       });
+      createdKeycloakUsers.push(kcId);
       bump(email ? "keycloak_users_bcrypt" : "keycloak_users_pin");
       if (!email) {
         const pin = newPin();
@@ -216,6 +258,25 @@ async function main() {
   await migrate({ log: (m) => console.log(`  migrate: ${m}`) });
   const dino = await readDino();
   console.log(`  read DINO: ${dino.profiles.length} profiles, ${dino.groups.length} classes, ${dino.membership.length} class memberships`);
+  if (LEAVERS === "skip") {
+    const before = dino.profiles.length;
+    // Someone already in UMS who has since left DINO is kept, so they become 'left'.
+    const inactive = dino.profiles.filter((p) => p.active === false).map((p) => p.user_id);
+    const known = new Set((await pool.query(`select id::text from person where id::text = any($1)`, [inactive])).rows.map((r) => r.id));
+    dino.profiles = dino.profiles.filter((p) => p.active !== false || known.has(p.user_id));
+    bump("leavers_skipped", before - dino.profiles.length);
+  }
+  if (!DRY) {
+    // Fail now, before anything is written, if PIN cards would have nowhere to go.
+    // In production the folder must already be there (a mounted host folder);
+    // creating it here would put the cards inside a throwaway container.
+    if (!PRODUCTION) await mkdir(OUT_DIR, { recursive: true });
+    await access(OUT_DIR, constants.W_OK).catch(() => {
+      throw new Error(`IMPORT_OUT_DIR ${OUT_DIR} is missing or not writable; mount a host folder there (see the runbook)`);
+    });
+  }
+  const pinFile = `${OUT_DIR}/pupil-pin-cards-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`;
+  let pinFileWritten = false;
 
   const client = await pool.connect();
   try {
@@ -229,7 +290,7 @@ async function main() {
     const people = new Map(); // user_id -> { person, want:Set }
     for (const p of dino.profiles) {
       const roles = effectiveRoles(rolesBy.get(p.user_id) ?? [], !!p.is_teacher);
-      const { person, pupilCode } = await upsertPerson(client, school, p, roles);
+      const { person, pupilCode } = await upsertPerson(client, school, p, roles, dino.sharedHashes);
       const want = await syncMemberships(client, school, person, roles, pupilCode);
       people.set(p.user_id, { person, want, profile: p });
     }
@@ -245,15 +306,19 @@ async function main() {
     };
     for (const m of dino.membership) {
       const who = people.get(m.user_id);
-      if (!who) { warn(`group_membership ${m.group_id}/${m.user_id}: no such profile`); continue; }
+      if (!who) {
+        if (LEAVERS === "skip") bump("leaver_class_places_skipped");
+        else warn(`group_membership ${m.group_id}/${m.user_id}: no such profile`);
+        continue;
+      }
       if (who.want.has("pupil")) add(m.group_id, m.user_id, "pupil");
       else if (who.want.has("teacher") || who.want.has("school_admin")) add(m.group_id, m.user_id, "teacher");
-      else warn(`${who.profile.first_name} ${who.profile.last_name} is in class ${m.group_id} but is neither teacher nor pupil (roles: ${[...who.want].join(",")}); skipped`);
+      else warn(`${short(who.profile)} is in class ${m.group_id} but is neither teacher nor pupil (roles: ${[...who.want].join(",")}); skipped`);
     }
     for (const t of dino.timetable) {
       const who = people.get(t.teacher_id);
       if (who?.want.has("teacher")) add(t.group_id, t.teacher_id, "teacher");
-      else if (who) warn(`${who.profile.first_name} ${who.profile.last_name} is timetabled to ${t.group_id} but is not a teacher; skipped`);
+      else if (who) warn(`${short(who.profile)} is timetabled to ${t.group_id} but is not a teacher; skipped`);
     }
     for (const [code, set] of wanted) {
       const cls = classes.get(code);
@@ -337,9 +402,22 @@ async function main() {
     await audit(client, { via: "dino-import", groupId: school.group_id, action: "import.dino", after: { counts, dry_run: DRY } });
     await client.query(`update import_run set finished_at = now(), counts = $2, warnings = $3 where id = $1`,
       [run.id, JSON.stringify(counts), JSON.stringify(warnings)]);
+    // Cards go to disk before the commit: if they cannot be written, nothing is
+    // saved and the new logins are removed, so no pupil is left without a PIN.
+    if (pinCards.length && !DRY) {
+      await writeFile(pinFile, ["user_id,name,school_code,pupil_id,pin", ...pinCards.map((c) => [c.user_id, csv(c.name), c.school_code, c.pupil_id, c.pin].join(","))].join("\n") + "\n", { mode: 0o600, flag: "wx" });
+      pinFileWritten = true;
+    }
     await client.query(DRY ? "rollback" : "commit");
   } catch (e) {
-    await client.query("rollback");
+    await client.query("rollback").catch(() => {});
+    if (pinFileWritten) await rm(pinFile, { force: true });
+    if (createdKeycloakUsers.length) {
+      console.error(`  import failed; removing the ${createdKeycloakUsers.length} Keycloak user(s) this run created`);
+      for (const id of createdKeycloakUsers) {
+        await realKeycloak.deleteUser(id).catch((err) => console.error(`  ! could not remove Keycloak user ${id}: ${err.message}`));
+      }
+    }
     throw e;
   } finally {
     client.release();
@@ -348,12 +426,8 @@ async function main() {
   console.log("  counts:");
   for (const [k, v] of Object.entries(counts).sort()) console.log(`    ${k.padEnd(32)} ${v}`);
   if (warnings.length) console.log(`  ${warnings.length} warning(s) above`);
-  if (pinCards.length && !DRY) {
-    await mkdir("out", { recursive: true });
-    const file = `out/pupil-pin-cards-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`;
-    await writeFile(file, ["user_id,name,school_code,pupil_id,pin", ...pinCards.map((c) => [c.user_id, c.name, c.school_code, c.pupil_id, c.pin].join(","))].join("\n") + "\n", { mode: 0o600 });
-    console.log(`  ${pinCards.length} pupil(s) with no email got a PIN login. Cards: ${file}`);
-  }
+  if (pinCards.length && !DRY) console.log(`  ${pinCards.length} pupil(s) with no email got a PIN login. Cards: ${pinFile}`);
+  if (pinCards.length && DRY) console.log(`  ${pinCards.length} pupil(s) with no email would get a PIN login`);
   if (DRY) console.log("  dry run: nothing was saved");
 }
 
