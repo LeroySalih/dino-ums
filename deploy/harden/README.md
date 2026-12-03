@@ -106,3 +106,40 @@ Then log out and in again (so the `docker` group applies) and carry on with
   phases).
 - **Existing `/etc/docker/daemon.json`** is left alone. Add
   `"log-opts": { "max-size": "20m", "max-file": "5" }` to it by hand.
+
+## Auditing the server
+
+`audit.sh` checks the server from the inside, read-only, and prints PASS,
+WARN, FAIL or INFO for each point, then a summary. It exits with 1 if
+anything FAILs.
+
+```sh
+sudo /opt/dino-ums/deploy/harden/audit.sh
+sudo /opt/dino-ums/deploy/harden/audit.sh --lynis   # also Lynis, if installed
+```
+
+| Area | What it looks at |
+|---|---|
+| System | Pending reboot, automatic security updates on and recent, security updates waiting, NTP, AppArmor. |
+| SSH | Effective `sshd -T` settings: port, no root, no passwords, AllowUsers, X11, MaxAuthTries. |
+| Users | Extra UID 0 accounts, empty passwords, root password locked, who is in `sudo` and `docker`, NOPASSWD sudo, every `authorized_keys` (fingerprints, weak keys, permissions). |
+| Firewall | ufw on, deny by default, only SSH/80/443 open, port 22 closed; fail2ban running and watching the SSH port. |
+| Open ports | Anything listening on a public address other than SSH, 80, 443. |
+| Docker | API not on TCP, socket permissions, log limits, ports published past ufw (only caddy 80/443 should be), privileged or host-network containers, Docker socket mounts, health. |
+| Secrets and backups | `.env` is 600 with no placeholders, Keycloak console closed, backup public key set, no backup private key anywhere on the server, no unencrypted backup files, newest backup under 26 hours old, backup folder root-only, second copy. |
+| Data at rest | Whether the disk is encrypted (LUKS), swap, disk use, world-writable files. |
+| Kernel | A few sysctl hardening settings. |
+
+Settings: `SSH_PORT` (default 223) and `ADMIN_USER` (default: the user
+running sudo).
+
+What to expect on this VPS: the disk is almost certainly **not** encrypted
+(WARN). Most VPS providers don't offer it, and full-disk encryption would need
+someone to type a passphrase after every reboot. Backups are encrypted, and the
+database is only reachable inside Docker. Ask the provider whether their
+storage is encrypted at rest and note the answer. A few kernel settings may
+WARN; they are minor.
+
+[Lynis](https://cisofy.com/lynis/) is a well-known read-only scanner with many
+more checks: `sudo apt install lynis`, then run the audit with `--lynis`. It
+writes its report to `/var/log/lynis-report.dat`.

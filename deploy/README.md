@@ -10,7 +10,7 @@ Docker Compose:
 | `ums` | The UMS API (`NODE_ENV=production`). |
 | `postgres` | PostgreSQL 16. Separate databases and logins for Keycloak and UMS. Not reachable from outside. |
 | `ums-mcp` | The admin connector for Claude ([`../testbed/ums-mcp`](../testbed/ums-mcp/README.md)), at `https://<UMS_DOMAIN>/mcp`. Holds no data; forwards to UMS's admin API. |
-| `backup` | Backs up both databases and UMS's signing key every night, keeps 14 days, optionally copies them to a second server. |
+| `backup` | Backs up both databases and UMS's signing key every night, encrypted to your public key, keeps 14 days, optionally copies them to a second server. |
 
 The images are built from the same code as [`../testbed`](../testbed/README.md),
 but nothing from the testbed's test data comes along: no fake DINO database, no
@@ -191,18 +191,71 @@ the last 24 hours. Each backup is a folder in `deploy/backups/` (or
 
 ```
 backups/20261203T233000Z/
-  keycloak.dump     Keycloak database: users, passwords (hashed), PINs, clients
-  ums.dump          UMS database
-  ums-data.tgz      UMS's token-signing key
-  SHA256SUMS
+  keycloak.dump.age   Keycloak database: users, passwords (hashed), PINs, clients
+  ums.dump.age        UMS database
+  ums-data.tgz.age    UMS's token-signing key
+  SHA256SUMS          checksums of the three encrypted files
 ```
+
+### Encryption
+
+Every file is encrypted with [age](https://age-encryption.org) to a **public
+key** in `.env` (`BACKUP_AGE_RECIPIENTS`). The matching **private key** stays
+with you, never on the server, so someone who copies the server's disk or the
+second backup server gets nothing readable from the backups. The dumps stream
+straight into age, so no unencrypted copy is written to disk. Without a public
+key in `.env`, the backup job refuses to run and `backup` shows as unhealthy.
+
+Make the key pair once, on your own computer (Mac: `brew install age`):
+
+```sh
+age-keygen -o ums-backup-key.txt
+# prints: Public key: age1...
+```
+
+1. Put the whole of `ums-backup-key.txt` in your password manager as a secure
+   note named "UMS backup private key". Then delete the file, or keep it in a
+   folder only you can read.
+2. On the server, add the public key to `deploy/.env`:
+   `BACKUP_AGE_RECIPIENTS=age1...`, then `docker compose up -d backup`.
+3. Run `scripts/backup-now.sh`, then test it with
+   `scripts/verify-backup.sh` (below).
+
+**If you lose the private key, every backup is unreadable.** A second key is a
+good safety net: make another pair the same way, store its private key
+somewhere separate (printed in a sealed envelope in a safe, or with a person
+you trust), and list both public keys, separated by a comma:
+`BACKUP_AGE_RECIPIENTS=age1aaa...,age1bbb...`. Either private key can then
+restore. To change keys, edit the list and `docker compose up -d backup`; old
+backups stay readable only by the old keys until they age out.
+
+Never paste a private key (`AGE-SECRET-KEY-...`) into `.env` or any file on
+the server. The backup job refuses one, and `harden/audit.sh` looks for them.
+
+Backups made before encryption was turned on can be encrypted in place (their
+plain files are then deleted): `scripts/encrypt-old-backups.sh`.
+
+### Checking a backup
+
+```sh
+scripts/verify-backup.sh                    # newest backup
+scripts/verify-backup.sh 20261203T233000Z   # a given one
+```
+
+It asks you to paste the private key (the `AGE-SECRET-KEY-...` line), checks
+the checksums, decrypts the backup into two scratch databases, counts tables
+and Keycloak users, and drops them. Live data is not touched and nothing stops.
+The key is held in memory only, never written to the server's disk. Do this
+once a month and after changing keys.
+
+### Keeping and copying
 
 Backups older than `BACKUP_KEEP_DAYS` (14) are deleted. `docker compose ps`
 shows `backup` as unhealthy if the last good backup is more than 26 hours old.
 `docker compose logs backup` shows each run.
 
-The folder holds personal data, so it is readable only by root. Copies on the
-same server do not survive a lost server. For a second copy, either:
+The folder is readable only by root. Copies on the same server do not survive
+a lost server. For a second copy (it holds only encrypted files), either:
 
 - **rsync to a second server in Saudi Arabia**: set
   `BACKUP_RSYNC_TARGET=user@backup.example.sa:/srv/ums-backups` in `.env`, put
@@ -216,17 +269,20 @@ Take a backup by hand at any time: `scripts/backup-now.sh`.
 
 ## 5. Restore
 
-On the same server:
+Have the private key ready (password manager). On the same server:
 
 ```sh
 cd /opt/dino-ums/deploy
 scripts/restore.sh                     # lists backups
-scripts/restore.sh 20261203T233000Z    # asks you to type "restore", then:
+scripts/restore.sh 20261203T233000Z    # asks you to type "restore", then for the key
 ```
 
-It stops Caddy, Keycloak and UMS, checks the checksums, replaces both
-databases and the signing key with the backup's, and starts everything again.
-Anything changed after that backup is lost.
+It checks the key can decrypt the backup before changing anything, then stops
+Caddy, Keycloak and UMS, checks the checksums, replaces both databases and the
+signing key with the backup's, and starts everything again. Anything changed
+after that backup is lost. To read the key from a file instead of pasting:
+`scripts/restore.sh -k /path/to/ums-backup-key.txt <timestamp>` (and delete
+the file afterwards).
 
 On a new server (the old one is gone):
 
@@ -242,7 +298,17 @@ On a new server (the old one is gone):
    scripts/restore.sh <timestamp>
    ```
 
-Try a restore on a spare server now and then, so you know the backups work.
+Try a full restore on a spare server now and then, so you know the backups
+and your key work end to end.
+
+## 6. Auditing the server
+
+`sudo harden/audit.sh` checks the server from the inside and changes nothing:
+SSH settings, users and keys, ufw, fail2ban, open ports, Docker (published
+ports, privileged containers), `.env` permissions, backup encryption and age,
+disk encryption and kernel settings. See
+[harden/README.md](harden/README.md#auditing-the-server). The security check run from your own computer covers what the internet
+sees.
 
 ## Certificates
 
@@ -272,3 +338,5 @@ For a dry run on any machine, in `.env` set `AUTH_DOMAIN=auth.localhost`,
 `UMS_DOMAIN=ums.localhost`, `DINO_URL=https://dino.localhost` and
 `CADDY_GLOBAL_OPTIONS=local_certs`. Caddy then uses its own self-signed
 certificates, so browsers warn. Never use `local_certs` on the real server.
+For backups, either make a throwaway key pair (`age-keygen`) or set
+`BACKUP_ALLOW_UNENCRYPTED=yes`, which only a dry run should ever have.

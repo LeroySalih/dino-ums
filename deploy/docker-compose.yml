@@ -152,6 +152,9 @@ services:
       BACKUP_SCHEDULE: ${BACKUP_SCHEDULE:-30 2 * * *}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
       BACKUP_RSYNC_TARGET: ${BACKUP_RSYNC_TARGET:-}
+      # Public key(s) backups are encrypted to. Without one, backups refuse to run.
+      BACKUP_AGE_RECIPIENTS: ${BACKUP_AGE_RECIPIENTS:-}
+      BACKUP_ALLOW_UNENCRYPTED: ${BACKUP_ALLOW_UNENCRYPTED:-no}
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups
       - ums-data:/ums-data
