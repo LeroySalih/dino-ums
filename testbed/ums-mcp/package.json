@@ -1,0 +1,15 @@
+{
+  "name": "ums-mcp",
+  "private": true,
+  "type": "module",
+  "description": "UMS admin MCP server: a Claude connector over the UMS platform admin API",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "express": "^5.3.0",
+    "jose": "^6.2.19",
+    "zod": "^4.6.7"
+  }
+}

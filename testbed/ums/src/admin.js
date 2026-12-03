@@ -1,0 +1,597 @@
+// Platform admin API, /v1/admin/*. Used by the UMS admin MCP server
+// (../ums-mcp), so that Leroy can run UMS from Claude.
+//
+// Two rules hold for every route here:
+//
+// 1. Who: a Keycloak access token issued to an admin client (UMS_ADMIN_CLIENTS)
+//    for this API's audience (UMS_ADMIN_AUDIENCE), whose UMS account is active
+//    and has is_platform_admin. Anything else is refused, and refusals by a
+//    known account are audited.
+// 2. What leaves UMS: ids, codes, counts, statuses and dates. A person is
+//    only ever shown as short_name(): first name + family initial ("Sara A.").
+//    No emails, usernames, full names, PINs, birth dates or audit before/after
+//    bodies. The redaction is done here, in SQL, so the MCP server (and Claude)
+//    never receives more. Do not add a route that returns more.
+//
+// Every call, read or write, writes one audit_log row (capacity platform_admin,
+// via_app ums-admin) in the same transaction as its changes.
+import { Router } from "express";
+import { createRemoteJWKSet, jwtVerify } from "jose";
+import { config } from "./config.js";
+import { pool, query } from "./db.js";
+import { audit } from "./people.js";
+import * as keycloak from "./keycloak.js";
+
+const kc = config.keycloak;
+const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
+const kcJwks = createRemoteJWKSet(new URL(`${kc.internalUrl}/realms/${kc.realm}/protocol/openid-connect/certs`));
+
+const VIA = "ums-admin";
+const CAPACITY = "platform_admin";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
+
+// --- input helpers -----------------------------------------------------------
+
+function uuid(v, name) {
+  if (v == null || v === "") return null;
+  if (!UUID.test(String(v))) throw fail(400, "bad_request", `${name} must be a uuid`);
+  return String(v);
+}
+const need = (v, name) => {
+  if (v == null || v === "") throw fail(400, "bad_request", `${name} is required`);
+  return v;
+};
+function oneOf(v, name, allowed, { required = false } = {}) {
+  if (v == null || v === "") { if (required) throw fail(400, "bad_request", `${name} is required`); return null; }
+  if (!allowed.includes(v)) throw fail(400, "bad_request", `${name} must be one of ${allowed.join(", ")}`);
+  return v;
+}
+function limit(q) {
+  const n = Number(q.limit ?? 50);
+  return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), 1), 200) : 50;
+}
+const offset = (q) => Math.max(Number.parseInt(q.offset ?? "0", 10) || 0, 0);
+function date(v, name) {
+  if (v == null || v === "") return null;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) throw fail(400, "bad_request", `${name} must be a date`);
+  return d.toISOString();
+}
+
+// --- auth ----------------------------------------------------------------------
+
+async function adminAuth(req, _res, next) {
+  try {
+    const h = req.headers.authorization ?? "";
+    if (!h.startsWith("Bearer ")) throw fail(401, "no_token", "Bearer token required");
+    let payload;
+    try {
+      ({ payload } = await jwtVerify(h.slice(7), kcJwks, { issuer: kcIssuer, audience: config.admin.audience }));
+    } catch (e) {
+      throw fail(401, "bad_token", e.message);
+    }
+    if (!config.admin.clients.includes(payload.azp)) throw fail(403, "unknown_client", `client ${payload.azp} may not use the admin API`);
+    const acc = (await query(`select id, status, is_platform_admin from account where keycloak_sub = $1`, [payload.sub])).rows[0];
+    if (!acc) throw fail(403, "no_account", "Signed in, but UMS has no account for this user");
+    if (acc.status !== "active" || !acc.is_platform_admin) {
+      await audit(pool, { actorAccount: acc.id, capacity: null, via: VIA, action: "admin.auth", outcome: "refused",
+        after: { reason: acc.status !== "active" ? `account_${acc.status}` : "not_platform_admin", path: req.path } });
+      throw fail(403, "forbidden", "Only an active platform admin can use the admin API");
+    }
+    req.adminAccountId = acc.id;
+    next();
+  } catch (e) {
+    next(e);
+  }
+}
+
+/**
+ * Wraps a handler in a transaction plus one audit row.
+ * handler(db, req, a) returns the JSON body; it fills `a` (target, group,
+ * before/after) for the audit row. before/after stay inside UMS.
+ */
+function route(action, handler, { status = 200 } = {}) {
+  return async (req, res, next) => {
+    const a = { targetType: null, targetId: null, groupId: null, before: null, after: null };
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      const body = await handler(client, req, a);
+      await audit(client, { actorAccount: req.adminAccountId, capacity: CAPACITY, via: VIA, action, ...a });
+      await client.query("commit");
+      res.status(status).json(body);
+    } catch (e) {
+      await client.query("rollback").catch(() => {});
+      const err = e.status ? e : (e.code === "23505" ? fail(409, "conflict", e.detail ?? e.message)
+        : e.code === "P0001" || e.code === "23514" || e.code === "23503" ? fail(400, "bad_request", e.message) : e);
+      await audit(pool, { actorAccount: req.adminAccountId, capacity: CAPACITY, via: VIA, action, ...a,
+        before: null, after: { error: err.code ?? "internal" }, outcome: (err.status ?? 500) < 500 ? "refused" : "error" }).catch(() => {});
+      next(err);
+    } finally {
+      client.release();
+    }
+  };
+}
+
+const one = async (db, sql, params, what) => {
+  const row = (await db.query(sql, params)).rows[0];
+  if (!row) throw fail(404, "not_found", `No such ${what}`);
+  return row;
+};
+
+// Group names of a solo teacher or a personal group are usually a person's
+// name, so those are replaced with a label and the owner's short name.
+const GROUP_LABEL = `case when g.kind in ('solo_teacher','personal')
+  then (case g.kind when 'solo_teacher' then 'Solo teacher' else 'Personal' end)
+       || coalesce(': ' || (select short_name(op.given_name, op.family_name) from person op
+                             join group_role gr on gr.person_id = op.id and gr.role = 'owner'
+                            where op.group_id = g.id limit 1), '')
+  else g.name end`;
+// Same for a solo teacher's hidden personal school.
+const SCHOOL_LABEL = `case when s.is_personal then 'Personal school' else s.name end`;
+
+export const admin = Router();
+admin.use(adminAuth);
+
+// --- overview ------------------------------------------------------------------
+
+admin.get("/overview", route("admin.read.overview", async (db) => {
+  const r = (await db.query(`select
+      (select count(*) from "group" where status = 'active')::int as groups_active,
+      (select json_object_agg(kind, n) from (select kind, count(*)::int n from "group" where status = 'active' group by kind) k) as groups_by_kind,
+      (select json_object_agg(verification, n) from (select verification, count(*)::int n from school where not is_personal and status = 'active' group by verification) v) as schools_by_verification,
+      (select count(*) from account where status = 'active')::int as accounts_active,
+      (select count(*) from person where status = 'active')::int as people_active,
+      (select json_object_agg(role, n) from (select role, count(*)::int n from membership where status = 'active' group by role) m) as active_memberships_by_role,
+      (select count(*) from membership where status = 'pending')::int as memberships_pending,
+      (select count(*) from guardianship where status = 'pending')::int as guardianships_pending,
+      (select count(*) from class where status = 'active')::int as classes_active,
+      (select json_object_agg(plan_code, n) from (select plan_code, count(*)::int n from subscription where status = 'active' group by plan_code) p) as active_subscriptions_by_plan,
+      (select count(*) from activity_event where occurred_at > now() - interval '7 days')::int as activity_events_7d`)).rows[0];
+  return r;
+}));
+
+// --- groups --------------------------------------------------------------------
+
+admin.get("/groups", route("admin.read.groups", async (db, req) => {
+  const q = req.query;
+  const rows = (await db.query(
+    `select g.id, g.kind, ${GROUP_LABEL} as name, g.country_code, g.status, g.created_at,
+            (select count(*) from school s where s.group_id = g.id and not s.is_personal)::int as schools,
+            (select count(*) from person p where p.group_id = g.id and p.status = 'active')::int as people,
+            (select count(*) from class c where c.group_id = g.id and c.status = 'active')::int as classes,
+            (select plan_code from subscription sub where sub.group_id = g.id and sub.status = 'active') as plan
+       from "group" g
+      where ($1::text is null or g.kind = $1) and ($2::text is null or g.status = $2)
+        and ($3::text is null or (g.kind not in ('solo_teacher','personal') and g.name ilike '%' || $3 || '%'))
+      order by g.created_at desc limit $4 offset $5`,
+    [oneOf(q.kind, "kind", ["organisation", "school", "solo_teacher", "personal"]), oneOf(q.status, "status", ["active", "cancelled", "pending_deletion", "deleted"]),
+     q.q || null, limit(q), offset(q)])).rows;
+  return { groups: rows };
+}));
+
+admin.get("/groups/:id", route("admin.read.group", async (db, req, a) => {
+  const id = uuid(req.params.id, "group id");
+  Object.assign(a, { targetType: "group", targetId: id, groupId: id });
+  const g = await one(db, `select g.id, g.kind, ${GROUP_LABEL} as name, g.country_code, g.default_locale, g.timezone, g.status,
+                                  g.cancelled_at, g.delete_after, g.created_at
+                             from "group" g where g.id = $1`, [id], "group");
+  const schools = (await db.query(
+    `select s.id, ${SCHOOL_LABEL} as name, s.short_code, s.is_personal, s.verification, s.status, s.city,
+            (select count(*) from class c where c.school_id = s.id and c.status = 'active')::int as classes,
+            (select json_object_agg(role, n) from (select m.role, count(*)::int n from membership m
+                where m.school_id = s.id and m.status = 'active' group by m.role) r) as members_by_role
+       from school s where s.group_id = $1 order by s.name`, [id])).rows;
+  const group_admins = (await db.query(
+    `select p.id as person_id, short_name(p.given_name, p.family_name) as name, gr.role
+       from group_role gr join person p on p.id = gr.person_id where p.group_id = $1 order by gr.role`, [id])).rows;
+  const subscription = (await db.query(
+    `select id, plan_code, status, starts_at, ends_at from subscription where group_id = $1 order by starts_at desc limit 5`, [id])).rows;
+  return { group: g, schools, group_admins, subscriptions: subscription };
+}));
+
+// --- schools -------------------------------------------------------------------
+
+admin.get("/schools", route("admin.read.schools", async (db, req) => {
+  const q = req.query;
+  const rows = (await db.query(
+    `select s.id, s.group_id, s.name, s.short_code, s.verification, s.status, s.website, s.email_domain, s.country_code, s.city,
+            s.verified_at, s.verification_note,
+            (select count(*) from membership m where m.school_id = s.id and m.status = 'active')::int as active_members,
+            (select count(*) from membership m where m.school_id = s.id and m.status = 'pending')::int as pending_members
+       from school s
+      where not s.is_personal
+        and ($1::text is null or s.verification = $1) and ($2::uuid is null or s.group_id = $2)
+        and ($3::text is null or s.name ilike '%' || $3 || '%' or s.short_code ilike $3 || '%')
+      order by s.name limit $4 offset $5`,
+    [oneOf(q.verification, "verification", ["unverified", "verified", "rejected"]), uuid(q.group_id, "group_id"), q.q || null, limit(q), offset(q)])).rows;
+  return { schools: rows };
+}));
+
+/** Creates a school. Without group_id, it is a standalone school: a new group of kind "school" on the free plan. */
+admin.post("/schools", route("admin.school.create", async (db, req, a) => {
+  const b = req.body ?? {};
+  const name = need(b.name?.trim(), "name");
+  const code = need(b.short_code?.trim().toLowerCase(), "short_code");
+  if (!/^[a-z0-9-]{3,30}$/.test(code)) throw fail(400, "bad_request", "short_code must be 3-30 lowercase letters, digits or -");
+  const country = need(b.country_code?.trim().toUpperCase(), "country_code");
+  if (!/^[A-Z]{2}$/.test(country)) throw fail(400, "bad_request", "country_code must be two letters, e.g. SA");
+  let groupId = uuid(b.group_id, "group_id");
+  if (groupId) {
+    await one(db, `select id from "group" where id = $1 and kind in ('organisation','school') and status = 'active'`, [groupId], "active organisation or school group");
+  } else {
+    groupId = (await db.query(`insert into "group" (kind, name, country_code, created_by_account) values ('school', $1, $2, $3) returning id`,
+      [name, country, req.adminAccountId])).rows[0].id;
+    await db.query(`insert into subscription (group_id, plan_code, status, created_by)
+                    select $1, code, 'active', $2 from plan where is_default and active limit 1`, [groupId, req.adminAccountId]);
+  }
+  const s = (await db.query(
+    `insert into school (group_id, name, short_code, website, email_domain, country_code, city)
+     values ($1,$2,$3,$4,$5,$6,$7) returning id, group_id, name, short_code, verification, website, email_domain, country_code, city`,
+    [groupId, name, code, b.website?.trim() || null, b.email_domain?.trim().toLowerCase() || null, country, b.city?.trim() || null])).rows[0];
+  for (const m of ["email_password", "pupil_pin"]) {
+    await db.query(`insert into school_sign_in_method (school_id, method, enabled) values ($1, $2, true)`, [s.id, m]);
+  }
+  Object.assign(a, { targetType: "school", targetId: s.id, groupId, after: s });
+  return { school: s, created_group: !b.group_id };
+}), );
+
+/** School verification: Leroy checks the website and school-domain email by hand, then records the decision. */
+admin.post("/schools/:id/verification", route("admin.school.verify", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const decision = oneOf(req.body?.decision, "decision", ["verified", "rejected", "unverified"], { required: true });
+  const before = await one(db, `select id, group_id, verification, verification_note from school where id = $1 and not is_personal for update`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: before.group_id, before });
+  const s = (await db.query(
+    `update school set verification = $2, verification_note = $3,
+            verified_by = case when $2 = 'unverified' then null else $4::uuid end,
+            verified_at = case when $2 = 'unverified' then null else now() end
+      where id = $1 returning id, name, verification, verification_note, verified_at, website, email_domain`,
+    [id, decision, req.body?.note?.trim() || null, req.adminAccountId])).rows[0];
+  a.after = { verification: s.verification, verification_note: s.verification_note };
+  return { school: s };
+}));
+
+// --- classes -------------------------------------------------------------------
+
+admin.get("/classes", route("admin.read.classes", async (db, req, a) => {
+  const q = req.query;
+  const schoolId = uuid(q.school_id, "school_id");
+  const groupId = uuid(q.group_id, "group_id");
+  if (!schoolId && !groupId) throw fail(400, "bad_request", "send school_id or group_id");
+  Object.assign(a, { groupId, targetType: schoolId ? "school" : "group", targetId: schoolId ?? groupId });
+  const rows = (await db.query(
+    `select c.id, c.school_id, c.group_id, c.code, c.name, c.subject, c.year_group, c.academic_year, c.status,
+            (select count(*) from class_member cm where cm.class_id = c.id and cm.role = 'teacher' and cm.status = 'active')::int as teachers,
+            (select count(*) from class_member cm where cm.class_id = c.id and cm.role = 'pupil' and cm.status = 'active')::int as pupils
+       from class c
+      where ($1::uuid is null or c.school_id = $1) and ($2::uuid is null or c.group_id = $2)
+        and ($3::text is null or c.status = $3)
+      order by c.code limit $4 offset $5`,
+    [schoolId, groupId, oneOf(q.status, "status", ["active", "archived"]), limit(q), offset(q)])).rows;
+  return { classes: rows };
+}));
+
+admin.post("/classes", route("admin.class.create", async (db, req, a) => {
+  const b = req.body ?? {};
+  const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
+  const school = await one(db, `select id, group_id from school where id = $1 and status = 'active'`, [schoolId], "active school");
+  const c = (await db.query(
+    `insert into class (school_id, group_id, name, code, subject, year_group, academic_year)
+     values ($1,$2,$3,$4,$5,$6,$7) returning id, school_id, group_id, code, name, subject, year_group, academic_year, status`,
+    [school.id, school.group_id, need(b.name?.trim(), "name"), b.code?.trim() || null, b.subject?.trim() || null,
+     b.year_group ?? null, b.academic_year ?? null])).rows[0];
+  Object.assign(a, { targetType: "class", targetId: c.id, groupId: c.group_id, after: c });
+  return { class: c };
+}), );
+
+admin.patch("/classes/:id", route("admin.class.update", async (db, req, a) => {
+  const id = uuid(req.params.id, "class id");
+  const b = req.body ?? {};
+  const before = await one(db, `select id, group_id, name, code, subject, year_group, academic_year, status from class where id = $1 for update`, [id], "class");
+  Object.assign(a, { targetType: "class", targetId: id, groupId: before.group_id, before });
+  const c = (await db.query(
+    `update class set name = coalesce($2, name), code = coalesce($3, code), subject = coalesce($4, subject),
+            year_group = coalesce($5, year_group), academic_year = coalesce($6, academic_year), status = coalesce($7, status)
+      where id = $1 returning id, school_id, group_id, code, name, subject, year_group, academic_year, status`,
+    [id, b.name?.trim() || null, b.code?.trim() || null, b.subject?.trim() || null, b.year_group ?? null, b.academic_year ?? null,
+     oneOf(b.status, "status", ["active", "archived"])])).rows[0];
+  a.after = c;
+  return { class: c };
+}));
+
+admin.post("/classes/:id/members", route("admin.class.add_member", async (db, req, a) => {
+  const classId = uuid(req.params.id, "class id");
+  const personId = uuid(need(req.body?.person_id, "person_id"), "person_id");
+  const role = oneOf(req.body?.role, "role", ["teacher", "pupil"], { required: true });
+  const cls = await one(db, `select id, group_id, school_id from class where id = $1 and status = 'active'`, [classId], "active class");
+  // The person needs an active membership in the class's school in that role.
+  const m = (await db.query(`select 1 from membership where person_id = $1 and school_id = $2 and role = $3 and status = 'active'`,
+    [personId, cls.school_id, role])).rows[0];
+  if (!m) throw fail(409, "no_membership", `That person is not an active ${role} at the class's school`);
+  await db.query(
+    `insert into class_member (class_id, person_id, role, status, added_by) values ($1,$2,$3,'active',null)
+     on conflict (class_id, person_id, role) do update set status = 'active', left_at = null`, [classId, personId, role]);
+  Object.assign(a, { targetType: "person", targetId: personId, groupId: cls.group_id, after: { class_id: classId, role } });
+  return { ok: true, class_id: classId, person_id: personId, role };
+}));
+
+admin.delete("/classes/:id/members/:personId", route("admin.class.remove_member", async (db, req, a) => {
+  const classId = uuid(req.params.id, "class id");
+  const personId = uuid(req.params.personId, "person id");
+  const role = oneOf(req.query.role, "role", ["teacher", "pupil"], { required: true });
+  const cls = await one(db, `select id, group_id from class where id = $1`, [classId], "class");
+  const r = await db.query(`update class_member set status = 'left', left_at = now()
+                             where class_id = $1 and person_id = $2 and role = $3 and status <> 'left'`, [classId, personId, role]);
+  if (!r.rowCount) throw fail(404, "not_found", "That person is not in the class in that role");
+  Object.assign(a, { targetType: "person", targetId: personId, groupId: cls.group_id, after: { class_id: classId, role, status: "left" } });
+  return { ok: true };
+}));
+
+// --- people --------------------------------------------------------------------
+
+admin.get("/people", route("admin.read.people", async (db, req, a) => {
+  const q = req.query;
+  const groupId = uuid(q.group_id, "group_id");
+  const schoolId = uuid(q.school_id, "school_id");
+  const classId = uuid(q.class_id, "class_id");
+  if (!groupId && !schoolId && !classId) throw fail(400, "bad_request", "send group_id, school_id or class_id");
+  Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : "group", targetId: classId ?? schoolId ?? groupId });
+  const role = oneOf(q.role, "role", ["school_admin", "teacher", "technician", "pupil", "guardian"]);
+  const rows = (await db.query(
+    `select p.id as person_id, short_name(p.given_name, p.family_name) as name, p.group_id, p.status,
+            case when acc.username is not null and acc.email is null then 'pin' else 'email' end as sign_in,
+            acc.status as account_status, acc.last_login_at,
+            coalesce((select json_agg(json_build_object('school_id', m.school_id, 'role', m.role, 'status', m.status) order by m.role)
+                        from membership m where m.person_id = p.id and m.status in ('pending','invited','active','suspended')), '[]') as memberships,
+            (select count(*) from guardianship g where g.pupil_person_id = p.id and g.status = 'active')::int as guardians,
+            (select count(*) from guardianship g where g.guardian_person_id = p.id and g.status = 'active')::int as children
+       from person p join account acc on acc.id = p.account_id
+      where ($1::uuid is null or p.group_id = $1)
+        and ($2::uuid is null or exists (select 1 from membership m where m.person_id = p.id and m.school_id = $2 and m.status <> 'left'))
+        and ($3::uuid is null or exists (select 1 from class_member cm where cm.person_id = p.id and cm.class_id = $3 and cm.status = 'active'))
+        and ($4::text is null
+             or ($4 = 'guardian' and exists (select 1 from guardianship g where g.guardian_person_id = p.id and g.status <> 'revoked'))
+             or exists (select 1 from membership m where m.person_id = p.id and m.role = $4 and m.status <> 'left'
+                        and ($2::uuid is null or m.school_id = $2)))
+        and ($5::text is null or p.status = $5)
+        and ($6::text is null or p.given_name ilike $6 || '%')
+      order by p.given_name, p.family_name, p.id limit $7 offset $8`,
+    [groupId, schoolId, classId, role, oneOf(q.status, "status", ["active", "left", "pending_deletion"]), q.first_name || null, limit(q), offset(q)])).rows;
+  return { people: rows };
+}));
+
+admin.get("/people/:id", route("admin.read.person", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  const p = await one(db,
+    `select p.id as person_id, short_name(p.given_name, p.family_name) as name, p.group_id, p.status, p.left_at, p.created_at,
+            p.account_id, acc.status as account_status, acc.is_platform_admin, acc.last_login_at,
+            case when acc.username is not null and acc.email is null then 'pin' else 'email' end as sign_in,
+            (select count(*) from person o where o.account_id = p.account_id)::int as groups_for_this_account
+       from person p join account acc on acc.id = p.account_id where p.id = $1`, [id], "person");
+  Object.assign(a, { targetType: "person", targetId: id, groupId: p.group_id });
+  const memberships = (await db.query(
+    `select m.id as membership_id, m.school_id, ${SCHOOL_LABEL} as school, m.role, m.status, m.year_group, m.requested_at, m.started_at, m.ended_at
+       from membership m join school s on s.id = m.school_id where m.person_id = $1 order by m.status, m.role`, [id])).rows;
+  const classes = (await db.query(
+    `select c.id as class_id, c.code, c.name, cm.role, cm.status from class_member cm join class c on c.id = cm.class_id
+      where cm.person_id = $1 order by cm.status, c.code`, [id])).rows;
+  const guardians = (await db.query(
+    `select g.id as guardianship_id, g.guardian_person_id as person_id, short_name(o.given_name, o.family_name) as name, g.relationship, g.status
+       from guardianship g join person o on o.id = g.guardian_person_id where g.pupil_person_id = $1`, [id])).rows;
+  const children = (await db.query(
+    `select g.id as guardianship_id, g.pupil_person_id as person_id, short_name(o.given_name, o.family_name) as name, g.relationship, g.status
+       from guardianship g join person o on o.id = g.pupil_person_id where g.guardian_person_id = $1`, [id])).rows;
+  const group_roles = (await db.query(`select role from group_role where person_id = $1`, [id])).rows.map((r) => r.role);
+  return { person: p, group_roles, memberships, classes, guardians, children };
+}));
+
+// --- memberships ---------------------------------------------------------------
+
+admin.get("/memberships", route("admin.read.memberships", async (db, req) => {
+  const q = req.query;
+  const rows = (await db.query(
+    `select m.id as membership_id, m.person_id, short_name(p.given_name, p.family_name) as name, m.school_id, ${SCHOOL_LABEL} as school,
+            m.role, m.status, m.requested_at, m.started_at
+       from membership m join person p on p.id = m.person_id join school s on s.id = m.school_id
+      where m.status = coalesce($1, m.status) and ($2::uuid is null or m.school_id = $2) and ($3::text is null or m.role = $3)
+      order by m.requested_at nulls last, m.id limit $4 offset $5`,
+    [oneOf(req.query.status, "status", ["pending", "invited", "active", "suspended", "left", "rejected"]) ?? "pending",
+     uuid(q.school_id, "school_id"), oneOf(q.role, "role", ["school_admin", "teacher", "technician", "pupil"]), limit(q), offset(q)])).rows;
+  return { memberships: rows };
+}));
+
+const MEMBERSHIP_MOVES = {
+  approve: { from: ["pending"], to: "active" },
+  reject: { from: ["pending", "invited"], to: "rejected" },
+  suspend: { from: ["active"], to: "suspended" },
+  reinstate: { from: ["suspended"], to: "active" },
+  end: { from: ["active", "suspended", "pending", "invited"], to: "left" },
+};
+
+admin.post("/memberships/:id/status", route("admin.membership.change", async (db, req, a) => {
+  const id = uuid(req.params.id, "membership id");
+  const action = oneOf(req.body?.action, "action", Object.keys(MEMBERSHIP_MOVES), { required: true });
+  const m = await one(db, `select m.id, m.person_id, m.school_id, m.role, m.status, s.group_id
+                             from membership m join school s on s.id = m.school_id where m.id = $1 for update of m`, [id], "membership");
+  Object.assign(a, { targetType: "membership", targetId: id, groupId: m.group_id, before: { status: m.status } });
+  const move = MEMBERSHIP_MOVES[action];
+  if (!move.from.includes(m.status)) throw fail(409, "bad_state", `Cannot ${action} a membership that is ${m.status}`);
+  const r = (await db.query(
+    `update membership set status = $2::text,
+            decided_at = case when $3 then now() else decided_at end,
+            started_at = case when $2::text = 'active' and started_at is null then now() else started_at end,
+            ended_at = case when $2::text in ('left','rejected') then now() else ended_at end
+      where id = $1 returning id as membership_id, person_id, school_id, role, status`,
+    [id, move.to, action === "approve" || action === "reject"])).rows[0];
+  if (move.to === "left") {
+    await db.query(`update class_member cm set status = 'left', left_at = now() from class c
+                     where cm.class_id = c.id and c.school_id = $2 and cm.person_id = $1 and cm.status = 'active'
+                       and cm.role = $3`, [m.person_id, m.school_id, m.role === "pupil" ? "pupil" : "teacher"]);
+  }
+  a.after = { status: r.status };
+  return { membership: r };
+}));
+
+/** Adds an existing person (in the school's group) to the school in a role, active at once. */
+admin.post("/memberships", route("admin.membership.create", async (db, req, a) => {
+  const b = req.body ?? {};
+  const personId = uuid(need(b.person_id, "person_id"), "person_id");
+  const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
+  const role = oneOf(b.role, "role", ["school_admin", "teacher", "technician", "pupil"], { required: true });
+  const s = await one(db, `select id, group_id from school where id = $1`, [schoolId], "school");
+  Object.assign(a, { targetType: "person", targetId: personId, groupId: s.group_id });
+  const r = (await db.query(
+    `insert into membership (person_id, school_id, role, status, started_at, decided_at) values ($1,$2,$3,'active',now(),now())
+     returning id as membership_id, person_id, school_id, role, status`, [personId, schoolId, role])).rows[0];
+  a.after = { school_id: schoolId, role, status: "active" };
+  return { membership: r };
+}), );
+
+// --- accounts ------------------------------------------------------------------
+
+/** Suspends or reactivates a login everywhere (UMS and Keycloak). */
+admin.post("/accounts/:id/status", route("admin.account.change", async (db, req, a) => {
+  const id = uuid(req.params.id, "account id");
+  const status = oneOf(req.body?.status, "status", ["active", "suspended"], { required: true });
+  const acc = await one(db, `select id, keycloak_sub, status from account where id = $1 for update`, [id], "account");
+  if (acc.id === req.adminAccountId) throw fail(409, "self", "You cannot change your own account here");
+  Object.assign(a, { targetType: "account", targetId: id, before: { status: acc.status }, after: { status } });
+  if (!["active", "suspended"].includes(acc.status)) throw fail(409, "bad_state", `Account is ${acc.status}`);
+  await db.query(`update account set status = $2 where id = $1`, [id, status]);
+  await keycloak.setEnabled(acc.keycloak_sub, status === "active");
+  return { account: { id, status } };
+}));
+
+// --- guardianships -------------------------------------------------------------
+
+admin.get("/guardianships", route("admin.read.guardianships", async (db, req, a) => {
+  const q = req.query;
+  const groupId = uuid(q.group_id, "group_id");
+  const personId = uuid(q.person_id, "person_id");
+  if (!groupId && !personId) throw fail(400, "bad_request", "send group_id or person_id");
+  Object.assign(a, { groupId, targetType: personId ? "person" : "group", targetId: personId ?? groupId });
+  const rows = (await db.query(
+    `select g.id as guardianship_id, g.guardian_person_id, short_name(gp.given_name, gp.family_name) as guardian,
+            g.pupil_person_id, short_name(pp.given_name, pp.family_name) as pupil, g.relationship, g.status,
+            g.can_view_progress, g.is_primary_contact, g.confirmed_at
+       from guardianship g join person gp on gp.id = g.guardian_person_id join person pp on pp.id = g.pupil_person_id
+      where ($1::uuid is null or pp.group_id = $1) and ($2::uuid is null or $2 in (g.guardian_person_id, g.pupil_person_id))
+        and ($3::text is null or g.status = $3)
+      order by g.status, pp.given_name limit $4 offset $5`,
+    [groupId, personId, oneOf(q.status, "status", ["pending", "active", "revoked"]), limit(q), offset(q)])).rows;
+  return { guardianships: rows };
+}));
+
+/** Links two existing people in the same group as guardian and pupil, active at once. */
+admin.post("/guardianships", route("admin.guardianship.create", async (db, req, a) => {
+  const b = req.body ?? {};
+  const guardian = uuid(need(b.guardian_person_id, "guardian_person_id"), "guardian_person_id");
+  const pupil = uuid(need(b.pupil_person_id, "pupil_person_id"), "pupil_person_id");
+  const rel = oneOf(b.relationship, "relationship", ["mother", "father", "guardian", "other"], { required: true });
+  const p = await one(db, `select group_id from person where id = $1`, [pupil], "pupil person");
+  const g = (await db.query(
+    `insert into guardianship (guardian_person_id, pupil_person_id, relationship, status, confirmed_at)
+     values ($1,$2,$3,'active',now())
+     on conflict (guardian_person_id, pupil_person_id) do update set status = 'active', relationship = excluded.relationship, confirmed_at = now()
+     returning id as guardianship_id, guardian_person_id, pupil_person_id, relationship, status`, [guardian, pupil, rel])).rows[0];
+  Object.assign(a, { targetType: "guardianship", targetId: g.guardianship_id, groupId: p.group_id, after: { relationship: rel, status: "active" } });
+  return { guardianship: g };
+}), );
+
+admin.post("/guardianships/:id/status", route("admin.guardianship.change", async (db, req, a) => {
+  const id = uuid(req.params.id, "guardianship id");
+  const status = oneOf(req.body?.status, "status", ["active", "revoked"], { required: true });
+  const g = await one(db, `select g.id, g.status, p.group_id from guardianship g join person p on p.id = g.pupil_person_id
+                            where g.id = $1 for update of g`, [id], "guardianship");
+  Object.assign(a, { targetType: "guardianship", targetId: id, groupId: g.group_id, before: { status: g.status }, after: { status } });
+  const r = (await db.query(
+    `update guardianship set status = $2::text, confirmed_at = case when $2::text = 'active' then now() else confirmed_at end
+      where id = $1 returning id as guardianship_id, guardian_person_id, pupil_person_id, relationship, status`, [id, status])).rows[0];
+  return { guardianship: r };
+}));
+
+// --- plans and subscriptions -------------------------------------------------
+
+admin.get("/plans", route("admin.read.plans", async (db) => {
+  const plans = (await db.query(
+    `select p.code, p.name, p.tier, p.is_default, p.active,
+            coalesce((select json_object_agg(f.app_code || '.' || f.feature_key, f.value) from plan_feature f where f.plan_code = p.code), '{}') as features
+       from plan p order by p.tier, p.code`)).rows;
+  return { plans };
+}));
+
+/** Moves a group to a plan: ends its current subscription and starts a new one. */
+admin.put("/groups/:id/subscription", route("admin.subscription.change", async (db, req, a) => {
+  const groupId = uuid(req.params.id, "group id");
+  const b = req.body ?? {};
+  await one(db, `select id from "group" where id = $1 and status = 'active'`, [groupId], "active group");
+  const plan = await one(db, `select code from plan where code = $1 and active`, [need(b.plan_code, "plan_code")], "active plan");
+  const before = (await db.query(`select id, plan_code, ends_at from subscription where group_id = $1 and status = 'active' for update`, [groupId])).rows[0] ?? null;
+  Object.assign(a, { targetType: "group", targetId: groupId, groupId, before });
+  if (before) await db.query(`update subscription set status = 'cancelled', ends_at = now() where id = $1`, [before.id]);
+  const s = (await db.query(
+    `insert into subscription (group_id, plan_code, status, ends_at, billing_ref, created_by) values ($1,$2,'active',$3,$4,$5)
+     returning id, group_id, plan_code, status, starts_at, ends_at`,
+    [groupId, plan.code, date(b.ends_at, "ends_at"), b.billing_ref?.trim() || null, req.adminAccountId])).rows[0];
+  a.after = { plan_code: s.plan_code, ends_at: s.ends_at };
+  return { subscription: s, replaced: before ? before.plan_code : null };
+}));
+
+// --- activity and audit ------------------------------------------------------
+
+admin.get("/activity/summary", route("admin.read.activity", async (db, req, a) => {
+  const q = req.query;
+  const groupId = uuid(q.group_id, "group_id");
+  const schoolId = uuid(q.school_id, "school_id");
+  const classId = uuid(q.class_id, "class_id");
+  const from = date(q.from, "from") ?? new Date(Date.now() - 30 * 864e5).toISOString();
+  const to = date(q.to, "to") ?? new Date().toISOString();
+  Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : groupId ? "group" : null, targetId: classId ?? schoolId ?? groupId });
+  const where = `occurred_at >= $1 and occurred_at < $2 and ($3::uuid is null or group_id = $3)
+                 and ($4::uuid is null or school_id = $4) and ($5::uuid is null or class_id = $5)`;
+  const params = [from, to, groupId, schoolId, classId];
+  const totals = (await db.query(
+    `select count(*)::int as events, count(distinct person_id)::int as people,
+            coalesce((select json_object_agg(event_type, n) from (select event_type, count(*)::int n from activity_event where ${where} group by event_type) t), '{}') as by_type,
+            coalesce((select json_object_agg(app_code, n) from (select app_code, count(*)::int n from activity_event where ${where} group by app_code) t), '{}') as by_app,
+            round(avg(case when max_score > 0 then score / max_score end) * 100, 1) as average_score_percent
+       from activity_event where ${where}`, params)).rows[0];
+  const by_day = (await db.query(
+    `select (occurred_at at time zone 'Asia/Riyadh')::date as day, count(*)::int as events, count(distinct person_id)::int as people
+       from activity_event where ${where} group by 1 order by 1`, params)).rows;
+  return { from, to, ...totals, by_day };
+}));
+
+admin.get("/audit", route("admin.read.audit", async (db, req) => {
+  const q = req.query;
+  const rows = (await db.query(
+    `select l.id, l.occurred_at, l.actor_account_id, l.actor_person_id, l.capacity, l.via_app, l.group_id, l.action,
+            l.target_type, l.target_id, l.outcome
+       from audit_log l
+      where ($1::uuid is null or l.group_id = $1) and ($2::text is null or l.action like $2 || '%')
+        and ($3::uuid is null or l.actor_account_id = $3) and ($4::uuid is null or l.target_id = $4)
+        and ($5::timestamptz is null or l.occurred_at >= $5) and ($6::text is null or l.outcome = $6)
+        and ($7::boolean or l.action not like 'admin.read.%')
+      order by l.id desc limit $8 offset $9`,
+    [uuid(q.group_id, "group_id"), q.action || null, uuid(q.actor_account_id, "actor_account_id"), uuid(q.target_id, "target_id"),
+     date(q.since, "since"), oneOf(q.outcome, "outcome", ["ok", "refused", "error"]), q.include_reads === "true", limit(q), offset(q)])).rows;
+  return { entries: rows, note: "before/after details stay in UMS and are not returned here." };
+}));
+
+// --- migrations ----------------------------------------------------------------
+
+admin.get("/migrations", route("admin.read.migrations", async (db) => {
+  const schema = (await db.query(`select name, applied_at from schema_migrations order by name`)).rows;
+  const imports = (await db.query(
+    `select id, source, dry_run, started_at, finished_at, counts, jsonb_array_length(warnings) as warning_count
+       from import_run order by id desc limit 20`)).rows;
+  return {
+    schema_migrations: schema,
+    import_runs: imports,
+    dino_import_configured: !!process.env.DINO_DATABASE_URL,
+    note: "Warning texts name people, so only their count is shown. Read them on the server.",
+  };
+}));

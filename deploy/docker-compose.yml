@@ -29,6 +29,7 @@ services:
     depends_on:
       keycloak: { condition: service_healthy }
       ums: { condition: service_healthy }
+      ums-mcp: { condition: service_healthy }
     logging: *logging
 
   postgres:
@@ -75,6 +76,8 @@ services:
       UMS_BACKEND_CLIENT_SECRET: ${UMS_BACKEND_CLIENT_SECRET:?set UMS_BACKEND_CLIENT_SECRET in .env}
       DINO_CLIENT_SECRET: ${DINO_CLIENT_SECRET:?set DINO_CLIENT_SECRET in .env}
       DINO_URL: ${DINO_URL:?set DINO_URL in .env}
+      CLAUDE_MCP_CLIENT_SECRET: ${CLAUDE_MCP_CLIENT_SECRET:?set CLAUDE_MCP_CLIENT_SECRET in .env}
+      MCP_PUBLIC_URL: https://${UMS_DOMAIN}/mcp
       JAVA_OPTS_KC_HEAP: ${KC_HEAP:--XX:MaxRAMPercentage=50 -XX:InitialRAMPercentage=25}
     volumes:
       - ./keycloak/realm:/opt/keycloak/data/import:ro   # production realm, replaces the testbed one
@@ -100,6 +103,7 @@ services:
       KC_INTERNAL_URL: http://keycloak:8080
       KC_UMS_CLIENT_SECRET: ${UMS_BACKEND_CLIENT_SECRET}
       UMS_APPS: ${UMS_APPS:-dino=dino}
+      UMS_ADMIN_AUDIENCE: https://${UMS_DOMAIN}/mcp
     volumes:
       - ums-data:/app/data          # the context-token signing key; backed up nightly
     depends_on:
@@ -110,6 +114,29 @@ services:
       interval: 15s
       timeout: 5s
       start_period: 30s
+      retries: 5
+    logging: *logging
+
+  # Admin connector for Claude (MCP over HTTPS at https://UMS_DOMAIN/mcp).
+  # Holds no data and no database login: it forwards the signed-in admin's
+  # token to UMS's /v1/admin API, which checks, audits and redacts.
+  ums-mcp:
+    build: ../testbed/ums-mcp
+    image: dino-ums/ums-mcp:local
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      MCP_PUBLIC_URL: https://${UMS_DOMAIN}/mcp
+      KC_PUBLIC_URL: https://${AUTH_DOMAIN}
+      KC_INTERNAL_URL: http://keycloak:8080
+      UMS_INTERNAL_URL: http://ums:4000
+    depends_on:
+      ums: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4100/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
       retries: 5
     logging: *logging
 

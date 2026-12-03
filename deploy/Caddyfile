@@ -27,7 +27,15 @@
 	reverse_proxy keycloak:8080
 }
 
+# UMS API, plus the Claude admin connector (MCP) at /mcp and its OAuth
+# metadata. The connector's /v1/admin calls go to UMS inside Docker.
 {$UMS_DOMAIN} {
 	import common
-	reverse_proxy ums:4000
+	@mcp path /mcp /mcp/* /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/*
+	handle @mcp {
+		reverse_proxy ums-mcp:4100
+	}
+	handle {
+		reverse_proxy ums:4000
+	}
 }
