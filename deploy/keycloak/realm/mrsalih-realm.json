@@ -2,6 +2,8 @@
   "realm": "mrsalih",
   "displayName": "mr-salih.org",
   "enabled": true,
+  "loginTheme": "dino",
+  "emailTheme": "dino",
   "sslRequired": "external",
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,

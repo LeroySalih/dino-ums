@@ -114,6 +114,26 @@ change the `ums-backend` client's secret to match, then
 turning it on (Realm settings, Login), set up SMTP under Realm settings, Email
 with a mail provider that keeps data in Saudi Arabia.
 
+### Sign-in pages in DINO's look
+
+The Keycloak image carries the `dino` login and email theme
+([`../testbed/keycloak/themes/dino`](../testbed/keycloak/themes/dino)): every
+sign-in page and email says Dino and uses DINO's logo, colours and font, laid
+out like Kerf's sign-in page. A new realm gets it from the realm file. A realm
+that already exists needs switching once, after the image is rebuilt:
+
+```sh
+cd /opt/dino-ums/deploy
+git pull
+docker compose build keycloak && docker compose up -d keycloak
+scripts/set-realm-theme.sh            # asks for the Keycloak admin password
+```
+
+`scripts/set-realm-theme.sh keycloak` switches back to Keycloak's own look.
+The same is in the admin console: Realm settings, Themes, Login theme and Email
+theme. Pupils with a PIN see the pupil card page when the app sends
+`pupil_login=pin`; everyone else sees email or username and password.
+
 ## Claude admin connector
 
 `ums-mcp` lets a platform admin run UMS from Claude (claude.ai chats and
