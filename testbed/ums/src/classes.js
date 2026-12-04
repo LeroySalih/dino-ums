@@ -6,13 +6,18 @@
 //   GET  /v1/classes/:id/join-requests       context token: teacher sees who is waiting
 //   POST /v1/classes/:id/join-requests/:person_id/approve | reject
 //
-// A self-signup pupil who joins a class gets a new person in the class's group
+// Joining by link or code always waits for the class's teacher to say yes
+// (Leroy, Dec 4). A self-signup pupil who joins a class gets a new person in the class's group
 // (Leroy, Dec 3); their personal group keeps its own history.
 import express from "express";
 import { randomInt } from "node:crypto";
 import { query, tx } from "./db.js";
 import { capacityForClass } from "./caps.js";
 import { audit, ensurePerson } from "./people.js";
+import { config } from "./config.js";
+
+/** The link a teacher shares: opens the pupil "join and make an account" page. */
+export const joinUrl = (code) => `${config.publicUrl}/join/${code}`;
 
 // No 0/O, 1/I/L: join codes are read off a board.
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -88,7 +93,9 @@ export async function joinClass(db, { account, joinCode, via }) {
   const [given, ...rest] = (account.display_name ?? "").split(" ");
   const person = await ensurePerson(db, { accountId: account.id, groupId: c.group_id,
     given: own.given_name ?? (given || null), family: own.family_name ?? (rest.join(" ") || null) });
-  const status = c.join_policy === "open" ? "active" : "pending";
+  // Every pupil who joins by link or code waits for the teacher (Leroy, Dec 4).
+  // join_policy only matters to say 'closed' (no joining at all).
+  const status = "pending";
 
   const m = (await db.query(
     `select * from membership where person_id = $1 and school_id = $2 and role = 'pupil' and status in ('pending','invited','active','suspended')`,
@@ -142,7 +149,7 @@ export function classRoutes({ keycloakAuth, contextAuth }) {
     const cls = await tx((db) => createClass(db, { ctx: req.ctx, schoolId: b.school_id ?? null, name: b.name, subject: b.subject,
       yearGroup: b.year_group, academicYear: b.academic_year, code: b.code, joinPolicy: b.join_policy }));
     // The new class shows in the context token's caps from the next renewal.
-    res.status(201).json({ class: cls, note: "Renew the context token to see this class in caps." });
+    res.status(201).json({ class: { ...cls, join_url: joinUrl(cls.join_code) }, note: "Renew the context token to see this class in caps." });
   });
 
   r.post("/v1/classes/join", keycloakAuth, async (req, res) => {

@@ -5,7 +5,8 @@
 #   1. Adds UMS_SIGNUP_CLIENT_SECRET to .env if it is missing.
 #   2. Restarts keycloak and ums so they read it.
 #   3. In realm mrsalih: creates client "ums-signup" (if missing), and turns on
-#      "User registration", "Email as username" and "Verify email".
+#      "User registration" and "Verify email", and turns "Email as username" OFF
+#      (pupils who join by class link, and PIN pupils, have usernames with no email).
 #
 # Run from deploy/ after `git pull && docker compose up -d --build`.
 # Signs in to Keycloak's admin API inside the container as a master-realm admin:
@@ -73,7 +74,7 @@ JSON
       $kc update "clients/$id" -r "$2" --config "$cfg" -s "secret=$secret" -s "redirectUris=[\"https://$4/signup/callback\"]"
       echo "Updated client ums-signup."
     fi
-    $kc update "realms/$2" --config "$cfg" -s registrationAllowed=true -s registrationEmailAsUsername=true -s verifyEmail=true
+    $kc update "realms/$2" --config "$cfg" -s registrationAllowed=true -s registrationEmailAsUsername=false -s verifyEmail=true
   fi
   $kc get "realms/$2" --config "$cfg" --fields registrationAllowed,registrationEmailAsUsername,verifyEmail
 ' _ "$user" "$realm" "$mode" "$ums_domain"
