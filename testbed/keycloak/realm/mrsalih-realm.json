@@ -2,6 +2,8 @@
   "realm": "mrsalih",
   "displayName": "mr-salih.org (UMS testbed)",
   "enabled": true,
+  "loginTheme": "dino",
+  "emailTheme": "dino",
   "sslRequired": "none",
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,
