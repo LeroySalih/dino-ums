@@ -178,7 +178,7 @@ Free), `trial <group>`, `checkout <group> <plan|price>` (prints Paddle's
 checkout URL; sandbox only unless `--production`) and `status <group>` (plan
 plus that group's Paddle events).
 
-The checkout URL opens `https://UMS_DOMAIN/billing/checkout?_ptxn=...`, a
+UMS always returns its own checkout URL, `https://UMS_DOMAIN/billing/checkout?_ptxn=...` (not Paddle's default link), a
 plain page that loads Paddle.js with `PADDLE_CLIENT_TOKEN` and opens the
 checkout. Set that page as Paddle's default payment link.
 
