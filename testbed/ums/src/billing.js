@@ -260,7 +260,12 @@ export async function createCheckout(db, { groupId, priceId, planCode }) {
     custom_data: { ums_group_id: groupId },
     ...(known ? { customer_id: known.paddle_customer_id } : {}),
   });
-  return { transaction_id: txn.id, checkout_url: txn.checkout?.url ?? null, plan_code: price.plan_code, price_id: price.paddle_price_id,
+  // Always send buyers to UMS's own checkout page (it loads Paddle.js), whatever
+  // Paddle's default payment link is set to. Paddle's own URL is kept as a fallback.
+  const checkoutUrl = config.publicUrl.startsWith("https://")
+    ? `${config.publicUrl.replace(/\/$/, "")}/billing/checkout?_ptxn=${encodeURIComponent(txn.id)}`
+    : txn.checkout?.url ?? null;
+  return { transaction_id: txn.id, checkout_url: checkoutUrl, plan_code: price.plan_code, price_id: price.paddle_price_id,
     paddle_env: config.paddle.env };
 }
 
