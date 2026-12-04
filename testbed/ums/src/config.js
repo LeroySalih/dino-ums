@@ -26,6 +26,23 @@ export const config = {
     clients: env("UMS_ADMIN_CLIENTS", "claude-ums-mcp").split(",").map((s) => s.trim()).filter(Boolean),
     audience: env("UMS_ADMIN_AUDIENCE", "http://localhost:4100/mcp"),
   },
+  // Billing (docs/design/07-billing.md). Trials run in UMS; Paddle is only
+  // used for checkout and paid subscriptions. Without PADDLE_API_KEY and
+  // PADDLE_WEBHOOK_SECRET, trials still work and checkout answers 503.
+  billing: {
+    trialPlan: env("UMS_TRIAL_PLAN", "school"),
+    trialDays: Number(env("UMS_TRIAL_DAYS", 7)),
+    // A paid plan stays on this long past Paddle's billing period end, in case
+    // a renewal or cancel webhook is late or lost.
+    paidGraceDays: Number(env("UMS_PAID_GRACE_DAYS", 14)),
+    sweepSeconds: Number(env("UMS_BILLING_SWEEP_SECONDS", 300)),
+  },
+  paddle: {
+    env: env("PADDLE_ENV", "sandbox"),
+    apiKey: env("PADDLE_API_KEY", ""),
+    webhookSecret: env("PADDLE_WEBHOOK_SECRET", ""),
+    toleranceSeconds: Number(env("PADDLE_WEBHOOK_TOLERANCE_SECONDS", 300)),
+  },
   // Keycloak client id -> UMS app code, for clients allowed to get context tokens.
   // UMS_APPS="clientId=appCode,clientId=appCode", e.g. "dino=dino".
   apps: Object.fromEntries(

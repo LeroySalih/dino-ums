@@ -10,12 +10,38 @@ import { signingKey } from "./keys.js";
 import { capsFor, capacityForClass } from "./caps.js";
 import { audit, createPinPupil, resetPin } from "./people.js";
 import { admin } from "./admin.js";
+import { applyPaddleEvent, billingCapacity, createCheckout, currentSubscription, entitlements, publicSub, startSweep, startTrial } from "./billing.js";
+import { checkSignature } from "./paddle.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
 const kcJwks = createRemoteJWKSet(new URL(`${kc.internalUrl}/realms/${kc.realm}/protocol/openid-connect/certs`));
 
 const app = express();
+
+// Paddle webhooks need the raw body for the signature, so this comes before
+// express.json(). Public: Paddle calls it. Trust comes from the signature only.
+app.post("/v1/billing/paddle/webhook", express.raw({ type: "*/*", limit: "1mb" }), async (req, res) => {
+  if (!config.paddle.webhookSecret) return res.status(503).json({ error: "billing_not_configured" });
+  const bad = checkSignature(req.get("Paddle-Signature"), req.body, config.paddle.webhookSecret);
+  if (bad) return res.status(401).json({ error: "bad_signature", message: bad });
+  let evt;
+  try {
+    evt = JSON.parse(req.body.toString("utf8"));
+  } catch {
+    return res.status(400).json({ error: "bad_request", message: "body is not JSON" });
+  }
+  if (!evt?.event_id || !evt?.event_type) return res.status(400).json({ error: "bad_request", message: "not a Paddle event" });
+  try {
+    const r = await tx((db) => applyPaddleEvent(db, evt));
+    res.json({ ok: true, ...r });
+  } catch (e) {
+    // 5xx makes Paddle retry later.
+    console.error(`[billing] ${evt.event_type} ${evt.event_id}:`, e.message);
+    res.status(500).json({ error: "internal" });
+  }
+});
+
 app.use(express.json());
 
 const fail = (status, error, message) => Object.assign(new Error(message), { status, code: error });
@@ -206,6 +232,56 @@ app.post("/v1/persons/:id/pin", contextAuth, async (req, res) => {
   res.json({ ...r, note: "Shown once." });
 });
 
+// --- billing: plan, trial, checkout (context token, own group only) ------------
+
+function ownGroup(req) {
+  if (req.params.id !== req.ctx.grp) throw fail(404, "not_found", "No such group");
+  return req.ctx.grp;
+}
+
+/** Plan and features for any member of the group. Apps use this; it has no Paddle details. */
+app.get("/v1/groups/:id/entitlements", contextAuth, async (req, res) => {
+  const groupId = ownGroup(req);
+  const app_code = typeof req.query.app === "string" ? req.query.app : null;
+  res.json({ group_id: groupId, app: app_code, ...(await entitlements(pool, groupId, app_code)) });
+});
+
+/** The subscription, plus whether this caller can start a trial or buy. */
+app.get("/v1/groups/:id/subscription", contextAuth, async (req, res) => {
+  const groupId = ownGroup(req);
+  const sub = await currentSubscription(pool, groupId);
+  const capacity = await billingCapacity(pool, req.ctx);
+  const trialUsed = (await query(`select 1 from trial_claim where key_type = 'group' and key_value = $1`, [groupId])).rowCount > 0;
+  res.json({ group_id: groupId, subscription: sub ? publicSub(sub) : null, can_manage_billing: Boolean(capacity),
+    trial: { used: trialUsed, days: config.billing.trialDays, plan_code: config.billing.trialPlan } });
+});
+
+app.post("/v1/groups/:id/trial", contextAuth, async (req, res) => {
+  const groupId = ownGroup(req);
+  const capacity = await billingCapacity(pool, req.ctx);
+  if (!capacity) throw fail(403, "forbidden", "Only the group's owner, billing contact or school admin can start a trial");
+  let row;
+  try {
+    row = await tx((db) => startTrial(db, { groupId, accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud }));
+  } catch (e) {
+    if (e.status === 409) await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId,
+      action: "billing.trial_start", outcome: "refused", after: { reason: e.code } });
+    throw e;
+  }
+  const sub = await currentSubscription(pool, groupId);
+  res.status(201).json({ subscription: publicSub(sub ?? row) });
+});
+
+app.post("/v1/groups/:id/checkout", contextAuth, async (req, res) => {
+  const groupId = ownGroup(req);
+  const capacity = await billingCapacity(pool, req.ctx);
+  if (!capacity) throw fail(403, "forbidden", "Only the group's owner, billing contact or school admin can buy a plan");
+  const r = await createCheckout(pool, { groupId, priceId: req.body?.price_id ?? null, planCode: req.body?.plan_code ?? null });
+  await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId,
+    action: "billing.checkout", after: { plan_code: r.plan_code, price_id: r.price_id, transaction_id: r.transaction_id } });
+  res.status(201).json(r);
+});
+
 // --- platform admin (used by the MCP server, ../ums-mcp) --------------------
 
 app.use("/v1/admin", admin);
@@ -220,4 +296,5 @@ app.use((err, _req, res, _next) => {
 
 await migrate({ log: (m) => console.log(`[migrate] ${m}`) });
 await signingKey();
+startSweep(pool);
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));

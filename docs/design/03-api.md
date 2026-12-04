@@ -113,6 +113,9 @@ REST + JSON under `/v1`. An OpenAPI file follows once this outline is agreed.
 | GET / POST / PATCH | `/v1/platform/plans`, `/v1/platform/plans/{code}/features` | Define plans (platform admin) |
 | POST | `/v1/platform/groups/{id}/subscriptions` | Start or change a subscription (offline billing: invoice/PO ref) |
 | POST | `/v1/platform/groups/{id}/grants` | Time-limited extras |
+| POST | `/v1/groups/{id}/trial` | Start the group's one 7-day trial (built; [07-billing.md](07-billing.md)) |
+| POST | `/v1/groups/{id}/checkout` | Paddle checkout for a paid plan (built) |
+| POST | `/v1/billing/paddle/webhook` | Paddle subscription events, signature-checked (built) |
 
 ## Activity
 

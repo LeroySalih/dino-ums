@@ -188,7 +188,8 @@ admin.get("/groups/:id", route("admin.read.group", async (db, req, a) => {
     `select p.id as person_id, short_name(p.given_name, p.family_name) as name, gr.role
        from group_role gr join person p on p.id = gr.person_id where p.group_id = $1 order by gr.role`, [id])).rows;
   const subscription = (await db.query(
-    `select id, plan_code, status, starts_at, ends_at from subscription where group_id = $1 order by starts_at desc limit 5`, [id])).rows;
+    `select id, plan_code, status, source, is_trial, starts_at, ends_at, ended_reason, paddle_status, paddle_subscription_id
+       from subscription where group_id = $1 order by starts_at desc limit 5`, [id])).rows;
   return { group: g, schools, group_admins, subscriptions: subscription };
 }));
 
@@ -224,8 +225,8 @@ admin.post("/schools", route("admin.school.create", async (db, req, a) => {
   } else {
     groupId = (await db.query(`insert into "group" (kind, name, country_code, created_by_account) values ('school', $1, $2, $3) returning id`,
       [name, country, req.adminAccountId])).rows[0].id;
-    await db.query(`insert into subscription (group_id, plan_code, status, created_by)
-                    select $1, code, 'active', $2 from plan where is_default and active limit 1`, [groupId, req.adminAccountId]);
+    await db.query(`insert into subscription (group_id, plan_code, status, created_by, source)
+                    select $1, code, 'active', $2, 'default' from plan where is_default and active limit 1`, [groupId, req.adminAccountId]);
   }
   const s = (await db.query(
     `insert into school (group_id, name, short_code, website, email_domain, country_code, city)
@@ -529,15 +530,62 @@ admin.put("/groups/:id/subscription", route("admin.subscription.change", async (
   const b = req.body ?? {};
   await one(db, `select id from "group" where id = $1 and status = 'active'`, [groupId], "active group");
   const plan = await one(db, `select code from plan where code = $1 and active`, [need(b.plan_code, "plan_code")], "active plan");
-  const before = (await db.query(`select id, plan_code, ends_at from subscription where group_id = $1 and status = 'active' for update`, [groupId])).rows[0] ?? null;
+  const before = (await db.query(`select id, plan_code, ends_at, source, paddle_subscription_id from subscription
+                                    where group_id = $1 and status = 'active' for update`, [groupId])).rows[0] ?? null;
   Object.assign(a, { targetType: "group", targetId: groupId, groupId, before });
-  if (before) await db.query(`update subscription set status = 'cancelled', ends_at = now() where id = $1`, [before.id]);
+  // Ending a Paddle subscription here does not stop Paddle billing them.
+  if (before?.source === "paddle" && b.force !== true) {
+    throw fail(409, "paid_in_paddle", `This group pays through Paddle (${before.paddle_subscription_id}). Cancel it in Paddle; or send force: true to override UMS only.`);
+  }
+  if (before) await db.query(`update subscription set status = 'cancelled', ends_at = now(), ended_reason = 'admin_change' where id = $1`, [before.id]);
   const s = (await db.query(
-    `insert into subscription (group_id, plan_code, status, ends_at, billing_ref, created_by) values ($1,$2,'active',$3,$4,$5)
+    `insert into subscription (group_id, plan_code, status, ends_at, billing_ref, created_by, source) values ($1,$2,'active',$3,$4,$5,'admin')
      returning id, group_id, plan_code, status, starts_at, ends_at`,
     [groupId, plan.code, date(b.ends_at, "ends_at"), b.billing_ref?.trim() || null, req.adminAccountId])).rows[0];
   a.after = { plan_code: s.plan_code, ends_at: s.ends_at };
   return { subscription: s, replaced: before ? before.plan_code : null };
+}));
+
+// --- billing (Paddle) -------------------------------------------------------------
+
+const PRICE = /^pri_[a-z0-9]{10,60}$/;
+
+admin.get("/billing/prices", route("admin.read.billing_prices", async (db) => {
+  const prices = (await db.query(
+    `select paddle_price_id, plan_code, label, active, created_at from plan_price order by plan_code, created_at`)).rows;
+  return { paddle_env: config.paddle.env, prices };
+}));
+
+/** Says which plan a Paddle price buys (or stops it being offered, with active: false). */
+admin.put("/billing/prices/:price_id", route("admin.billing.set_price", async (db, req, a) => {
+  const priceId = String(req.params.price_id);
+  if (!PRICE.test(priceId)) throw fail(400, "bad_request", "price_id must be a Paddle price id (pri_...)");
+  const b = req.body ?? {};
+  const plan = await one(db, `select code from plan where code = $1 and tier = 'paid'`, [need(b.plan_code, "plan_code")], "paid plan");
+  const r = (await db.query(
+    `insert into plan_price (paddle_price_id, plan_code, label, active) values ($1,$2,$3,$4)
+     on conflict (paddle_price_id) do update set plan_code = excluded.plan_code, label = excluded.label, active = excluded.active
+     returning paddle_price_id, plan_code, label, active`,
+    [priceId, plan.code, b.label?.trim() || null, b.active !== false])).rows[0];
+  a.after = r;
+  return { price: r };
+}));
+
+/** Recent Paddle webhooks and what UMS did with each (ids and statuses only). */
+admin.get("/billing/events", route("admin.read.billing_events", async (db, req) => {
+  const q = req.query;
+  const rows = (await db.query(
+    `select event_id, event_type, occurred_at, received_at, group_id, paddle_subscription_id, outcome, note
+       from paddle_event where ($1::uuid is null or group_id = $1) and ($2::text is null or outcome = $2)
+      order by received_at desc limit $3 offset $4`,
+    [uuid(q.group_id, "group_id"), oneOf(q.outcome, "outcome", ["applied", "ignored", "stale", "unmatched", "error"]), limit(q), offset(q)])).rows;
+  const trials = (await db.query(
+    `select count(*) filter (where is_trial and status = 'active')::int as trials_running,
+            count(*) filter (where is_trial)::int as trials_started,
+            count(*) filter (where ended_reason = 'trial_converted')::int as trials_converted,
+            count(*) filter (where source = 'paddle' and status = 'active')::int as paying_groups
+       from subscription`)).rows[0];
+  return { paddle_env: config.paddle.env, summary: trials, events: rows };
 }));
 
 // --- activity and audit ------------------------------------------------------
