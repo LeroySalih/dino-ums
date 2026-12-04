@@ -11,7 +11,8 @@ import { capsFor, capacityForClass } from "./caps.js";
 import { audit, createPinPupil, resetPin } from "./people.js";
 import { admin } from "./admin.js";
 import { applyPaddleEvent, billingCapacity, createCheckout, currentSubscription, entitlements, publicSub, startSweep, startTrial } from "./billing.js";
-import { checkSignature } from "./paddle.js";
+import { checkSignature, paddleConfigured } from "./paddle.js";
+import { coveringLicences, ensureSoloGroup, entVersion, personEntitlements, soloGroup, syncLicencePauses } from "./licences.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -35,6 +36,9 @@ app.post("/v1/billing/paddle/webhook", express.raw({ type: "*/*", limit: "1mb" }
   try {
     const r = await tx((db) => applyPaddleEvent(db, evt));
     res.json({ ok: true, ...r });
+    // A licence may have started or ended: pause or resume teacher plans now
+    // rather than at the next sweep.
+    if (r.outcome === "applied" && paddleConfigured()) syncLicencePauses(pool).catch((e) => console.error("[billing] licence sync:", e.message));
   } catch (e) {
     // 5xx makes Paddle retry later.
     console.error(`[billing] ${evt.event_type} ${evt.event_id}:`, e.message);
@@ -126,8 +130,7 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
   if (!person) throw fail(403, "not_in_group", "This account has no active person in that group");
 
   const caps = await capsFor(pool, person.id);
-  const ent = (await query(
-    `select coalesce(max(s.starts_at), now()) as v from subscription s where s.group_id = $1 and s.status = 'active'`, [groupId])).rows[0].v;
+  const ent = await entVersion(pool, person.id);
   const key = await signingKey();
   const token = await new SignJWT({ acct: req.account.id, grp: groupId, caps, ent: new Date(ent).toISOString(), sid: req.kc.sid })
     .setProtectedHeader({ alg: "RS256", typ: "at+jwt", kid: key.kid })
@@ -278,6 +281,45 @@ app.post("/v1/groups/:id/checkout", contextAuth, async (req, res) => {
   if (!capacity) throw fail(403, "forbidden", "Only the group's owner, billing contact or school admin can buy a plan");
   const r = await createCheckout(pool, { groupId, priceId: req.body?.price_id ?? null, planCode: req.body?.plan_code ?? null });
   await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId,
+    action: "billing.checkout", after: { plan_code: r.plan_code, price_id: r.price_id, transaction_id: r.transaction_id } });
+  res.status(201).json(r);
+});
+
+// --- a teacher's own plan (context token; any group they teach in) -----------
+
+/** What this person gets: the best of their group's plan and, for a teacher, their personal plan or a covering school licence. */
+app.get("/v1/me/entitlements", contextAuth, async (req, res) => {
+  const app_code = typeof req.query.app === "string" ? req.query.app : null;
+  res.json({ person_id: req.ctx.sub, app: app_code, ...(await personEntitlements(pool, req.ctx.sub, app_code)) });
+});
+
+async function personalTarget(req) {
+  const caps = req.ctx.caps ?? [];
+  if (!caps.some((c) => c.r === "teacher")) throw fail(403, "forbidden", "Only teachers have personal plans");
+  const covered = await coveringLicences(pool, req.ctx.acct);
+  if (covered.length) throw fail(409, "covered_by_school_licence", "Your school's licence already covers you");
+  const me = (await query(`select given_name, family_name from person where id = $1`, [req.ctx.sub])).rows[0] ?? {};
+  const country = (await query(`select country_code from "group" where id = $1`, [req.ctx.grp])).rows[0]?.country_code ?? "SA";
+  return (await soloGroup(pool, req.ctx.acct)) ?? tx((db) => ensureSoloGroup(db, req.ctx.acct, { given: me.given_name, family: me.family_name, country }));
+}
+
+app.post("/v1/me/trial", contextAuth, async (req, res) => {
+  const groupId = await personalTarget(req);
+  const capacity = `teacher:personal:${groupId}`;
+  try {
+    await tx((db) => startTrial(db, { groupId, accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud }));
+  } catch (e) {
+    if (e.status === 409) await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId,
+      action: "billing.trial_start", outcome: "refused", after: { reason: e.code } });
+    throw e;
+  }
+  res.status(201).json(await personEntitlements(pool, req.ctx.sub, null));
+});
+
+app.post("/v1/me/checkout", contextAuth, async (req, res) => {
+  const groupId = await personalTarget(req);
+  const r = await createCheckout(pool, { groupId, priceId: req.body?.price_id ?? null, planCode: req.body?.plan_code ?? null });
+  await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity: `teacher:personal:${groupId}`, via: req.ctx.aud, groupId,
     action: "billing.checkout", after: { plan_code: r.plan_code, price_id: r.price_id, transaction_id: r.transaction_id } });
   res.status(201).json(r);
 });

@@ -150,7 +150,37 @@ The checkout URL opens `https://UMS_DOMAIN/billing/checkout?_ptxn=...`, a
 plain page that loads Paddle.js with `PADDLE_CLIENT_TOKEN` and opens the
 checkout. Set that page as Paddle's default payment link.
 
+## Teacher plans and school licences
+
+Decided Dec 4, 2026 (Leroy): teachers in one school can each have their own
+plan; a paid school licence covers all its teachers; while it does, each
+covered teacher's personal Paddle subscription is **paused**, and it
+**resumes** when the licence ends. While paused, the licence's features also
+apply to the teacher's own classes outside the school. No refund for overlap.
+
+- **Personal plan** = the plan of the teacher's `solo_teacher` group.
+  `POST /v1/me/trial` and `POST /v1/me/checkout` (context token, teachers
+  only) create that group if needed and trial or buy on it. Refused with 409
+  `covered_by_school_licence` while a licence covers them.
+- **Licence** = an active, paid, non-trial subscription (Paddle or admin) on a
+  school or organisation group. A school trial is not a licence.
+- **What a person gets** (`GET /v1/me/entitlements?app=`): the best by
+  `plan.rank` of their group's plan and, for a teacher, their personal plan
+  (or, while it is paused for a licence, the best covering licence). The
+  response says which (`source`: `group`, `personal`, `school_licence`).
+  The context token's `ent` now changes when any of these change.
+- **Pause and resume** (`syncLicencePauses`, run on the 5-minute sweep and
+  right after any applied webhook): covered teacher with a live Paddle
+  subscription → `POST /subscriptions/{id}/pause` with `effective_from:
+  next_billing_period` (no paid time is cut short); no longer covered →
+  before the pause starts, `PATCH` `scheduled_change: null`; after, `POST
+  /resume` `immediately`. Tracked in `licence_pause`; Paddle errors are kept
+  and retried.
+
 ## Not done yet
+
+- Emails to a teacher when their plan pauses and before it resumes (the draft terms promise these).
+- Serving the legal pages (terms, privacy, refunds, contact) at `/legal/*` once Leroy approves the text.
 
 - A billing page in an app (trial button, upgrade, "trial ends in N days").
   The API is ready for it.
