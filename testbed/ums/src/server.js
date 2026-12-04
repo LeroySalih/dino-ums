@@ -282,6 +282,28 @@ app.post("/v1/groups/:id/checkout", contextAuth, async (req, res) => {
   res.status(201).json(r);
 });
 
+// Paddle's "default payment link": Paddle sends buyers here with ?_ptxn=txn_...
+// and Paddle.js opens the checkout for that transaction. Nothing about the
+// group is on this page; the transaction already carries it.
+app.get("/billing/checkout", (_req, res) => {
+  const token = config.paddle.clientToken;
+  const sandbox = config.paddle.env === "sandbox";
+  res.type("html").send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkout · mr-salih.org</title>
+<style>body{font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#222}</style>
+<script src="https://cdn.paddle.com/paddle/v2/paddle.js"></script></head>
+<body><h1>Checkout</h1><p id="msg">${token ? "Opening secure checkout…" : "Checkout is not set up on this server yet."}</p>
+${token ? `<script>
+${sandbox ? 'Paddle.Environment.set("sandbox");' : ""}
+Paddle.Initialize({ token: ${JSON.stringify(token)}, eventCallback: function (e) {
+  if (e.name === "checkout.completed") document.getElementById("msg").textContent = "Payment received. Your plan updates within a minute; you can close this page.";
+} });
+if (!new URLSearchParams(location.search).get("_ptxn")) document.getElementById("msg").textContent = "No checkout to open. Start from Upgrade in the app.";
+</script>` : ""}
+</body></html>`);
+});
+
 // --- platform admin (used by the MCP server, ../ums-mcp) --------------------
 
 app.use("/v1/admin", admin);

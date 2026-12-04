@@ -41,6 +41,8 @@ export const config = {
     env: env("PADDLE_ENV", "sandbox"),
     apiKey: env("PADDLE_API_KEY", ""),
     webhookSecret: env("PADDLE_WEBHOOK_SECRET", ""),
+    // Client-side token (public, test_... or live_...) for the checkout page.
+    clientToken: env("PADDLE_CLIENT_TOKEN", ""),
     toleranceSeconds: Number(env("PADDLE_WEBHOOK_TOLERANCE_SECONDS", 300)),
   },
   // Keycloak client id -> UMS app code, for clients allowed to get context tokens.
