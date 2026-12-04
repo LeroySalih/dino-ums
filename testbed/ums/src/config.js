@@ -18,6 +18,10 @@ export const config = {
     realm: env("KC_REALM", "mrsalih"),
     clientId: env("KC_UMS_CLIENT_ID", "ums-backend"),
     clientSecret: env("KC_UMS_CLIENT_SECRET", "ums-backend-dev-secret"),
+    // Sign-up pages (src/signup.js): UMS's own browser client, which opens
+    // Keycloak's registration form and receives the result at /signup/callback.
+    signupClientId: env("KC_SIGNUP_CLIENT_ID", "ums-signup"),
+    signupClientSecret: env("KC_SIGNUP_CLIENT_SECRET", "ums-signup-dev-secret"),
   },
   // Platform admin API (/v1/admin, src/admin.js), used by the UMS admin MCP
   // server. Tokens must come from one of these Keycloak clients and carry this
@@ -44,6 +48,21 @@ export const config = {
     // Client-side token (public, test_... or live_...) for the checkout page.
     clientToken: env("PADDLE_CLIENT_TOKEN", ""),
     toleranceSeconds: Number(env("PADDLE_WEBHOOK_TOLERANCE_SECONDS", 300)),
+  },
+  // Sign-up (src/signup.js). Keycloak checks the email before it hands the
+  // person back (realm "Verify email" on); this refuses an unverified one too.
+  signup: {
+    requireVerifiedEmail: env("UMS_SIGNUP_REQUIRE_VERIFIED_EMAIL", "true") === "true",
+    inviteDays: Number(env("UMS_INVITE_DAYS", 14)),
+  },
+  // Email UMS sends itself (school invitations). Without UMS_SMTP_HOST nothing
+  // is sent and the invite link is handed back to whoever made the invitation.
+  smtp: {
+    host: env("UMS_SMTP_HOST", ""),
+    port: Number(env("UMS_SMTP_PORT", 587)),
+    user: env("UMS_SMTP_USER", ""),
+    password: env("UMS_SMTP_PASSWORD", ""),
+    from: env("UMS_SMTP_FROM", "mr-salih.org <no-reply@mr-salih.org>"),
   },
   // Keycloak client id -> UMS app code, for clients allowed to get context tokens.
   // UMS_APPS="clientId=appCode,clientId=appCode", e.g. "dino=dino".

@@ -134,6 +134,28 @@ The same is in the admin console: Realm settings, Themes, Login theme and Email
 theme. Pupils with a PIN see the pupil card page when the app sends
 `pupil_login=pin`; everyone else sees email or username and password.
 
+### Sign-up (teachers and pupils)
+
+People sign up on UMS's page, `https://UMS_DOMAIN/signup`, which then opens
+Keycloak's form ([design](../docs/design/08-sign-up.md)). A new realm has it
+on from the realm file. A realm that already exists needs it turned on once:
+
+```sh
+cd /opt/dino-ums/deploy
+git pull
+docker compose up -d --build
+scripts/enable-signup.sh              # adds the client secret to .env, asks for the Keycloak admin password
+scripts/app-signup.sh dino https://dino.mr-salih.org/                    # where UMS may send people back to
+scripts/app-signup.sh material-shop https://materials.mr-salih.org/
+```
+
+Keycloak must be able to send email (Realm settings, Email), since new
+accounts confirm their email. UMS emails school invitations with the same
+settings: `enable-signup.sh` copies them from Keycloak into `.env` as
+`UMS_SMTP_*` (or run `scripts/use-keycloak-email.sh` on its own, for example
+after changing Keycloak's email settings). Without them, inviting returns the
+link to send yourself. `scripts/enable-signup.sh off` turns registration off again.
+
 ## Claude admin connector
 
 `ums-mcp` lets a platform admin run UMS from Claude (claude.ai chats and

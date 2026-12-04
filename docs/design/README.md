@@ -11,6 +11,7 @@ Draft for review. Each file is short enough to read on its own.
 | [05-app-fit-kerf.md](05-app-fit-kerf.md) | Check that the design fits a second app (Kerf Sabre) |
 | [06-open-questions.md](06-open-questions.md) | Decisions still needed from Leroy |
 | [07-billing.md](07-billing.md) | Plans, 7-day trials in UMS, paid plans through Paddle |
+| [08-sign-up.md](08-sign-up.md) | Central sign-up for teachers and pupils, the age gate, app access, class join codes, staff invitations (built) |
 
 ## Vocabulary
 

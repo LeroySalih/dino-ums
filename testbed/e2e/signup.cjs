@@ -1,0 +1,186 @@
+// End-to-end test of central sign-up (docs/design/08-sign-up.md) in a headless
+// browser: DINO-lite -> UMS sign-up -> Keycloak registration -> email check
+// (read from Mailpit) -> back in DINO-lite signed in. Also a pupil joining a
+// teacher's class with a join code, the age gate, and a school invitation.
+// Needs the testbed running (docker compose up) with Mailpit.
+//   node e2e/signup.cjs [screenshot dir]
+// Env: DINO_LITE_URL (default http://localhost:3000), UMS_URL (http://localhost:4000),
+//      MAILPIT_URL (http://localhost:8025), INVITE_URL (optional: an invite link to accept)
+const { chromium } = require("playwright");
+const path = require("node:path");
+const fs = require("node:fs");
+
+const DINO = process.env.DINO_LITE_URL ?? "http://localhost:3000";
+const UMS = process.env.UMS_URL ?? "http://localhost:4000";
+const MAIL = process.env.MAILPIT_URL ?? "http://localhost:8025";
+const SHOTS = process.argv[2] ?? null;
+const PW = "Signup-test-1";
+const stamp = Date.now();
+const results = [];
+let browser;
+
+async function shot(page, name) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+}
+
+async function check(name, fn) {
+  const ctx = await browser.newContext({ deviceScaleFactor: SHOTS ? 2 : 1, viewport: { width: 1200, height: 860 } });
+  const page = await ctx.newPage();
+  try {
+    await fn(page);
+    results.push(true);
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    results.push(false);
+    console.log(`FAIL ${name}\n     ${e.message.split("\n")[0]}`);
+    await page.screenshot({ path: path.join(__dirname, `fail-${name.replace(/\W+/g, "-")}.png`) }).catch(() => {});
+  } finally {
+    await ctx.close();
+  }
+}
+
+const expectText = (page, text) => page.getByText(text, { exact: false }).first().waitFor({ timeout: 15000 });
+
+/** The newest link Keycloak emailed to this address. */
+async function emailedLink(to, re) {
+  for (let i = 0; i < 30; i++) {
+    const list = await (await fetch(`${MAIL}/api/v1/search?query=${encodeURIComponent(`to:${to}`)}`)).json();
+    const m = list.messages?.[0];
+    if (m) {
+      const full = await (await fetch(`${MAIL}/api/v1/message/${m.ID}`)).json();
+      const link = (full.Text ?? "").match(re)?.[0];
+      if (link) return link;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`no email with a link for ${to}`);
+}
+const VERIFY = /http\S+login-actions\/action-token\S+/;
+
+/** Keycloak's registration form, then the emailed check. Ends wherever Keycloak sends the browser. */
+async function register(page, { email, first, last }) {
+  await page.waitForSelector("#kc-register-form, form#kc-register-form, input[name=firstName]", { timeout: 15000 });
+  await shot(page, `${first.toLowerCase()}-2-keycloak-form`);
+  await page.fill("input[name=email]", email);
+  await page.fill("input[name=firstName]", first);
+  await page.fill("input[name=lastName]", last);
+  await page.click("input[type=submit], button[type=submit]");
+  await expectText(page, "email");
+  await shot(page, `${first.toLowerCase()}-3-check-email`);
+  // Keycloak 26.8 asks for the password after the email check, so nobody sets
+  // a password on an address they can't read.
+  await page.goto(await emailedLink(email, VERIFY));
+  await page.waitForSelector("input[name=password-new]", { timeout: 15000 });
+  await shot(page, `${first.toLowerCase()}-4-choose-password`);
+  await page.fill("input[name=password-new]", PW);
+  await page.fill("input[name=password-confirm]", PW);
+  await page.click("input[type=submit], button[type=submit]");
+}
+
+let joinCode = null;
+const teacherEmail = `t${stamp}@signup.test`;
+
+(async () => {
+  browser = await chromium.launch();
+
+  await check("sign-in page links to UMS sign-up", async (p) => {
+    await p.goto(`${DINO}/login`);
+    const href = await p.getAttribute("#kc-registration a", "href");
+    if (!href?.startsWith(`${UMS}/signup?app=dino-lite`)) throw new Error(`link is ${href}`);
+  });
+
+  await check("teacher signs up from DINO-lite and lands signed in with a solo group", async (p) => {
+    await p.goto(DINO);
+    await p.click("text=Create an account");
+    await expectText(p, "Creating an account for DINO");
+    await shot(p, "teacher-1-start");
+    await p.click("text=I'm a teacher");
+    await p.click("button:has-text('Continue')");
+    await register(p, { email: teacherEmail, first: "Tara", last: "Teacher" });
+    await p.waitForURL(`${DINO}/**`, { timeout: 15000 });
+    await expectText(p, "Hello Tara Teacher");
+    await expectText(p, "solo_teacher");
+  });
+
+  await check("teacher makes a class and gets a join code", async (p) => {
+    await p.goto(`${DINO}/login`);
+    await p.fill("#username", teacherEmail);
+    await p.fill("#password", PW);
+    await p.click("#kc-login");
+    await expectText(p, "Hello Tara");
+    await p.fill("input[name=name]", "Year 9 Design");
+    await p.selectOption("select[name=join_policy]", "approval");
+    await p.click("button:has-text('Make class')");
+    await expectText(p, "Year 9 Design");
+    joinCode = (await p.locator("tr:has-text('Year 9 Design') td:nth-child(4) code").innerText()).trim();
+    if (!/^[A-Z2-9]{6}$/.test(joinCode)) throw new Error(`join code ${joinCode}`);
+    await shot(p, "teacher-4-class-with-join-code");
+  });
+
+  const pupilEmail = `p${stamp}@signup.test`;
+  await check("pupil aged 14 signs up, asks to join with the code, teacher lets them in", async (p) => {
+    await p.goto(`${UMS}/signup?app=dino-lite&return_to=${encodeURIComponent(`${DINO}/login`)}`);
+    await p.click("text=I'm a pupil");
+    await p.selectOption("select[name=birth_month]", "1");
+    await p.selectOption("select[name=birth_year]", String(new Date().getUTCFullYear() - 15));
+    await shot(p, "pupil-1-age");
+    await p.click("button:has-text('Continue')");
+    await register(p, { email: pupilEmail, first: "Pat", last: "Pupil" });
+    await p.waitForURL(`${DINO}/**`, { timeout: 15000 });
+    await expectText(p, "Hello Pat Pupil");
+    await p.fill("input[name=join_code]", joinCode.toLowerCase());
+    await p.click("button:has-text('Join')");
+    await expectText(p, "Your teacher needs to say yes");
+    await shot(p, "pupil-2-waiting");
+    // The teacher says yes.
+    const t = await p.context().browser().newContext();
+    const tp = await t.newPage();
+    await tp.goto(`${DINO}/login`);
+    await tp.fill("#username", teacherEmail);
+    await tp.fill("#password", PW);
+    await tp.click("#kc-login");
+    await tp.click("tr:has-text('Year 9 Design') >> text=roster");
+    await expectText(tp, "Waiting to join");
+    await tp.click("button:has-text('Let in')");
+    await expectText(tp, "Pat");
+    await t.close();
+  });
+
+  await check("too-young pupil is stopped before any account exists", async (p) => {
+    await p.goto(`${UMS}/signup/pupil?app=dino-lite`);
+    await p.selectOption("select[name=birth_month]", "1");
+    await p.selectOption("select[name=birth_year]", String(new Date().getUTCFullYear() - 10));
+    await p.click("button:has-text('Continue')");
+    await expectText(p, "Ask your teacher for a pupil card");
+    await shot(p, "pupil-3-too-young");
+  });
+
+  await check("someone with an account uses 'sign in instead' and goes straight back", async (p) => {
+    await p.goto(`${UMS}/signup?app=dino-lite&return_to=${encodeURIComponent(`${DINO}/login`)}`);
+    await p.click("text=Sign in instead");
+    await p.fill("#username", teacherEmail);
+    await p.fill("#password", PW);
+    await p.click("#kc-login");
+    await p.waitForURL(`${DINO}/**`, { timeout: 15000 });
+    await expectText(p, "Hello Tara");
+  });
+
+  if (process.env.INVITE_URL) {
+    await check("invited teacher signs up from the email link and joins the school", async (p) => {
+      await p.goto(process.env.INVITE_URL);
+      await expectText(p, "You're invited to join");
+      await shot(p, "invite-1-page");
+      await p.click("button:has-text('Create my account')");
+      await register(p, { email: process.env.INVITE_EMAIL, first: "Ivy", last: "Invited" });
+      await expectText(p, "You're now a teacher at");
+      await shot(p, "invite-2-joined");
+    });
+  }
+
+  await browser.close();
+  const failed = results.filter((r) => !r).length;
+  console.log(`\n${results.length - failed}/${results.length} passed`);
+  process.exit(failed ? 1 : 0);
+})();

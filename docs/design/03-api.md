@@ -26,6 +26,10 @@ REST + JSON under `/v1`. An OpenAPI file follows once this outline is agreed.
 
 ## Signup
 
+Built differently from this sketch: see [08-sign-up.md](08-sign-up.md)
+(UMS pages at `/signup`, then Keycloak's form). The table below is the
+original outline.
+
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/v1/signup/teacher` | After Keycloak registration: makes a `solo_teacher` group, its personal school and an owner person. Returns the group. |

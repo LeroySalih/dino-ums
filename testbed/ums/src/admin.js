@@ -21,6 +21,7 @@ import { config } from "./config.js";
 import { pool, query } from "./db.js";
 import { audit } from "./people.js";
 import * as keycloak from "./keycloak.js";
+import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -645,4 +646,40 @@ admin.get("/migrations", route("admin.read.migrations", async (db) => {
     dino_import_configured: !!process.env.DINO_DATABASE_URL,
     note: "Warning texts name people, so only their count is shown. Read them on the server.",
   };
+}));
+
+// --- school invitations (staff) -------------------------------------------------
+
+// Invites someone to a school as staff. The email goes in, but only a masked
+// form comes back (MCP rule: no emails in output). The invite link is returned
+// only when UMS could not email it, so Leroy can send it himself.
+admin.post("/invitations", route("admin.invitation.create", async (db, req, a) => {
+  const b = req.body ?? {};
+  const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
+  const role = oneOf(b.role, "role", ROLES) ?? "teacher";
+  const made = await createInvitation(db, { schoolId, email: need(b.email, "email"), role,
+    actor: { acct: req.adminAccountId, capacity: CAPACITY, via: VIA } });
+  const emailed = await sendInvitation(db, made);
+  Object.assign(a, { targetType: "invitation", targetId: made.invitation.id, groupId: made.school.group_id,
+    after: { school: schoolId, role, email: maskEmail(made.invitation.email), emailed } });
+  return { invitation_id: made.invitation.id, school_id: schoolId, role, email: maskEmail(made.invitation.email),
+    expires_at: made.invitation.expires_at, emailed, ...(emailed ? {} : { invite_url: inviteUrl(made.token),
+      note: "UMS has no email settings yet: send this link to the person yourself. It works once." }) };
+}, { status: 201 }));
+
+admin.get("/invitations", route("admin.read.invitations", async (db, req) => {
+  const schoolId = uuid(need(req.query.school_id, "school_id"), "school_id");
+  const rows = (await db.query(
+    `select id, role, email, sent_at, expires_at, accepted_at, revoked_at from invitation
+      where school_id = $1 and role in ('teacher','school_admin','technician') order by expires_at desc limit 200`, [schoolId])).rows;
+  return { invitations: rows.map((i) => ({ id: i.id, role: i.role, email: maskEmail(i.email), sent: Boolean(i.sent_at), expires_at: i.expires_at,
+    status: i.accepted_at ? "accepted" : i.revoked_at ? "revoked" : new Date(i.expires_at) < new Date() ? "expired" : "open" })) };
+}));
+
+admin.post("/invitations/:id/revoke", route("admin.invitation.revoke", async (db, req, a) => {
+  const id = uuid(req.params.id, "invitation id");
+  const inv = await one(db, `select id, group_id from invitation where id = $1 for update`, [id], "invitation");
+  await db.query(`update invitation set revoked_at = now() where id = $1 and accepted_at is null and revoked_at is null`, [id]);
+  Object.assign(a, { targetType: "invitation", targetId: id, groupId: inv.group_id });
+  return { invitation_id: id, status: "revoked" };
 }));

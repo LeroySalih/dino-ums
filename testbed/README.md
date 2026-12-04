@@ -11,6 +11,7 @@ real DINO.
 | `ums` | http://localhost:4000 | The UMS service: the design's tables, `/v1/me/groups`, `/v1/context` (context tokens), rosters, PIN pupils, plus the import and compare scripts. |
 | `keycloak` | http://localhost:8080 | Keycloak 26.8.2, realm `mrsalih`, with our extension (below). Admin console: `admin` / `admin`. |
 | `ums-mcp` | http://localhost:4100/mcp | The admin connector for Claude (MCP), over UMS's `/v1/admin` API. See [`ums-mcp/README.md`](ums-mcp/README.md). |
+| `mailpit` | http://localhost:8025 | Catches every email Keycloak and UMS send (sign-up checks, invitations). |
 | `postgres` | localhost:5433 | Databases `keycloak`, `ums`, and `dino` (fake DINO data). |
 
 ## Run it
@@ -51,6 +52,19 @@ Every DINO user keeps their DINO password, **`Dino-test-1`**.
 Parent logins exist only because the import ran with `--activate-guardians`.
 Without it, parents become **unsent invitations**, as the design proposes
 (open question 8).
+
+## Sign-up
+
+DINO-lite's home page has **Create an account**, which opens UMS's sign-up
+page ([design](../docs/design/08-sign-up.md)). Keycloak emails a link to
+confirm the address; open it from Mailpit (http://localhost:8025). In
+DINO-lite a teacher can make a class (it shows a join code) and a pupil can
+join with that code. Run `npm run seed:extra` first so UMS may send people
+back to DINO-lite.
+
+```sh
+node e2e/signup.cjs [screenshot dir]   # teacher, pupil, join code, age gate, sign in instead
+```
 
 ## Testing migrations
 
