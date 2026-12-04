@@ -97,8 +97,9 @@ unless `force: true` (ending it in UMS does not stop Paddle billing).
 
 ## Setting up Paddle (sandbox first)
 
-1. In a Paddle **sandbox** account: create the product and price(s) for the
-   School plan. No trial on the price (UMS runs the trial).
+1. In a Paddle **sandbox** account, create the catalog with
+   `scripts/paddle-catalog.js` (below). No trial on any price (UMS runs the
+   trial); tax is added on top.
 2. Checkout settings: set a default payment link (any page on our domain
    that loads Paddle.js).
 3. Developer tools > Authentication: create an API key. Notifications: add a
@@ -109,6 +110,27 @@ unless `force: true` (ending it in UMS does not stop Paddle billing).
 5. From Claude: `set_billing_price` with the sandbox price id and `school`.
 6. Test with Paddle's sandbox test cards, then repeat 1-5 against the live
    account with `PADDLE_ENV=production`.
+
+## The catalog script
+
+`testbed/ums/scripts/paddle-catalog.js` creates or updates one product per
+plan (Starter, Pro, Advanced) with a monthly and an annual price, country
+prices for GB (GBP), IE (EUR) and AU (AUD), `tax_mode: external` and no
+trial. It tags everything with `custom_data.ums_catalog`, so running it again
+updates in place instead of duplicating. Change amounts in the `CATALOG`
+table at the top and run it again. It prints every product and price id.
+
+On the server, with `PADDLE_ENV=sandbox` and a sandbox `PADDLE_API_KEY` in
+`deploy/.env`:
+
+```sh
+cd /opt/dino-ums/deploy
+docker compose up -d --build ums
+docker compose exec ums node scripts/paddle-catalog.js --dry-run
+docker compose exec ums node scripts/paddle-catalog.js
+```
+
+It refuses `PADDLE_ENV=production` unless given `--production`.
 
 ## Not done yet
 
