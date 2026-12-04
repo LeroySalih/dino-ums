@@ -117,7 +117,7 @@ the sandbox products archived.
 | Teacher | `materials-shop-teacher-paid` | £20/year | 5 classes, plus `pupil_history` (with spreadsheet download), `homework` |
 | School Licence | `materials-shop-school` | £100/year | 20 classes school-wide (`max_classes_scope` "school"), covers every teacher, plus `shared_results`, `results_by_material`, `school_code` |
 
-Annual only. Prices **include** tax (`tax_mode: internal`); Paddle is the
+Annual only. Tax is **added on top** at checkout (`tax_mode: external`, Leroy Dec 4 08:40); Paddle is the
 merchant of record. 14-day full refund. The 7-day no-card trial stays (Leroy,
 Dec 4): the app starts it with `POST /v1/groups/{id}/trial` or
 `/v1/me/trial` and `{ "plan_code": "materials-shop-school" }` (or the Teacher
@@ -130,7 +130,7 @@ app keeps the first class running and pauses the rest.
 
 1. In a Paddle **sandbox** account, create the catalog with
    `scripts/paddle-catalog.js` (below). No trial on any price (UMS runs the
-   trial); prices include tax.
+   trial); tax is added on top.
 2. Checkout settings: set a default payment link (any page on our domain
    that loads Paddle.js).
 3. Developer tools > Authentication: create an API key. Notifications: add a
@@ -147,7 +147,7 @@ app keeps the first class running and pauses the rest.
 
 `testbed/ums/scripts/paddle-catalog.js` creates or updates one product per
 plan in its `CATALOG` table (now the two Materials plans, annual, in GBP,
-`tax_mode: internal`, no trial). It tags everything with
+`tax_mode: external`, no trial). It tags everything with
 `custom_data.ums_catalog`, so running it again updates in place instead of
 duplicating, and it **archives** anything it made before that is no longer in
 the table (prices for a dropped interval, and the old Starter/Pro/Advanced

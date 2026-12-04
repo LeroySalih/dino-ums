@@ -13,7 +13,7 @@
 //                      Needs UMS_DATABASE_URL, so run it in the ums container.
 //
 // The Materials Shop plans (https://materials.mr-salih.org/pricing, Leroy
-// Dec 4, 2026): annual only, prices in GBP INCLUDE tax (tax_mode internal),
+// Dec 4, 2026): annual only, prices in GBP with tax ADDED ON TOP (tax_mode external, Leroy 08:40),
 // no trial on prices (the 7-day trial runs in UMS).
 // Amounts are in the lowest denomination, as strings: "2000" = 20.00.
 // No dependencies beyond Node 18+, so it also runs outside the container.
@@ -28,7 +28,7 @@ const CATALOG = [
 ];
 // overrides: { "<country code>": { currency, amount } } for local prices.
 const TAX_CATEGORY = "standard";
-const TAX_MODE = "internal";
+const TAX_MODE = "external";
 const INTERVAL_NAME = { month: "Monthly", year: "Annual" };
 
 const API = { sandbox: "https://sandbox-api.paddle.com", production: "https://api.paddle.com" };
@@ -176,7 +176,7 @@ if (mapPlans) {
   await db.end();
 }
 
-console.log(`Paddle ${env}${dryRun ? " (dry run: nothing changed)" : ""}. Prices include tax; no trial on prices.\n`);
+console.log(`Paddle ${env}${dryRun ? " (dry run: nothing changed)" : ""}. Tax added on top; no trial on prices.\n`);
 const w = Math.max(...rows.map((r) => r.plan.length));
 for (const r of rows) {
   console.log(r.kind === "price"
