@@ -221,3 +221,11 @@ select.kp-input { padding-inline-end: 36px; }
 .kp-choice-arrow::after { content: "\203A"; font-size: 28px; color: var(--muted); }
 [dir="rtl"] .kp-choice-arrow::after { content: "\2039"; }
 .kp-sso:hover { border-color: var(--green); }
+
+/* "Signing in to <app>" above the title */
+.kp-app {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; margin: 0;
+  padding: 4px 12px; border-radius: 999px; background: var(--green-soft); border: 1px solid var(--green-line);
+  color: var(--green); font-size: 15px; font-weight: 600;
+}
+.kp-app-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
