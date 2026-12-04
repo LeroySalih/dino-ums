@@ -124,6 +124,11 @@
             <div class="${properties.kcFormCardClass!}">
                 <header class="${properties.kcFormHeaderClass!}">
                 <#if !(auth?has_content && auth.showUsername() && !auth.showResetCredentials())>
+                    <#-- "Signing in to <app>": the name comes from the Keycloak client the app signs in with
+                         (Clients, <client>, Name), never from the URL, so a link cannot make the page claim another app. -->
+                    <#if client?? && client.name?has_content>
+                        <p class="kp-app"><span class="kp-app-dot" aria-hidden="true"></span>${msg("dinoSigningInTo", advancedMsg(client.name))}</p>
+                    </#if>
                     <h1 id="kc-page-title" class="kp-title"><#nested "header"></h1>
                     <#if displayRequiredFields>
                         <p class="kp-hint"><span class="kp-required">*</span> ${msg("requiredFields")}</p>
