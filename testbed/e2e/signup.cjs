@@ -96,8 +96,7 @@ const teacherEmail = `t${stamp}@signup.test`;
     await p.click("text=Create an account");
     await expectText(p, "Creating an account for DINO");
     await shot(p, "teacher-1-start");
-    await p.click("text=I'm a teacher");
-    await p.click("button:has-text('Continue')");
+    await p.click("button:has-text('Create teacher account')");
     await register(p, { email: teacherEmail, first: "Tara", last: "Teacher" });
     await p.waitForURL(`${DINO}/**`, { timeout: 15000 });
     await expectText(p, "Hello Tara Teacher");
@@ -121,8 +120,7 @@ const teacherEmail = `t${stamp}@signup.test`;
 
   const pupilEmail = `p${stamp}@signup.test`;
   await check("pupil aged 14 signs up, asks to join with the code, teacher lets them in", async (p) => {
-    await p.goto(`${UMS}/signup?app=dino-lite&return_to=${encodeURIComponent(`${DINO}/login`)}`);
-    await p.click("text=I'm a pupil");
+    await p.goto(`${UMS}/signup/pupil?app=dino-lite&return_to=${encodeURIComponent(`${DINO}/login`)}`);
     await p.selectOption("select[name=birth_month]", "1");
     await p.selectOption("select[name=birth_year]", String(new Date().getUTCFullYear() - 15));
     await shot(p, "pupil-1-age");
@@ -157,9 +155,9 @@ const teacherEmail = `t${stamp}@signup.test`;
     await shot(p, "pupil-3-too-young");
   });
 
-  await check("someone with an account uses 'sign in instead' and goes straight back", async (p) => {
+  await check("someone with an account uses 'Sign in' and goes straight back", async (p) => {
     await p.goto(`${UMS}/signup?app=dino-lite&return_to=${encodeURIComponent(`${DINO}/login`)}`);
-    await p.click("text=Sign in instead");
+    await p.click("a:has-text('Sign in')");
     await p.fill("#username", teacherEmail);
     await p.fill("#password", PW);
     await p.click("#kc-login");

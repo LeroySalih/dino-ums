@@ -28,7 +28,10 @@ App "Create an account" ─> UMS /signup?app=<client id>&return_to=<url>
 - Keycloak's own sign-in page links "Create an account" to UMS's page (theme
   property `umsSignupUrl`, from `UMS_SIGNUP_URL`), so the age gate can't be
   skipped from there.
-- **Sign in instead**: someone who already has an account (for example from
+- The start page has just two buttons (Leroy, Dec 4): **Create teacher
+  account** (straight to Keycloak's form; country Saudi Arabia) and **Sign in**.
+  Pupil self-signup is at `/signup/pupil`, for apps that want to link to it.
+- **Sign in**: someone who already has an account (for example from
   DINO) goes through the normal sign-in and comes straight back, with the app
   added.
 - A Keycloak login with no UMS account (for example made in the admin

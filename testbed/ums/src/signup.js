@@ -226,17 +226,15 @@ const countrySelect = (selected = "SA") => `<div class="kp-field"><label class="
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
+// Just two buttons (Leroy, Dec 4): create a teacher account, or sign in.
+// Pupil self-signup still works at /signup/pupil for apps that link to it.
 function startPage(res, { app, returnTo, via, note }) {
   const signedIn = via === "signin";
   page({ title: signedIn ? "Finish setting up" : "Create your account", app, body: `
 ${note ? `<p class="kp-alert kp-alert-warning" role="status">${esc(note)}</p>` : ""}
-<p class="kp-lead">${signedIn ? "One more step. Who are you?" : "One account for every mr-salih.org app. Who are you?"}</p>
-<ul class="kp-list">
-<li><a class="kp-sso" href="/signup/teacher${qs(app, returnTo, { via })}"><span class="kp-choice-body kp-choice-fill"><span class="kp-choice-title">I'm a teacher</span><span class="kp-choice-text">Make classes and add your pupils.</span></span><span class="kp-choice-arrow" aria-hidden="true"></span></a></li>
-<li><a class="kp-sso" href="/signup/pupil${qs(app, returnTo, { via })}"><span class="kp-choice-body kp-choice-fill"><span class="kp-choice-title">I'm a pupil</span><span class="kp-choice-text">Sign up with your own email.</span></span><span class="kp-choice-arrow" aria-hidden="true"></span></a></li>
-</ul>
-<p class="kp-hint">Got a pupil card from your teacher? You don't need to sign up. Use <strong>Pupil card sign-in</strong> in the app.</p>
-${signedIn ? "" : `<p class="kp-info">Already have an account (for example from Dino)? <a class="kp-textlink" href="/signup/existing${qs(app, returnTo)}">Sign in instead</a></p>`}` }, res);
+<form class="kp-form" method="post" action="/signup">${hidden(app, returnTo, { kind: "teacher", country: "SA", via })}
+<button class="kp-btn kp-primary" type="submit">Create teacher account</button></form>
+${signedIn ? "" : `<a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/existing${qs(app, returnTo)}">Sign in</a>`}` }, res);
 }
 
 function teacherPage(res, { app, returnTo, via, error }) {
