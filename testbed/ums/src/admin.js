@@ -162,7 +162,9 @@ admin.get("/groups", route("admin.read.groups", async (db, req) => {
             (select count(*) from school s where s.group_id = g.id and not s.is_personal)::int as schools,
             (select count(*) from person p where p.group_id = g.id and p.status = 'active')::int as people,
             (select count(*) from class c where c.group_id = g.id and c.status = 'active')::int as classes,
-            (select plan_code from subscription sub where sub.group_id = g.id and sub.status = 'active') as plan
+            (select plan_code from subscription sub where sub.group_id = g.id and sub.status = 'active' and sub.scope = '*') as plan,
+            (select coalesce(json_object_agg(sub.scope, sub.plan_code), '{}') from subscription sub
+              where sub.group_id = g.id and sub.status = 'active' and sub.scope <> '*') as app_plans
        from "group" g
       where ($1::text is null or g.kind = $1) and ($2::text is null or g.status = $2)
         and ($3::text is null or (g.kind not in ('solo_teacher','personal') and g.name ilike '%' || $3 || '%'))
@@ -188,7 +190,7 @@ admin.get("/groups/:id", route("admin.read.group", async (db, req, a) => {
     `select p.id as person_id, short_name(p.given_name, p.family_name) as name, gr.role
        from group_role gr join person p on p.id = gr.person_id where p.group_id = $1 order by gr.role`, [id])).rows;
   const subscription = (await db.query(
-    `select id, plan_code, status, source, is_trial, starts_at, ends_at, ended_reason, paddle_status, paddle_subscription_id
+    `select id, scope, plan_code, status, source, is_trial, starts_at, ends_at, ended_reason, paddle_status, paddle_subscription_id
        from subscription where group_id = $1 order by starts_at desc limit 5`, [id])).rows;
   return { group: g, schools, group_admins, subscriptions: subscription };
 }));
@@ -518,7 +520,7 @@ admin.post("/guardianships/:id/status", route("admin.guardianship.change", async
 
 admin.get("/plans", route("admin.read.plans", async (db) => {
   const plans = (await db.query(
-    `select p.code, p.name, p.tier, p.is_default, p.active,
+    `select p.code, p.name, p.tier, p.app_code, p.rank, p.is_default, p.active,
             coalesce((select json_object_agg(f.app_code || '.' || f.feature_key, f.value) from plan_feature f where f.plan_code = p.code), '{}') as features
        from plan p order by p.tier, p.code`)).rows;
   return { plans };
@@ -529,9 +531,10 @@ admin.put("/groups/:id/subscription", route("admin.subscription.change", async (
   const groupId = uuid(req.params.id, "group id");
   const b = req.body ?? {};
   await one(db, `select id from "group" where id = $1 and status = 'active'`, [groupId], "active group");
-  const plan = await one(db, `select code from plan where code = $1 and active`, [need(b.plan_code, "plan_code")], "active plan");
+  const plan = await one(db, `select code, coalesce(app_code, '*') as scope from plan where code = $1 and active`, [need(b.plan_code, "plan_code")], "active plan");
+  // Plans are per app: this replaces only the group's plan for the same app (or its base plan).
   const before = (await db.query(`select id, plan_code, ends_at, source, paddle_subscription_id from subscription
-                                    where group_id = $1 and status = 'active' for update`, [groupId])).rows[0] ?? null;
+                                    where group_id = $1 and status = 'active' and scope = $2 for update`, [groupId, plan.scope])).rows[0] ?? null;
   Object.assign(a, { targetType: "group", targetId: groupId, groupId, before });
   // Ending a Paddle subscription here does not stop Paddle billing them.
   if (before?.source === "paddle" && b.force !== true) {
@@ -539,9 +542,9 @@ admin.put("/groups/:id/subscription", route("admin.subscription.change", async (
   }
   if (before) await db.query(`update subscription set status = 'cancelled', ends_at = now(), ended_reason = 'admin_change' where id = $1`, [before.id]);
   const s = (await db.query(
-    `insert into subscription (group_id, plan_code, status, ends_at, billing_ref, created_by, source) values ($1,$2,'active',$3,$4,$5,'admin')
-     returning id, group_id, plan_code, status, starts_at, ends_at`,
-    [groupId, plan.code, date(b.ends_at, "ends_at"), b.billing_ref?.trim() || null, req.adminAccountId])).rows[0];
+    `insert into subscription (group_id, plan_code, status, ends_at, billing_ref, created_by, source, scope) values ($1,$2,'active',$3,$4,$5,'admin',$6)
+     returning id, group_id, scope, plan_code, status, starts_at, ends_at`,
+    [groupId, plan.code, date(b.ends_at, "ends_at"), b.billing_ref?.trim() || null, req.adminAccountId, plan.scope])).rows[0];
   a.after = { plan_code: s.plan_code, ends_at: s.ends_at };
   return { subscription: s, replaced: before ? before.plan_code : null };
 }));

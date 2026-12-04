@@ -141,7 +141,7 @@ export function registerTools(server, ums) {
   tool("list_plans", "List plans", "Plans and their per-app features.", {}, READ, () => ums("GET", "/plans"));
 
   tool("set_group_plan", "Change a group's plan",
-    "Ends the group's current subscription and starts one on the given plan. Entitlements are per group.",
+    "Ends the group's current subscription for the same app as the plan (or its base plan, for an all-apps plan like free) and starts one on the given plan. Entitlements are per group and app.",
     { group_id: id("Group"), plan_code: z.string().max(50), ends_at: z.string().optional().describe("ISO date, optional end"),
       billing_ref: z.string().max(200).optional(),
       force: z.boolean().optional().describe("Needed to replace a plan the group pays for in Paddle. Does not cancel Paddle billing.") },

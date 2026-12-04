@@ -109,7 +109,7 @@ REST + JSON under `/v1`. An OpenAPI file follows once this outline is agreed.
 |---|---|---|
 | GET | `/v1/groups/{id}/entitlements?app=dino` | Effective features for the group (any member) |
 | GET | `/v1/apps/{app}/entitlements/{group_id}` | Same, for the app's backend |
-| GET | `/v1/groups/{id}/subscription` | Plan and status (group admin, billing) |
+| GET | `/v1/groups/{id}/subscription` | Plan and status. `?app=` gives that app's plan; `subscriptions` lists the base plan and every per-app plan |
 | GET / POST / PATCH | `/v1/platform/plans`, `/v1/platform/plans/{code}/features` | Define plans (platform admin) |
 | POST | `/v1/platform/groups/{id}/subscriptions` | Start or change a subscription (offline billing: invoice/PO ref) |
 | POST | `/v1/platform/groups/{id}/grants` | Time-limited extras |

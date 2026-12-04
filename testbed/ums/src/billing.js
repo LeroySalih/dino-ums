@@ -15,24 +15,44 @@ import { notePaddleStatus, syncLicencePauses } from "./licences.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
-const SUB_COLS = `s.id, s.group_id, s.plan_code, p.name as plan_name, p.tier, s.status, s.source, s.is_trial,
+const SUB_COLS = `s.id, s.group_id, s.scope, s.plan_code, p.name as plan_name, p.tier, p.rank, s.status, s.source, s.is_trial,
   s.starts_at, s.ends_at, s.paddle_status, s.paddle_subscription_id`;
+
+/** A plan's scope: its app code, or "*" for a base plan that serves every app. */
+export async function scopeOf(db, planCode) {
+  const p = (await db.query(`select app_code from plan where code = $1`, [planCode])).rows[0];
+  if (!p) throw fail(400, "bad_request", `No plan ${planCode}`);
+  return p.app_code ?? "*";
+}
 
 const SYSTEM = { capacity: "system", via: "ums-billing" };
 
 // --- reading -------------------------------------------------------------------
 
-/** The group's active subscription (after ending any that are due). */
-export async function currentSubscription(db, groupId) {
+/** The group's active subscription in one scope ("*" = its base plan), after ending any that are due. */
+export async function currentSubscription(db, groupId, scope = "*") {
   await expireDue(db, { groupId });
   return (await db.query(
     `select ${SUB_COLS} from subscription s join plan p on p.code = s.plan_code
-      where s.group_id = $1 and s.status = 'active'`, [groupId])).rows[0] ?? null;
+      where s.group_id = $1 and s.status = 'active' and s.scope = $2`, [groupId, scope])).rows[0] ?? null;
 }
 
-/** Features of the group's current plan, for one app or all ("app.feature" keys). */
+/** All of the group's active subscriptions: its base plan and any per-app plans. */
+export async function activeSubscriptions(db, groupId) {
+  await expireDue(db, { groupId });
+  return (await db.query(
+    `select ${SUB_COLS} from subscription s join plan p on p.code = s.plan_code
+      where s.group_id = $1 and s.status = 'active' order by s.scope`, [groupId])).rows;
+}
+
+/** The plan that applies to one app: the group's plan for that app if it has one, else its base plan. */
+export async function planForApp(db, groupId, appCode) {
+  return (appCode ? await currentSubscription(db, groupId, appCode) : null) ?? await currentSubscription(db, groupId, "*");
+}
+
+/** Features of the group's plan for one app, or of its base plan for all apps ("app.feature" keys). */
 export async function entitlements(db, groupId, appCode = null) {
-  const sub = await currentSubscription(db, groupId);
+  const sub = await planForApp(db, groupId, appCode);
   if (!sub) return { subscription: null, features: {} };
   const rows = (await db.query(
     `select app_code, feature_key, value from plan_feature
@@ -45,7 +65,7 @@ export async function entitlements(db, groupId, appCode = null) {
 /** What a group member may see about the subscription. */
 export function publicSub(s) {
   return {
-    plan_code: s.plan_code, plan_name: s.plan_name, tier: s.tier, source: s.source, is_trial: s.is_trial,
+    app: s.scope === "*" ? null : s.scope, plan_code: s.plan_code, plan_name: s.plan_name, tier: s.tier, source: s.source, is_trial: s.is_trial,
     starts_at: s.starts_at, ends_at: s.ends_at,
     trial_days_left: s.is_trial && s.ends_at ? Math.max(0, Math.ceil((new Date(s.ends_at) - Date.now()) / 86_400_000)) : null,
     payment_status: s.source === "paddle" ? s.paddle_status : null,
@@ -54,22 +74,39 @@ export function publicSub(s) {
 
 // --- changing ------------------------------------------------------------------
 
-/** Ends the group's active subscription (if any) and starts `next`. Returns the new row. */
+/** Ends the group's active subscription in next's scope (if any) and starts `next`. Returns the new row. */
 async function replaceActive(db, groupId, next, { endStatus = "cancelled", reason }) {
   await db.query(`select id from "group" where id = $1 for update`, [groupId]);
-  const before = (await db.query(`select * from subscription where group_id = $1 and status = 'active' for update`, [groupId])).rows[0] ?? null;
+  const scope = await scopeOf(db, next.plan_code);
+  const before = (await db.query(`select * from subscription where group_id = $1 and status = 'active' and scope = $2 for update`,
+    [groupId, scope])).rows[0] ?? null;
   if (before) {
     await db.query(`update subscription set status = $2, ends_at = least(coalesce(ends_at, now()), now()), ended_reason = $3 where id = $1`,
       [before.id, endStatus, reason]);
   }
   const row = (await db.query(
     `insert into subscription (group_id, plan_code, status, starts_at, ends_at, source, is_trial, billing_ref, created_by,
-                               paddle_subscription_id, paddle_customer_id, paddle_status, paddle_price_id, paddle_updated_at)
-     values ($1,$2,'active',now(),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning *`,
+                               paddle_subscription_id, paddle_customer_id, paddle_status, paddle_price_id, paddle_updated_at, scope)
+     values ($1,$2,'active',now(),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning *`,
     [groupId, next.plan_code, next.ends_at ?? null, next.source, next.is_trial ?? false, next.billing_ref ?? null, next.created_by ?? null,
      next.paddle_subscription_id ?? null, next.paddle_customer_id ?? null, next.paddle_status ?? null, next.paddle_price_id ?? null,
-     next.paddle_updated_at ?? null])).rows[0];
+     next.paddle_updated_at ?? null, scope])).rows[0];
   return { before, after: row };
+}
+
+/**
+ * Ends one active subscription. A base plan is always replaced by the default
+ * free plan; a per-app plan simply ends, leaving the base plan to apply.
+ * Returns the replacement row, or null.
+ */
+async function endActive(db, row, { endStatus, reason }) {
+  if (row.scope === "*") {
+    const { after } = await replaceActive(db, row.group_id, { plan_code: await defaultPlan(db), source: "default" }, { endStatus, reason });
+    return after;
+  }
+  await db.query(`update subscription set status = $2, ends_at = least(coalesce(ends_at, now()), now()), ended_reason = $3 where id = $1`,
+    [row.id, endStatus, reason]);
+  return null;
 }
 
 async function defaultPlan(db) {
@@ -85,19 +122,18 @@ async function defaultPlan(db) {
  */
 export async function expireDue(db, { groupId = null } = {}) {
   const due = (await db.query(
-    `select id, group_id, is_trial, source, plan_code from subscription
+    `select id, group_id, scope, is_trial, source, plan_code from subscription
       where status = 'active' and ends_at is not null and ends_at <= now() and ($1::uuid is null or group_id = $1)`, [groupId])).rows;
   if (!due.length) return 0;
-  const free = await defaultPlan(db);
   for (const s of due) {
     const reason = s.is_trial ? "trial_ended" : s.source === "paddle" ? "paid_period_lapsed" : "ended";
     // Re-check under the lock: another sweep may have done it.
     await db.query(`select id from "group" where id = $1 for update`, [s.group_id]);
     const still = await db.query(`select 1 from subscription where id = $1 and status = 'active' and ends_at <= now()`, [s.id]);
     if (!still.rowCount) continue;
-    const { after } = await replaceActive(db, s.group_id, { plan_code: free, source: "default" }, { endStatus: "expired", reason });
-    await audit(db, { ...SYSTEM, groupId: s.group_id, action: `billing.${reason}`, targetType: "subscription", targetId: after.id,
-      before: { plan_code: s.plan_code, source: s.source }, after: { plan_code: free } });
+    const after = await endActive(db, s, { endStatus: "expired", reason });
+    await audit(db, { ...SYSTEM, groupId: s.group_id, action: `billing.${reason}`, targetType: "subscription", targetId: after?.id ?? s.id,
+      before: { plan_code: s.plan_code, source: s.source }, after: { plan_code: after?.plan_code ?? null, scope: s.scope } });
   }
   return due.length;
 }
@@ -154,14 +190,16 @@ export async function billingCapacity(db, ctx) {
  * email domains, or (for a solo teacher group) the signed-in account has had
  * a trial before.
  */
-export async function startTrial(db, { groupId, accountId, personId, capacity, via }) {
-  const plan = (await db.query(`select code, tier from plan where code = $1 and active`, [config.billing.trialPlan])).rows[0];
-  if (!plan || plan.tier !== "paid") throw new Error(`UMS_TRIAL_PLAN ${config.billing.trialPlan} is not an active paid plan`);
+export async function startTrial(db, { groupId, accountId, personId, capacity, via, planCode = null }) {
+  if (!(config.billing.trialDays > 0)) throw fail(403, "trials_off", "Free trials are not offered");
+  const code = planCode ?? config.billing.trialPlan;
+  const plan = (await db.query(`select code, tier from plan where code = $1 and active`, [code])).rows[0];
+  if (!plan || plan.tier !== "paid") throw fail(400, "bad_request", `${code} is not an active paid plan`);
   const g = (await db.query(`select id, kind, status from "group" where id = $1 for update`, [groupId])).rows[0];
   if (!g || g.status !== "active") throw fail(404, "not_found", "No such active group");
   if (g.kind === "personal") throw fail(403, "forbidden", "Personal groups cannot start a trial");
 
-  const cur = await currentSubscription(db, groupId);
+  const cur = await currentSubscription(db, groupId, await scopeOf(db, plan.code));
   if (cur?.tier === "paid") throw fail(409, cur.is_trial ? "trial_active" : "already_paid",
     cur.is_trial ? "This group's trial is already running" : "This group is already on a paid plan");
 
@@ -211,8 +249,8 @@ export async function createCheckout(db, { groupId, priceId, planCode }) {
   if (!priceId && prices.length > 1) throw fail(400, "price_required", `Choose one of: ${prices.map((p) => p.paddle_price_id).join(", ")}`);
   const price = prices[0];
 
-  const cur = await currentSubscription(db, groupId);
-  if (cur?.source === "paddle") throw fail(409, "already_paid", "This group already has a paid subscription");
+  const cur = await currentSubscription(db, groupId, await scopeOf(db, price.plan_code));
+  if (cur?.source === "paddle") throw fail(409, "already_paid", "This group already has a paid subscription for this app");
   const known = (await db.query(
     `select paddle_customer_id from subscription where group_id = $1 and paddle_customer_id is not null order by starts_at desc limit 1`,
     [groupId])).rows[0];
@@ -265,7 +303,8 @@ export async function applyPaddleEvent(db, evt) {
   if (!groupId) return record("unmatched", null, subId, "no UMS group for this subscription");
 
   await db.query(`select id from "group" where id = $1 for update`, [groupId]);
-  const active = (await db.query(`select * from subscription where group_id = $1 and status = 'active'`, [groupId])).rows[0] ?? null;
+  const mine = (await db.query(`select * from subscription where group_id = $1 and status = 'active' and paddle_subscription_id = $2`,
+    [groupId, subId])).rows[0] ?? null;
   const updatedAt = d.updated_at ? new Date(d.updated_at) : evt.occurred_at ? new Date(evt.occurred_at) : new Date();
   const last = (await db.query(
     `select max(paddle_updated_at) t from subscription where paddle_subscription_id = $1`, [subId])).rows[0].t;
@@ -279,6 +318,8 @@ export async function applyPaddleEvent(db, evt) {
     const map = (await db.query(
       `select pp.paddle_price_id, pp.plan_code from plan_price pp where pp.paddle_price_id = any($1::text[])`, [priceIds])).rows;
     if (!map.length) return record("unmatched", groupId, subId, `no plan for price(s) ${priceIds.join(",")}`);
+    const active = mine ?? (await db.query(`select * from subscription where group_id = $1 and status = 'active' and scope = $2`,
+      [groupId, await scopeOf(db, map[0].plan_code)])).rows[0] ?? null;
     const periodEnd = d.current_billing_period?.ends_at ?? null;
     const endsAt = periodEnd ? new Date(new Date(periodEnd).getTime() + config.billing.paidGraceDays * 86_400_000).toISOString() : null;
     const fields = {
@@ -302,14 +343,13 @@ export async function applyPaddleEvent(db, evt) {
     return record("applied", groupId, subId, status);
   }
 
-  // canceled, paused (or anything else not entitled): back to free, if this
-  // subscription is the group's current one.
-  if (active?.paddle_subscription_id === subId) {
-    const free = await defaultPlan(db);
-    await db.query(`update subscription set paddle_status = $2, paddle_updated_at = $3 where id = $1`, [active.id, status, updatedAt.toISOString()]);
-    const { after } = await replaceActive(db, groupId, { plan_code: free, source: "default" }, { reason: `paddle_${status}` });
-    await audit(db, { ...SYSTEM, groupId, action: "billing.paddle_end", targetType: "subscription", targetId: after.id,
-      before: { plan_code: active.plan_code, paddle_status: active.paddle_status }, after: { plan_code: free, paddle_status: status } });
+  // canceled, paused (or anything else not entitled): this plan ends, if it
+  // is one of the group's current ones (a base plan falls back to free).
+  if (mine) {
+    await db.query(`update subscription set paddle_status = $2, paddle_updated_at = $3 where id = $1`, [mine.id, status, updatedAt.toISOString()]);
+    const after = await endActive(db, mine, { endStatus: "cancelled", reason: `paddle_${status}` });
+    await audit(db, { ...SYSTEM, groupId, action: "billing.paddle_end", targetType: "subscription", targetId: after?.id ?? mine.id,
+      before: { plan_code: mine.plan_code, paddle_status: mine.paddle_status }, after: { plan_code: after?.plan_code ?? null, paddle_status: status } });
     return record("applied", groupId, subId, status);
   }
   await db.query(`update subscription set paddle_status = $2, paddle_updated_at = $3 where paddle_subscription_id = $1`,
