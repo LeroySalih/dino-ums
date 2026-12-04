@@ -134,6 +134,17 @@ export function registerTools(server, ums) {
     { account_id: id("Account"), status: z.enum(["active", "suspended"]) },
     DESTRUCTIVE, (a) => ums("POST", `/accounts/${a.account_id}/status`, { body: { status: a.status } }));
 
+  tool("remove_person", "Remove a person (duplicates and mistakes)",
+    "Removes one person (pupil, teacher or any role): their memberships, class places, group roles, guardian links and activity. "
+    + "Their solo teacher or personal group goes too if nobody else is in it. Their login is deleted only if it has no other person; "
+    + "otherwise it is left alone. Refuses if their group has billing history or a licence, if they are the only owner of a group with other people, "
+    + "or if the login is a platform admin's. Without confirm it only previews and changes nothing: always preview, show the user, and get their yes "
+    + "before sending confirm: true. For real people who leave, end their membership instead (they get the 90-day retention).",
+    { person_id: id("Person"), confirm: z.boolean().optional().describe("true to remove; leave out to preview") },
+    DESTRUCTIVE, (a) => a.confirm === true
+      ? ums("POST", `/people/${a.person_id}/remove`, { body: { confirm: true } })
+      : ums("GET", `/people/${a.person_id}/removal`));
+
   // --- guardians -------------------------------------------------------------
 
   tool("list_guardianships", "List guardianships", "Guardian-pupil links in a group or for one person, as ids and short names.",

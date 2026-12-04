@@ -181,6 +181,13 @@ await step("set_account_status suspends in Keycloak too, then reactivates", asyn
   await call(c, "set_account_status", { account_id: ids.teacherAccount, status: "suspended" });
   await call(c, "set_account_status", { account_id: ids.teacherAccount, status: "active" });
 });
+await step("remove_person previews without confirm and changes nothing", async () => {
+  const r = await call(c, "remove_person", { person_id: ids.pupil });
+  assert.equal(r.dry_run, true);
+  assert.equal(r.group.action, "keep");
+  assert.equal(r._keycloakSub, undefined);
+  assert.equal((await call(c, "get_person", { person_id: ids.pupil })).person.status, "active");
+});
 await step("list_plans / set_group_plan", async () => {
   const { plans } = await call(c, "list_plans");
   assert.ok(plans.some((p) => p.code === "school"));

@@ -21,6 +21,7 @@ import { config } from "./config.js";
 import { pool, query } from "./db.js";
 import { audit } from "./people.js";
 import * as keycloak from "./keycloak.js";
+import { planRemoval, removePerson } from "./removal.js";
 import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
 
 const kc = config.keycloak;
@@ -390,6 +391,36 @@ admin.get("/people/:id", route("admin.read.person", async (db, req, a) => {
        from guardianship g join person o on o.id = g.pupil_person_id where g.guardian_person_id = $1`, [id])).rows;
   const group_roles = (await db.query(`select role from group_role where person_id = $1`, [id])).rows.map((r) => r.role);
   return { person: p, group_roles, memberships, classes, guardians, children };
+}));
+
+// Removing a person (duplicates and mistakes; see src/removal.js). The preview
+// changes nothing; the removal needs confirm: true and refuses with the same
+// blockers the preview shows. The audit row keeps ids and counts, no names.
+const auditPlan = ({ person, removes, group, account }) => ({
+  person_id: person.person_id, group_id: person.group_id, removes, group: { id: group.id, kind: group.kind, action: group.action },
+  account: { id: account.id, action: account.action, other_people: account.other_people } });
+
+admin.get("/people/:id/removal", route("admin.read.person_removal", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  const { _keycloakSub, ...plan } = await planRemoval(db, id, { adminAccountId: req.adminAccountId });
+  Object.assign(a, { targetType: "person", targetId: id, groupId: plan.person.group_id });
+  return { dry_run: true, ...plan,
+    next: plan.can_remove ? "Nothing changed. Send confirm: true to remove." : "Nothing changed. This person cannot be removed until the blockers are dealt with." };
+}));
+
+admin.post("/people/:id/remove", route("admin.person.remove", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  Object.assign(a, { targetType: "person", targetId: id });
+  if (req.body?.confirm !== true) throw fail(400, "confirm_required", "Send confirm: true to remove. Preview first with GET /people/:id/removal.");
+  let r;
+  try {
+    r = await removePerson(db, id, { adminAccountId: req.adminAccountId, deleteLogin: (sub) => keycloak.deleteUser(sub) });
+  } catch (e) {
+    if (e.plan) Object.assign(a, { groupId: e.plan.person.group_id });
+    throw e;
+  }
+  Object.assign(a, { groupId: r.person.group_id, after: auditPlan(r) });
+  return r;
 }));
 
 // --- memberships ---------------------------------------------------------------
