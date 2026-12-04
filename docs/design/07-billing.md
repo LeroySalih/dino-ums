@@ -138,6 +138,18 @@ It refuses `PADDLE_ENV=production` unless given `--production`.
 Run it inside the `ums` container, which has the database URL. For testing,
 all three plans unlock the same as School.
 
+## Testing a checkout from the server
+
+There is no billing page in an app yet, so `scripts/billing-test.js` drives
+it from the `ums` container: `new-group` (a throwaway standalone school on
+Free), `trial <group>`, `checkout <group> <plan|price>` (prints Paddle's
+checkout URL; sandbox only unless `--production`) and `status <group>` (plan
+plus that group's Paddle events).
+
+The checkout URL opens `https://UMS_DOMAIN/billing/checkout?_ptxn=...`, a
+plain page that loads Paddle.js with `PADDLE_CLIENT_TOKEN` and opens the
+checkout. Set that page as Paddle's default payment link.
+
 ## Not done yet
 
 - A billing page in an app (trial button, upgrade, "trial ends in N days").
