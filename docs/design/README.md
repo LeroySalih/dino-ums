@@ -10,6 +10,7 @@ Draft for review. Each file is short enough to read on its own.
 | [04-migration-from-dino.md](04-migration-from-dino.md) | How DINO's tables map across, and the cut-over in phases |
 | [05-app-fit-kerf.md](05-app-fit-kerf.md) | Check that the design fits a second app (Kerf Sabre) |
 | [06-open-questions.md](06-open-questions.md) | Decisions still needed from Leroy |
+| [07-billing.md](07-billing.md) | Plans, 7-day trials in UMS, paid plans through Paddle |
 
 ## Vocabulary
 

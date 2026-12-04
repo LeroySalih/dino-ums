@@ -143,8 +143,24 @@ export function registerTools(server, ums) {
   tool("set_group_plan", "Change a group's plan",
     "Ends the group's current subscription and starts one on the given plan. Entitlements are per group.",
     { group_id: id("Group"), plan_code: z.string().max(50), ends_at: z.string().optional().describe("ISO date, optional end"),
-      billing_ref: z.string().max(200).optional() },
+      billing_ref: z.string().max(200).optional(),
+      force: z.boolean().optional().describe("Needed to replace a plan the group pays for in Paddle. Does not cancel Paddle billing.") },
     WRITE, ({ group_id, ...body }) => ums("PUT", `/groups/${group_id}/subscription`, { body }));
+
+  tool("list_billing_prices", "List Paddle prices",
+    "Which Paddle price ids buy which UMS plan, for this server's Paddle environment (sandbox or production).",
+    {}, READ, () => ums("GET", "/billing/prices"));
+
+  tool("set_billing_price", "Map a Paddle price to a plan",
+    "Says which paid UMS plan a Paddle price (pri_...) buys, so checkout can offer it and webhooks can apply it. active: false stops offering it.",
+    { price_id: z.string().regex(/^pri_[a-z0-9]+$/).describe("Paddle price id"), plan_code: z.string().max(50),
+      label: z.string().max(100).optional().describe("e.g. Annual"), active: z.boolean().optional() },
+    WRITE, ({ price_id, ...body }) => ums("PUT", `/billing/prices/${price_id}`, { body }));
+
+  tool("billing_events", "Billing events",
+    "Trial and paid-plan counts, and recent Paddle webhooks with what UMS did with each (applied, ignored, stale, unmatched, error). Ids and statuses only.",
+    { group_id: id("Group").optional(), outcome: z.enum(["applied", "ignored", "stale", "unmatched", "error"]).optional(), ...page },
+    READ, (a) => ums("GET", "/billing/events", { query: a }));
 
   // --- activity, audit, migrations -------------------------------------------
 

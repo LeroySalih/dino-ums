@@ -9,7 +9,9 @@
     "import:dino": "node scripts/import-dino.js",
     "compare:dino": "node scripts/compare-dino.js",
     "seed:extra": "node scripts/seed-extra.js",
-    "make-admin": "node scripts/make-platform-admin.js"
+    "make-admin": "node scripts/make-platform-admin.js",
+    "test": "node --test test/*.test.js",
+    "paddle:catalog": "node scripts/paddle-catalog.js"
   },
   "dependencies": {
     "express": "^5.1.0",

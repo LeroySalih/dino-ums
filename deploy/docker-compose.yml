@@ -104,6 +104,11 @@ services:
       KC_UMS_CLIENT_SECRET: ${UMS_BACKEND_CLIENT_SECRET}
       UMS_APPS: ${UMS_APPS:-dino=dino}
       UMS_ADMIN_AUDIENCE: https://${UMS_DOMAIN}/mcp
+      PADDLE_ENV: ${PADDLE_ENV:-sandbox}
+      PADDLE_API_KEY: ${PADDLE_API_KEY:-}
+      PADDLE_WEBHOOK_SECRET: ${PADDLE_WEBHOOK_SECRET:-}
+      UMS_TRIAL_PLAN: ${UMS_TRIAL_PLAN:-school}
+      UMS_TRIAL_DAYS: ${UMS_TRIAL_DAYS:-7}
     volumes:
       - ums-data:/app/data          # the context-token signing key; backed up nightly
     depends_on:
