@@ -107,7 +107,8 @@ unless `force: true` (ending it in UMS does not stop Paddle billing).
    subscription events above; copy its secret key.
 4. On the server, in `deploy/.env`: `PADDLE_ENV=sandbox`, `PADDLE_API_KEY`,
    `PADDLE_WEBHOOK_SECRET`. Restart `ums`.
-5. From Claude: `set_billing_price` with the sandbox price id and `school`.
+5. Link the prices: `docker compose exec ums node scripts/paddle-catalog.js --map`
+   (or `set_billing_price` from Claude for a single price).
 6. Test with Paddle's sandbox test cards, then repeat 1-5 against the live
    account with `PADDLE_ENV=production`.
 
@@ -131,6 +132,11 @@ docker compose exec ums node scripts/paddle-catalog.js
 ```
 
 It refuses `PADDLE_ENV=production` unless given `--production`.
+
+`--map` also links each price to the UMS plan with the same key (`starter`,
+`pro`, `advanced`, added by migration `004_paid_plans.sql`) in `plan_price`.
+Run it inside the `ums` container, which has the database URL. For testing,
+all three plans unlock the same as School.
 
 ## Not done yet
 

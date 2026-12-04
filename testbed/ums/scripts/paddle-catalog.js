@@ -6,6 +6,9 @@
 //   docker compose exec ums node scripts/paddle-catalog.js            (on the server)
 //   ... --dry-run      show what would change, change nothing
 //   ... --production   required when PADDLE_ENV=production
+//   ... --map          also link each price to the UMS plan of the same key
+//                      (starter, pro, advanced) in UMS's plan_price table.
+//                      Needs UMS_DATABASE_URL, so run it in the ums container.
 //
 // Prices: no trial (the 7-day trial runs in UMS, Leroy Dec 4, 2026), tax added
 // on top (tax_mode external), country overrides for GB, IE and AU.
@@ -32,6 +35,7 @@ const env = process.env.PADDLE_ENV || "sandbox";
 const base = process.env.PADDLE_API_BASE || API[env];
 const key = process.env.PADDLE_API_KEY;
 const dryRun = process.argv.includes("--dry-run");
+const mapPlans = process.argv.includes("--map");
 
 if (!base) die(`PADDLE_ENV must be sandbox or production, not ${env}`);
 if (!key) die("PADDLE_API_KEY is not set (put it in deploy/.env, never in chat or git)");
@@ -121,6 +125,28 @@ for (const plan of CATALOG) {
     rows.push({ kind: "price", plan: plan.name, interval: interval === "month" ? "monthly" : "annual", id: price?.id ?? "(new)", action,
       amounts: Object.entries(plan[interval]).map(([c, a]) => `${c} ${(Number(a) / 100).toFixed(2)}`).join(", ") });
   }
+}
+
+if (mapPlans) {
+  if (!process.env.UMS_DATABASE_URL) die("--map needs UMS_DATABASE_URL (run it in the ums container)");
+  const { default: pg } = await import("pg");
+  const db = new pg.Client({ connectionString: process.env.UMS_DATABASE_URL });
+  await db.connect();
+  const plans = new Set((await db.query(`select code from plan where tier = 'paid' and active`)).rows.map((r) => r.code));
+  for (const r of rows) {
+    if (r.kind !== "price") continue;
+    const code = CATALOG.find((p) => p.name === r.plan).key;
+    if (!plans.has(code)) { r.action += `, no UMS plan '${code}'`; continue; }
+    if (r.id === "(new)") { r.action += `, would map to ${code}`; continue; }
+    if (!dryRun) {
+      await db.query(
+        `insert into plan_price (paddle_price_id, plan_code, label, active) values ($1,$2,$3,true)
+         on conflict (paddle_price_id) do update set plan_code = excluded.plan_code, label = excluded.label, active = true`,
+        [r.id, code, r.interval === "monthly" ? "Monthly" : "Annual"]);
+    }
+    r.action += `, ${dryRun ? "would map" : "mapped"} to ${code}`;
+  }
+  await db.end();
 }
 
 console.log(`Paddle ${env}${dryRun ? " (dry run: nothing changed)" : ""}. Tax added on top; no trial on prices.\n`);
