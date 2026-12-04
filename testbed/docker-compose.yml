@@ -31,6 +31,7 @@ services:
       KC_HOSTNAME: http://localhost:8080
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
+      UMS_SIGNUP_URL: http://localhost:4000/signup   # the sign-in page's "Create an account" link
     ports: ["8080:8080"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -47,6 +48,8 @@ services:
       KC_PUBLIC_URL: http://localhost:8080
       KC_INTERNAL_URL: http://keycloak:8080
       DINO_DATABASE_URL: postgres://postgres:postgres@postgres:5432/dino
+      UMS_SMTP_HOST: mailpit          # school invitations; read them at http://localhost:8025
+      UMS_SMTP_PORT: "1025"
     ports: ["4000:4000"]
     volumes:
       - umskeys:/app/data
@@ -70,6 +73,12 @@ services:
 
   # The admin connector for Claude (MCP). Locally: http://localhost:4100/mcp,
   # for MCP Inspector. Claude itself needs a public HTTPS URL (see deploy/).
+  # Catches every email Keycloak sends (sign-up checks, password resets):
+  # read them at http://localhost:8025. Nothing leaves the testbed.
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports: ["8025:8025"]
+
   ums-mcp:
     build: ./ums-mcp
     environment:

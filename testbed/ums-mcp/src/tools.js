@@ -59,6 +59,20 @@ export function registerTools(server, ums) {
     { school_id: id("School"), decision: z.enum(["verified", "rejected", "unverified"]), note: z.string().max(500).optional() },
     WRITE, (a) => ums("POST", `/schools/${a.school_id}/verification`, { body: { decision: a.decision, note: a.note } }));
 
+  // --- staff invitations ----------------------------------------------------------
+
+  tool("invite_to_school", "Invite staff to a school",
+    "Invites someone by email to join a school as a teacher (default), school_admin or technician. They follow the link, sign up or sign in with that email, and become active staff at the school. UMS emails the link when it has email settings; otherwise the result has invite_url for you to send. The email is shown masked in results.",
+    { school_id: id("School"), email: z.string().email().max(254), role: z.enum(["teacher", "school_admin", "technician"]).optional() },
+    WRITE, (a) => ums("POST", "/invitations", { body: a }));
+
+  tool("list_school_invitations", "List a school's staff invitations",
+    "Staff invitations for one school, newest first, with masked emails and status (open, accepted, expired, revoked).",
+    { school_id: id("School") }, READ, (a) => ums("GET", "/invitations", { query: a }));
+
+  tool("revoke_invitation", "Withdraw an invitation", "Stops an open invitation link from working.",
+    { invitation_id: id("Invitation") }, DESTRUCTIVE, (a) => ums("POST", `/invitations/${a.invitation_id}/revoke`));
+
   // --- classes ---------------------------------------------------------------
 
   tool("list_classes", "List classes", "Classes in a school or group, with teacher and pupil counts. Send school_id or group_id.",

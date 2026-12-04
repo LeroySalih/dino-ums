@@ -1,7 +1,9 @@
 <#-- DINO sign-in page (email or username + password). Based on Keycloak 26.8 base/login/login.ftl. -->
 <#import "template.ftl" as layout>
 <#import "passkeys.ftl" as passkeys>
-<@layout.registrationLayout displayMessage=!messagesPerField.existsError('username','password') displayInfo=realm.password && realm.registrationAllowed && !registrationDisabled??; section>
+<#-- "Create an account" goes to UMS's sign-up page (age gate first), not straight to Keycloak's registration form. -->
+<#assign umsSignup = (properties.umsSignupUrl!"")>
+<@layout.registrationLayout displayMessage=!messagesPerField.existsError('username','password') displayInfo=realm.password && realm.registrationAllowed && !registrationDisabled?? && umsSignup?has_content; section>
     <#if section = "header">
         ${msg("loginAccountTitle")}
     <#elseif section = "form">
@@ -53,8 +55,8 @@
         <@passkeys.conditionalUIData />
         <script type="module" src="${url.resourcesPath}/js/dino-show-password.js"></script>
     <#elseif section = "info" >
-        <#if realm.password && realm.registrationAllowed && !registrationDisabled??>
-            <p id="kc-registration">${msg("noAccount")} <a tabindex="8" class="kp-textlink" href="${url.registrationUrl}">${msg("doRegister")}</a></p>
+        <#if realm.password && realm.registrationAllowed && !registrationDisabled?? && umsSignup?has_content>
+            <p id="kc-registration">${msg("noAccount")} <a tabindex="8" class="kp-textlink" href="${umsSignup}?app=${((client.clientId)!"")?url('UTF-8')}">${msg("doRegister")}</a></p>
         </#if>
     <#elseif section = "socialProviders" >
         <#if realm.password && social?? && social.providers?has_content>

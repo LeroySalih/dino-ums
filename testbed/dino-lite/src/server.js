@@ -59,6 +59,10 @@ async function getContext(s, groupId) {
   s.groupId = payload.grp;
 }
 
+// Sign-up lives in UMS (docs/design/08-sign-up.md): send people there, and
+// back to /login afterwards, where Keycloak already has them signed in.
+const signupUrl = () => `${cfg.umsPublic}/signup?${new URLSearchParams({ app: cfg.clientId, return_to: `${cfg.baseUrl}/login` })}`;
+
 // --- HTML ------------------------------------------------------------------
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -83,7 +87,8 @@ app.get("/", async (req, res) => {
   if (!s.claims) {
     return res.send(page("Sign in", `<div class="card"><h2>Sign in</h2>
       <p>Both buttons go to Keycloak. The second asks for the pupil card form (school code, pupil ID, PIN).</p>
-      <p><a class="btn" href="/login">Sign in with email</a> <a class="btn alt" href="/login?pupil=pin">Pupil card sign-in</a></p></div>
+      <p><a class="btn" href="/login">Sign in with email</a> <a class="btn alt" href="/login?pupil=pin">Pupil card sign-in</a></p>
+      <p>New here? <a href="${esc(signupUrl())}">Create an account</a> <span class="muted">(UMS's sign-up page; you come back here signed in)</span></p></div>
       <div class="card"><h3>Test logins</h3><p class="muted">See testbed/README.md for the full list. DINO users keep their DINO password (<code>Dino-test-1</code>); Keycloak checks the imported bcrypt hash and re-hashes it on first sign-in.</p></div>`));
   }
   if (s.claims.exp * 1000 < Date.now()) {
@@ -121,7 +126,14 @@ app.get("/callback", async (req, res, next) => {
     if (!r.ok) throw new Error(`token exchange: ${JSON.stringify(tok)}`);
     if (decodeJwt(tok.id_token).nonce !== s.nonce) throw new Error("nonce mismatch");
     Object.assign(s, { kcAccess: tok.access_token, kcRefresh: tok.refresh_token, idToken: tok.id_token, state: null, verifier: null });
-    const { groups } = await ums("/v1/me/groups", s.kcAccess);
+    let groups;
+    try {
+      ({ groups } = await ums("/v1/me/groups", s.kcAccess));
+    } catch (e) {
+      // A Keycloak login that never finished UMS sign-up.
+      if (e.ums?.error === "signup_required") return res.redirect(signupUrl());
+      throw e;
+    }
     s.groups = groups;
     if (groups.length === 0) throw Object.assign(new Error("UMS knows this account but it has no active group"), { status: 403 });
     if (groups.length > 1) return res.redirect("/pick-group");
@@ -172,13 +184,20 @@ async function dashboard(s) {
     if (cap.r === "teacher" || cap.r === "school_admin") {
       const { classes } = await ums("/v1/me/classes", s.context);
       const mine = classes.filter((x) => x.role === "teacher");
-      parts.push(`<div class="card"><h3>Classes you teach</h3>${mine.length ? `<table><tr><th>Code (DINO group_id)</th><th>Name</th><th>School</th><th></th></tr>${mine.map((x) => `<tr><td><code>${esc(x.code)}</code></td><td>${esc(x.name)}</td><td>${esc(x.school_name)}</td><td><a href="/classes/${esc(x.id)}">roster</a></td></tr>`).join("")}</table>` : '<p class="muted">None.</p>'}</div>`);
+      parts.push(`<div class="card"><h3>Classes you teach</h3>${mine.length ? `<table><tr><th>Code (DINO group_id)</th><th>Name</th><th>School</th><th>Join code</th><th></th></tr>${mine.map((x) => `<tr><td><code>${esc(x.code ?? "")}</code></td><td>${esc(x.name)}</td><td>${esc(x.school_name)}</td><td><code>${esc(x.join_code ?? "")}</code></td><td><a href="/classes/${esc(x.id)}">roster</a></td></tr>`).join("")}</table>` : '<p class="muted">None.</p>'}
+        <form method="post" action="/classes" style="margin-top:12px"><input name="name" placeholder="New class name" required>
+        <select name="join_policy"><option value="approval">Pupils with the code wait for your yes</option><option value="open">Pupils with the code join at once</option></select>
+        <button class="btn">Make class</button></form></div>`);
       break;
     }
   }
   if (c.caps.some((x) => x.r === "pupil")) {
     const { classes } = await ums("/v1/me/classes", s.context);
     parts.push(`<div class="card"><h3>Your classes</h3><ul>${classes.filter((x) => x.role === "pupil").map((x) => `<li><code>${esc(x.code)}</code> ${esc(x.subject ?? "")}</li>`).join("")}</ul></div>`);
+  }
+  if (!c.caps.some((x) => x.r === "teacher" || x.r === "school_admin")) {
+    parts.push(`<div class="card"><h3>Join a class</h3><form method="post" action="/join"><input name="join_code" placeholder="Code from your teacher" required> <button class="btn">Join</button></form>${s.flash ?? ""}</div>`);
+    s.flash = null;
   }
   if (c.caps.some((x) => x.r === "guardian")) {
     const { children } = await ums("/v1/me/children", s.context);
@@ -193,7 +212,11 @@ app.get("/classes/:id", async (req, res, next) => {
     const s = session(req, res);
     if (!s.context) return res.redirect("/");
     const r = await ums(`/v1/classes/${encodeURIComponent(req.params.id)}/members`, s.context);
-    const flash = s.flash; s.flash = null;
+    const { requests } = await ums(`/v1/classes/${encodeURIComponent(req.params.id)}/join-requests`, s.context);
+    const flash = (s.flash ?? "") + (requests.length ? `<h3>Waiting to join</h3><table>${requests.map((q) => `<tr><td>${esc(q.given_name)} ${esc(q.family_name ?? "")}</td>
+      <td><form method="post" action="/classes/${esc(req.params.id)}/requests/${esc(q.person_id)}/approve"><button class="btn">Let in</button></form></td>
+      <td><form method="post" action="/classes/${esc(req.params.id)}/requests/${esc(q.person_id)}/reject"><button class="btn alt">Turn away</button></form></td></tr>`).join("")}</table>` : "");
+    s.flash = null;
     res.send(page(r.class.code, `<div class="card"><h2><code>${esc(r.class.code)}</code> ${esc(r.class.name !== r.class.code ? r.class.name : "")}</h2>
       <p class="muted">Allowed as <code>${esc(r.capacity)}</code></p>${flash ?? ""}
       <table><tr><th>Name</th><th>Role</th><th>Sign-in</th><th></th></tr>${r.members.map((m) => `<tr><td>${esc(m.given_name)} ${esc(m.family_name)}</td><td>${esc(m.role)}</td>
@@ -205,12 +228,44 @@ app.get("/classes/:id", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+app.post("/classes", async (req, res, next) => {
+  try {
+    const s = session(req, res);
+    await ums("/v1/classes", s.context, { method: "POST", body: { name: req.body.name, join_policy: req.body.join_policy } });
+    await getContext(s, s.groupId);   // the new class is in caps from the next token
+    res.redirect("/");
+  } catch (e) { next(e); }
+});
+
+app.post("/join", async (req, res, next) => {
+  try {
+    const s = session(req, res);
+    const r = await ums("/v1/classes/join", s.kcAccess, { method: "POST", body: { join_code: req.body.join_code } });
+    ({ groups: s.groups } = await ums("/v1/me/groups", s.kcAccess));
+    if (r.status === "active") {
+      await getContext(s, r.group_id);   // the class lives in the teacher's group
+    } else {
+      s.flash = `<p class="ok">Asked to join ${esc(r.class_name)}. Your teacher needs to say yes.</p>`;
+    }
+    res.redirect("/");
+  } catch (e) { next(e); }
+});
+
 app.post("/classes/:id/pupils", async (req, res, next) => {
   try {
     const s = session(req, res);
     const r = await ums(`/v1/classes/${encodeURIComponent(req.params.id)}/pupils`, s.context, { method: "POST",
       body: [{ given_name: req.body.given_name, family_name: req.body.family_name || undefined, pupil_id: req.body.pupil_id || undefined }] });
     s.flash = r.pupils.map((p) => `<p class="ok">Created. Card: school code <code>${esc(p.school_code)}</code>, pupil ID <code>${esc(p.pupil_id)}</code>, PIN <code>${esc(p.pin)}</code> (shown once)</p>`).join("");
+    res.redirect(`/classes/${encodeURIComponent(req.params.id)}`);
+  } catch (e) { next(e); }
+});
+
+app.post("/classes/:id/requests/:person/:verb", async (req, res, next) => {
+  try {
+    const s = session(req, res);
+    const verb = req.params.verb === "approve" ? "approve" : "reject";
+    await ums(`/v1/classes/${encodeURIComponent(req.params.id)}/join-requests/${encodeURIComponent(req.params.person)}/${verb}`, s.context, { method: "POST" });
     res.redirect(`/classes/${encodeURIComponent(req.params.id)}`);
   } catch (e) { next(e); }
 });

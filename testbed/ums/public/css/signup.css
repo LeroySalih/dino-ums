@@ -1,0 +1,6 @@
+/* Bits UMS's sign-up pages need on top of the theme's dino.css. */
+.kp-content a.kp-linkbtn { display: grid; place-items: center; text-decoration: none; color: var(--on-primary); }
+.kp-content a.kp-linkbtn:hover { background: #333; }
+.kp-hint strong, .kp-card-panel strong { color: var(--text); }
+.kp-content a.kp-linkbtn-alt { display: grid; place-items: center; text-decoration: none; color: var(--text); font-size: 18px; }
+.kp-content ul.kp-list { padding-inline-start: 0; }

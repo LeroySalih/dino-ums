@@ -82,6 +82,9 @@ await tx(async (db) => {
   await ensureClassMember(db, { classId: tutor.id, personId: sam.id, role: "teacher" });
 });
 
+// Sign-up (docs/design/08-sign-up.md): UMS may send people back to DINO-lite.
+await pool.query(`update app set return_urls = '{http://localhost:3000/}' where code = 'dino' and return_urls = '{}'`);
+
 console.log("Extra UMS test data is in place.");
 console.log(`  Logins made here use password ${PASSWORD}: huda.admin@alnoor.test, omar.jeddah@alnoor.test, sam.taylor@solo.test`);
 console.log("  noor.haddad@westfield.test now has two groups (Westfield and Al Noor), so she sees the group picker.");

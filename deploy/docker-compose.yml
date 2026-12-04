@@ -78,6 +78,10 @@ services:
       DINO_URL: ${DINO_URL:?set DINO_URL in .env}
       CLAUDE_MCP_CLIENT_SECRET: ${CLAUDE_MCP_CLIENT_SECRET:?set CLAUDE_MCP_CLIENT_SECRET in .env}
       MCP_PUBLIC_URL: https://${UMS_DOMAIN}/mcp
+      UMS_PUBLIC_URL: https://${UMS_DOMAIN}
+      UMS_SIGNUP_CLIENT_SECRET: ${UMS_SIGNUP_CLIENT_SECRET:-}
+      # Where the sign-in page's "Create an account" link goes (theme "dino").
+      UMS_SIGNUP_URL: https://${UMS_DOMAIN}/signup
       JAVA_OPTS_KC_HEAP: ${KC_HEAP:--XX:MaxRAMPercentage=50 -XX:InitialRAMPercentage=25}
     volumes:
       - ./keycloak/realm:/opt/keycloak/data/import:ro   # production realm, replaces the testbed one
@@ -102,6 +106,12 @@ services:
       KC_PUBLIC_URL: https://${AUTH_DOMAIN}
       KC_INTERNAL_URL: http://keycloak:8080
       KC_UMS_CLIENT_SECRET: ${UMS_BACKEND_CLIENT_SECRET}
+      KC_SIGNUP_CLIENT_SECRET: ${UMS_SIGNUP_CLIENT_SECRET:-}
+      UMS_SMTP_HOST: ${UMS_SMTP_HOST:-}
+      UMS_SMTP_PORT: ${UMS_SMTP_PORT:-587}
+      UMS_SMTP_USER: ${UMS_SMTP_USER:-}
+      UMS_SMTP_PASSWORD: ${UMS_SMTP_PASSWORD:-}
+      UMS_SMTP_FROM: ${UMS_SMTP_FROM:-mr-salih.org <no-reply@mr-salih.org>}
       UMS_APPS: ${UMS_APPS:-dino=dino}
       UMS_ADMIN_AUDIENCE: https://${UMS_DOMAIN}/mcp
       PADDLE_ENV: ${PADDLE_ENV:-sandbox}

@@ -5,7 +5,7 @@
   "loginTheme": "dino",
   "emailTheme": "dino",
   "sslRequired": "none",
-  "registrationAllowed": false,
+  "registrationAllowed": true,
   "loginWithEmailAllowed": true,
   "duplicateEmailsAllowed": false,
   "resetPasswordAllowed": false,
@@ -172,6 +172,32 @@
       "optionalClientScopes": [
         "offline_access"
       ]
+    },
+    {
+      "clientId": "ums-signup",
+      "name": "mr-salih.org",
+      "description": "UMS sign-up pages: open Keycloak's registration form and receive the result (docs/design/08-sign-up.md)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "ums-signup-dev-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:4000/signup/callback"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "web-origins",
+        "acr",
+        "profile",
+        "email"
+      ]
     }
   ],
   "users": [
@@ -200,5 +226,13 @@
         }
       }
     ]
+  },
+  "registrationEmailAsUsername": true,
+  "verifyEmail": true,
+  "smtpServer": {
+    "host": "mailpit",
+    "port": "1025",
+    "from": "no-reply@mr-salih.test",
+    "fromDisplayName": "mr-salih.org (testbed)"
   }
 }

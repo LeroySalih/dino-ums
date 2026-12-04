@@ -1,0 +1,231 @@
+/* DINO look for the UMS sign-in pages.
+   Colours and font from DINO (planner-004: globals.css, the green dino logo, the amber sign-in hero, Geist);
+   layout and sizes from Kerf's sign-in panel (editor/src/site/site.css, the kp-* classes), so both feel the same.
+   Uses logical properties (margin-inline, inset-inline …) so an Arabic (dir="rtl") page lays out mirrored. */
+
+@font-face {
+  font-family: "Geist";
+  src: url("../fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --bg: #ffffff;
+  --alt: #f5f4ef;          /* DINO --color-background-secondary */
+  --card: #ffffff;
+  --text: #1a1a1a;         /* DINO foreground */
+  --muted: #6b6b6b;        /* DINO --color-text-secondary */
+  --border: #e5e5e5;       /* DINO --border */
+  --field: #8a8a8a;
+  --primary: #171717;      /* DINO --primary (buttons) */
+  --on-primary: #fafafa;
+  --green: #1b3a28;        /* the dino in DINO's logo */
+  --green-soft: #eaf5ec;   /* DINO planner "planned" green */
+  --green-line: #cbe4d1;
+  --amber-bg: #fffbeb;     /* DINO hero: amber-50 */
+  --amber: #d97706;        /* DINO hero accent: amber-600 */
+  --amber-line: #fde68a;
+  --danger: #c4231b;
+  --danger-soft: #fdeeee;
+  --danger-line: #f2d2d2;
+  --dot: #e7e5dd;
+  --radius: 10px;
+  color-scheme: light;
+}
+
+html { -webkit-text-size-adjust: 100%; }
+*, *::before, *::after { box-sizing: border-box; }
+body.dino-body {
+  margin: 0;
+  font-family: "Geist", "Segoe UI", Arial, sans-serif;
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--text);
+  background-color: var(--alt);
+  background-image: radial-gradient(var(--dot) 1.2px, transparent 1.2px);
+  background-size: 22px 22px;
+}
+img, svg { max-width: 100%; }
+[hidden], .dino-hidden { display: none !important; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+
+/* ---------- page frame ---------- */
+.dino-page { min-height: 100vh; display: flex; flex-direction: column; }
+.dino-bar { background: var(--bg); border-bottom: 1px solid var(--border); }
+.dino-bar-inner, .dino-foot-inner {
+  max-width: 1200px; margin: 0 auto; padding: 12px clamp(20px, 5vw, 40px);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px;
+}
+.dino-brand { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--green); }
+.dino-brand img { display: block; width: 44px; height: auto; }
+.dino-word { font-weight: 800; font-size: 26px; letter-spacing: -0.02em; }
+.dino-foot { background: var(--bg); border-top: 1px solid var(--border); font-size: 15px; color: var(--muted); }
+
+.dino-main { flex: 1; }
+.dino-grid {
+  max-width: 1100px; margin: 0 auto; padding: clamp(24px, 6vw, 64px) clamp(16px, 5vw, 40px);
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 480px); gap: 40px 64px; align-items: center;
+}
+.dino-cardwrap { display: flex; justify-content: center; }
+
+/* The welcome column: DINO's amber hero, as on DINO's own sign-in page. Hidden on phones so the card leads. */
+.dino-hero {
+  position: relative; overflow: hidden;
+  background: var(--amber-bg); border: 1px solid var(--amber-line); border-radius: 20px;
+  padding: 36px 36px 0; display: flex; flex-direction: column; gap: 14px;
+}
+.dino-eyebrow { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--amber); }
+.dino-hero-title { margin: 0; font-weight: 800; font-size: clamp(1.9rem, 3.6vw, 2.9rem); line-height: 1.1; letter-spacing: -0.02em; text-wrap: balance; }
+.dino-hero-title em { color: var(--amber); }
+.dino-hero-text { margin: 0; max-width: 36ch; color: var(--muted); }
+.dino-hero-img { display: block; align-self: center; width: min(360px, 100%); height: auto; margin-top: 8px; }
+
+@media (max-width: 860px) {
+  .dino-grid { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  .dino-hero { display: none; }
+}
+
+/* ---------- the sign-in card (Kerf's panel) ---------- */
+.kp {
+  width: 100%; max-width: 480px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 20px;
+  box-shadow: 0 20px 44px -24px rgba(0, 0, 0, 0.35);
+  padding: clamp(20px, 6vw, 32px); display: flex; flex-direction: column; gap: 20px;
+}
+.kp-head { display: flex; flex-direction: column; gap: 8px; }
+.kp-title { margin: 0; font-weight: 800; font-size: 28px; line-height: 1.2; letter-spacing: -0.01em; }
+.kp-content { display: flex; flex-direction: column; gap: 20px; }
+.kp-content > form, #kc-form, #kc-form-wrapper { display: flex; flex-direction: column; gap: 16px; margin: 0; }
+.kp-lead { margin: 0; color: var(--muted); }
+.kp-hint, .kp-info { margin: 0; font-size: 15px; color: var(--muted); }
+.kp-info { padding-top: 16px; border-top: 1px solid var(--border); }
+.kp-required { color: var(--danger); }
+.kp-username { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-weight: 700; }
+
+.kp-form { display: flex; flex-direction: column; gap: 16px; margin: 0; }
+.kp-field { display: flex; flex-direction: column; gap: 6px; }
+.kp-labelwrap, .kp-inputwrap { display: flex; flex-direction: column; gap: 6px; }
+.kp-label, .kp-field > label, .kp-labelwrap label { font-weight: 700; font-size: 16px; }
+.kp-input {
+  min-height: 52px; width: 100%; padding: 0 14px;
+  border-radius: var(--radius); border: 1.5px solid var(--field); background: var(--card);
+  color: var(--text); font: inherit; font-size: 20px;
+}
+.kp-textarea { min-height: 120px; padding: 10px 14px; }
+.kp-input[aria-invalid="true"] { border-color: var(--danger); }
+.kp-input::placeholder { color: var(--muted); opacity: 0.8; }
+.kp-email { font-size: 18px; }
+.kp-code { letter-spacing: 0.12em; }
+.kp-error { font-size: 15px; color: var(--danger); font-weight: 600; }
+select.kp-input { padding-inline-end: 36px; }
+
+/* Keycloak's own password boxes with an eye button (update password, register) */
+.kp-inputgroup { display: flex; gap: 8px; }
+.kp-inputgroup .kp-input { flex: 1; }
+.kp-eye {
+  flex: none; width: 52px; min-height: 52px; border-radius: var(--radius); border: 1.5px solid var(--field);
+  background: var(--card); color: var(--text); cursor: pointer; display: grid; place-items: center;
+}
+.kp-eye i { display: block; width: 22px; height: 22px; background: currentColor; }
+.kp-eye-show { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E") center / contain no-repeat;
+                mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E") center / contain no-repeat; }
+.kp-eye-hide { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 3.9M6.5 6.6C3.6 8.4 2 12 2 12s3.5 7 10 7c1.6 0 3-.4 4.3-1'/%3E%3Cpath d='M9.9 9.9a3 3 0 0 0 4.2 4.2'/%3E%3C/svg%3E") center / contain no-repeat;
+                mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 3.9M6.5 6.6C3.6 8.4 2 12 2 12s3.5 7 10 7c1.6 0 3-.4 4.3-1'/%3E%3Cpath d='M9.9 9.9a3 3 0 0 0 4.2 4.2'/%3E%3C/svg%3E") center / contain no-repeat; }
+
+.kp-check, .kp-content .checkbox label { display: flex; gap: 12px; align-items: flex-start; font-size: 17px; cursor: pointer; }
+.kp-checkbox, .kp-content input[type="checkbox"], .kp-content input[type="radio"] {
+  flex: none; width: 22px; height: 22px; margin: 2px 0 0; accent-color: var(--green); cursor: pointer;
+}
+
+/* Buttons: DINO's near-black primary, Kerf's size. */
+.kp-btn, .kp-content input[type="submit"] {
+  min-height: 54px; padding: 0 20px; border-radius: 12px; font: inherit; font-weight: 700; font-size: 18px; cursor: pointer;
+}
+.kp-primary { border: 0; background: var(--primary); color: var(--on-primary); width: 100%; }
+.kp-primary:hover { background: #333; }
+.kp-primary:disabled { opacity: 0.7; cursor: progress; }
+.kp-secondary { border: 2px solid var(--text); background: transparent; color: var(--text); width: 100%; }
+.kp-block { width: 100%; }
+.kp-buttons { display: flex; flex-direction: column; gap: 10px; }
+.kp-options, .kp-settings { display: flex; flex-direction: column; gap: 12px; }
+#kc-form-options:empty { display: none; }
+
+.kp-textlink, .kp-content a, .kp-textbtn {
+  color: var(--green); font-weight: 700; font-size: 16px; text-decoration: underline; text-underline-offset: 3px;
+}
+.kp-textlink { align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px; }
+.kp-textbtn { min-height: 44px; padding: 0; border: 0; background: transparent; font-family: inherit; cursor: pointer; }
+.kp-content a.kp-sso { text-decoration: none; color: var(--text); }
+
+/* Messages */
+.kp-alert {
+  margin: 0; padding: 12px 14px; border-radius: 12px; font-size: 16px;
+  background: var(--green-soft); border: 1px solid var(--green-line);
+}
+.kp-alert-error { background: var(--danger-soft); border-color: var(--danger-line); color: #7a1712; }
+.kp-alert-warning { background: var(--amber-bg); border-color: var(--amber-line); }
+.kp-alert-text { display: block; }
+
+/* Pupil card panel and note (Kerf) */
+.kp-card-panel { padding: 18px; border-radius: 14px; border: 1px solid var(--amber-line); background: var(--amber-bg); }
+.kp-note {
+  display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px;
+  background: var(--card); border: 1px solid var(--amber-line); font-size: 16px;
+}
+.kp-note svg { flex: none; margin-top: 2px; stroke: var(--amber); }
+
+/* Sign in with … (identity providers later: Microsoft, Google) */
+.kp-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 15px; }
+.kp-divider > span:first-child, .kp-divider > span:last-child { flex: 1; height: 1px; background: var(--border); }
+.kp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.kp-social { display: flex; flex-direction: column; gap: 14px; }
+.kp-sso {
+  display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 16px; border-radius: 12px;
+  border: 1.5px solid var(--field); background: var(--card); color: var(--text); font-weight: 700; font-size: 17px;
+}
+.kp-sso-mark {
+  display: flex; width: 28px; height: 28px; border-radius: 8px; align-items: center; justify-content: center;
+  background: var(--alt); border: 1px solid var(--border); font-size: 14px;
+}
+
+/* Language menu (shown only when the theme lists more than one language) */
+.kp-locale { position: relative; }
+.kp-pill { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--field); background: transparent; color: var(--text); font: inherit; font-size: 16px; cursor: pointer; }
+.kp-locale-list { display: none; position: absolute; inset-inline-end: 0; top: 100%; z-index: 5; margin: 6px 0 0; padding: 6px; list-style: none; background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 30px -18px rgba(0,0,0,.4); }
+#kc-current-locale-link[aria-expanded="true"] + .kp-locale-list { display: block; }
+.kp-locale-list a { display: block; padding: 8px 12px; color: var(--text); text-decoration: none; border-radius: 8px; white-space: nowrap; }
+.kp-locale-list a:hover { background: var(--alt); }
+
+/* Base pages that print bare lists or paragraphs (info, error, required actions) */
+.kp-content p { margin: 0; }
+.kp-content ul { margin: 0; padding-inline-start: 24px; }
+#kc-info-message { display: flex; flex-direction: column; gap: 16px; }
+.instruction { margin: 0; }
+
+/* Forgot password: the button before "Back to sign in" */
+.kp-form > .kp-settings { flex-direction: column-reverse; }
+#kc-select-try-another-way-form { display: flex; }
+.dino-hero-img { mix-blend-mode: multiply; }
+
+/* "How do you want to sign in?" choices */
+.kp-list > button.kp-sso { width: 100%; font: inherit; text-align: start; cursor: pointer; padding: 12px 16px; }
+.kp-choice-body { display: flex; flex-direction: column; gap: 2px; }
+.kp-choice-title { font-weight: 700; font-size: 18px; }
+.kp-choice-text { font-weight: 400; font-size: 15px; color: var(--muted); }
+.kp-choice-fill { flex: 1; }
+.kp-choice-arrow::after { content: "\203A"; font-size: 28px; color: var(--muted); }
+[dir="rtl"] .kp-choice-arrow::after { content: "\2039"; }
+.kp-sso:hover { border-color: var(--green); }
+
+/* "Signing in to <app>" above the title */
+.kp-app {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; margin: 0;
+  padding: 4px 12px; border-radius: 999px; background: var(--green-soft); border: 1px solid var(--green-line);
+  color: var(--green); font-size: 15px; font-weight: 600;
+}
+.kp-app-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }

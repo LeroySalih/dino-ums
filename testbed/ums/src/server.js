@@ -13,6 +13,9 @@ import { admin } from "./admin.js";
 import { activeSubscriptions, applyPaddleEvent, billingCapacity, createCheckout, currentSubscription, entitlements, planForApp, publicSub, scopeOf, startSweep, startTrial } from "./billing.js";
 import { checkSignature, paddleConfigured } from "./paddle.js";
 import { coveringLicences, ensureSoloGroup, entVersion, personEntitlements, soloGroup, syncLicencePauses } from "./licences.js";
+import { grantAppAccess, signup, sweepSignupSessions } from "./signup.js";
+import { classRoutes } from "./classes.js";
+import { invitationRoutes } from "./invitations.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -46,6 +49,9 @@ app.post("/v1/billing/paddle/webhook", express.raw({ type: "*/*", limit: "1mb" }
   }
 });
 
+// Sign-up pages (HTML, docs/design/08-sign-up.md).
+app.use("/signup", signup);
+
 app.use(express.json());
 
 const fail = (status, error, message) => Object.assign(new Error(message), { status, code: error });
@@ -65,7 +71,12 @@ async function keycloakAuth(req, _res, next) {
     const appCode = config.apps[payload.azp];
     if (!appCode) throw fail(403, "unknown_client", `client ${payload.azp} may not use UMS`);
     const acc = await query(`select * from account where keycloak_sub = $1`, [payload.sub]);
-    if (!acc.rowCount) throw fail(403, "no_account", "Signed in to Keycloak, but UMS has no account for this user");
+    if (!acc.rowCount) {
+      // Someone with a Keycloak login who never finished UMS sign-up: the app
+      // sends them to the sign-up page, which picks up from where they are.
+      throw Object.assign(fail(403, "signup_required", "Signed in, but this account has not finished signing up"),
+        { details: { signup_url: `${config.publicUrl}/signup?app=${encodeURIComponent(payload.azp)}` } });
+    }
     if (acc.rows[0].status !== "active") throw fail(403, "account_not_active", `Account is ${acc.rows[0].status}`);
     req.kc = payload;
     req.app_code = appCode;
@@ -104,6 +115,14 @@ app.get("/v1/me", keycloakAuth, (req, res) => {
   res.json({ id: a.id, email: a.email, username: a.username, display_name: a.display_name, locale: a.locale, status: a.status, is_platform_admin: a.is_platform_admin });
 });
 
+/** The apps this account uses, and whether each is active or waiting for a yes. */
+app.get("/v1/me/apps", keycloakAuth, async (req, res) => {
+  const rows = (await query(
+    `select x.app_code as app, a.name, x.status, x.source, x.granted_at
+       from app_access x join app a on a.code = x.app_code where x.account_id = $1 order by x.granted_at`, [req.account.id])).rows;
+  res.json({ apps: rows });
+});
+
 app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
   const persons = (await query(
     `select p.id as person_id, g.id as group_id, g.name, g.kind
@@ -128,6 +147,13 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
   }
   const person = persons.find((p) => p.group_id === groupId);
   if (!person) throw fail(403, "not_in_group", "This account has no active person in that group");
+
+  // First sign-in to this app: open apps let the account straight in.
+  const access = await grantAppAccess(pool, req.account.id, req.app_code, "first_sign_in");
+  if (access && access.status !== "active") {
+    throw fail(403, access.status === "pending" ? "app_access_pending" : "app_access_revoked",
+      access.status === "pending" ? "This app has not approved this account yet" : "This account may no longer use this app");
+  }
 
   const caps = await capsFor(pool, person.id);
   const ent = await entVersion(pool, person.id);
@@ -163,7 +189,8 @@ app.get("/v1/me/person", contextAuth, async (req, res) => {
 
 app.get("/v1/me/classes", contextAuth, async (req, res) => {
   const rows = (await query(
-    `select c.id, c.code, c.name, c.subject, c.year_group, c.academic_year, cm.role, s.name as school_name, s.id as school_id
+    `select c.id, c.code, c.name, c.subject, c.year_group, c.academic_year, cm.role, s.name as school_name, s.id as school_id,
+            case when cm.role = 'teacher' then c.join_code end as join_code
        from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id
       where cm.person_id = $1 and cm.status = 'active' and c.status = 'active' order by c.code`, [req.ctx.sub])).rows;
   res.json({ classes: rows });
@@ -364,6 +391,11 @@ if (!new URLSearchParams(location.search).get("_ptxn")) document.getElementById(
 </body></html>`);
 });
 
+// --- classes made by teachers in apps, and pupils joining with a code ---------
+
+app.use(classRoutes({ keycloakAuth, contextAuth, fail }));
+app.use(invitationRoutes({ keycloakAuth, contextAuth }));
+
 // --- platform admin (used by the MCP server, ../ums-mcp) --------------------
 
 app.use("/v1/admin", admin);
@@ -373,10 +405,11 @@ app.use("/v1/admin", admin);
 app.use((err, _req, res, _next) => {
   const status = err.status ?? 500;
   if (status >= 500) console.error(err);
-  res.status(status).json({ error: err.code ?? "internal", message: err.message });
+  res.status(status).json({ error: err.code ?? "internal", message: err.message, ...(err.details ? { details: err.details } : {}) });
 });
 
 await migrate({ log: (m) => console.log(`[migrate] ${m}`) });
 await signingKey();
 startSweep(pool);
+setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup] sweep:", e.message)), 3600_000).unref();
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));

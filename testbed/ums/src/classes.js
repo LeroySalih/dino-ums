@@ -1,0 +1,171 @@
+// Classes that teachers make from inside an app, and pupils joining them with
+// a join code (docs/design/03-api.md, "Classes and pupils"; 08-sign-up.md).
+//
+//   POST /v1/classes                         context token: a teacher makes a class
+//   POST /v1/classes/join                    Keycloak token: a signed-in pupil types a join code
+//   GET  /v1/classes/:id/join-requests       context token: teacher sees who is waiting
+//   POST /v1/classes/:id/join-requests/:person_id/approve | reject
+//
+// A self-signup pupil who joins a class gets a new person in the class's group
+// (Leroy, Dec 3); their personal group keeps its own history.
+import express from "express";
+import { randomInt } from "node:crypto";
+import { query, tx } from "./db.js";
+import { capacityForClass } from "./caps.js";
+import { audit, ensurePerson } from "./people.js";
+
+// No 0/O, 1/I/L: join codes are read off a board.
+const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const newJoinCode = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
+
+/** Which school a teacher's new class goes in, and the capacity that allows it. */
+export async function classTarget(db, ctx, schoolId) {
+  const caps = ctx.caps ?? [];
+  if (!schoolId) {
+    // A solo teacher's classes go in their hidden personal school.
+    const solo = (await db.query(
+      `select s.id from school s join "group" g on g.id = s.group_id
+        where s.group_id = $1 and s.is_personal and g.kind = 'solo_teacher' limit 1`, [ctx.grp])).rows[0];
+    if (!solo) throw Object.assign(new Error("school_id is required"), { status: 400, code: "bad_request" });
+    schoolId = solo.id;
+  }
+  const school = (await db.query(`select * from school where id = $1 and status = 'active'`, [schoolId])).rows[0];
+  if (!school || school.group_id !== ctx.grp) throw Object.assign(new Error("No such school"), { status: 404, code: "not_found" });
+  if (caps.some((c) => c.r === "teacher" && c.school === school.id)) return { school, capacity: `teacher:school:${school.id}` };
+  if (caps.some((c) => c.r === "school_admin" && c.school === school.id)) return { school, capacity: `school_admin:school:${school.id}` };
+  throw Object.assign(new Error("Only a teacher or school admin of that school can make classes there"), { status: 403, code: "forbidden" });
+}
+
+export async function createClass(db, { ctx, schoolId, name, subject, yearGroup, academicYear, code, joinPolicy }) {
+  const { school, capacity } = await classTarget(db, ctx, schoolId);
+  if (!name?.trim()) throw Object.assign(new Error("name is required"), { status: 400, code: "bad_request" });
+  if (joinPolicy && !["open", "approval", "closed"].includes(joinPolicy)) throw Object.assign(new Error("join_policy must be open, approval or closed"), { status: 400, code: "bad_request" });
+  let cls;
+  for (let i = 0; !cls; i++) {
+    try {
+      await db.query("savepoint new_class");
+      cls = (await db.query(
+        `insert into class (school_id, group_id, name, code, subject, year_group, academic_year, join_code, join_policy, created_by)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         returning id, school_id, group_id, name, code, subject, year_group, academic_year, join_code, join_policy, status`,
+        [school.id, school.group_id, name.trim(), code?.trim() || null, subject?.trim() || null, yearGroup ?? null, academicYear ?? null,
+         newJoinCode(), joinPolicy ?? "approval", ctx.sub])).rows[0];
+    } catch (e) {
+      await db.query("rollback to savepoint new_class");
+      if (e.code === "23505" && /join_code/.test(e.constraint ?? e.detail ?? "") && i < 5) continue;
+      if (e.code === "23505") throw Object.assign(new Error("A class with that code already exists in this school"), { status: 409, code: "class_code_taken" });
+      throw e;
+    }
+  }
+  await db.query(`insert into class_member (class_id, person_id, role, status, added_by) values ($1,$2,'teacher','active',$2)`, [cls.id, ctx.sub]);
+  await audit(db, { actorAccount: ctx.acct, actorPerson: ctx.sub, capacity, via: ctx.aud, groupId: cls.group_id,
+    action: "class.create", targetType: "class", targetId: cls.id, after: { name: cls.name, school: school.id } });
+  return cls;
+}
+
+/**
+ * A signed-in account joins a class by its join code. Makes (or reuses) a
+ * person in the class's group, a pupil membership at the school and a place
+ * in the class: active for an open class, pending for one that needs a yes.
+ */
+export async function joinClass(db, { account, joinCode, via }) {
+  const code = String(joinCode ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{4,12}$/.test(code)) throw Object.assign(new Error("Type the code your teacher gave you"), { status: 400, code: "bad_join_code" });
+  const cls = (await db.query(
+    `select c.*, s.status as school_status from class c join school s on s.id = c.school_id
+      where c.join_code = $1 and c.status = 'active' and c.join_policy <> 'closed'`, [code])).rows;
+  if (cls.length !== 1 || cls[0].school_status !== "active") throw Object.assign(new Error("No class has that code"), { status: 404, code: "no_such_class" });
+  const c = cls[0];
+  const staff = (await db.query(
+    `select 1 from person p join membership m on m.person_id = p.id
+      where p.account_id = $1 and p.group_id = $2 and m.role <> 'pupil' and m.status in ('active','pending')`, [account.id, c.group_id])).rowCount;
+  if (staff) throw Object.assign(new Error("Staff are added to classes by the school, not with a join code"), { status: 409, code: "staff_cannot_join" });
+
+  // Names: from the account's own default name (the pupil's personal group).
+  const own = (await db.query(
+    `select p.given_name, p.family_name from person p join "group" g on g.id = p.group_id
+      where p.account_id = $1 and g.kind = 'personal' order by p.id limit 1`, [account.id])).rows[0] ?? {};
+  const [given, ...rest] = (account.display_name ?? "").split(" ");
+  const person = await ensurePerson(db, { accountId: account.id, groupId: c.group_id,
+    given: own.given_name ?? (given || null), family: own.family_name ?? (rest.join(" ") || null) });
+  const status = c.join_policy === "open" ? "active" : "pending";
+
+  const m = (await db.query(
+    `select * from membership where person_id = $1 and school_id = $2 and role = 'pupil' and status in ('pending','invited','active','suspended')`,
+    [person.id, c.school_id])).rows[0];
+  if (!m) {
+    await db.query(`insert into membership (person_id, school_id, role, status, started_at) values ($1,$2,'pupil',$3, case when $3 = 'active' then now() end)`,
+      [person.id, c.school_id, status]);
+  } else if (m.status === "pending" && status === "active") {
+    await db.query(`update membership set status = 'active', started_at = now() where id = $1`, [m.id]);
+  }
+  const placed = (await db.query(
+    `insert into class_member (class_id, person_id, role, status) values ($1,$2,'pupil',$3)
+     on conflict (class_id, person_id, role) do update set status = case when class_member.status = 'active' then 'active' else excluded.status end, left_at = null
+     returning status`, [c.id, person.id, status])).rows[0];
+  await audit(db, { actorAccount: account.id, actorPerson: person.id, capacity: "self", via, groupId: c.group_id,
+    action: "class.join", targetType: "class", targetId: c.id, after: { status: placed.status } });
+  return { class_id: c.id, class_name: c.name, group_id: c.group_id, person_id: person.id, status: placed.status };
+}
+
+/** Teacher of the class (or school admin) says yes or no to a pupil waiting to join. */
+export async function decideJoin(db, { ctx, classId, personId, approve }) {
+  const cls = (await db.query(`select * from class where id = $1`, [classId])).rows[0];
+  if (!cls || cls.group_id !== ctx.grp) throw Object.assign(new Error("No such class"), { status: 404, code: "not_found" });
+  const capacity = capacityForClass(ctx.caps ?? [], cls);
+  if (!capacity) throw Object.assign(new Error("Only the class's teachers or a school admin can decide"), { status: 403, code: "forbidden" });
+  const row = (await db.query(
+    `select * from class_member where class_id = $1 and person_id = $2 and role = 'pupil' and status = 'pending' for update`, [classId, personId])).rows[0];
+  if (!row) throw Object.assign(new Error("Nobody is waiting with that id"), { status: 404, code: "not_found" });
+  if (approve) {
+    await db.query(`update class_member set status = 'active', joined_at = now(), added_by = $3 where class_id = $1 and person_id = $2 and role = 'pupil'`, [classId, personId, ctx.sub]);
+    await db.query(`update membership set status = 'active', started_at = coalesce(started_at, now())
+                     where person_id = $1 and school_id = $2 and role = 'pupil' and status = 'pending'`, [personId, cls.school_id]);
+  } else {
+    await db.query(`update class_member set status = 'left', left_at = now() where class_id = $1 and person_id = $2 and role = 'pupil'`, [classId, personId]);
+    // Leave the school membership pending only if they wait for another class there.
+    await db.query(`update membership m set status = 'rejected', ended_at = now()
+                     where m.person_id = $1 and m.school_id = $2 and m.role = 'pupil' and m.status = 'pending'
+                       and not exists (select 1 from class_member cm join class c on c.id = cm.class_id
+                                        where cm.person_id = $1 and c.school_id = $2 and cm.status in ('pending','active'))`, [personId, cls.school_id]);
+  }
+  await audit(db, { actorAccount: ctx.acct, actorPerson: ctx.sub, capacity, via: ctx.aud, groupId: cls.group_id,
+    action: approve ? "class.join_approve" : "class.join_reject", targetType: "person", targetId: personId, after: { class: classId } });
+  return { class_id: classId, person_id: personId, status: approve ? "active" : "rejected" };
+}
+
+export function classRoutes({ keycloakAuth, contextAuth }) {
+  const r = express.Router();
+
+  r.post("/v1/classes", contextAuth, async (req, res) => {
+    const b = req.body ?? {};
+    const cls = await tx((db) => createClass(db, { ctx: req.ctx, schoolId: b.school_id ?? null, name: b.name, subject: b.subject,
+      yearGroup: b.year_group, academicYear: b.academic_year, code: b.code, joinPolicy: b.join_policy }));
+    // The new class shows in the context token's caps from the next renewal.
+    res.status(201).json({ class: cls, note: "Renew the context token to see this class in caps." });
+  });
+
+  r.post("/v1/classes/join", keycloakAuth, async (req, res) => {
+    const out = await tx((db) => joinClass(db, { account: req.account, joinCode: req.body?.join_code, via: req.app_code }));
+    res.status(out.status === "active" ? 201 : 202).json(out);
+  });
+
+  r.get("/v1/classes/:id/join-requests", contextAuth, async (req, res) => {
+    const cls = (await query(`select * from class where id = $1`, [req.params.id])).rows[0];
+    if (!cls || cls.group_id !== req.ctx.grp) throw Object.assign(new Error("No such class"), { status: 404, code: "not_found" });
+    if (!capacityForClass(req.ctx.caps ?? [], cls)) throw Object.assign(new Error("Only the class's teachers or a school admin can see this"), { status: 403, code: "forbidden" });
+    const rows = (await query(
+      `select p.id as person_id, p.given_name, p.family_name, cm.joined_at as asked_at
+         from class_member cm join person p on p.id = cm.person_id
+        where cm.class_id = $1 and cm.role = 'pupil' and cm.status = 'pending' order by cm.joined_at`, [cls.id])).rows;
+    res.json({ requests: rows });
+  });
+
+  for (const [verb, approve] of [["approve", true], ["reject", false]]) {
+    r.post(`/v1/classes/:id/join-requests/:person_id/${verb}`, contextAuth, async (req, res) => {
+      res.json(await tx((db) => decideJoin(db, { ctx: req.ctx, classId: req.params.id, personId: req.params.person_id, approve })));
+    });
+  }
+  return r;
+}
+
