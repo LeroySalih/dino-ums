@@ -227,7 +227,7 @@
       }
     ]
   },
-  "registrationEmailAsUsername": true,
+  "registrationEmailAsUsername": false,
   "verifyEmail": true,
   "smtpServer": {
     "host": "mailpit",

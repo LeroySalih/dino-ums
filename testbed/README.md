@@ -55,15 +55,17 @@ Without it, parents become **unsent invitations**, as the design proposes
 
 ## Sign-up
 
-DINO-lite's home page has **Create an account**, which opens UMS's sign-up
-page ([design](../docs/design/08-sign-up.md)). Keycloak emails a link to
+DINO-lite's home page links to UMS's teacher sign-up (**Create a teacher
+account**) and to **Join your class** for pupils with a code
+([design](../docs/design/08-sign-up.md)). Keycloak emails teachers a link to
 confirm the address; open it from Mailpit (http://localhost:8025). In
-DINO-lite a teacher can make a class (it shows a join code) and a pupil can
-join with that code. Run `npm run seed:extra` first so UMS may send people
-back to DINO-lite.
+DINO-lite a teacher makes a class and gets a join code and link; a pupil opens
+the link, makes a username (or email) account, and waits until the teacher
+lets them in from the class roster. Run `npm run seed:extra` first so UMS may
+send people back to DINO-lite.
 
 ```sh
-node e2e/signup.cjs [screenshot dir]   # teacher, pupil, join code, age gate, sign in instead
+node e2e/signup.cjs [screenshot dir]   # teacher sign-up, class, pupil join link, approval, sign in, invitation
 ```
 
 ## Testing migrations

@@ -28,7 +28,7 @@
     </#if>
     <#if properties.scripts?has_content>
         <#list properties.scripts?split(' ') as script>
-            <script src="${url.resourcesPath}/${script}" type="text/javascript"></script>
+            <script src="${url.resourcesPath}/${script}" type="text/javascript" defer></script>
         </#list>
     </#if>
     <script type="importmap">

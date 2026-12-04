@@ -49,8 +49,14 @@ app.post("/v1/billing/paddle/webhook", express.raw({ type: "*/*", limit: "1mb" }
   }
 });
 
-// Sign-up pages (HTML, docs/design/08-sign-up.md).
+// Behind Caddy (a private address): req.ip is the browser's address.
+app.set("trust proxy", "loopback, uniquelocal");
+
+// Sign-up pages (HTML, docs/design/08-sign-up.md). /join/<code> is the class
+// link teachers share.
 app.use("/signup", signup);
+app.get("/join", (req, res) => res.redirect(303, `/signup/join${req.url.slice("/join".length)}`));
+app.get("/join/:code", (req, res) => res.redirect(303, `/signup/join/${encodeURIComponent(req.params.code)}${req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : ""}`));
 
 app.use(express.json());
 
@@ -190,9 +196,10 @@ app.get("/v1/me/person", contextAuth, async (req, res) => {
 app.get("/v1/me/classes", contextAuth, async (req, res) => {
   const rows = (await query(
     `select c.id, c.code, c.name, c.subject, c.year_group, c.academic_year, cm.role, s.name as school_name, s.id as school_id,
-            case when cm.role = 'teacher' then c.join_code end as join_code
+            case when cm.role = 'teacher' then c.join_code end as join_code,
+            case when cm.role = 'teacher' and c.join_code is not null then $2 || '/join/' || c.join_code end as join_url
        from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id
-      where cm.person_id = $1 and cm.status = 'active' and c.status = 'active' order by c.code`, [req.ctx.sub])).rows;
+      where cm.person_id = $1 and cm.status = 'active' and c.status = 'active' order by c.code`, [req.ctx.sub, config.publicUrl])).rows;
   res.json({ classes: rows });
 });
 

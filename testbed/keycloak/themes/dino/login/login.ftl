@@ -12,7 +12,7 @@
             <form id="kc-form-login" class="kp-form" onsubmit="login.disabled = true; return true;" action="${url.loginAction}" method="post" novalidate>
                 <#if !usernameHidden??>
                     <div class="kp-field">
-                        <label for="username" class="kp-label"><#if !realm.loginWithEmailAllowed>${msg("username")}<#elseif !realm.registrationEmailAsUsername>${msg("usernameOrEmail")}<#else>${msg("email")}</#if></label>
+                        <label for="username" class="kp-label"><#-- Always "Email or username": pupils who joined by class link may have a username (Leroy, Dec 4). -->${msg("usernameOrEmail")}</label>
                         <input tabindex="2" id="username" class="kp-input kp-email" name="username" value="${(login.username!'')}" type="text"
                                autofocus autocapitalize="none" spellcheck="false"
                                autocomplete="${(enableWebAuthnConditionalUI?has_content)?then('username webauthn', 'username')}"

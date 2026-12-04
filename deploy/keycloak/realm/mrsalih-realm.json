@@ -226,6 +226,6 @@
       }
     ]
   },
-  "registrationEmailAsUsername": true,
+  "registrationEmailAsUsername": false,
   "verifyEmail": true
 }

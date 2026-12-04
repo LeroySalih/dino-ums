@@ -88,7 +88,8 @@ app.get("/", async (req, res) => {
     return res.send(page("Sign in", `<div class="card"><h2>Sign in</h2>
       <p>Both buttons go to Keycloak. The second asks for the pupil card form (school code, pupil ID, PIN).</p>
       <p><a class="btn" href="/login">Sign in with email</a> <a class="btn alt" href="/login?pupil=pin">Pupil card sign-in</a></p>
-      <p>New here? <a href="${esc(signupUrl())}">Create an account</a> <span class="muted">(UMS's sign-up page; you come back here signed in)</span></p></div>
+      <p>Teacher? <a href="${esc(signupUrl())}">Create a teacher account</a> <span class="muted">(UMS's sign-up page)</span></p>
+      <p>Pupil with a class code? <a href="${esc(`${cfg.umsPublic}/join?${new URLSearchParams({ app: cfg.clientId })}`)}">Join your class</a></p></div>
       <div class="card"><h3>Test logins</h3><p class="muted">See testbed/README.md for the full list. DINO users keep their DINO password (<code>Dino-test-1</code>); Keycloak checks the imported bcrypt hash and re-hashes it on first sign-in.</p></div>`));
   }
   if (s.claims.exp * 1000 < Date.now()) {
@@ -184,9 +185,8 @@ async function dashboard(s) {
     if (cap.r === "teacher" || cap.r === "school_admin") {
       const { classes } = await ums("/v1/me/classes", s.context);
       const mine = classes.filter((x) => x.role === "teacher");
-      parts.push(`<div class="card"><h3>Classes you teach</h3>${mine.length ? `<table><tr><th>Code (DINO group_id)</th><th>Name</th><th>School</th><th>Join code</th><th></th></tr>${mine.map((x) => `<tr><td><code>${esc(x.code ?? "")}</code></td><td>${esc(x.name)}</td><td>${esc(x.school_name)}</td><td><code>${esc(x.join_code ?? "")}</code></td><td><a href="/classes/${esc(x.id)}">roster</a></td></tr>`).join("")}</table>` : '<p class="muted">None.</p>'}
+      parts.push(`<div class="card"><h3>Classes you teach</h3>${mine.length ? `<table><tr><th>Code (DINO group_id)</th><th>Name</th><th>School</th><th>Join code</th><th>Join link</th><th></th></tr>${mine.map((x) => `<tr><td><code>${esc(x.code ?? "")}</code></td><td>${esc(x.name)}</td><td>${esc(x.school_name)}</td><td><code>${esc(x.join_code ?? "")}</code></td><td>${x.join_url ? `<a href="${esc(x.join_url)}?app=${esc(cfg.clientId)}&return_to=${esc(encodeURIComponent(`${cfg.baseUrl}/login`))}">${esc(x.join_url)}</a>` : ""}</td><td><a href="/classes/${esc(x.id)}">roster</a></td></tr>`).join("")}</table>` : '<p class="muted">None.</p>'}
         <form method="post" action="/classes" style="margin-top:12px"><input name="name" placeholder="New class name" required>
-        <select name="join_policy"><option value="approval">Pupils with the code wait for your yes</option><option value="open">Pupils with the code join at once</option></select>
         <button class="btn">Make class</button></form></div>`);
       break;
     }
@@ -231,7 +231,7 @@ app.get("/classes/:id", async (req, res, next) => {
 app.post("/classes", async (req, res, next) => {
   try {
     const s = session(req, res);
-    await ums("/v1/classes", s.context, { method: "POST", body: { name: req.body.name, join_policy: req.body.join_policy } });
+    await ums("/v1/classes", s.context, { method: "POST", body: { name: req.body.name } });
     await getContext(s, s.groupId);   // the new class is in caps from the next token
     res.redirect("/");
   } catch (e) { next(e); }

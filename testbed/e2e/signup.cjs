@@ -1,7 +1,7 @@
 // End-to-end test of central sign-up (docs/design/08-sign-up.md) in a headless
 // browser: DINO-lite -> UMS sign-up -> Keycloak registration -> email check
-// (read from Mailpit) -> back in DINO-lite signed in. Also a pupil joining a
-// teacher's class with a join code, the age gate, and a school invitation.
+// (read from Mailpit) -> back in DINO-lite signed in. Also a pupil making an
+// account from a class link and waiting for the teacher, and a school invitation.
 // Needs the testbed running (docker compose up) with Mailpit.
 //   node e2e/signup.cjs [screenshot dir]
 // Env: DINO_LITE_URL (default http://localhost:3000), UMS_URL (http://localhost:4000),
@@ -80,6 +80,7 @@ async function register(page, { email, first, last }) {
 }
 
 let joinCode = null;
+let joinLink = null;
 const teacherEmail = `t${stamp}@signup.test`;
 
 (async () => {
@@ -93,7 +94,7 @@ const teacherEmail = `t${stamp}@signup.test`;
 
   await check("teacher signs up from DINO-lite and lands signed in with a solo group", async (p) => {
     await p.goto(DINO);
-    await p.click("text=Create an account");
+    await p.click("text=Create a teacher account");
     await expectText(p, "Creating an account for DINO");
     await shot(p, "teacher-1-start");
     await p.click("button:has-text('Create teacher account')");
@@ -110,28 +111,33 @@ const teacherEmail = `t${stamp}@signup.test`;
     await p.click("#kc-login");
     await expectText(p, "Hello Tara");
     await p.fill("input[name=name]", "Year 9 Design");
-    await p.selectOption("select[name=join_policy]", "approval");
     await p.click("button:has-text('Make class')");
     await expectText(p, "Year 9 Design");
     joinCode = (await p.locator("tr:has-text('Year 9 Design') td:nth-child(4) code").innerText()).trim();
     if (!/^[A-Z2-9]{6}$/.test(joinCode)) throw new Error(`join code ${joinCode}`);
+    joinLink = await p.locator("tr:has-text('Year 9 Design') td:nth-child(5) a").getAttribute("href");
     await shot(p, "teacher-4-class-with-join-code");
   });
 
-  const pupilEmail = `p${stamp}@signup.test`;
-  await check("pupil aged 14 signs up, asks to join with the code, teacher lets them in", async (p) => {
-    await p.goto(`${UMS}/signup/pupil?app=dino-lite&return_to=${encodeURIComponent(`${DINO}/login`)}`);
-    await p.selectOption("select[name=birth_month]", "1");
-    await p.selectOption("select[name=birth_year]", String(new Date().getUTCFullYear() - 15));
-    await shot(p, "pupil-1-age");
-    await p.click("button:has-text('Continue')");
-    await register(p, { email: pupilEmail, first: "Pat", last: "Pupil" });
-    await p.waitForURL(`${DINO}/**`, { timeout: 15000 });
-    await expectText(p, "Hello Pat Pupil");
-    await p.fill("input[name=join_code]", joinCode.toLowerCase());
-    await p.click("button:has-text('Join')");
-    await expectText(p, "Your teacher needs to say yes");
+  const pupilLogin = `pat${stamp % 100000}`;
+  await check("pupil opens the class link, makes a username account, waits, teacher lets them in", async (p) => {
+    await p.goto(joinLink);
+    await expectText(p, "You're joining Year 9 Design");
+    await p.fill("#given", "Pat");
+    await p.fill("#family", "Pupil");
+    await p.fill("#login", pupilLogin);
+    await p.fill("#pw", PW);
+    await p.fill("#pw2", PW);
+    await shot(p, "pupil-1-join-page");
+    await p.click("button:has-text('Create account and join')");
+    await expectText(p, "Your teacher needs to let you in");
     await shot(p, "pupil-2-waiting");
+    // The same username again is refused.
+    await p.goto(joinLink);
+    await p.fill("#given", "Other"); await p.fill("#family", "Kid"); await p.fill("#login", pupilLogin);
+    await p.fill("#pw", PW); await p.fill("#pw2", PW);
+    await p.click("button:has-text('Create account and join')");
+    await expectText(p, "already used");
     // The teacher says yes.
     const t = await p.context().browser().newContext();
     const tp = await t.newPage();
@@ -141,18 +147,23 @@ const teacherEmail = `t${stamp}@signup.test`;
     await tp.click("#kc-login");
     await tp.click("tr:has-text('Year 9 Design') >> text=roster");
     await expectText(tp, "Waiting to join");
+    await shot(tp, "teacher-5-waiting-to-join");
     await tp.click("button:has-text('Let in')");
     await expectText(tp, "Pat");
     await t.close();
+    // The pupil signs in with the username: no email check, straight in, in the class.
+    await p.goto(`${DINO}/login`);
+    await p.fill("#username", pupilLogin);
+    await p.fill("#password", PW);
+    await p.click("#kc-login");
+    await expectText(p, "Hello Pat Pupil");
+    await expectText(p, "Your classes");
+    await shot(p, "pupil-3-signed-in");
   });
 
-  await check("too-young pupil is stopped before any account exists", async (p) => {
-    await p.goto(`${UMS}/signup/pupil?app=dino-lite`);
-    await p.selectOption("select[name=birth_month]", "1");
-    await p.selectOption("select[name=birth_year]", String(new Date().getUTCFullYear() - 10));
-    await p.click("button:has-text('Continue')");
-    await expectText(p, "Ask your teacher for a pupil card");
-    await shot(p, "pupil-3-too-young");
+  await check("there is no pupil sign-up without a class link", async (p) => {
+    const r = await p.goto(`${UMS}/signup/pupil?app=dino-lite`);
+    if (r.status() !== 404) throw new Error(`status ${r.status()}`);
   });
 
   await check("someone with an account uses 'Sign in' and goes straight back", async (p) => {
