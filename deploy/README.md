@@ -150,11 +150,11 @@ scripts/app-signup.sh material-shop https://materials.mr-salih.org/
 ```
 
 Keycloak must be able to send email (Realm settings, Email), since new
-accounts confirm their email. For UMS to email school invitations itself, add
-the same SMTP details to `.env` as `UMS_SMTP_HOST`, `UMS_SMTP_PORT`,
-`UMS_SMTP_USER`, `UMS_SMTP_PASSWORD` and `UMS_SMTP_FROM`, then
-`docker compose up -d ums`. Without them, inviting returns the link to send
-yourself. `scripts/enable-signup.sh off` turns registration off again.
+accounts confirm their email. UMS emails school invitations with the same
+settings: `enable-signup.sh` copies them from Keycloak into `.env` as
+`UMS_SMTP_*` (or run `scripts/use-keycloak-email.sh` on its own, for example
+after changing Keycloak's email settings). Without them, inviting returns the
+link to send yourself. `scripts/enable-signup.sh off` turns registration off again.
 
 ## Claude admin connector
 

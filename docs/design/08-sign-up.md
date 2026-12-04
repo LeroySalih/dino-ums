@@ -98,8 +98,9 @@ invitation to the same email and school replaces the old link.
 | POST | `/v1/invitations/{token}/accept` | Keycloak token, for apps that show the link themselves |
 | POST/GET | `/v1/admin/invitations`, `/v1/admin/invitations/{id}/revoke` | Platform admin (Claude connector tools `invite_to_school`, `list_school_invitations`, `revoke_invitation`; emails masked in results) |
 
-UMS sends the email itself when `UMS_SMTP_*` is set (same provider as
-Keycloak: Resend). Without it, the link comes back to whoever invited.
+UMS sends the email itself with Keycloak's email settings (Resend), copied
+into `UMS_SMTP_*` by `deploy/scripts/use-keycloak-email.sh`. Without them, the
+link comes back to whoever invited.
 
 ## Not built yet
 

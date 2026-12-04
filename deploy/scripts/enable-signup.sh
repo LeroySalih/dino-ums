@@ -79,6 +79,10 @@ JSON
 ' _ "$user" "$realm" "$mode" "$ums_domain"
 
 echo
+# Invitation emails: reuse Keycloak's email settings unless UMS already has its own.
+if [[ "$mode" == on && -z "$(getenv UMS_SMTP_HOST)" ]]; then
+  scripts/use-keycloak-email.sh || echo "UMS will hand invite links back instead of emailing them (see deploy/README.md)."
+fi
 if [[ "$mode" == on ]]; then
   echo "Done. Try https://$ums_domain/signup in a private window."
   echo "Each app also needs its return URL in UMS: scripts/app-signup.sh <app code> <https://app/...>"
