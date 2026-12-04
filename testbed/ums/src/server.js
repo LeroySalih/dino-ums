@@ -10,7 +10,7 @@ import { signingKey } from "./keys.js";
 import { capsFor, capacityForClass } from "./caps.js";
 import { audit, createPinPupil, resetPin } from "./people.js";
 import { admin } from "./admin.js";
-import { applyPaddleEvent, billingCapacity, createCheckout, currentSubscription, entitlements, publicSub, startSweep, startTrial } from "./billing.js";
+import { activeSubscriptions, applyPaddleEvent, billingCapacity, createCheckout, currentSubscription, entitlements, planForApp, publicSub, scopeOf, startSweep, startTrial } from "./billing.js";
 import { checkSignature, paddleConfigured } from "./paddle.js";
 import { coveringLicences, ensureSoloGroup, entVersion, personEntitlements, soloGroup, syncLicencePauses } from "./licences.js";
 
@@ -249,13 +249,20 @@ app.get("/v1/groups/:id/entitlements", contextAuth, async (req, res) => {
   res.json({ group_id: groupId, app: app_code, ...(await entitlements(pool, groupId, app_code)) });
 });
 
-/** The subscription, plus whether this caller can start a trial or buy. */
+/**
+ * The subscription, plus whether this caller can start a trial or buy.
+ * `subscription` is the plan for ?app= (or the base plan); `subscriptions`
+ * lists the base plan and every per-app plan.
+ */
 app.get("/v1/groups/:id/subscription", contextAuth, async (req, res) => {
   const groupId = ownGroup(req);
-  const sub = await currentSubscription(pool, groupId);
+  const app_code = typeof req.query.app === "string" ? req.query.app : null;
+  const sub = await planForApp(pool, groupId, app_code);
+  const all = await activeSubscriptions(pool, groupId);
   const capacity = await billingCapacity(pool, req.ctx);
   const trialUsed = (await query(`select 1 from trial_claim where key_type = 'group' and key_value = $1`, [groupId])).rowCount > 0;
-  res.json({ group_id: groupId, subscription: sub ? publicSub(sub) : null, can_manage_billing: Boolean(capacity),
+  res.json({ group_id: groupId, app: app_code, subscription: sub ? publicSub(sub) : null, subscriptions: all.map(publicSub),
+    can_manage_billing: Boolean(capacity),
     trial: { used: trialUsed, days: config.billing.trialDays, plan_code: config.billing.trialPlan } });
 });
 
@@ -265,13 +272,14 @@ app.post("/v1/groups/:id/trial", contextAuth, async (req, res) => {
   if (!capacity) throw fail(403, "forbidden", "Only the group's owner, billing contact or school admin can start a trial");
   let row;
   try {
-    row = await tx((db) => startTrial(db, { groupId, accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud }));
+    row = await tx((db) => startTrial(db, { groupId, accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud,
+      planCode: req.body?.plan_code ?? null }));
   } catch (e) {
     if (e.status === 409) await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId,
       action: "billing.trial_start", outcome: "refused", after: { reason: e.code } });
     throw e;
   }
-  const sub = await currentSubscription(pool, groupId);
+  const sub = await currentSubscription(pool, groupId, row.scope ?? "*");
   res.status(201).json({ subscription: publicSub(sub ?? row) });
 });
 
@@ -293,10 +301,18 @@ app.get("/v1/me/entitlements", contextAuth, async (req, res) => {
   res.json({ person_id: req.ctx.sub, app: app_code, ...(await personEntitlements(pool, req.ctx.sub, app_code)) });
 });
 
-async function personalTarget(req) {
+/** The scope (app code or "*") of the plan a request names by plan_code or price_id. */
+async function requestScope(body, fallbackPlan = null) {
+  let plan = body?.plan_code ?? null;
+  if (!plan && body?.price_id) plan = (await query(`select plan_code from plan_price where paddle_price_id = $1`, [body.price_id])).rows[0]?.plan_code ?? null;
+  plan ??= fallbackPlan;
+  return plan ? scopeOf(pool, plan) : "*";
+}
+
+async function personalTarget(req, scope) {
   const caps = req.ctx.caps ?? [];
   if (!caps.some((c) => c.r === "teacher")) throw fail(403, "forbidden", "Only teachers have personal plans");
-  const covered = await coveringLicences(pool, req.ctx.acct);
+  const covered = await coveringLicences(pool, req.ctx.acct, scope);
   if (covered.length) throw fail(409, "covered_by_school_licence", "Your school's licence already covers you");
   const me = (await query(`select given_name, family_name from person where id = $1`, [req.ctx.sub])).rows[0] ?? {};
   const country = (await query(`select country_code from "group" where id = $1`, [req.ctx.grp])).rows[0]?.country_code ?? "SA";
@@ -304,20 +320,22 @@ async function personalTarget(req) {
 }
 
 app.post("/v1/me/trial", contextAuth, async (req, res) => {
-  const groupId = await personalTarget(req);
+  const scope = await requestScope(req.body, config.billing.trialPlan);
+  const groupId = await personalTarget(req, scope);
   const capacity = `teacher:personal:${groupId}`;
   try {
-    await tx((db) => startTrial(db, { groupId, accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud }));
+    await tx((db) => startTrial(db, { groupId, accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud,
+      planCode: req.body?.plan_code ?? null }));
   } catch (e) {
     if (e.status === 409) await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId,
       action: "billing.trial_start", outcome: "refused", after: { reason: e.code } });
     throw e;
   }
-  res.status(201).json(await personEntitlements(pool, req.ctx.sub, null));
+  res.status(201).json(await personEntitlements(pool, req.ctx.sub, scope === "*" ? null : scope));
 });
 
 app.post("/v1/me/checkout", contextAuth, async (req, res) => {
-  const groupId = await personalTarget(req);
+  const groupId = await personalTarget(req, await requestScope(req.body));
   const r = await createCheckout(pool, { groupId, priceId: req.body?.price_id ?? null, planCode: req.body?.plan_code ?? null });
   await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity: `teacher:personal:${groupId}`, via: req.ctx.aud, groupId,
     action: "billing.checkout", after: { plan_code: r.plan_code, price_id: r.price_id, transaction_id: r.transaction_id } });

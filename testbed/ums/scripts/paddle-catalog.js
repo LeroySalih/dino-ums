@@ -1,34 +1,35 @@
 // Creates (or brings up to date) the UMS product catalog in Paddle Billing,
 // then prints every product and price id. Safe to run again: it finds what it
-// made before by custom_data.ums_catalog and updates it in place.
+// made before by custom_data.ums_catalog and updates it in place. Products
+// and prices it made before that are no longer in CATALOG (Starter, Pro,
+// Advanced) are archived, never deleted.
 //
 //   PADDLE_ENV=sandbox PADDLE_API_KEY=... node scripts/paddle-catalog.js
 //   docker compose exec ums node scripts/paddle-catalog.js            (on the server)
 //   ... --dry-run      show what would change, change nothing
 //   ... --production   required when PADDLE_ENV=production
 //   ... --map          also link each price to the UMS plan of the same key
-//                      (starter, pro, advanced) in UMS's plan_price table.
+//                      in UMS's plan_price table (and unlink archived ones).
 //                      Needs UMS_DATABASE_URL, so run it in the ums container.
 //
-// Prices: no trial (the 7-day trial runs in UMS, Leroy Dec 4, 2026), tax added
-// on top (tax_mode external), country overrides for GB, IE and AU.
-// Amounts are in the lowest denomination, as strings: "1000" = 10.00.
+// The Materials Shop plans (https://materials.mr-salih.org/pricing, Leroy
+// Dec 4, 2026): annual only, prices in GBP INCLUDE tax (tax_mode internal),
+// no trial on prices (the 7-day trial runs in UMS).
+// Amounts are in the lowest denomination, as strings: "2000" = 20.00.
 // No dependencies beyond Node 18+, so it also runs outside the container.
 
 const CATALOG = [
-  { key: "starter", name: "Starter", description: "UMS Starter plan",
-    month: { USD: "1000", GBP: "800", EUR: "900", AUD: "1500" },
-    year: { USD: "10000", GBP: "8000", EUR: "9000", AUD: "15000" } },
-  { key: "pro", name: "Pro", description: "UMS Pro plan",
-    month: { USD: "4000", GBP: "3200", EUR: "3600", AUD: "5900" },
-    year: { USD: "40000", GBP: "32000", EUR: "36000", AUD: "59000" } },
-  { key: "advanced", name: "Advanced", description: "UMS Advanced plan",
-    month: { USD: "12000", GBP: "9500", EUR: "10900", AUD: "17900" },
-    year: { USD: "120000", GBP: "95000", EUR: "109000", AUD: "179000" } },
+  { key: "materials-shop-teacher-paid", name: "The Materials Shop: Teacher",
+    description: "Up to 5 classes of 30, pupil history with spreadsheet download, homework with due dates. Billed yearly.",
+    prices: { year: { currency: "GBP", amount: "2000", overrides: {} } } },
+  { key: "materials-shop-school", name: "The Materials Shop: School Licence",
+    description: "20 classes across the school, every teacher covered, shared results, results by material, one school code. Billed yearly.",
+    prices: { year: { currency: "GBP", amount: "10000", overrides: {} } } },
 ];
-const COUNTRY = { GBP: "GB", EUR: "IE", AUD: "AU" };
+// overrides: { "<country code>": { currency, amount } } for local prices.
 const TAX_CATEGORY = "standard";
-const TAX_MODE = "external";
+const TAX_MODE = "internal";
+const INTERVAL_NAME = { month: "Monthly", year: "Annual" };
 
 const API = { sandbox: "https://sandbox-api.paddle.com", production: "https://api.paddle.com" };
 const env = process.env.PADDLE_ENV || "sandbox";
@@ -73,12 +74,12 @@ const money = (amount, currency_code) => ({ amount, currency_code });
 const sameMoney = (a, b) => a?.amount === b?.amount && a?.currency_code === b?.currency_code;
 
 function priceBody(plan, interval) {
-  const amounts = plan[interval];
+  const p = plan.prices[interval];
   return {
-    description: `${plan.name} ${interval === "month" ? "monthly" : "annual"}`,
-    name: interval === "month" ? "Monthly" : "Annual",
-    unit_price: money(amounts.USD, "USD"),
-    unit_price_overrides: Object.entries(COUNTRY).map(([cur, cc]) => ({ country_codes: [cc], unit_price: money(amounts[cur], cur) })),
+    description: `${plan.name} ${INTERVAL_NAME[interval].toLowerCase()}`,
+    name: INTERVAL_NAME[interval],
+    unit_price: money(p.amount, p.currency),
+    unit_price_overrides: Object.entries(p.overrides).map(([cc, o]) => ({ country_codes: [cc], unit_price: money(o.amount, o.currency) })),
     tax_mode: TAX_MODE,
     custom_data: { ums_catalog: `${plan.key}:${interval}`, ums_plan: plan.key, ums_interval: interval },
   };
@@ -94,8 +95,12 @@ function priceDiffers(p, want) {
     !have.some((h) => h.country_codes?.length === 1 && h.country_codes[0] === w.country_codes[0] && sameMoney(h.unit_price, w.unit_price)));
 }
 
+const amountText = (p) => [`${p.currency} ${(Number(p.amount) / 100).toFixed(2)}`,
+  ...Object.entries(p.overrides).map(([cc, o]) => `${cc} ${o.currency} ${(Number(o.amount) / 100).toFixed(2)}`)].join(", ");
+
 const rows = [];
 const products = await listAll("/products?status=active");
+const keep = new Set();
 for (const plan of CATALOG) {
   const wantProduct = { name: plan.name, description: plan.description, tax_category: TAX_CATEGORY, custom_data: { ums_catalog: plan.key } };
   let product = products.find((p) => p.custom_data?.ums_catalog === plan.key);
@@ -107,11 +112,14 @@ for (const plan of CATALOG) {
     action = "update";
     if (!dryRun) product = (await call("PATCH", `/products/${product.id}`, wantProduct)).data;
   } else action = "ok";
-  rows.push({ kind: "product", plan: plan.name, interval: "", id: product.id, action });
+  keep.add(product.id);
+  rows.push({ kind: "product", plan: plan.name, key: plan.key, interval: "", id: product.id, action });
 
   const prices = product.id === "(new)" ? [] : await listAll(`/prices?product_id=${product.id}&status=active`);
-  for (const interval of ["month", "year"]) {
+  const wanted = new Set();
+  for (const interval of Object.keys(plan.prices)) {
     const want = priceBody(plan, interval);
+    wanted.add(want.custom_data.ums_catalog);
     let price = prices.find((p) => p.custom_data?.ums_catalog === want.custom_data.ums_catalog);
     if (!price) {
       action = "create";
@@ -122,9 +130,25 @@ for (const plan of CATALOG) {
       action = "update";
       if (!dryRun) price = (await call("PATCH", `/prices/${price.id}`, { ...want, trial_period: null })).data;
     } else action = "ok";
-    rows.push({ kind: "price", plan: plan.name, interval: interval === "month" ? "monthly" : "annual", id: price?.id ?? "(new)", action,
-      amounts: Object.entries(plan[interval]).map(([c, a]) => `${c} ${(Number(a) / 100).toFixed(2)}`).join(", ") });
+    rows.push({ kind: "price", plan: plan.name, key: plan.key, interval: INTERVAL_NAME[interval], id: price?.id ?? "(new)", action, amounts: amountText(plan.prices[interval]) });
   }
+  // A price this script made for an interval the plan no longer has (e.g. monthly).
+  for (const p of prices) {
+    if (!p.custom_data?.ums_catalog || wanted.has(p.custom_data.ums_catalog)) continue;
+    if (!dryRun) await call("PATCH", `/prices/${p.id}`, { status: "archived" });
+    rows.push({ kind: "retired", plan: plan.name, key: null, interval: p.name ?? "", id: p.id, action: dryRun ? "would archive" : "archived" });
+  }
+}
+
+// Products this script made for plans no longer in CATALOG: archive them and their prices.
+for (const product of products) {
+  if (!product.custom_data?.ums_catalog || keep.has(product.id)) continue;
+  for (const p of await listAll(`/prices?product_id=${product.id}&status=active`)) {
+    if (!dryRun) await call("PATCH", `/prices/${p.id}`, { status: "archived" });
+    rows.push({ kind: "retired", plan: product.name, key: null, interval: p.name ?? "", id: p.id, action: dryRun ? "would archive" : "archived" });
+  }
+  if (!dryRun) await call("PATCH", `/products/${product.id}`, { status: "archived" });
+  rows.push({ kind: "retired", plan: product.name, key: null, interval: "product", id: product.id, action: dryRun ? "would archive" : "archived" });
 }
 
 if (mapPlans) {
@@ -134,25 +158,28 @@ if (mapPlans) {
   await db.connect();
   const plans = new Set((await db.query(`select code from plan where tier = 'paid' and active`)).rows.map((r) => r.code));
   for (const r of rows) {
+    if (r.kind === "retired") {
+      if (!dryRun) await db.query(`update plan_price set active = false where paddle_price_id = $1`, [r.id]);
+      continue;
+    }
     if (r.kind !== "price") continue;
-    const code = CATALOG.find((p) => p.name === r.plan).key;
-    if (!plans.has(code)) { r.action += `, no UMS plan '${code}'`; continue; }
-    if (r.id === "(new)") { r.action += `, would map to ${code}`; continue; }
+    if (!plans.has(r.key)) { r.action += `, no UMS plan '${r.key}'`; continue; }
+    if (r.id === "(new)") { r.action += `, would map to ${r.key}`; continue; }
     if (!dryRun) {
       await db.query(
         `insert into plan_price (paddle_price_id, plan_code, label, active) values ($1,$2,$3,true)
          on conflict (paddle_price_id) do update set plan_code = excluded.plan_code, label = excluded.label, active = true`,
-        [r.id, code, r.interval === "monthly" ? "Monthly" : "Annual"]);
+        [r.id, r.key, r.interval]);
     }
-    r.action += `, ${dryRun ? "would map" : "mapped"} to ${code}`;
+    r.action += `, ${dryRun ? "would map" : "mapped"} to ${r.key}`;
   }
   await db.end();
 }
 
-console.log(`Paddle ${env}${dryRun ? " (dry run: nothing changed)" : ""}. Tax added on top; no trial on prices.\n`);
+console.log(`Paddle ${env}${dryRun ? " (dry run: nothing changed)" : ""}. Prices include tax; no trial on prices.\n`);
+const w = Math.max(...rows.map((r) => r.plan.length));
 for (const r of rows) {
-  console.log(r.kind === "product"
-    ? `${r.plan.padEnd(9)} product  ${r.id.padEnd(32)} ${r.action}`
-    : `${r.plan.padEnd(9)} ${r.interval.padEnd(8)} ${r.id.padEnd(32)} ${r.action}  ${r.amounts}`);
+  console.log(r.kind === "price"
+    ? `${r.plan.padEnd(w)} ${r.interval.padEnd(8)} ${r.id.padEnd(32)} ${r.action}  ${r.amounts}`
+    : `${r.plan.padEnd(w)} ${(r.kind === "product" ? "product" : r.interval).padEnd(8)} ${r.id.padEnd(32)} ${r.action}`);
 }
-console.log("\nCountry prices: GBP for GB, EUR for IE, AUD for AU; USD everywhere else.");

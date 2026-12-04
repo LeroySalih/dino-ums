@@ -1,7 +1,7 @@
 // Billing checks from the server, without an app. Run in the ums container:
 //   docker compose exec ums node scripts/billing-test.js new-group
-//   docker compose exec ums node scripts/billing-test.js trial <group_id>
-//   docker compose exec ums node scripts/billing-test.js checkout <group_id> <starter|pro|advanced|pri_...>
+//   docker compose exec ums node scripts/billing-test.js trial <group_id> [plan_code]
+//   docker compose exec ums node scripts/billing-test.js checkout <group_id> <materials-shop-teacher-paid|materials-shop-school|pri_...>
 //   docker compose exec ums node scripts/billing-test.js status <group_id>
 //   docker compose exec ums node scripts/billing-test.js new-teacher <school_group_id>
 //   docker compose exec ums node scripts/billing-test.js sync
@@ -9,7 +9,7 @@
 import { config } from "../src/config.js";
 import { pool, tx } from "../src/db.js";
 import { audit } from "../src/people.js";
-import { createCheckout, currentSubscription, publicSub, startTrial } from "../src/billing.js";
+import { activeSubscriptions, createCheckout, publicSub, startTrial } from "../src/billing.js";
 import { ensureSoloGroup, syncLicencePauses } from "../src/licences.js";
 import { randomUUID } from "node:crypto";
 
@@ -20,8 +20,9 @@ const needGroup = () => { if (!UUID.test(groupId ?? "")) die("give a group id");
 const VIA = { capacity: "platform_admin", via: "billing-test" };
 
 async function status() {
-  const s = await currentSubscription(pool, groupId);
-  console.log("subscription:", s ? publicSub(s) : null);
+  const subs = await activeSubscriptions(pool, groupId);
+  console.log("subscriptions (base plan, then one per app):");
+  for (const s of subs) console.log(" ", publicSub(s));
   const ev = (await pool.query(
     `select received_at, event_type, outcome, note from paddle_event where group_id = $1 order by received_at desc limit 5`, [groupId])).rows;
   console.log("paddle events:", ev.length ? "" : "none");
@@ -49,11 +50,11 @@ try {
     console.log(`test group: ${id}  (a standalone school, no people, on the free plan)`);
   } else if (cmd === "trial") {
     needGroup();
-    await tx((db) => startTrial(db, { groupId, accountId: null, personId: null, ...VIA }));
+    await tx((db) => startTrial(db, { groupId, accountId: null, personId: null, ...VIA, planCode: what ?? null }));
     await status();
   } else if (cmd === "checkout") {
     needGroup();
-    if (!what) die("give a plan code (starter, pro, advanced) or a price id (pri_...)");
+    if (!what) die("give a plan code (materials-shop-teacher-paid, materials-shop-school) or a price id (pri_...)");
     if (config.paddle.env !== "sandbox" && !process.argv.includes("--production")) die(`PADDLE_ENV is ${config.paddle.env}; add --production to really charge`);
     const r = await createCheckout(pool, what.startsWith("pri_") ? { groupId, priceId: what } : { groupId, planCode: what });
     await audit(pool, { ...VIA, groupId, action: "billing.checkout", after: { plan_code: r.plan_code, price_id: r.price_id, transaction_id: r.transaction_id } });
@@ -82,7 +83,7 @@ try {
     needGroup();
     await status();
   } else {
-    die("commands: new-group | new-teacher <school_group_id> | trial <group_id> | checkout <group_id> <plan|price_id> | status <group_id> | sync");
+    die("commands: new-group | new-teacher <school_group_id> | trial <group_id> [plan] | checkout <group_id> <plan|price_id> | status <group_id> | sync");
   }
 } catch (e) {
   die(e.message);

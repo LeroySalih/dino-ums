@@ -17,8 +17,12 @@ const LICENCE = `s.status = 'active' and not s.is_trial and s.source in ('paddle
                  and g.kind in ('school','organisation') and g.status = 'active'`;
 const SYSTEM = { capacity: "system", via: "ums-billing" };
 
-/** Paid school licences that cover this account as a teacher, best first. */
-export async function coveringLicences(db, accountId) {
+/**
+ * Paid school licences that cover this account as a teacher, best first.
+ * Plans are per app: only a licence in the same scope ("*" or an app code)
+ * covers, and pauses, a teacher's personal plan.
+ */
+export async function coveringLicences(db, accountId, scope = "*") {
   return (await db.query(
     `select distinct g.id as group_id, s.plan_code, p.name as plan_name, p.rank, s.starts_at
        from person pe
@@ -26,8 +30,8 @@ export async function coveringLicences(db, accountId) {
        join "group" g on g.id = pe.group_id
        join subscription s on s.group_id = g.id
        join plan p on p.code = s.plan_code
-      where pe.account_id = $1 and pe.status = 'active' and ${LICENCE}
-      order by p.rank desc, s.starts_at`, [accountId])).rows;
+      where pe.account_id = $1 and pe.status = 'active' and s.scope = $2 and ${LICENCE}
+      order by p.rank desc, s.starts_at`, [accountId, scope])).rows;
 }
 
 /** The account's own solo teacher group, if it has one. */
@@ -60,51 +64,61 @@ export async function ensureSoloGroup(db, accountId, { given, family, country = 
   return g;
 }
 
-async function planOf(db, groupId) {
+async function planOf(db, groupId, scope = "*") {
   return (await db.query(
-    `select s.plan_code, p.name as plan_name, p.tier, p.rank, s.source, s.is_trial, s.ends_at, s.starts_at, s.paddle_subscription_id
-       from subscription s join plan p on p.code = s.plan_code where s.group_id = $1 and s.status = 'active'`, [groupId])).rows[0] ?? null;
+    `select s.scope, s.plan_code, p.name as plan_name, p.tier, p.rank, s.source, s.is_trial, s.ends_at, s.starts_at, s.paddle_subscription_id
+       from subscription s join plan p on p.code = s.plan_code
+      where s.group_id = $1 and s.status = 'active' and s.scope = $2`, [groupId, scope])).rows[0] ?? null;
 }
 
 /**
  * The teacher's personal plan: their solo group's plan, or, while that is
  * paused for a school licence, the best licence covering them.
  */
-export async function personalPlan(db, accountId) {
+export async function personalPlan(db, accountId, scope = "*") {
   const solo = await soloGroup(db, accountId);
-  const own = solo ? await planOf(db, solo) : null;
+  const own = solo ? await planOf(db, solo, scope) : null;
   const pause = (await db.query(
-    `select state, plan_code, covering_group_id from licence_pause where account_id = $1 and state in ('pause_scheduled','paused')
-      order by requested_at desc limit 1`, [accountId])).rows[0] ?? null;
-  const licences = pause ? await coveringLicences(db, accountId) : [];
+    `select state, plan_code, covering_group_id from licence_pause
+      where account_id = $1 and scope = $2 and state in ('pause_scheduled','paused')
+      order by requested_at desc limit 1`, [accountId, scope])).rows[0] ?? null;
+  const licences = pause ? await coveringLicences(db, accountId, scope) : [];
   let best = own && own.tier === "paid" ? { ...own, via: "personal", group_id: solo } : null;
   if (licences[0] && (!best || licences[0].rank > best.rank)) best = { ...licences[0], via: "school_licence" };
   return { solo_group_id: solo, own, paused: pause?.state ?? null, best };
 }
 
+async function bestInScope(db, pe, scope) {
+  const group = await planOf(db, pe.group_id, scope);
+  let best = group ? { ...group, via: pe.kind === "solo_teacher" ? "personal" : "group", group_id: pe.group_id } : null;
+  let personal = null;
+  if (pe.is_teacher || pe.kind === "solo_teacher") {
+    personal = await personalPlan(db, pe.account_id, scope);
+    if (personal.best && (!best || personal.best.rank > best.rank)) best = personal.best;
+  }
+  return { group_plan: group, personal, best };
+}
+
 /**
  * What one person (a context token's subject) gets: the best of their group's
- * plan and, for a teacher, their personal plan. `source` says which.
+ * plan and, for a teacher, their personal plan. `source` says which. For an
+ * app, plans for that app win; the base ("*") plans apply only when the
+ * person has none for it.
  */
-export async function effectivePlan(db, personId) {
+export async function effectivePlan(db, personId, appCode = null) {
   const pe = (await db.query(
     `select pe.account_id, pe.group_id, g.kind,
             exists (select 1 from membership m where m.person_id = pe.id and m.role = 'teacher' and m.status = 'active') as is_teacher
        from person pe join "group" g on g.id = pe.group_id where pe.id = $1`, [personId])).rows[0];
   if (!pe) return null;
-  const group = await planOf(db, pe.group_id);
-  let best = group ? { ...group, via: pe.kind === "solo_teacher" ? "personal" : "group", group_id: pe.group_id } : null;
-  let personal = null;
-  if (pe.is_teacher || pe.kind === "solo_teacher") {
-    personal = await personalPlan(db, pe.account_id);
-    if (personal.best && (!best || personal.best.rank > best.rank)) best = personal.best;
-  }
-  return { group_id: pe.group_id, group_plan: group, personal, best };
+  const forApp = appCode ? await bestInScope(db, pe, appCode) : null;
+  const r = forApp?.best ? forApp : await bestInScope(db, pe, "*");
+  return { group_id: pe.group_id, ...r };
 }
 
 /** Features of the effective plan for one person, as the apps want them. */
 export async function personEntitlements(db, personId, appCode = null) {
-  const e = await effectivePlan(db, personId);
+  const e = await effectivePlan(db, personId, appCode);
   if (!e?.best) return { plan: null, features: {} };
   const rows = (await db.query(
     `select app_code, feature_key, value from plan_feature where plan_code = $1 and ($2::text is null or app_code = $2)`,
@@ -112,7 +126,7 @@ export async function personEntitlements(db, personId, appCode = null) {
   const features = {};
   for (const r of rows) features[appCode ? r.feature_key : `${r.app_code}.${r.feature_key}`] = r.value;
   return {
-    plan: { plan_code: e.best.plan_code, plan_name: e.best.plan_name, source: e.best.via, is_trial: Boolean(e.best.is_trial) },
+    plan: { app: e.best.scope === "*" ? null : e.best.scope, plan_code: e.best.plan_code, plan_name: e.best.plan_name, source: e.best.via, is_trial: Boolean(e.best.is_trial) },
     group_plan_code: e.group_plan?.plan_code ?? null,
     personal: e.personal ? { plan_code: e.personal.own?.plan_code ?? null, paused_for_school_licence: Boolean(e.personal.paused) } : null,
     features,
@@ -144,7 +158,7 @@ export async function syncLicencePauses(db, { api = paddleApi } = {}) {
 
   // 1. Covered teachers whose own Paddle subscription is live and not yet paused.
   const toPause = (await db.query(
-    `select distinct on (s.paddle_subscription_id) pe.account_id, g.id as teacher_group_id, s.paddle_subscription_id, s.plan_code,
+    `select distinct on (s.paddle_subscription_id) pe.account_id, g.id as teacher_group_id, s.paddle_subscription_id, s.plan_code, s.scope,
             lic.group_id as covering_group_id
        from "group" g
        join person pe on pe.group_id = g.id and pe.status = 'active'
@@ -157,7 +171,7 @@ export async function syncLicencePauses(db, { api = paddleApi } = {}) {
            join subscription s2 on s2.group_id = g2.id
            join plan p2 on p2.code = s2.plan_code
           where pe2.account_id = pe.account_id and pe2.status = 'active'
-            and s2.status = 'active' and not s2.is_trial and s2.source in ('paddle','admin') and p2.tier = 'paid'
+            and s2.status = 'active' and s2.scope = s.scope and not s2.is_trial and s2.source in ('paddle','admin') and p2.tier = 'paid'
             and g2.kind in ('school','organisation') and g2.status = 'active'
           order by p2.rank desc limit 1) lic on true
       where g.kind = 'solo_teacher' and g.status = 'active'
@@ -168,9 +182,9 @@ export async function syncLicencePauses(db, { api = paddleApi } = {}) {
     try {
       await api("POST", `/subscriptions/${t.paddle_subscription_id}/pause`, { effective_from: "next_billing_period" });
       await db.query(
-        `insert into licence_pause (account_id, teacher_group_id, paddle_subscription_id, covering_group_id, state, plan_code)
-         values ($1,$2,$3,$4,'pause_scheduled',$5)`,
-        [t.account_id, t.teacher_group_id, t.paddle_subscription_id, t.covering_group_id, t.plan_code]);
+        `insert into licence_pause (account_id, teacher_group_id, paddle_subscription_id, covering_group_id, state, plan_code, scope)
+         values ($1,$2,$3,$4,'pause_scheduled',$5,$6)`,
+        [t.account_id, t.teacher_group_id, t.paddle_subscription_id, t.covering_group_id, t.plan_code, t.scope]);
       await audit(db, { ...SYSTEM, groupId: t.teacher_group_id, action: "billing.licence_pause",
         after: { paddle_subscription_id: t.paddle_subscription_id, covering_group_id: t.covering_group_id } });
       out.paused++;
@@ -183,7 +197,7 @@ export async function syncLicencePauses(db, { api = paddleApi } = {}) {
   // 2. Pauses whose teacher is no longer covered.
   const live = (await db.query(`select * from licence_pause where state in ('pause_scheduled','paused')`)).rows;
   for (const p of live) {
-    if ((await coveringLicences(db, p.account_id)).length) continue;
+    if ((await coveringLicences(db, p.account_id, p.scope)).length) continue;
     try {
       if (p.state === "pause_scheduled") {
         await api("PATCH", `/subscriptions/${p.paddle_subscription_id}`, { scheduled_change: null });
