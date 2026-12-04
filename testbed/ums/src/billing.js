@@ -11,6 +11,7 @@
 import { config } from "./config.js";
 import { audit } from "./people.js";
 import { paddleApi, paddleConfigured } from "./paddle.js";
+import { notePaddleStatus, syncLicencePauses } from "./licences.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -110,6 +111,10 @@ export function startSweep(pool, seconds = config.billing.sweepSeconds) {
       const n = await expireDue(client);
       await client.query("commit");
       if (n) console.log(`[billing] ended ${n} due subscription(s)`);
+      if (paddleConfigured()) {
+        const r = await syncLicencePauses(client);
+        if (r.paused + r.cancelled + r.resumed + r.errors) console.log("[billing] licence pauses:", r);
+      }
     } catch (e) {
       await client.query("rollback").catch(() => {});
       console.error("[billing] sweep failed:", e.message);
@@ -246,6 +251,7 @@ export async function applyPaddleEvent(db, evt) {
   const d = evt.data ?? {};
   const subId = d.id;
   if (!subId) return record("error", null, null, "no data.id");
+  await notePaddleStatus(db, subId, d.status);
 
   // Which group: our own link first, then the id we put in checkout.
   const linked = (await db.query(
