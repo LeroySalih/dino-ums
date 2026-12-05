@@ -194,6 +194,7 @@ function homePage(res) {
 <section class="lg-cards" aria-label="Documents">
 <a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that teachers and schools accept when they join. Version ${esc(legal.terms.version)}.</span></a>
 <a class="lg-card" href="/legal/privacy"><strong>Privacy Statement</strong><span>What data we keep, why, where and for how long. Version ${esc(legal.privacy.version)}.</span></a>
+<a class="lg-card" href="/sign-up-flows"><strong>Sign-up flows</strong><span>How teachers and pupils join: the routes for each app, in diagrams.</span></a>
 <a class="lg-card" href="mailto:leroy@mr-salih.org"><strong>Contact</strong><span>Questions about your account, privacy or a payment: leroy@mr-salih.org.</span></a>
 </section>` });
 }
