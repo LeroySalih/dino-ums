@@ -119,6 +119,8 @@ test("school admin page: pick the classes; teachers can't", async () => {
   assert.match(html, /Classes The Materials Shop covers/);
   assert.match(html, /None chosen yet/);
   assert.match(html, /26-10-DT/);
+  assert.match(html, /<script src="\/signup\/assets\/js\/class-table.js" defer><\/script>/, "filter and sort script");
+  assert.match(html, /name="ct-filter"[^>]*form="ct-material-shop-none"/, "filter box is not part of the saved form");
 
   const form = new URLSearchParams([["csrf", s.csrf], ["app", APP], ["class", t.classes[0]], ["class", t.classes[1]]]);
   const r = await post(`/school/${t.school.id}/licensed-classes`, s, form);
