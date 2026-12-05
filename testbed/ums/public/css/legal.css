@@ -36,3 +36,4 @@
 .lg-doc details { margin: 16px 0; }
 .lg-doc summary { cursor: pointer; font-weight: 700; }
 .lg-checklist { list-style: none; padding: 0; columns: 2 16em; } .lg-checklist li { margin: 4px 0; }
+.lg-pilot { margin: 0 0 20px; background: var(--bg); border: 1px solid var(--amber); border-inline-start: 5px solid var(--amber); }

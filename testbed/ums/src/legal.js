@@ -174,7 +174,7 @@ export function shell(res, { title, body, wide = false, signedIn = false, status
 <link rel="stylesheet" href="/signup/assets/css/legal.css"></head>
 <body class="dino-body"><div class="dino-page">
 <header class="dino-bar"><div class="dino-bar-inner"><a class="dino-brand lg-brand" href="/"><img src="/signup/assets/img/dino-mark.png" alt="" width="44" height="35"><span class="dino-word">mr-salih.org</span></a>
-<nav class="lg-nav" aria-label="Main"><a href="/legal/terms">Terms</a><a href="/legal/privacy">Privacy</a>${signedIn ? `<a href="/account">My account</a><a href="/account/sign-out">Sign out</a>` : ""}</nav></div></header>
+<nav class="lg-nav" aria-label="Main"><a href="/legal/terms">Terms</a><a href="/legal/privacy">Privacy</a>${signedIn ? `<a href="/account">My account</a><a href="/account/sign-out">Sign out</a>` : `<a href="/account">Sign in</a>`}</nav></div></header>
 <main class="dino-main"><div class="lg-wrap${wide ? " lg-wide" : ""}">${body}</div></main>
 ${footer()}
 </div></body></html>`);
@@ -186,15 +186,16 @@ export const footer = () => `<footer class="dino-foot"><div class="dino-foot-inn
 function homePage(res) {
   shell(res, { title: "Accounts", wide: true, body: `
 <section class="lg-home">
+<p class="kp-alert kp-alert-warning lg-pilot" role="note"><strong>This is a pilot site.</strong> This app is undergoing testing.</p>
 <p class="dino-eyebrow">One account for every app</p>
 <h1 class="lg-h1">Your mr-salih.org account</h1>
 <p class="lg-lead">Schools use one account for each teacher and pupil in DINO, The Materials Shop, Kerf, db-sim and our other apps. We keep the data in Saudi Arabia.</p>
 <div class="lg-actions">
-<a class="kp-btn kp-primary lg-btn" href="/join">Join a class with a code</a>
+<a class="kp-btn kp-primary lg-btn" href="/account">Sign in to my account</a>
+<a class="kp-btn kp-secondary lg-btn" href="/join">Join a class with a code</a>
 </div>
-<p class="lg-small"><strong>Teachers:</strong> there is no public sign-up. Your school invites you with an email to your school address.</p>
+<p class="lg-small"><strong>Teachers:</strong> there is no public sign-up. Your school invites you with an email to your school address. After that, sign in here to see your account and, for school admins, your school.</p>
 <p class="lg-small"><strong>Pupils:</strong> you can use most apps as a guest. We keep nothing about guests. Your teacher gives you a class code when your school uses accounts.</p>
-<p class="lg-small"><strong>Schools:</strong> to join, contact leroy@mr-salih.org. We check each school, and each school signs a data agreement.</p>
 </section>
 <section class="lg-cards" aria-label="Documents">
 <a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that schools and their staff accept when they join. Version ${esc(legal.terms.version)}.</span></a>
