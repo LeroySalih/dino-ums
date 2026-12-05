@@ -11,7 +11,6 @@
 import { config } from "./config.js";
 import { audit } from "./people.js";
 import { paddleApi, paddleConfigured } from "./paddle.js";
-import { notePaddleStatus, syncLicencePauses } from "./licences.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -147,10 +146,6 @@ export function startSweep(pool, seconds = config.billing.sweepSeconds) {
       const n = await expireDue(client);
       await client.query("commit");
       if (n) console.log(`[billing] ended ${n} due subscription(s)`);
-      if (paddleConfigured()) {
-        const r = await syncLicencePauses(client);
-        if (r.paused + r.cancelled + r.resumed + r.errors) console.log("[billing] licence pauses:", r);
-      }
     } catch (e) {
       await client.query("rollback").catch(() => {});
       console.error("[billing] sweep failed:", e.message);
@@ -177,18 +172,28 @@ export async function billingCapacity(db, ctx) {
     const a = caps.find((c) => c.r === "school_admin");
     if (a) return `school_admin:school:${a.school}`;
   }
-  // A self-serve group of one: its only teacher (or the pupil themself) runs it.
-  if (g.kind === "solo_teacher" && caps.some((c) => c.r === "teacher")) return `teacher:group:${ctx.grp}`;
   return null;
+}
+
+/**
+ * Billing is for schools only (Leroy, Dec 5, 2026): the group must be a school
+ * or organisation with at least one verified school.
+ */
+export async function assertSchoolGroup(db, g) {
+  if (!["school", "organisation"].includes(g.kind)) throw fail(403, "school_billing_only", "Only schools can have a trial or buy a plan");
+  const ok = (await db.query(
+    `select 1 from school where group_id = $1 and verification = 'verified' and not is_personal and status = 'active' limit 1`, [g.id])).rowCount;
+  if (!ok) throw fail(403, "school_not_verified", "The school must be verified before it can have a trial or buy a plan");
 }
 
 // --- trials ----------------------------------------------------------------------
 
 /**
  * Starts the group's one free trial of the trial plan. Refused when the group
- * is on a paid plan already, or when the group, one of its verified school
- * email domains, or (for a solo teacher group) the signed-in account has had
- * a trial before.
+ * is on a paid plan already, or when the group or one of its verified school
+ * email domains has had a trial before. Only school groups (with a verified
+ * school) can have a trial or buy: there is no personal teacher billing
+ * (Leroy, Dec 5, 2026).
  */
 export async function startTrial(db, { groupId, accountId, personId, capacity, via, planCode = null }) {
   if (!(config.billing.trialDays > 0)) throw fail(403, "trials_off", "Free trials are not offered");
@@ -197,7 +202,7 @@ export async function startTrial(db, { groupId, accountId, personId, capacity, v
   if (!plan || plan.tier !== "paid") throw fail(400, "bad_request", `${code} is not an active paid plan`);
   const g = (await db.query(`select id, kind, status from "group" where id = $1 for update`, [groupId])).rows[0];
   if (!g || g.status !== "active") throw fail(404, "not_found", "No such active group");
-  if (g.kind === "personal") throw fail(403, "forbidden", "Personal groups cannot start a trial");
+  await assertSchoolGroup(db, g);
 
   const cur = await currentSubscription(db, groupId, await scopeOf(db, plan.code));
   if (cur?.tier === "paid") throw fail(409, cur.is_trial ? "trial_active" : "already_paid",
@@ -208,7 +213,6 @@ export async function startTrial(db, { groupId, accountId, personId, capacity, v
     `select distinct lower(email_domain::text) d from school
       where group_id = $1 and verification = 'verified' and email_domain is not null and not is_personal`, [groupId])).rows;
   for (const { d } of domains) keys.push(["domain", d]);
-  if (g.kind === "solo_teacher") keys.push(["account", accountId]);
 
   const used = (await db.query(
     `select key_type from trial_claim where (key_type, key_value) in (select * from unnest($1::text[], $2::text[]))`,
@@ -240,6 +244,9 @@ export async function startTrial(db, { groupId, accountId, personId, capacity, v
  */
 export async function createCheckout(db, { groupId, priceId, planCode }) {
   if (!paddleConfigured()) throw fail(503, "billing_not_configured", "Paddle is not configured on this server");
+  const g = (await db.query(`select id, kind, status from "group" where id = $1`, [groupId])).rows[0];
+  if (!g || g.status !== "active") throw fail(404, "not_found", "No such active group");
+  await assertSchoolGroup(db, g);
   const prices = (await db.query(
     `select pp.paddle_price_id, pp.plan_code from plan_price pp join plan p on p.code = pp.plan_code
       where pp.active and p.active and p.tier = 'paid'
@@ -294,7 +301,6 @@ export async function applyPaddleEvent(db, evt) {
   const d = evt.data ?? {};
   const subId = d.id;
   if (!subId) return record("error", null, null, "no data.id");
-  await notePaddleStatus(db, subId, d.status);
 
   // Which group: our own link first, then the id we put in checkout.
   const linked = (await db.query(

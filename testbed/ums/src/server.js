@@ -10,9 +10,9 @@ import { signingKey } from "./keys.js";
 import { capsFor, capacityForClass } from "./caps.js";
 import { audit, createPinPupil, resetPin } from "./people.js";
 import { admin } from "./admin.js";
-import { activeSubscriptions, applyPaddleEvent, billingCapacity, createCheckout, currentSubscription, entitlements, planForApp, publicSub, scopeOf, startSweep, startTrial } from "./billing.js";
-import { checkSignature, paddleConfigured } from "./paddle.js";
-import { coveringLicences, ensureSoloGroup, entVersion, personEntitlements, soloGroup, syncLicencePauses } from "./licences.js";
+import { activeSubscriptions, applyPaddleEvent, billingCapacity, createCheckout, currentSubscription, entitlements, planForApp, publicSub, startSweep, startTrial } from "./billing.js";
+import { checkSignature } from "./paddle.js";
+import { entVersion, personEntitlements } from "./licences.js";
 import { grantAppAccess, signup, sweepSignupSessions } from "./signup.js";
 import { classRoutes } from "./classes.js";
 import { invitationRoutes } from "./invitations.js";
@@ -22,6 +22,11 @@ const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
 const kcJwks = createRemoteJWKSet(new URL(`${kc.internalUrl}/realms/${kc.realm}/protocol/openid-connect/certs`));
 
 const app = express();
+
+// Schools only (Leroy, Dec 5, 2026): people get context tokens only in a
+// school group that holds at least one verified school.
+const SCHOOL_GROUP = `g.kind in ('school','organisation') and exists (select 1 from school vs where vs.group_id = g.id
+  and vs.verification = 'verified' and not vs.is_personal and vs.status = 'active')`;
 
 // Paddle webhooks need the raw body for the signature, so this comes before
 // express.json(). Public: Paddle calls it. Trust comes from the signature only.
@@ -39,9 +44,6 @@ app.post("/v1/billing/paddle/webhook", express.raw({ type: "*/*", limit: "1mb" }
   try {
     const r = await tx((db) => applyPaddleEvent(db, evt));
     res.json({ ok: true, ...r });
-    // A licence may have started or ended: pause or resume teacher plans now
-    // rather than at the next sweep.
-    if (r.outcome === "applied" && paddleConfigured()) syncLicencePauses(pool).catch((e) => console.error("[billing] licence sync:", e.message));
   } catch (e) {
     // 5xx makes Paddle retry later.
     console.error(`[billing] ${evt.event_type} ${evt.event_id}:`, e.message);
@@ -133,7 +135,7 @@ app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
   const persons = (await query(
     `select p.id as person_id, g.id as group_id, g.name, g.kind
        from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' order by g.name`, [req.account.id])).rows;
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP} order by g.name`, [req.account.id])).rows;
   const groups = [];
   for (const p of persons) {
     const schools = (await query(`select id, name, short_code from school where group_id = $1 and not is_personal order by name`, [p.group_id])).rows;
@@ -143,11 +145,15 @@ app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
 });
 
 app.post("/v1/context", keycloakAuth, async (req, res) => {
+  // An app that handles no personal data never gets a person from UMS.
+  const appRow = (await query(`select data_mode from app where code = $1`, [req.app_code])).rows[0];
+  if (appRow?.data_mode === "no_personal_data") throw fail(403, "app_holds_no_personal_data", "This app does not sign people in through UMS");
   let groupId = req.body?.group_id;
   const persons = (await query(
     `select p.* from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active'`, [req.account.id])).rows;
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP}`, [req.account.id])).rows;
   if (!groupId) {
+    if (!persons.length) throw fail(403, "no_school", "This account is not in a verified school. Teachers join through their school's invitation.");
     if (persons.length !== 1) throw fail(409, "group_required", `This account is in ${persons.length} groups; send group_id`);
     groupId = persons[0].group_id;
   }
@@ -327,53 +333,12 @@ app.post("/v1/groups/:id/checkout", contextAuth, async (req, res) => {
   res.status(201).json(r);
 });
 
-// --- a teacher's own plan (context token; any group they teach in) -----------
+// --- what one person gets (context token) ----------------------------------------
 
-/** What this person gets: the best of their group's plan and, for a teacher, their personal plan or a covering school licence. */
+/** The plan and features of the person's school group. No personal teacher plans (Leroy, Dec 5, 2026). */
 app.get("/v1/me/entitlements", contextAuth, async (req, res) => {
   const app_code = typeof req.query.app === "string" ? req.query.app : null;
   res.json({ person_id: req.ctx.sub, app: app_code, ...(await personEntitlements(pool, req.ctx.sub, app_code)) });
-});
-
-/** The scope (app code or "*") of the plan a request names by plan_code or price_id. */
-async function requestScope(body, fallbackPlan = null) {
-  let plan = body?.plan_code ?? null;
-  if (!plan && body?.price_id) plan = (await query(`select plan_code from plan_price where paddle_price_id = $1`, [body.price_id])).rows[0]?.plan_code ?? null;
-  plan ??= fallbackPlan;
-  return plan ? scopeOf(pool, plan) : "*";
-}
-
-async function personalTarget(req, scope) {
-  const caps = req.ctx.caps ?? [];
-  if (!caps.some((c) => c.r === "teacher")) throw fail(403, "forbidden", "Only teachers have personal plans");
-  const covered = await coveringLicences(pool, req.ctx.acct, scope);
-  if (covered.length) throw fail(409, "covered_by_school_licence", "Your school's licence already covers you");
-  const me = (await query(`select given_name, family_name from person where id = $1`, [req.ctx.sub])).rows[0] ?? {};
-  const country = (await query(`select country_code from "group" where id = $1`, [req.ctx.grp])).rows[0]?.country_code ?? "SA";
-  return (await soloGroup(pool, req.ctx.acct)) ?? tx((db) => ensureSoloGroup(db, req.ctx.acct, { given: me.given_name, family: me.family_name, country }));
-}
-
-app.post("/v1/me/trial", contextAuth, async (req, res) => {
-  const scope = await requestScope(req.body, config.billing.trialPlan);
-  const groupId = await personalTarget(req, scope);
-  const capacity = `teacher:personal:${groupId}`;
-  try {
-    await tx((db) => startTrial(db, { groupId, accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud,
-      planCode: req.body?.plan_code ?? null }));
-  } catch (e) {
-    if (e.status === 409) await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId,
-      action: "billing.trial_start", outcome: "refused", after: { reason: e.code } });
-    throw e;
-  }
-  res.status(201).json(await personEntitlements(pool, req.ctx.sub, scope === "*" ? null : scope));
-});
-
-app.post("/v1/me/checkout", contextAuth, async (req, res) => {
-  const groupId = await personalTarget(req, await requestScope(req.body));
-  const r = await createCheckout(pool, { groupId, priceId: req.body?.price_id ?? null, planCode: req.body?.plan_code ?? null });
-  await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity: `teacher:personal:${groupId}`, via: req.ctx.aud, groupId,
-    action: "billing.checkout", after: { plan_code: r.plan_code, price_id: r.price_id, transaction_id: r.transaction_id } });
-  res.status(201).json(r);
 });
 
 // Paddle's "default payment link": Paddle sends buyers here with ?_ptxn=txn_...

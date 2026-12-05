@@ -31,7 +31,7 @@ export function registerTools(server, ums) {
     {}, READ, () => ums("GET", "/overview"));
 
   tool("list_groups", "List groups",
-    "Tenant groups (organisation, school, solo_teacher, personal) with counts and current plan. Solo teacher and personal groups are shown by label and owner's short name.",
+    "Tenant groups (organisation, school, solo_teacher, personal) with counts and current plan. Solo teacher and personal groups are leftovers from before Dec 5, 2026 (schools only; removed by scripts/cleanup-unverified.js) and are shown by label and owner's short name.",
     { kind: z.enum(["organisation", "school", "solo_teacher", "personal"]).optional(),
       status: z.enum(["active", "cancelled", "pending_deletion", "deleted"]).optional(),
       search: z.string().max(100).optional().describe("Part of an organisation or school group name"), ...page },
@@ -62,7 +62,7 @@ export function registerTools(server, ums) {
   // --- staff invitations ----------------------------------------------------------
 
   tool("invite_to_school", "Invite staff to a school",
-    "Invites someone by email to join a school as a teacher (default), school_admin or technician. They follow the link, sign up or sign in with that email, and become active staff at the school. UMS emails the link when it has email settings; otherwise the result has invite_url for you to send. The email is shown masked in results.",
+    "Invites someone by email to join a VERIFIED school as a teacher (default), school_admin or technician. This is the only way new staff accounts are made (no public teacher sign-up). They follow the link, sign up or sign in with that email, and become active staff at the school. UMS emails the link when it has email settings; otherwise the result has invite_url for you to send. The email is shown masked in results.",
     { school_id: id("School"), email: z.string().email().max(254), role: z.enum(["teacher", "school_admin", "technician"]).optional() },
     WRITE, (a) => ums("POST", "/invitations", { body: a }));
 
@@ -79,7 +79,7 @@ export function registerTools(server, ums) {
     { school_id: id("School").optional(), group_id: id("Group").optional(), status: z.enum(["active", "archived"]).optional(), ...page },
     READ, (a) => ums("GET", "/classes", { query: a }));
 
-  tool("create_class", "Create a class", "Creates a class in a school.",
+  tool("create_class", "Create a class", "Creates a class in a verified school.",
     { school_id: id("School"), name: z.string().min(1).max(200), code: z.string().max(50).optional(), subject: z.string().max(100).optional(),
       year_group: z.number().int().min(0).max(14).optional(), academic_year: z.number().int().min(2000).max(2100).optional() },
     WRITE, (a) => ums("POST", "/classes", { body: a }));
@@ -125,7 +125,7 @@ export function registerTools(server, ums) {
     DESTRUCTIVE, (a) => ums("POST", `/memberships/${a.membership_id}/status`, { body: { action: a.action } }));
 
   tool("add_membership", "Add a person to a school",
-    "Gives an existing person in the school's group an active role at the school.",
+    "Gives an existing person in the school's group an active role at the school. The school must be verified.",
     { person_id: id("Person"), school_id: id("School"), role: z.enum(["school_admin", "teacher", "technician", "pupil"]) },
     WRITE, (a) => ums("POST", "/memberships", { body: a }));
 

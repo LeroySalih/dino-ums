@@ -3,16 +3,55 @@
 Leroy, Dec 4 2026: sign-up lives in UMS, not in each app. One account works
 in every mr-salih.org app. Apps never build their own sign-up forms.
 
-For now there is **no school creation or verification**. Teachers and pupils
-sign up; a school admin invites teachers to an existing school (for example
-BISAK senior school, migrated from DINO).
+## Schools only (Leroy, Dec 5 2026)
 
-## The flow (Leroy, Dec 4)
+After the Saudi PDPL review: **UMS keeps no personal data outside schools.**
+A school is always the controller (it signs a data agreement with
+mr-salih.org) and UMS is its processor. The rule for every app:
+
+> An app either handles **zero personal data**, or works **under a school's
+> data agreement**.
+
+This is `app.data_mode`:
+
+| `data_mode` | What UMS does |
+|---|---|
+| `school_agreement` (default) | Signs people in. Context tokens only for people in a verified school's group (`kind` school/organisation with at least one `verification = 'verified'` school). `/v1/me/groups` lists only those groups. |
+| `no_personal_data` | Nothing. UMS refuses its sign-up links and `POST /v1/context` (`403 app_holds_no_personal_data`). Guests, games with made-up names, files opened in the browser: all inside the app. |
+
+So:
+
+- **No public teacher sign-up and no solo teacher spaces.** A staff account is
+  made only from a **verified** school's invitation (`invite_to_school`, or a
+  school admin in an app), or by Leroy adding the person to a verified
+  school. `/signup` explains this and offers "Sign in" and "I have a class
+  code". `POST /signup` without an invitation makes nothing, and
+  `completeSignup` refuses `kind: teacher` with no invitation
+  (`invitation_required`).
+- **Pupil accounts only in verified schools' classes.** Classes can only be
+  made in a verified school (`school_not_verified`), and class links/codes
+  only work for classes there. The join page (username or email + password,
+  teacher approves each join) stays for those classes.
+- **Guest, "Unverified teacher - game" and "Unverified teacher - work"** (the
+  Dec 5 pupil routes) need no UMS: the apps run them with no personal data.
+- Unverified schools (made by Leroy, waiting for his check) can't have
+  classes, joins, invitations, trials or purchases until verified.
+- People signed in through a leftover solo or personal group get
+  `403 no_school` from `POST /v1/context`.
+- **Existing data:** `scripts/cleanup-unverified.js` removes every leftover
+  `solo_teacher` / `personal` group with its classes, pupils, billing and
+  logins that have no school. Preview by default, `--confirm` to do it; it
+  cancels sandbox Paddle subscriptions first and refuses with live ones. See
+  `deploy/README.md`.
+
+## The flow
 
 1. **Pupils use every app without an account**, as guests. That is up to each
    app; UMS never forces a pupil to sign in.
-2. **A teacher signs up with an email**, checked by a link.
-3. **The teacher makes a class** in an app (`POST /v1/classes`).
+2. **A verified school invites a teacher by email**; the teacher opens the
+   link and makes an account with that email, checked by a link.
+3. **The teacher makes a class** in an app (`POST /v1/classes`; `school_id`
+   may be left out when they teach at one school only).
 4. **The teacher shares the class link** (`https://UMS/join/<code>`) **or the
    join code** (typed at `https://UMS/join`). Either opens the pupil's
    "make your account" page.
@@ -22,19 +61,16 @@ BISAK senior school, migrated from DINO).
    (Leroy, Dec 4: the teacher approves each one), then sign in with that
    username or email.
 
-There is **no other pupil sign-up** (Leroy, Dec 4: class link or code only),
-and **no age check** on class links (Leroy, Dec 4: the teacher invites and
-approves every pupil). Teacher-made PIN cards still work as before.
+Teacher-made PIN cards still work as before.
 
-### Teachers
+### Teachers (from an invitation)
 
 ```
-App ─> UMS /signup?app=<client id>&return_to=<url>
-   "Create teacher account" | "Sign in"
-   ─> Keycloak registration form (Dino look): email, first name, last name
+School invitation email ─> UMS /signup/invite/<token>
+   "Create my account" | "I already have an account"
+   ─> Keycloak registration form (Dino look): the invited email, first name, last name
    ─> Keycloak emails a link; the teacher clicks it, then chooses a password
-   ─> UMS /signup/callback: account + own solo group + app access
-   ─> back to return_to, already signed in at Keycloak
+   ─> UMS /signup/callback: account + teacher at the school + app access
 ```
 
 - Teachers' passwords are only typed into Keycloak.
@@ -44,7 +80,9 @@ App ─> UMS /signup?app=<client id>&return_to=<url>
   username with no email (and so do PIN pupils). The registration form's
   username box is hidden by the theme and filled from the email
   (`js/dino-email-username.js`), so a teacher's username is their email.
-- Keycloak's sign-in page links "Create an account" to UMS's page.
+- Keycloak's sign-in page links "Create an account" to UMS's page, which now
+  explains that accounts come from schools. (Leroy may want to hide that
+  link in the theme.)
 - **Sign in** (already have an account, for example from DINO) goes through
   the normal sign-in and comes straight back, with the app added.
 - A Keycloak login with no UMS account gets `403 signup_required` with
@@ -75,8 +113,7 @@ App ─> UMS /signup?app=<client id>&return_to=<url>
 
 | Who | Account | Group | Person and roles |
 |---|---|---|---|
-| Teacher | email, country SA | new `solo_teacher` group, free plan | teacher in the hidden personal school; group owner |
-| Teacher from an invitation | email | none of their own | teacher (or the invited role) at the inviting school |
+| Teacher from a verified school's invitation | email | none of their own | teacher (or the invited role) at the inviting school |
 | Pupil from a class link | username or email | the class's group | pupil, waiting for the teacher |
 
 `country_consent_rule` and the 13+ rule from earlier today are no longer used
@@ -100,7 +137,7 @@ signs in; `POST /v1/context` adds Dino on the spot.
 
 | Method | Path | Who |
 |---|---|---|
-| POST | `/v1/classes` | Context token, teacher or school admin. `{ name, school_id?, subject?, year_group?, academic_year?, code? }`. A solo teacher leaves out `school_id`. Returns the class with a 6-character `join_code` (no 0/O/1/I/L) and `join_url`. |
+| POST | `/v1/classes` | Context token, teacher or school admin of a verified school. `{ name, school_id?, subject?, year_group?, academic_year?, code? }`. `school_id` may be left out by someone at exactly one school. Returns the class with a 6-character `join_code` (no 0/O/1/I/L) and `join_url`. |
 | POST | `/v1/classes/join` | Keycloak token. `{ join_code }`, for a signed-in pupil joining another class. Same as the join page: pending until the teacher says yes. |
 | GET | `/v1/classes/{id}/join-requests` | Teacher of the class or school admin |
 | POST | `/v1/classes/{id}/join-requests/{person_id}/approve` · `/reject` | Same |
@@ -111,7 +148,8 @@ every join waits for the teacher.
 
 ## Staff invitations
 
-A school admin (or the group's owner or admin) invites by email. UMS stores
+A school admin (or the group's owner or admin) of a **verified** school
+invites by email; this is the only way new staff accounts are made. UMS stores
 only a hash of the token. The link is `/signup/invite/<token>`; it works once,
 for 14 days (`UMS_INVITE_DAYS`), and only for the invited email. A newer
 invitation to the same email and school replaces the old link.
@@ -130,7 +168,12 @@ link comes back to whoever invited.
 
 ## Not built yet
 
-- School creation and verification (Leroy, Dec 4: too long for now).
+- School self-registration (Leroy creates and verifies schools by hand with
+  the admin tools `create_school` and `set_school_verification`), and
+  recording each school's signed data agreement in UMS.
+- Retention (Leroy, Dec 5 2026): when a school's **data agreement** ends (not
+  only its paid licence), its data is kept 12 months read-only and
+  exportable, then deleted (audit log kept longer). Not modelled in UMS yet.
 - Teachers resetting a username pupil's password, and rotating a leaked join code.
 - Teachers asking to join a school without an invitation.
 - Microsoft and Google sign-in.

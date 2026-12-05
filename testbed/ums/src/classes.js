@@ -7,8 +7,8 @@
 //   POST /v1/classes/:id/join-requests/:person_id/approve | reject
 //
 // Joining by link or code always waits for the class's teacher to say yes
-// (Leroy, Dec 4). A self-signup pupil who joins a class gets a new person in the class's group
-// (Leroy, Dec 3); their personal group keeps its own history.
+// (Leroy, Dec 4). Classes exist only in verified schools (Leroy, Dec 5, 2026:
+// no personal data outside schools), so pupils only ever join a school.
 import express from "express";
 import { randomInt } from "node:crypto";
 import { query, tx } from "./db.js";
@@ -27,15 +27,16 @@ export const newJoinCode = () => Array.from({ length: 6 }, () => ALPHABET[random
 export async function classTarget(db, ctx, schoolId) {
   const caps = ctx.caps ?? [];
   if (!schoolId) {
-    // A solo teacher's classes go in their hidden personal school.
-    const solo = (await db.query(
-      `select s.id from school s join "group" g on g.id = s.group_id
-        where s.group_id = $1 and s.is_personal and g.kind = 'solo_teacher' limit 1`, [ctx.grp])).rows[0];
-    if (!solo) throw Object.assign(new Error("school_id is required"), { status: 400, code: "bad_request" });
-    schoolId = solo.id;
+    // A teacher at exactly one school needn't say which.
+    const mine = [...new Set(caps.filter((c) => ["teacher", "school_admin"].includes(c.r) && c.school).map((c) => c.school))];
+    if (mine.length !== 1) throw Object.assign(new Error("school_id is required"), { status: 400, code: "bad_request" });
+    schoolId = mine[0];
   }
-  const school = (await db.query(`select * from school where id = $1 and status = 'active'`, [schoolId])).rows[0];
+  const school = (await db.query(`select * from school where id = $1 and status = 'active' and not is_personal`, [schoolId])).rows[0];
   if (!school || school.group_id !== ctx.grp) throw Object.assign(new Error("No such school"), { status: 404, code: "not_found" });
+  if (school.verification !== "verified") {
+    throw Object.assign(new Error("Classes can only be made in a verified school"), { status: 403, code: "school_not_verified" });
+  }
   if (caps.some((c) => c.r === "teacher" && c.school === school.id)) return { school, capacity: `teacher:school:${school.id}` };
   if (caps.some((c) => c.r === "school_admin" && c.school === school.id)) return { school, capacity: `school_admin:school:${school.id}` };
   throw Object.assign(new Error("Only a teacher or school admin of that school can make classes there"), { status: 403, code: "forbidden" });
@@ -78,7 +79,8 @@ export async function joinClass(db, { account, joinCode, via }) {
   if (!/^[A-Z0-9]{4,12}$/.test(code)) throw Object.assign(new Error("Type the code your teacher gave you"), { status: 400, code: "bad_join_code" });
   const cls = (await db.query(
     `select c.*, s.status as school_status from class c join school s on s.id = c.school_id
-      where c.join_code = $1 and c.status = 'active' and c.join_policy <> 'closed'`, [code])).rows;
+      where c.join_code = $1 and c.status = 'active' and c.join_policy <> 'closed'
+        and s.verification = 'verified' and not s.is_personal`, [code])).rows;
   if (cls.length !== 1 || cls[0].school_status !== "active") throw Object.assign(new Error("No class has that code"), { status: 404, code: "no_such_class" });
   const c = cls[0];
   const staff = (await db.query(

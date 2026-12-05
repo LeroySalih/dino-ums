@@ -134,9 +134,11 @@ The same is in the admin console: Realm settings, Themes, Login theme and Email
 theme. Pupils with a PIN see the pupil card page when the app sends
 `pupil_login=pin`; everyone else sees email or username and password.
 
-### Sign-up (teachers and pupils)
+### Sign-up (school staff and pupils)
 
-People sign up on UMS's page, `https://UMS_DOMAIN/signup`, which then opens
+Schools only (Leroy, Dec 5, 2026): there is no public teacher sign-up. Staff
+get an account from a **verified** school's invitation; pupils from a class
+link in a verified school. People sign up on UMS's page, `https://UMS_DOMAIN/signup`, which then opens
 Keycloak's form ([design](../docs/design/08-sign-up.md)). A new realm has it
 on from the realm file. A realm that already exists needs it turned on once:
 
@@ -204,6 +206,25 @@ Anyone in the realm can complete the sign-in, but UMS refuses every tool for
 an account that is not a platform admin (and audits the refusal). Claude
 reaches the server from `160.79.104.0/21`; if you put a firewall rule in front
 of port 443, allow that range for both hostnames.
+
+### Removing leftover solo teacher spaces (once, after "schools only")
+
+Self-service sign-up made `solo_teacher` and `personal` groups before Dec 5,
+2026. Remove them, with their classes, pupils, sandbox billing and any login
+that has no school, after deploying that change:
+
+```sh
+cd /opt/dino-ums/deploy
+scripts/backup-now.sh
+docker compose exec ums node scripts/cleanup-unverified.js             # preview: changes nothing
+docker compose exec ums node scripts/cleanup-unverified.js --confirm   # do it
+```
+
+It cancels **sandbox** Paddle subscriptions on those groups first, and refuses
+if any are live. A teacher who is also at a school keeps their login and
+school; a platform admin's login is always kept. Unverified schools are
+listed but kept. Then archive the retired Teacher product in the Paddle
+sandbox: `docker compose exec ums node scripts/paddle-catalog.js --map`.
 
 ## 3. Upgrades
 
