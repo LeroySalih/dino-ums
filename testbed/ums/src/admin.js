@@ -23,6 +23,7 @@ import { audit } from "./people.js";
 import * as keycloak from "./keycloak.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
+import { setClassPilot, setSchoolRollout } from "./pilot.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
 
 const kc = config.keycloak;
@@ -206,7 +207,7 @@ admin.get("/schools", route("admin.read.schools", async (db, req) => {
   const q = req.query;
   const rows = (await db.query(
     `select s.id, s.group_id, s.name, s.short_code, s.verification, s.status, s.website, s.email_domain, s.country_code, s.city,
-            s.verified_at, s.verification_note, s.contact_email_confirmed_at is not null as school_email_confirmed,
+            s.verified_at, s.verification_note, s.contact_email_confirmed_at is not null as school_email_confirmed, s.rollout,
             (select count(*) from membership m where m.school_id = s.id and m.status = 'active')::int as active_members,
             (select count(*) from membership m where m.school_id = s.id and m.status = 'pending')::int as pending_members
        from school s
@@ -275,7 +276,7 @@ admin.get("/classes", route("admin.read.classes", async (db, req, a) => {
   if (!schoolId && !groupId) throw fail(400, "bad_request", "send school_id or group_id");
   Object.assign(a, { groupId, targetType: schoolId ? "school" : "group", targetId: schoolId ?? groupId });
   const rows = (await db.query(
-    `select c.id, c.school_id, c.group_id, c.code, c.name, c.subject, c.year_group, c.academic_year, c.status,
+    `select c.id, c.school_id, c.group_id, c.code, c.name, c.subject, c.year_group, c.academic_year, c.status, c.pilot,
             (select count(*) from class_member cm where cm.class_id = c.id and cm.role = 'teacher' and cm.status = 'active')::int as teachers,
             (select count(*) from class_member cm where cm.class_id = c.id and cm.role = 'pupil' and cm.status = 'active')::int as pupils
        from class c
@@ -826,4 +827,24 @@ admin.put("/schools/:id/apps/:code", route("admin.school_app.set", async (db, re
   const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
   Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
   return await setSchoolApp(db, { schoolId: id, appCode: req.params.code, enabled: req.body.enabled, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: VIA } });
+}));
+
+// --- pilot schools and pilot classes ----------------------------------------------------------
+
+admin.put("/schools/:id/rollout", route("admin.school.rollout", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  const rollout = oneOf(req.body?.rollout, "rollout", ["pilot", "school_wide"], { required: true });
+  const r = await setSchoolRollout(db, { schoolId: id, rollout, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: VIA } });
+  const pilotClasses = (await db.query(`select count(*)::int n from class where school_id = $1 and pilot and status = 'active'`, [id])).rows[0].n;
+  return { ...r, pilot_classes: pilotClasses };
+}));
+
+admin.put("/classes/:id/pilot", route("admin.class.pilot", async (db, req, a) => {
+  const id = uuid(req.params.id, "class id");
+  if (typeof req.body?.pilot !== "boolean") throw fail(400, "bad_request", "pilot must be true or false");
+  const r = await setClassPilot(db, { classId: id, pilot: req.body.pilot, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: VIA } });
+  Object.assign(a, { targetType: "class", targetId: id });
+  return r;
 }));

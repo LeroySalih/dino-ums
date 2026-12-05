@@ -70,6 +70,16 @@ export function registerTools(server, ums) {
     { school_id: id("School"), email: z.string().email().max(254).describe("An address on the school's own domain") },
     WRITE, ({ school_id, email }) => ums("POST", `/schools/${school_id}/email-check`, { body: { email } }));
 
+  tool("set_school_rollout", "Set a school to pilot or school-wide",
+    "pilot: pupils (and their parents) can join, be let in, get pupil cards or sign in to apps ONLY through classes marked as pilot classes (set_class_pilot); staff are not limited. school_wide: every class. The school still needs to be verified and to have a data agreement in force. The result says how many pilot classes the school has.",
+    { school_id: id("School"), rollout: z.enum(["pilot", "school_wide"]) },
+    WRITE, ({ school_id, rollout }) => ums("PUT", `/schools/${school_id}/rollout`, { body: { rollout } }));
+
+  tool("set_class_pilot", "Put a class in (or out of) a school's pilot",
+    "In a pilot school, only pupils in pilot classes can use the apps. list_classes shows each class's pilot flag.",
+    { class_id: id("Class"), pilot: z.boolean() },
+    WRITE, ({ class_id, pilot }) => ums("PUT", `/classes/${class_id}/pilot`, { body: { pilot } }));
+
   // --- school data agreements ------------------------------------------------------
 
   tool("list_school_agreements", "School data agreements",

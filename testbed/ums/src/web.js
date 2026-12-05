@@ -18,6 +18,8 @@ import { agreementView, schoolAccess } from "./schools.js";
 import { endWebSession, readWebSession, safeNext, sweepWebSessions } from "./websession.js";
 import { startKeycloak } from "./signup.js";
 import { markNoticesSeen, unseenNotices } from "./notices.js";
+import { setClassPilot } from "./pilot.js";
+import { agreementState } from "./agreements.js";
 import { findExport, requestTeacherExport, schoolExport, selfExport, useExport } from "./exports.js";
 
 export { sweepWebSessions };
@@ -66,14 +68,15 @@ web.get("/account/sign-out", async (req, res) => {
 web.get("/account", signedIn, async (req, res) => {
   const a = req.web.account;
   const schools = (await pool.query(
-    `select distinct s.id, s.name, m.role, s.verification
+    `select s.id, s.name, s.group_id, s.verification, s.rollout, array_agg(distinct m.role order by m.role) as roles
        from person p join membership m on m.person_id = p.id and m.status = 'active'
        join school s on s.id = m.school_id and not s.is_personal
-      where p.account_id = $1 and p.status = 'active' order by s.name`, [a.id])).rows;
+      where p.account_id = $1 and p.status = 'active' group by s.id order by s.name`, [a.id])).rows;
+  for (const s of schools) s.data = await agreementState(pool, s.group_id);
   const role = { school_admin: "School admin", teacher: "Teacher", technician: "Technician", pupil: "Pupil" };
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const done = { export_sent: `We emailed a link to ${req.query.to ?? "your school address"}. It works once, for 24 hours, after you sign in.` }[req.query.done];
-  const teaching = schools.filter((s) => s.role === "teacher");
+  const teaching = schools.filter((s) => s.roles.includes("teacher"));
   // Shown once here (and in apps at sign-in), then marked seen.
   const notices = await unseenNotices(pool, a.id);
   if (notices.length) await markNoticesSeen(pool, a.id, notices.map((x) => x.id));
@@ -83,7 +86,8 @@ ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` :
 ${notices.map((x) => `<p class="kp-alert kp-alert-warning" role="status">${esc(x.text)}</p>`).join("")}
 <p class="lg-meta">Signed in as ${esc(a.email ?? a.username)}</p>
 <h2>My schools</h2>
-${schools.length ? `<ul>${schools.map((s) => `<li>${esc(s.name)}: ${esc(role[s.role] ?? s.role)}${s.role === "school_admin" ? ` · <a href="/school/${s.id}">Set up the school</a>` : ""}</li>`).join("")}</ul>`
+${schools.length ? `<ul>${schools.map((s) => `<li><strong>${esc(s.name)}</strong>: ${esc(s.roles.map((r) => role[r] ?? r).join(", "))}${s.roles.includes("school_admin") ? ` · <a href="/school/${s.id}">Set up the school</a>` : ""}
+<br><span class="lg-small">Status: ${esc(schoolStatus(s))}</span></li>`).join("")}</ul>`
   : `<p>Your account is not part of a school.</p>`}
 <h2>My data</h2>
 <p><a href="/account/my-data.json">Download my data</a> (what mr-salih.org accounts keep about you). Work you made in an app is downloaded from that app.</p>
@@ -93,6 +97,17 @@ ${teaching.map((s) => `<form method="post" action="/account/exports">${csrf}<inp
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Email me a link for my classes at ${esc(s.name)}</button></form>`).join("")}` : ""}
 </article>` });
 });
+
+/** One line for a school's status: rollout, verification and data agreement. */
+export function schoolStatus(s) {
+  const rollout = s.rollout === "pilot" ? "Pilot (only pilot classes use the apps)" : "School-wide";
+  const verified = { verified: "verified", unverified: "not verified yet", rejected: "not verified" }[s.verification] ?? s.verification;
+  const st = s.data?.state;
+  const agreement = st === "active" ? `data agreement in force${s.data.agreement?.is_interim ? " (interim)" : ""}`
+    : st === "read_only" ? `data agreement ended, read-only until ${day(s.data.read_only_until)}`
+    : st === "expired" ? "data agreement ended, data due for deletion" : "no data agreement yet";
+  return `${rollout} · ${verified} · ${agreement}`;
+}
 
 // --- school admin ----------------------------------------------------------------
 
@@ -122,11 +137,13 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const apps = await schoolApps(pool, school.id);
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const v = currentAgreementVersion();
-  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved." }[req.query.done];
+  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", pilot: "Pilot classes saved." }[req.query.done];
+  const classes = school.rollout === "pilot"
+    ? (await pool.query(`select id, name, code, pilot from class where school_id = $1 and status = 'active' order by code nulls last, name`, [school.id])).rows : [];
   page(res, { title: school.name, wide: true, body: `<article class="lg-doc">
 <h1 class="lg-h1">${esc(school.name)}</h1>
 ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
-<p class="lg-meta">Verification: ${esc(school.verification)}${school.verification !== "verified" ? " (mr-salih.org checks the school's website and an email on its own domain)" : ""}</p>
+<p class="lg-meta">Status: ${esc(schoolStatus({ ...school, data: await agreementState(pool, school.group_id) }))}${school.verification !== "verified" ? ". mr-salih.org checks the school's website and an email on its own domain." : ""}</p>
 
 <h2>Data agreement</h2>
 <p><strong>${esc(STATE_TEXT[ag.state])}</strong>${ag.read_only_until ? ` Read-only until ${day(ag.read_only_until)}.` : ""}</p>
@@ -146,6 +163,12 @@ ${ag.state !== "active" || ag.needs_new_version ? `
 <div class="kp-field"><label class="kp-label" for="reason">Why (optional)</label><input class="kp-input" id="reason" name="reason" maxlength="300"></div>
 <button class="kp-btn kp-secondary" type="submit">End the agreement</button></form></details>`}
 ${ag.history.length > 1 ? `<h3>Earlier agreements</h3><ul>${ag.history.slice(ag.current ? 1 : 0).map((h) => `<li>Version ${esc(h.version)}, signed ${day(h.signed_at)}${h.ended_at ? `, ended ${day(h.ended_at)}` : ""}</li>`).join("")}</ul>` : ""}
+
+${school.rollout === "pilot" ? `<h2>Pilot</h2>
+<p>${esc(school.name)} is running a pilot. Only pupils in the pilot classes ticked below can join classes and use the apps. Staff are not limited. Ask mr-salih.org to go school-wide.</p>
+<form method="post" action="/school/${school.id}/pilot-classes">${csrf}
+${classes.length ? `<ul class="lg-checklist">${classes.map((c) => `<li><label><input type="checkbox" name="class" value="${c.id}"${c.pilot ? " checked" : ""}> ${esc(c.code ? `${c.code}: ` : "")}${esc(c.name)}</label></li>`).join("")}</ul>` : "<p>No classes yet.</p>"}
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Save pilot classes</button></form>` : ""}
 
 <h2>Apps</h2>
 <p>Teachers and pupils see only the apps you switch on. Each app is on mr-salih.org's approved list.</p>
@@ -293,4 +316,18 @@ web.post("/export/:token", signedIn, async (req, res) => {
     return message(res, { status: e.status, title: "Link can't be used", text: e.code === "export_other_account" ? e.message : EXPORT_GONE[e.code.slice(7)] ?? e.message });
   }
   res.set("Cache-Control", "no-store").attachment("class-export.json").json(data);
+});
+
+web.post("/school/:id/pilot-classes", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const want = new Set([req.body?.class ?? []].flat());
+  await tx(async (db) => {
+    const rows = (await db.query(`select id, pilot from class where school_id = $1 and status = 'active'`, [acc.school.id])).rows;
+    for (const c of rows) {
+      if (c.pilot !== want.has(c.id)) await setClassPilot(db, { classId: c.id, pilot: want.has(c.id),
+        actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } });
+    }
+  });
+  res.redirect(303, `/school/${acc.school.id}?done=pilot`);
 });

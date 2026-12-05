@@ -23,6 +23,7 @@ import { schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
 import { startRetentionSweep } from "./retention.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
+import { pupilMaySignIn, requirePilotClass } from "./pilot.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
 
@@ -205,7 +206,7 @@ app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
   const groups = [];
   for (const p of persons) {
     const schools = (await query(
-      `select s.id, s.name, s.short_code,
+      `select s.id, s.name, s.short_code, s.rollout,
               coalesce((select json_agg(sa.app_code order by sa.app_code) from school_app sa join app a on a.code = sa.app_code
                          where sa.school_id = s.id and sa.enabled and a.approved), '[]') as apps
          from school s where s.group_id = $1 and not s.is_personal order by s.name`, [p.group_id])).rows;
@@ -241,6 +242,8 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
     `select 1 from membership where person_id = $1 and status = 'active' and role <> 'pupil'
      union all select 1 from group_role where person_id = $1 limit 1`, [person.id])).rowCount > 0;
   if (!staff && dataState.state === "none") await requirePupilData(pool, groupId);
+  // Pilot schools: pupils (and their parents) only through a pilot class.
+  if (!staff && !(await pupilMaySignIn(pool, person.id))) throw fail(403, "not_in_pilot", "Your school is running a pilot, and your class is not part of it yet");
   // Only apps the school has switched on (Leroy, Dec 5 2026).
   if (!(await appEnabledFor(pool, person.id, req.app_code))) throw fail(403, "app_not_enabled", "Your school has not switched this app on");
 
@@ -289,6 +292,7 @@ app.get("/v1/me/person", contextAuth, async (req, res) => {
 app.get("/v1/me/classes", contextAuth, async (req, res) => {
   const rows = (await query(
     `select c.id, c.code, c.name, c.subject, c.year_group, c.academic_year, cm.role, s.name as school_name, s.id as school_id,
+            s.rollout, c.pilot,
             case when cm.role = 'teacher' then c.join_code end as join_code,
             case when cm.role = 'teacher' and c.join_code is not null then $2 || '/join/' || c.join_code end as join_url
        from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id
@@ -337,6 +341,7 @@ app.post("/v1/classes/:id/pupils", contextAuth, async (req, res) => {
   if (!list.length || list.length > 60) throw fail(400, "bad_request", "Send 1 to 60 pupils");
   const school = (await query(`select * from school where id = $1`, [cls.school_id])).rows[0];
   await requirePupilData(pool, cls.group_id);
+  await requirePilotClass(pool, cls.id);
   const created = [];
   for (const p of list) {
     if (!p?.given_name) throw fail(400, "bad_request", "given_name is required");

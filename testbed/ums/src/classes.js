@@ -16,6 +16,7 @@ import { capacityForClass } from "./caps.js";
 import { audit, ensurePerson } from "./people.js";
 import { config } from "./config.js";
 import { requirePupilData, requireWritable } from "./agreements.js";
+import { requirePilotClass } from "./pilot.js";
 
 /** The link a teacher shares: opens the pupil "join and make an account" page. */
 export const joinUrl = (code) => `${config.publicUrl}/join/${code}`;
@@ -87,6 +88,7 @@ export async function joinClass(db, { account, joinCode, via }) {
   const c = cls[0];
   // Pupils only under the school's data agreement (Leroy, Dec 5 2026).
   await requirePupilData(db, c.group_id);
+  await requirePilotClass(db, c.id);
   const staff = (await db.query(
     `select 1 from person p join membership m on m.person_id = p.id
       where p.account_id = $1 and p.group_id = $2 and m.role <> 'pupil' and m.status in ('active','pending')`, [account.id, c.group_id])).rowCount;
@@ -132,6 +134,7 @@ export async function decideJoin(db, { ctx, classId, personId, approve }) {
   if (!row) throw Object.assign(new Error("Nobody is waiting with that id"), { status: 404, code: "not_found" });
   if (approve) {
     await requirePupilData(db, cls.group_id);
+    await requirePilotClass(db, cls.id);
     await db.query(`update class_member set status = 'active', joined_at = now(), added_by = $3 where class_id = $1 and person_id = $2 and role = 'pupil'`, [classId, personId, ctx.sub]);
     await db.query(`update membership set status = 'active', started_at = coalesce(started_at, now())
                      where person_id = $1 and school_id = $2 and role = 'pupil' and status = 'pending'`, [personId, cls.school_id]);

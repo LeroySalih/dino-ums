@@ -68,6 +68,31 @@ automatic sweep.
 `UMS_REQUIRE_SCHOOL_AGREEMENT=false` turns the `none` gate off (not used:
 Leroy chose the interim agreement for BISAK).
 
+## Pilot schools
+
+Leroy, Dec 5 2026: a school can run a **pilot**: pupils use the apps under
+test conditions, not school-wide. `school.rollout` is `pilot` or
+`school_wide` (default); `class.pilot` marks the classes in the pilot.
+
+In a pilot school:
+
+- pupils can join a class, be let in, or be given a pupil card only in a
+  pilot class (`403 class_not_in_pilot`; the join page tells them to keep
+  using the apps as a guest);
+- a pupil, or a parent, gets a context token only if they (or a child) have
+  an active place in a pilot class, or at a school-wide school
+  (`403 not_in_pilot`);
+- staff are not limited.
+
+The pilot does not replace the other rules: the school is still verified and
+still needs a data agreement in force (an interim one for BISAK).
+
+Leroy sets the status with the connector tool `set_school_rollout` and marks
+classes with `set_class_pilot` (`list_classes` shows `pilot`). The school
+admin page shows a "Pilot" section where the school admin ticks the pilot
+classes. `GET /v1/me/classes` and `GET /v1/me/groups` show `rollout` and
+`pilot`.
+
 ## Verification step
 
 A school must be verified before it can have staff invitations, classes or
