@@ -48,3 +48,9 @@
 .sa-app { border-top: 1px solid var(--line, #ddd); margin-top: 20px; }
 .sa-link { word-break: break-all; }
 .sa td form { margin: 0; }
+/* Filter and sort above the "Classes <app> covers" tables (public/js/class-table.js). */
+.ct-tools { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; margin: 12px 0 0; }
+.ct-tools .kp-field { margin: 0; }
+.ct-tools .kp-input { width: auto; min-width: 180px; }
+.ct-status { margin: 8px 0 0; }
+.ct-over { color: #b42318; font-weight: 600; }

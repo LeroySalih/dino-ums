@@ -140,7 +140,6 @@ async function schoolPageAccess(req, res) {
   return { ctx, ...access };
 }
 
-/** One app's "which classes the licence covers" form (also used by the site admin pages). */
 /** "Classes each app covers": one folding section per switched-on app (Leroy, Dec 5 2026). */
 export function classChoiceSection(school, apps, classes, csrf, actionFor = () => `/school/${school.id}/licensed-classes`) {
   if (!apps.length) return "";
@@ -149,9 +148,12 @@ export function classChoiceSection(school, apps, classes, csrf, actionFor = () =
 ${apps.map((a) => licensedClassesForm(school, a, classes, csrf, actionFor(a))).join("")}`;
 }
 
+/** One app's "which classes it covers" form (also used by the site admin pages). */
 export function licensedClassesForm(school, a, classes, csrf, action = `/school/${school.id}/licensed-classes`) {
   const on = new Set(a.class_ids);
   const capped = a.limit !== null && a.limit !== undefined;
+  const label = (c) => (c.code ? `${c.code}${c.name && c.name !== c.code ? ` · ${c.name}` : ""}` : c.name ?? "");
+  const f = `ct-${esc(a.app)}`;
   const summary = a.chosen ? `${on.size}${capped ? ` of ${a.limit}` : ""} chosen` : (capped ? `up to ${a.limit}, none chosen yet` : "every class (none chosen)");
   return `<details class="lc-app" id="classes-${esc(a.app)}"${a.chosen || capped ? " open" : ""}><summary><strong>Classes ${esc(a.name)} covers</strong>: ${esc(summary)}</summary>
 <p>${capped
@@ -161,10 +163,17 @@ export function licensedClassesForm(school, a, classes, csrf, action = `/school/
     : a.chosen
       ? `<strong>${on.size}</strong> chosen. Only these classes use ${esc(a.name)}. Other classes keep their work, but take no new work in ${esc(a.name)}.`
       : `None chosen yet, so every class can use ${esc(a.name)}. Tick classes to limit it to those.`}</p>
-<form method="post" action="${action}">${csrf}<input type="hidden" name="app" value="${esc(a.app)}">
+<form method="post" action="${action}" data-class-table${capped ? ` data-limit="${a.limit}"` : ""}>${csrf}<input type="hidden" name="app" value="${esc(a.app)}">
+<div class="ct-tools" hidden>
+<div class="kp-field"><label class="kp-label" for="${f}-filter">Find a class</label><input class="kp-input" id="${f}-filter" name="ct-filter" type="search" placeholder="e.g. DT or 26-10" autocomplete="off" form="${f}-none"></div>
+<div class="kp-field"><label class="kp-label" for="${f}-sort">Sort and show</label><select class="kp-input" id="${f}-sort" name="ct-sort" form="${f}-none">
+<option value="az">Class A to Z</option><option value="za">Class Z to A</option><option value="covered">Covered first</option><option value="covered-only">Covered only</option></select></div>
+</div>
+<p class="ct-status lg-small" aria-live="polite"><span class="ct-count"></span> <span class="ct-shown"></span></p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Covered</th><th scope="col">Class</th></tr></thead><tbody>
-${classes.map((c) => `<tr><td><input type="checkbox" name="class" value="${c.id}" aria-label="${esc(c.code ?? c.name)}"${on.has(c.id) ? " checked" : ""}></td><td>${esc(c.code ?? "")}${c.code && c.name && c.name !== c.code ? ` · ${esc(c.name)}` : c.code ? "" : esc(c.name)}</td></tr>`).join("")}
+${classes.map((c) => `<tr data-label="${esc(label(c))}"><td><input type="checkbox" name="class" value="${c.id}" aria-label="${esc(c.code ?? c.name)}"${on.has(c.id) ? " checked" : ""}></td><td>${esc(label(c))}</td></tr>`).join("")}
 </tbody></table></div>
+<p class="lg-small">Classes hidden by the filter keep their ticks when you save.</p>
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Save classes</button>
 ${a.chosen ? `<button class="kp-btn kp-secondary lg-inline-btn" type="submit" name="reset" value="yes">Clear the choice</button>` : ""}</form>
 </details>

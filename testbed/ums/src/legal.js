@@ -163,6 +163,8 @@ export function parseAgree(value) {
 
 /** The site page frame. signedIn pages are never cached and have no indexing. */
 export function shell(res, { title, body, wide = false, signedIn = false, status = 200, noStore = false }) {
+  // Pages with a class table get its filter and sort script (public/js/class-table.js).
+  const scripts = body.includes("data-class-table") ? `\n<script src="/signup/assets/js/class-table.js" defer></script>` : "";
   res.status(status).type("html").set("Cache-Control", signedIn || noStore ? "no-store" : "public, max-age=300").set("X-Frame-Options", "DENY")
     .set("Content-Security-Policy", `default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; form-action 'self' ${config.keycloak.publicUrl}`)
     .send(`<!doctype html>
@@ -171,7 +173,7 @@ export function shell(res, { title, body, wide = false, signedIn = false, status
 <link rel="icon" href="/signup/assets/img/favicon.ico">
 <link rel="stylesheet" href="/signup/assets/css/dino.css">
 <link rel="stylesheet" href="/signup/assets/css/signup.css">
-<link rel="stylesheet" href="/signup/assets/css/legal.css"></head>
+<link rel="stylesheet" href="/signup/assets/css/legal.css">${scripts}</head>
 <body class="dino-body"><div class="dino-page">
 <header class="dino-bar"><div class="dino-bar-inner"><a class="dino-brand lg-brand" href="/"><img src="/signup/assets/img/dino-mark.png" alt="" width="44" height="35"><span class="dino-word">mr-salih.org</span></a>
 <nav class="lg-nav" aria-label="Main"><a href="/legal/terms">Terms</a><a href="/legal/privacy">Privacy</a>${signedIn ? `<a href="/account">My account</a><a href="/account/sign-out">Sign out</a>` : `<a href="/account">Sign in</a>`}</nav></div></header>
