@@ -131,7 +131,45 @@ checks the evidence), `list_school_agreements`, `record_school_agreement`,
 `end_school_agreement`, `list_apps`, `set_app_approval`, `list_school_apps`,
 `set_school_app`. `get_group` shows the data agreement state.
 
+## Exports
+
+UMS exports what it holds: rosters, memberships, agreements and activity
+summaries. Work kept in an app (DINO lessons, files, marks) is exported from
+that app; each export says so. Every export is audited.
+
+| Who | How |
+|---|---|
+| School admin: everything in the school group | "Export everything" on `/school/<id>` (`/school/<id>/export.json`), or `GET /v1/schools/{id}/export`. Also while read-only. |
+| Teacher: only their own classes | "Email me a link" on `/account`, or `POST /v1/me/exports { school_id?, class_ids? }`. UMS emails a **link, never a file**, to the account's address, which must be on the school's email domain (so only while they still control their school email). The link is **single-use**, works **24 hours**, and needs **sign-in as the same account**; it opens a page with a Download button. Classes they stopped teaching are left out. Table `data_export` (token hash only). Without UMS email settings it refuses (`503 email_not_configured`): the link never comes back to the app. |
+| Anyone (pupils too): their own data | "Download my data" on `/account` (`/account/my-data.json`), or `GET /v1/me/export` (Keycloak token). Works after the school's agreement ended, until the data is deleted. |
+
+## Pupil password resets
+
+`POST /v1/persons/{id}/password` (teacher of one of the pupil's classes, or a
+school admin): UMS sets a **temporary** password in Keycloak and shows it once;
+Keycloak makes the pupil choose their own at the next sign-in, so the teacher
+never knows the password the pupil goes on to use. PIN resets
+(`POST /v1/persons/{id}/pin`) work as before.
+
+Both are logged (`pupil.reset_password`, `pupil.reset_pin`) and leave an
+`account_notice`. The pupil is told at the next sign-in: `POST /v1/context`
+returns `notices` ("Your teacher (Tom Q.) reset your password on 2026-12-05.
+If you didn't ask for this, tell your teacher."), the app shows them and
+calls `POST /v1/me/notices/seen`; `GET /v1/me/notices` lists unseen ones, and
+UMS's `/account` page shows them once. Apps (DINO, Kerf, db-sim) still have
+to show them; DINO is not changed yet.
+
+## School ID instead of an email
+
+Pupils joining a verified school's class can choose "My school ID" on the join
+page instead of a username or email. Their login is `<school code>.<id>` (the
+same form as PIN pupils), the id is stored as the pupil's `pupil_code` and is
+unique in the school, and no email is kept. Teachers can still make pupils
+with a school ID and a PIN card (`POST /v1/classes/{id}/pupils` with
+`pupil_id`).
+
 ## Still to do
 
 - **Write the real school data agreement** and give it a new version.
-- Exports, and the pupil notice after a password reset: later in this thread.
+- Apps showing `notices` at sign-in and respecting `data: read_only` (DINO: not until Leroy says).
+- Apps exporting their own work for a teacher's link (UMS only exports what it holds).

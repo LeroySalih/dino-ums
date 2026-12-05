@@ -157,7 +157,10 @@ export async function deleteGroupsAndAccounts(db, G, A) {
     await q(`delete from data_export where group_id = any($1::uuid[])`);
     await pq(`delete from data_export where person_id = any($1::uuid[])`);
   }
-  if (await has("account_notice")) await pq(`delete from account_notice where person_id = any($1::uuid[])`);
+  if (await has("account_notice")) {
+    await pq(`update account_notice set actor_person_id = null where actor_person_id = any($1::uuid[])`);
+    await pq(`delete from account_notice where person_id = any($1::uuid[])`);
+  }
   await pq(`delete from person where id = any($1::uuid[])`);
   await q(`delete from school where group_id = any($1::uuid[])`);
   await q(`delete from "group" where id = any($1::uuid[])`);
@@ -181,6 +184,7 @@ export async function deleteGroupsAndAccounts(db, G, A) {
     await aq(`delete from web_session where account_id = any($1::uuid[])`);
   }
   if (await has("account_notice")) await aq(`delete from account_notice where account_id = any($1::uuid[])`);
+  if (await has("data_export")) await aq(`delete from data_export where account_id = any($1::uuid[])`);
   // Tables from other branches (e.g. legal_acceptance), if present.
   if ((await db.query(`select to_regclass('legal_acceptance') as t`)).rows[0].t) await aq(`delete from legal_acceptance where account_id = any($1::uuid[])`);
   await aq(`delete from account where id = any($1::uuid[])`);

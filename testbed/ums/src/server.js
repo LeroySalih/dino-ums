@@ -9,7 +9,7 @@ import { migrate } from "./migrate.js";
 import { pages } from "./pages.js";
 import { signingKey } from "./keys.js";
 import { capsFor, capacityForClass } from "./caps.js";
-import { audit, createPinPupil, resetPin } from "./people.js";
+import { audit, createPinPupil } from "./people.js";
 import { admin } from "./admin.js";
 import { activeSubscriptions, applyPaddleEvent, billingCapacity, createCheckout, currentSubscription, entitlements, planForApp, publicSub, startSweep, startTrial } from "./billing.js";
 import { checkSignature } from "./paddle.js";
@@ -22,6 +22,8 @@ import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js
 import { schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
 import { startRetentionSweep } from "./retention.js";
+import { requestTeacherExport, selfExport } from "./exports.js";
+import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
 
 const kc = config.keycloak;
@@ -156,6 +158,31 @@ app.post("/v1/me/legal/accept", keycloakAuth, async (req, res) => {
   res.json(await acceptanceStatus(pool, req.account.id));
 });
 
+/** The caller's own data (also after their school's agreement ended). */
+app.get("/v1/me/export", keycloakAuth, async (req, res) => {
+  const data = await tx(async (db) => {
+    const d = await selfExport(db, req.account.id);
+    await audit(db, { actorAccount: req.account.id, capacity: "self", via: req.app_code, action: "export.self", targetType: "account", targetId: req.account.id });
+    return d;
+  });
+  res.set("Cache-Control", "no-store").json(data);
+});
+
+/**
+ * A teacher asks for an export of their own classes. UMS emails a single-use
+ * link (24 hours, sign-in required) to their school address; nothing comes back
+ * here but where it went. Body: { school_id?, class_ids? }.
+ */
+app.post("/v1/me/exports", contextAuth, async (req, res) => {
+  const schools = [...new Set((req.ctx.caps ?? []).filter((c) => c.r === "teacher").map((c) => c.school))];
+  const schoolId = req.body?.school_id ?? (schools.length === 1 ? schools[0] : null);
+  if (!schoolId) throw fail(400, "bad_request", "school_id is required");
+  if (!schools.includes(schoolId)) throw fail(403, "forbidden", "Only teachers export their classes");
+  const classIds = Array.isArray(req.body?.class_ids) ? req.body.class_ids.filter((x) => /^[0-9a-f-]{36}$/i.test(x)) : null;
+  const r = await tx((db) => requestTeacherExport(db, { personId: req.ctx.sub, accountId: req.ctx.acct, schoolId, classIds, via: req.ctx.aud }));
+  res.status(202).json(r);
+});
+
 /** The apps this account uses, and whether each is active or waiting for a yes. */
 app.get("/v1/me/apps", keycloakAuth, async (req, res) => {
   const rows = (await query(
@@ -244,7 +271,10 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
     `insert into activity_event (app_code, idempotency_key, group_id, person_id, event_type, occurred_at)
      values ($1, $2, $3, $4, 'login', now())`, [req.app_code, `ums:context:${randomUUID()}`, groupId, person.id]);
 
-  res.json({ context_token: token, token_type: "Bearer", expires_in: config.contextTokenSeconds });
+  // Tell the person at sign-in about anything done to their account (e.g. a
+  // teacher reset their password). The app shows these, then marks them seen.
+  res.json({ context_token: token, token_type: "Bearer", expires_in: config.contextTokenSeconds,
+    notices: await unseenNotices(pool, req.account.id) });
 });
 
 // --- reads with a context token -------------------------------------------
@@ -327,10 +357,34 @@ app.post("/v1/persons/:id/pin", contextAuth, async (req, res) => {
       where cm.person_id = $1 and cm.role = 'pupil' and cm.status = 'active' and c.group_id = $2`, [req.params.id, req.ctx.grp])).rows;
   const capacity = classes.map((c) => capacityForClass(req.ctx.caps, c)).find(Boolean);
   if (!capacity) throw fail(403, "forbidden", "Only a teacher of one of the pupil's classes, or a school admin, can reset a PIN");
-  const r = await resetPin(pool, req.params.id);
-  await audit(pool, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId: req.ctx.grp,
-    action: "pupil.reset_pin", targetType: "person", targetId: req.params.id });
-  res.json({ ...r, note: "Shown once." });
+  const r = await tx((db) => resetPupilPin(db, { personId: req.params.id,
+    actor: { accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud, groupId: req.ctx.grp } }));
+  res.json({ ...r, note: "Shown once. The pupil is told about the reset when they next sign in." });
+});
+
+/**
+ * A teacher of one of the pupil's classes (or a school admin) resets a
+ * pupil's password: a temporary one, shown once; the pupil picks their own
+ * at the next sign-in, and is told who reset it (logged, Leroy Dec 5 2026).
+ */
+app.post("/v1/persons/:id/password", contextAuth, async (req, res) => {
+  const classes = (await query(
+    `select c.* from class_member cm join class c on c.id = cm.class_id
+      where cm.person_id = $1 and cm.role = 'pupil' and cm.status = 'active' and c.group_id = $2`, [req.params.id, req.ctx.grp])).rows;
+  const capacity = classes.map((c) => capacityForClass(req.ctx.caps, c)).find(Boolean);
+  if (!capacity) throw fail(403, "forbidden", "Only a teacher of one of the pupil's classes, or a school admin, can reset a password");
+  const r = await tx((db) => resetPupilPassword(db, { personId: req.params.id,
+    actor: { accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud, groupId: req.ctx.grp } }));
+  res.json(r);
+});
+
+/** Notices for the signed-in account (e.g. "your teacher reset your password"). Apps show them, then mark them seen. */
+app.get("/v1/me/notices", keycloakAuth, async (req, res) => {
+  res.json({ notices: await unseenNotices(pool, req.account.id) });
+});
+app.post("/v1/me/notices/seen", keycloakAuth, async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x) => /^[0-9a-f-]{36}$/i.test(x)) : null;
+  res.json({ marked: await markNoticesSeen(pool, req.account.id, ids) });
 });
 
 // --- billing: plan, trial, checkout (context token, own group only) ------------

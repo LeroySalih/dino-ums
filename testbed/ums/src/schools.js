@@ -11,6 +11,8 @@
 import express from "express";
 import { config } from "./config.js";
 import { query, tx } from "./db.js";
+import { schoolExport } from "./exports.js";
+import { audit } from "./people.js";
 import { agreementDoc, agreementState, appsCsv, currentAgreementVersion, endAgreement, publicAgreement, schoolApps, setSchoolApp, signAgreement } from "./agreements.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -82,6 +84,18 @@ export function schoolRoutes({ contextAuth }) {
     const { school, role } = await schoolAccess({ query }, req.ctx, req.params.id);
     if (role !== "admin") throw fail(403, "forbidden", "Only a school admin can download the list");
     res.type("text/csv").attachment(`${school.short_code}-apps.csv`).send(appsCsv(school, await schoolApps({ query }, school.id)));
+  });
+
+  r.get("/v1/schools/:id/export", contextAuth, async (req, res) => {
+    const { school, role, capacity } = await schoolAccess({ query }, req.ctx, req.params.id);
+    if (role !== "admin") throw fail(403, "forbidden", "Only a school admin can export the school");
+    const data = await tx(async (db) => {
+      const d = await schoolExport(db, school.group_id);
+      await audit(db, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId: school.group_id,
+        action: "export.school", targetType: "group", targetId: school.group_id });
+      return d;
+    });
+    res.set("Cache-Control", "no-store").attachment(`${school.short_code}-export.json`).json(data);
   });
 
   return r;

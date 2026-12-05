@@ -396,16 +396,24 @@ export async function loginFree(db, login, kc = keycloak) {
   return true;
 }
 
-export function checkPupilForm({ login, password, password2, given, family }) {
+// A school ID (Leroy, Dec 5 2026: verified schools' pupils can use their school
+// ID instead of an email). Same rule as PIN pupils' ids.
+export const SCHOOL_ID = /^[a-z0-9-]{2,20}$/;
+/** The login a school ID becomes: <school code>.<id>, like PIN pupils. */
+export const schoolIdLogin = (schoolCode, id) => `${String(schoolCode).toLowerCase()}.${normaliseLogin(id)}`;
+
+export function checkPupilForm({ login, password, password2, given, family, schoolId = null }) {
   if (!given?.trim()) return "Type your first name.";
   if (!family?.trim()) return "Type your last name.";
-  if (login.includes("@") ? !EMAIL.test(login) || login.length > 254 : !USERNAME.test(login)) {
+  if (schoolId != null) {
+    if (!SCHOOL_ID.test(schoolId)) return "A school ID is 2 to 20 letters, numbers or - (no spaces).";
+  } else if (login.includes("@") ? !EMAIL.test(login) || login.length > 254 : !USERNAME.test(login)) {
     return login.includes("@") ? "That email address doesn't look right." : "Usernames are 3 to 30 letters, numbers, - or _ (no spaces).";
   }
   if (String(password ?? "").length < 8) return "Your password needs at least 8 characters.";
   if (password !== password2) return "The two passwords are different.";
   const pw = password.toLowerCase();
-  if (pw === login || pw === login.split("@")[0]) return "Your password can't be your username.";
+  if (pw === login || pw === login.split("@")[0] || (schoolId && pw === schoolId)) return "Your password can't be your username.";
   return null;
 }
 
@@ -414,7 +422,7 @@ export async function classForCode(db, code) {
   const c = String(code ?? "").trim().toUpperCase();
   if (!/^[A-Z0-9]{4,12}$/.test(c)) return null;
   return (await db.query(
-    `select c.*, s.name as school_name
+    `select c.*, s.name as school_name, s.short_code as school_code
        from class c join school s on s.id = c.school_id
       where c.join_code = $1 and c.status = 'active' and c.join_policy <> 'closed' and s.status = 'active'
         and s.verification = 'verified' and not s.is_personal`, [c])).rows[0] ?? null;
@@ -424,14 +432,19 @@ export async function classForCode(db, code) {
  * Makes a pupil's account from the join page and puts them in the class.
  * The Keycloak user is made first; if anything after fails, it is removed.
  */
-export async function createJoiningPupil({ code, login, password, given, family, appCode = null, kc = keycloak }) {
+export async function createJoiningPupil({ code, login, password, given, family, appCode = null, schoolId = null, kc = keycloak }) {
   const cls = await classForCode(pool, code);
   if (!cls) throw fail(404, "no_such_class", "No class has that code. Check it with your teacher.");
+  if (schoolId) {
+    login = schoolIdLogin(cls.school_code, schoolId);
+    const taken = (await pool.query(`select 1 from membership where school_id = $1 and pupil_code = $2`, [cls.school_id, normaliseLogin(schoolId)])).rowCount;
+    if (taken) throw fail(409, "login_taken", "That school ID already has an account. Sign in with it, or check the ID with your teacher.");
+  }
   if (!(await loginFree(pool, login, kc))) throw fail(409, "login_taken", "That username or email is already used. Pick another, or sign in if it's yours.");
   const kcId = await kc.createUser({ username: login, firstName: given, lastName: family, password: { value: password } });
   try {
     return await tx(async (db) => {
-      const isEmail = login.includes("@");
+      const isEmail = !schoolId && login.includes("@");
       const account = (await db.query(
         `insert into account (keycloak_sub, email, username, display_name, country_code) values ($1,$2,$3,$4,'SA') returning *`,
         [kcId, isEmail ? login : null, isEmail ? null : login, `${given} ${family}`])).rows[0];
@@ -439,9 +452,13 @@ export async function createJoiningPupil({ code, login, password, given, family,
         [account.id, cls.group_id, given, family]);
       if (appCode) await grantAppAccess(db, account.id, appCode, "signup");
       const joined = await joinClass(db, { account, joinCode: cls.join_code, via: appCode ?? "ums" });
+      if (schoolId) {
+        await db.query(`update membership set pupil_code = $3 where person_id = $1 and school_id = $2 and role = 'pupil' and status in ('pending','active')`,
+          [joined.person_id, cls.school_id, normaliseLogin(schoolId)]);
+      }
       await audit(db, { actorAccount: account.id, capacity: "self", via: appCode ?? "ums", groupId: cls.group_id,
-        action: "signup.pupil_join", targetType: "account", targetId: account.id, after: { class: cls.id, login: isEmail ? "email" : "username" } });
-      return { account_id: account.id, ...joined };
+        action: "signup.pupil_join", targetType: "account", targetId: account.id, after: { class: cls.id, login: schoolId ? "school_id" : isEmail ? "email" : "username" } });
+      return { account_id: account.id, login, ...joined };
     });
   } catch (e) {
     await kc.deleteUser(kcId).catch(() => {});
@@ -469,8 +486,11 @@ ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : 
 <form class="kp-form" method="post" action="/signup/join/${esc(cls.join_code)}">${hidden(app, returnTo)}
 <div class="kp-field"><label class="kp-label" for="given">First name</label><input class="kp-input" id="given" name="given_name" required maxlength="60" autocomplete="given-name" value="${esc(form.given_name)}"></div>
 <div class="kp-field"><label class="kp-label" for="family">Last name</label><input class="kp-input" id="family" name="family_name" required maxlength="60" autocomplete="family-name" value="${esc(form.family_name)}"></div>
-<div class="kp-field"><label class="kp-label" for="login">Username or email</label><input class="kp-input kp-email" id="login" name="login" required maxlength="254" autocapitalize="none" spellcheck="false" autocomplete="username" value="${esc(form.login)}">
-<span class="kp-hint">Nobody else can have the same one. You'll use it to sign in.</span></div>
+<fieldset class="kp-field"><legend class="kp-label">Sign in with</legend>
+<label class="kp-check"><input type="radio" name="login_type" value="username"${form.login_type !== "school_id" ? " checked" : ""}><span>A username or email</span></label>
+<label class="kp-check"><input type="radio" name="login_type" value="school_id"${form.login_type === "school_id" ? " checked" : ""}><span>My school ID (no email needed)</span></label></fieldset>
+<div class="kp-field"><label class="kp-label" for="login">Username, email or school ID</label><input class="kp-input kp-email" id="login" name="login" required maxlength="254" autocapitalize="none" spellcheck="false" autocomplete="username" value="${esc(form.login)}">
+<span class="kp-hint">Nobody else can have the same one. With a school ID you sign in as ${esc(cls.school_code)}.<em>your ID</em>.</span></div>
 <div class="kp-field"><label class="kp-label" for="pw">Password</label><input class="kp-input" id="pw" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
 <div class="kp-field"><label class="kp-label" for="pw2">Type it again</label><input class="kp-input" id="pw2" name="password2" type="password" required minlength="8" autocomplete="new-password"></div>
 <p class="kp-hint">Your teacher agreed to our <a href="/legal/terms" target="_blank" rel="noopener">Terms</a> for this class. Our <a href="/legal/privacy" target="_blank" rel="noopener">Privacy Statement</a> tells you what we keep about you.</p>
@@ -524,14 +544,16 @@ signup.post("/join/:code", async (req, res) => {
   const closed = await notTakingPupils(cls);
   if (closed) return messagePage(res, { app: c.app, status: 403, title: "Not open yet", text: closed });
   const b = req.body ?? {};
-  const form = { login: normaliseLogin(b.login), given_name: String(b.given_name ?? "").trim().slice(0, 60), family_name: String(b.family_name ?? "").trim().slice(0, 60) };
-  const problem = checkPupilForm({ login: form.login, password: b.password, password2: b.password2, given: form.given_name, family: form.family_name });
+  const form = { login: normaliseLogin(b.login), login_type: b.login_type === "school_id" ? "school_id" : "username",
+    given_name: String(b.given_name ?? "").trim().slice(0, 60), family_name: String(b.family_name ?? "").trim().slice(0, 60) };
+  const schoolId = form.login_type === "school_id" ? form.login : null;
+  const problem = checkPupilForm({ login: form.login, password: b.password, password2: b.password2, given: form.given_name, family: form.family_name, schoolId });
   if (problem) return joinPage(res, { cls, ...c, error: problem, form });
   if (tooMany(req.ip)) return joinPage(res, { cls, ...c, error: "Too many new accounts from here just now. Try again in a while.", form });
   try {
     const joined = await createJoiningPupil({ code: cls.join_code, login: form.login, password: b.password,
-      given: form.given_name, family: form.family_name, appCode: c.app?.code ?? null });
-    classJoinedPage(res, { app: c.app, returnTo: c.returnTo ?? c.app?.return_urls?.[0] ?? null, joined, login: form.login });
+      given: form.given_name, family: form.family_name, appCode: c.app?.code ?? null, schoolId });
+    classJoinedPage(res, { app: c.app, returnTo: c.returnTo ?? c.app?.return_urls?.[0] ?? null, joined, login: joined.login });
   } catch (e) {
     if (e.code === "login_taken" || e.code === "no_such_class") return joinPage(res, { cls, ...c, error: e.message, form });
     if (/keycloak create user .*: 400/.test(e.message)) return joinPage(res, { cls, ...c, error: "That password isn't allowed. Try a longer one.", form });

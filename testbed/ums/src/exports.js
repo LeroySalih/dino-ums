@@ -1,0 +1,153 @@
+// Exports of what UMS holds (Leroy, Dec 5 2026; docs/design/10-school-agreements.md).
+//
+// - A school admin exports everything about the school group, at any time,
+//   also while it is read-only.
+// - A teacher exports only their own classes: UMS emails a single-use link,
+//   valid for at most a day, to their school address. The link needs sign-in
+//   as the same account and gives a download; the email never carries a file.
+// - Anyone exports their own data, also after the school's agreement ended
+//   (until the data is deleted).
+//
+// UMS holds rosters and activity summaries. Work kept in an app (lessons,
+// files, marks) is exported from that app.
+import { createHash, randomBytes } from "node:crypto";
+import { config } from "./config.js";
+import { audit } from "./people.js";
+import { onDomain, publicAgreement } from "./agreements.js";
+import { send } from "./mailer.js";
+
+const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
+const hash = (t) => createHash("sha256").update(t).digest("hex");
+const APP_WORK = "UMS keeps rosters and activity summaries only. Work kept in each app (for example DINO lessons, files and marks) is exported from that app.";
+export const LINK_HOURS = 24;
+
+const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
+
+/** Everything UMS holds about a school group. */
+export async function schoolExport(db, groupId) {
+  const group = (await db.query(`select id, kind, name, country_code, status, created_at from "group" where id = $1`, [groupId])).rows[0];
+  if (!group) throw fail(404, "not_found", "No such group");
+  const people = `select id from person where group_id = $1`;
+  return {
+    exported_at: new Date().toISOString(), kind: "school", note: APP_WORK, group,
+    schools: await rows(db, `select id, name, short_code, website, email_domain, country_code, city, verification, status from school where group_id = $1 and not is_personal order by name`, [groupId]),
+    apps: await rows(db, `select sa.school_id, sa.app_code, a.name, a.purpose, a.data_used, sa.enabled, sa.changed_at
+                            from school_app sa join app a on a.code = sa.app_code join school s on s.id = sa.school_id where s.group_id = $1`, [groupId]),
+    data_agreements: (await rows(db, `select * from school_agreement where group_id = $1 order by signed_at`, [groupId]))
+      .map((a) => ({ ...publicAgreement(a), signer_name: a.signer_name, signer_person_id: a.signer_person_id })),
+    subscriptions: await rows(db, `select scope, plan_code, status, starts_at, ends_at, is_trial from subscription where group_id = $1 order by starts_at`, [groupId]),
+    people: await rows(db, `select p.id, p.given_name, p.family_name, p.external_ref, p.status, p.created_at, a.email, a.username
+                              from person p join account a on a.id = p.account_id where p.group_id = $1 order by p.family_name, p.given_name`, [groupId]),
+    memberships: await rows(db, `select person_id, school_id, role, status, year_group, pupil_code, started_at, ended_at from membership where person_id in (${people})`, [groupId]),
+    group_roles: await rows(db, `select person_id, role from group_role where person_id in (${people})`, [groupId]),
+    classes: await rows(db, `select id, school_id, name, code, subject, year_group, academic_year, status from class where group_id = $1 order by code, name`, [groupId]),
+    class_members: await rows(db, `select cm.class_id, cm.person_id, cm.role, cm.status, cm.joined_at, cm.left_at
+                                     from class_member cm join class c on c.id = cm.class_id where c.group_id = $1`, [groupId]),
+    guardianships: await rows(db, `select guardian_person_id, pupil_person_id, relationship, status, confirmed_at from guardianship where pupil_person_id in (${people})`, [groupId]),
+    activity: await rows(db, `select app_code, person_id, school_id, class_id, event_type, occurred_at, object_type, object_ref, object_title, score, max_score, duration_seconds
+                                from activity_event where group_id = $1 order by occurred_at`, [groupId]),
+  };
+}
+
+/** A teacher's own classes: the classes, their members and the activity in them. */
+export async function classesExport(db, classIds) {
+  return {
+    exported_at: new Date().toISOString(), kind: "classes", note: APP_WORK,
+    classes: await rows(db, `select c.id, c.name, c.code, c.subject, c.year_group, c.academic_year, s.name as school from class c join school s on s.id = c.school_id
+                              where c.id = any($1::uuid[]) order by c.code, c.name`, [classIds]),
+    members: await rows(db, `select cm.class_id, p.id as person_id, p.given_name, p.family_name, cm.role, cm.status, a.username, a.email
+                               from class_member cm join person p on p.id = cm.person_id join account a on a.id = p.account_id
+                              where cm.class_id = any($1::uuid[]) order by cm.class_id, cm.role desc, p.family_name`, [classIds]),
+    activity: await rows(db, `select app_code, class_id, person_id, event_type, occurred_at, object_type, object_ref, object_title, score, max_score, duration_seconds
+                                from activity_event where class_id = any($1::uuid[]) order by occurred_at`, [classIds]),
+  };
+}
+
+/** One account's own data, across every group it is in. */
+export async function selfExport(db, accountId) {
+  const account = (await db.query(`select id, email, username, display_name, locale, status, created_at, last_login_at from account where id = $1`, [accountId])).rows[0];
+  if (!account) throw fail(404, "not_found", "No such account");
+  const mine = `select id from person where account_id = $1`;
+  return {
+    exported_at: new Date().toISOString(), kind: "self", note: APP_WORK, account,
+    people: await rows(db, `select p.id, p.given_name, p.family_name, p.status, g.name as group_name from person p join "group" g on g.id = p.group_id where p.account_id = $1`, [accountId]),
+    memberships: await rows(db, `select m.person_id, s.name as school, m.role, m.status, m.year_group, m.started_at, m.ended_at
+                                   from membership m join school s on s.id = m.school_id where m.person_id in (${mine})`, [accountId]),
+    classes: await rows(db, `select cm.person_id, c.name, c.code, c.subject, cm.role, cm.status, cm.joined_at from class_member cm join class c on c.id = cm.class_id
+                              where cm.person_id in (${mine})`, [accountId]),
+    activity: await rows(db, `select app_code, person_id, class_id, event_type, occurred_at, object_type, object_title, score, max_score, duration_seconds
+                                from activity_event where person_id in (${mine}) order by occurred_at`, [accountId]),
+    apps: await rows(db, `select app_code, status, granted_at from app_access where account_id = $1`, [accountId]),
+    legal_acceptances: await rows(db, `select document, version, accepted_at from legal_acceptance where account_id = $1 order by accepted_at`, [accountId]),
+  };
+}
+
+/** The classes a person teaches now (active places, active classes), optionally only these ids. */
+export async function taughtClasses(db, personId, only = null) {
+  return (await db.query(
+    `select c.id, c.school_id from class_member cm join class c on c.id = cm.class_id
+      where cm.person_id = $1 and cm.role = 'teacher' and cm.status = 'active' and c.status = 'active'
+        and ($2::uuid[] is null or c.id = any($2::uuid[]))`, [personId, only])).rows;
+}
+
+/**
+ * A teacher asks for an export link. It goes to their account email, which
+ * must be on the school's own email domain when the school has one.
+ * sendMail is the mailer (tests pass their own). Returns { export, emailed_to }.
+ */
+export async function requestTeacherExport(db, { personId, accountId, schoolId, classIds = null, via = "ums", sendMail = send }) {
+  const who = (await db.query(
+    `select p.id, p.group_id, a.email, s.id as school_id, s.name as school_name, s.email_domain
+       from person p join account a on a.id = p.account_id join school s on s.group_id = p.group_id
+      where p.id = $1 and a.id = $2 and s.id = $3 and p.status = 'active'`, [personId, accountId, schoolId])).rows[0];
+  if (!who) throw fail(404, "not_found", "No such school for this account");
+  const classes = (await taughtClasses(db, personId, classIds)).filter((c) => c.school_id === schoolId);
+  if (!classes.length) throw fail(404, "no_classes", "You don't teach any classes at this school");
+  if (!who.email) throw fail(409, "no_school_email", "Your account has no email address to send the link to");
+  if (who.email_domain && !onDomain(who.email, who.email_domain)) {
+    throw fail(409, "no_school_email", "Export links go only to your school email address, and your account uses another one");
+  }
+  const token = randomBytes(24).toString("base64url");
+  const row = (await db.query(
+    `insert into data_export (kind, group_id, school_id, person_id, account_id, class_ids, token_hash, expires_at)
+     values ('teacher_classes',$1,$2,$3,$4,$5,$6, now() + make_interval(hours => $7)) returning id, created_at, expires_at`,
+    [who.group_id, schoolId, personId, accountId, classes.map((c) => c.id), hash(token), LINK_HOURS])).rows[0];
+  const url = `${config.publicUrl}/export/${token}`;
+  const sent = await sendMail({ to: who.email, subject: `Your class export from ${who.school_name}`,
+    text: `You asked for an export of your classes at ${who.school_name} (${classes.length} class${classes.length === 1 ? "" : "es"}).\n\n`
+      + `Open this link, sign in with this account, and press Download:\n${url}\n\n`
+      + `The link works once, for ${LINK_HOURS} hours. If you didn't ask for this, you can ignore it; nobody can use it without signing in as you.` });
+  if (!sent) throw fail(503, "email_not_configured", "UMS can't send email yet, so it can't send the export link");
+  await audit(db, { actorAccount: accountId, actorPerson: personId, capacity: `teacher:school:${schoolId}`, via, groupId: who.group_id,
+    action: "export.request", targetType: "data_export", targetId: row.id, after: { classes: classes.length } });
+  return { export: { id: row.id, classes: classes.length, expires_at: row.expires_at }, emailed_to: who.email.replace(/^(.)[^@]*(@.*)$/, "$1***$2") };
+}
+
+/** The open export for a token, or a reason it can't be used. Reads only. */
+export async function findExport(db, token) {
+  if (typeof token !== "string" || !/^[\w-]{20,64}$/.test(token)) return { error: "not_found" };
+  const e = (await db.query(`select * from data_export where token_hash = $1`, [hash(token)])).rows[0];
+  if (!e) return { error: "not_found" };
+  if (e.used_at) return { error: "used" };
+  if (new Date(e.expires_at) <= new Date()) return { error: "expired" };
+  return { export: e };
+}
+
+/**
+ * Uses the link: only the account that asked, once. Classes the person no
+ * longer teaches are left out. Returns the export data.
+ */
+export async function useExport(db, { token, accountId, via = "ums" }) {
+  const found = await findExport(db, token);
+  if (found.error) throw fail(found.error === "not_found" ? 404 : 410, `export_${found.error}`, "This export link can't be used");
+  const e = (await db.query(`select * from data_export where id = $1 for update`, [found.export.id])).rows[0];
+  if (e.used_at) throw fail(410, "export_used", "This export link was already used");
+  if (e.account_id !== accountId) throw fail(403, "export_other_account", "Sign in with the account that asked for this export");
+  await db.query(`update data_export set used_at = now() where id = $1`, [e.id]);
+  const still = (await taughtClasses(db, e.person_id, e.class_ids)).map((c) => c.id);
+  await audit(db, { actorAccount: accountId, actorPerson: e.person_id, capacity: `teacher:school:${e.school_id}`, via, groupId: e.group_id,
+    action: "export.download", targetType: "data_export", targetId: e.id, after: { classes: still.length } });
+  return classesExport(db, still);
+}
+
+export const _test = { hash };

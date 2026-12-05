@@ -80,3 +80,9 @@ export async function setPin(userId, pin) {
 export async function deleteUser(userId) {
   await call("DELETE", `${admin}/users/${userId}`);
 }
+
+/** Sets a password; temporary makes Keycloak ask for a new one at the next sign-in. */
+export async function setPassword(userId, value, { temporary = false } = {}) {
+  const res = await call("PUT", `${admin}/users/${userId}/reset-password`, { type: "password", value, temporary });
+  if (res.status !== 204) throw new Error(`keycloak set password: ${res.status}`);
+}

@@ -5,6 +5,7 @@
 //   /account/sign-out
 //   /school/:id                  school admin: data agreement, apps, downloads
 //   /school-check/:token         a school's contact confirms their address (public)
+//   /export/:token               a teacher's emailed export link (sign-in as the same account)
 //
 // Sign-in is required for everything but /school-check. Forms carry the
 // session's csrf value; cookies are SameSite=Lax as well.
@@ -16,6 +17,8 @@ import { appsCsv, confirmEmailCheck, currentAgreementVersion, endAgreement, find
 import { agreementView, schoolAccess } from "./schools.js";
 import { endWebSession, readWebSession, safeNext, sweepWebSessions } from "./websession.js";
 import { startKeycloak } from "./signup.js";
+import { markNoticesSeen, unseenNotices } from "./notices.js";
+import { findExport, requestTeacherExport, schoolExport, selfExport, useExport } from "./exports.js";
 
 export { sweepWebSessions };
 
@@ -24,7 +27,7 @@ const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : "");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const web = express.Router();
-web.use(["/account", "/school", "/school-check"], express.urlencoded({ extended: false, limit: "8kb" }));
+web.use(["/account", "/school", "/school-check", "/export"], express.urlencoded({ extended: false, limit: "8kb" }));
 
 const page = (res, opts) => shell(res, { signedIn: true, ...opts });
 const message = (res, { title, text, status = 200, link }) => page(res, { title, status, body: `<article class="lg-doc">
@@ -68,12 +71,26 @@ web.get("/account", signedIn, async (req, res) => {
        join school s on s.id = m.school_id and not s.is_personal
       where p.account_id = $1 and p.status = 'active' order by s.name`, [a.id])).rows;
   const role = { school_admin: "School admin", teacher: "Teacher", technician: "Technician", pupil: "Pupil" };
+  const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
+  const done = { export_sent: `We emailed a link to ${req.query.to ?? "your school address"}. It works once, for 24 hours, after you sign in.` }[req.query.done];
+  const teaching = schools.filter((s) => s.role === "teacher");
+  // Shown once here (and in apps at sign-in), then marked seen.
+  const notices = await unseenNotices(pool, a.id);
+  if (notices.length) await markNoticesSeen(pool, a.id, notices.map((x) => x.id));
   page(res, { title: "My account", body: `<article class="lg-doc">
 <h1 class="lg-h1">My account</h1>
+${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
+${notices.map((x) => `<p class="kp-alert kp-alert-warning" role="status">${esc(x.text)}</p>`).join("")}
 <p class="lg-meta">Signed in as ${esc(a.email ?? a.username)}</p>
 <h2>My schools</h2>
 ${schools.length ? `<ul>${schools.map((s) => `<li>${esc(s.name)}: ${esc(role[s.role] ?? s.role)}${s.role === "school_admin" ? ` · <a href="/school/${s.id}">Set up the school</a>` : ""}</li>`).join("")}</ul>`
   : `<p>Your account is not part of a school.</p>`}
+<h2>My data</h2>
+<p><a href="/account/my-data.json">Download my data</a> (what mr-salih.org accounts keep about you). Work you made in an app is downloaded from that app.</p>
+${teaching.length ? `<h2>Export my classes</h2>
+<p>We email a link to your school email address. It works once, for 24 hours, and you must sign in to use it.</p>
+${teaching.map((s) => `<form method="post" action="/account/exports">${csrf}<input type="hidden" name="school_id" value="${s.id}">
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Email me a link for my classes at ${esc(s.name)}</button></form>`).join("")}` : ""}
 </article>` });
 });
 
@@ -138,6 +155,9 @@ ${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)
 </tbody></table></div>
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Save apps</button>
 <a href="/school/${school.id}/apps.csv">Download the list (CSV)</a></form>
+
+<h2>Export</h2>
+<p><a href="/school/${school.id}/export.json">Export everything</a>: people, classes, memberships, agreements and activity, as JSON. Work kept in each app is exported from that app.</p>
 </article>` });
 });
 
@@ -210,4 +230,67 @@ web.post("/school-check/:token", async (req, res) => {
     if (e.code !== "check_gone") throw e;
     shell(res, { status: 410, title: "Link expired", body: `<article class="lg-doc"><h1 class="lg-h1">This link can't be used</h1><p>It has expired or was already used.</p></article>` });
   }
+});
+
+// --- exports -------------------------------------------------------------------------
+
+web.get("/account/my-data.json", signedIn, async (req, res) => {
+  const data = await tx(async (db) => {
+    const d = await selfExport(db, req.web.account.id);
+    await db.query(`insert into audit_log (actor_account_id, capacity, via_app, action, target_type, target_id, outcome)
+                    values ($1,'self','ums','export.self','account',$1,'ok')`, [req.web.account.id]);
+    return d;
+  });
+  res.set("Cache-Control", "no-store").attachment("my-data.json").json(data);
+});
+
+web.post("/account/exports", signedIn, async (req, res) => {
+  const schoolId = String(req.body?.school_id ?? "");
+  if (!UUID.test(schoolId)) return message(res, { status: 400, title: "Not sent", text: "Pick a school." });
+  const s = (await pool.query(`select group_id from school where id = $1`, [schoolId])).rows[0];
+  const p = s && (await pool.query(`select id from person where account_id = $1 and group_id = $2 and status = 'active'`, [req.web.account.id, s.group_id])).rows[0];
+  if (!p) return message(res, { status: 404, title: "Not sent", text: "You're not at that school." });
+  try {
+    const r = await tx((db) => requestTeacherExport(db, { personId: p.id, accountId: req.web.account.id, schoolId }));
+    res.redirect(303, `/account?done=export_sent&to=${encodeURIComponent(r.emailed_to)}`);
+  } catch (e) {
+    if (e.status && e.status < 600 && e.code) return message(res, { status: e.status, title: "Not sent", text: e.message, link: { href: "/account", label: "My account" } });
+    throw e;
+  }
+});
+
+web.get("/school/:id/export.json", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const data = await tx(async (db) => {
+    const d = await schoolExport(db, acc.school.group_id);
+    await db.query(`insert into audit_log (actor_account_id, actor_person_id, capacity, via_app, group_id, action, target_type, target_id, outcome)
+                    values ($1,$2,$3,'ums',$4,'export.school','group',$4,'ok')`, [req.web.account.id, acc.ctx.sub, acc.capacity, acc.school.group_id]);
+    return d;
+  });
+  res.set("Cache-Control", "no-store").attachment(`${acc.school.short_code}-export.json`).json(data);
+});
+
+const EXPORT_GONE = { used: "This link was already used. Ask for a new one from My account.", expired: "This link has expired. Ask for a new one from My account.",
+  not_found: "This link is not right. Check you opened all of it." };
+
+web.get("/export/:token", signedIn, async (req, res) => {
+  const f = await findExport(pool, req.params.token);
+  if (f.error) return message(res, { status: f.error === "not_found" ? 404 : 410, title: "Link can't be used", text: EXPORT_GONE[f.error], link: { href: "/account", label: "My account" } });
+  if (f.export.account_id !== req.web.account.id) return message(res, { status: 403, title: "Different account", text: "Sign out, then sign in with the account that asked for this export." });
+  page(res, { title: "Download your export", body: `<article class="lg-doc"><h1 class="lg-h1">Download your class export</h1>
+<p>${f.export.class_ids.length} class${f.export.class_ids.length === 1 ? "" : "es"}. The link works once: keep the file safe, it has pupils' details.</p>
+<form method="post" action="/export/${esc(req.params.token)}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Download</button></form></article>` });
+});
+
+web.post("/export/:token", signedIn, async (req, res) => {
+  let data;
+  try {
+    data = await tx((db) => useExport(db, { token: req.params.token, accountId: req.web.account.id }));
+  } catch (e) {
+    if (!e.code?.startsWith("export_")) throw e;
+    return message(res, { status: e.status, title: "Link can't be used", text: e.code === "export_other_account" ? e.message : EXPORT_GONE[e.code.slice(7)] ?? e.message });
+  }
+  res.set("Cache-Control", "no-store").attachment("class-export.json").json(data);
 });
