@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { config } from "./config.js";
 import { pool, query, tx } from "./db.js";
 import { migrate } from "./migrate.js";
+import { pages } from "./pages.js";
 import { signingKey } from "./keys.js";
 import { capsFor, capacityForClass } from "./caps.js";
 import { audit, createPinPupil, resetPin } from "./people.js";
@@ -57,6 +58,9 @@ app.set("trust proxy", "loopback, uniquelocal");
 app.use("/signup", signup);
 app.get("/join", (req, res) => res.redirect(303, `/signup/join${req.url.slice("/join".length)}`));
 app.get("/join/:code", (req, res) => res.redirect(303, `/signup/join/${encodeURIComponent(req.params.code)}${req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : ""}`));
+
+// Public information pages, e.g. /sign-up-flows (src/pages.js).
+app.use(pages);
 
 app.use(express.json());
 
