@@ -21,6 +21,7 @@ import * as keycloak from "./keycloak.js";
 import { markNoticesSeen, unseenNotices } from "./notices.js";
 import { agreementState } from "./agreements.js";
 import { findExport, requestTeacherExport, schoolExport, selfExport, useExport } from "./exports.js";
+import { limitedApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 
 export { sweepWebSessions };
 
@@ -139,6 +140,22 @@ async function schoolPageAccess(req, res) {
   return { ctx, ...access };
 }
 
+/** One app's "which classes the licence covers" form (also used by the site admin pages). */
+export function licensedClassesForm(school, a, classes, csrf, action = `/school/${school.id}/licensed-classes`) {
+  const on = new Set(a.class_ids);
+  return `<h2 id="classes-${esc(a.app)}">Classes ${esc(a.name)} covers</h2>
+<p>The school's licence for ${esc(a.name)} covers up to <strong>${a.limit}</strong> classes. ${a.chosen
+    ? `<strong>${on.size} of ${a.limit}</strong> chosen. Other classes keep their pupils and results, but take no new pupils or games in ${esc(a.name)}.`
+    : `None chosen yet, so ${esc(a.name)} uses its own rule (its oldest classes). Tick the classes to cover.`}</p>
+<form method="post" action="${action}">${csrf}<input type="hidden" name="app" value="${esc(a.app)}">
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Covered</th><th scope="col">Class</th></tr></thead><tbody>
+${classes.map((c) => `<tr><td><input type="checkbox" name="class" value="${c.id}" aria-label="${esc(c.code ?? c.name)}"${on.has(c.id) ? " checked" : ""}></td><td>${esc(c.code ?? "")}${c.code && c.name && c.name !== c.code ? ` · ${esc(c.name)}` : c.code ? "" : esc(c.name)}</td></tr>`).join("")}
+</tbody></table></div>
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Save classes</button>
+${a.chosen ? `<button class="kp-btn kp-secondary lg-inline-btn" type="submit" name="reset" value="yes">Clear the choice</button>` : ""}</form>
+`;
+}
+
 const STATE_TEXT = {
   active: "In force.",
   none: "Not signed yet. Pupils can't use the apps until a school admin signs it.",
@@ -155,7 +172,9 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const apps = await schoolApps(pool, school.id);
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const v = currentAgreementVersion();
-  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved." }[req.query.done];
+  const limited = await limitedApps(pool, school);
+  const classes = limited.length ? await schoolClasses(pool, school.id) : [];
+  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", classes: "Saved. The app picks up the change within a few minutes." }[req.query.done];
   page(res, { title: school.name, wide: true, body: `<article class="lg-doc">
 <h1 class="lg-h1">${esc(school.name)}</h1>
 ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
@@ -192,6 +211,7 @@ ${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Save apps</button>
 <a href="/school/${school.id}/apps.csv">Download the list (CSV)</a></form>
 
+${limited.map((a) => licensedClassesForm(school, a, classes, csrf)).join("")}
 <h2>Export</h2>
 <p><a href="/school/${school.id}/export.json">Export everything</a>: people, classes, memberships, agreements and activity, as JSON. Work kept in each app is exported from that app.</p>
 </article>` });
@@ -238,6 +258,20 @@ web.post("/school/:id/apps", signedIn, async (req, res) => {
     throw e;
   }
   res.redirect(303, `/school/${acc.school.id}?done=apps`);
+});
+
+web.post("/school/:id/licensed-classes", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const classIds = req.body?.reset === "yes" ? null : [req.body?.class ?? []].flat().map(String);
+  try {
+    await tx((db) => setLicensedClasses(db, { schoolId: acc.school.id, appCode: String(req.body?.app ?? ""), classIds,
+      actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } }));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: { href: `/school/${acc.school.id}`, label: "Back" } });
+    throw e;
+  }
+  res.redirect(303, `/school/${acc.school.id}?done=classes`);
 });
 
 web.get("/school/:id/apps.csv", signedIn, async (req, res) => {

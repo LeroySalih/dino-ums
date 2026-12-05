@@ -24,6 +24,7 @@ import * as keycloak from "./keycloak.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
 import { setSchoolRollout } from "./pilot.js";
+import { limitedApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
 
 const kc = config.keycloak;
@@ -938,6 +939,24 @@ admin.put("/schools/:id/apps/:code", route("admin.school_app.set", async (db, re
   const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
   Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
   return await setSchoolApp(db, { schoolId: id, appCode: req.params.code, enabled: req.body.enabled, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
+}));
+
+// --- classes each app licence covers (src/licensedclasses.js) -------------------------------
+
+admin.get("/schools/:id/licensed-classes", route("admin.read.licensed_classes", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  return { school_id: id, apps: await limitedApps(db, s), classes: await schoolClasses(db, id) };
+}));
+
+admin.put("/schools/:id/licensed-classes/:code", route("admin.licensed_classes.set", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  const ids = req.body?.class_ids;
+  if (ids !== null && !(Array.isArray(ids) && ids.every((x) => typeof x === "string"))) throw fail(400, "bad_request", "class_ids must be a list of class ids, or null to clear the choice");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  return await setLicensedClasses(db, { schoolId: id, appCode: req.params.code, classIds: ids, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
 }));
 
 // --- pilot schools --------------------------------------------------------------------------
