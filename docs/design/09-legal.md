@@ -77,5 +77,5 @@ final until the code matches them, in particular:
 - Breach notification time limits; whether registration with SDAIA is needed.
 - Liability cap, governing courts, consumer law for buyers in other countries.
 - Retention periods: audit log, closed teacher accounts, off-site backups,
-  unused unverified classes (90 days suggested), reply time for requests.
+  reply time for requests. (Unused "Unverified teacher - work" classes: 12 months, Leroy Dec 5.)
 - Name of the server company (processor in the Kingdom).

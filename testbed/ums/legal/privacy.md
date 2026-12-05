@@ -78,7 +78,7 @@ We use these services. Each service gets only the data that it needs.
 
 | Data | How long |
 |---|---|
-| Class for "Unverified teacher - work" | Until the last teacher leaves the class, or until nobody uses the class for [90 days, to be decided]. Then we delete it. |
+| Class for "Unverified teacher - work" | Until the last teacher leaves the class, or until nobody uses the class for 12 months. Then we delete it. |
 | Game for "Unverified teacher - game" | Until the game ends |
 | School data after a school licence ends | 12 months, read-only. Then we delete it. If the school renews in the 12 months, we restore all of it. |
 | Teacher account after you close it | We delete it in [30 days, to be decided] |

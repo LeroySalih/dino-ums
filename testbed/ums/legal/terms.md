@@ -47,7 +47,7 @@ Each teacher account has one of two statuses: unverified or verified.
 5. Only verified teachers and verified schools can keep and see pupil history.
 6. DINO operates only with verified schools.
 7. When the last teacher leaves a class, we delete the class and all of its data. We cannot recover this data. Add a co-teacher if you want another teacher to keep the class.
-8. If nobody uses an "Unverified teacher - work" class for [90 days, to be decided], we delete the class. We send an email to the teacher before we delete the class.
+8. If nobody uses an "Unverified teacher - work" class for 12 months, we delete the class. We send an email to the teacher before we delete the class.
 
 ## 4. Schools
 
