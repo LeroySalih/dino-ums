@@ -1,0 +1,33 @@
+/* Home page and the legal documents (src/legal.js), on top of dino.css. */
+.lg-brand { text-decoration: none; }
+.lg-nav { display: flex; gap: 20px; }
+.lg-nav a { color: var(--green); font-weight: 700; font-size: 16px; text-underline-offset: 3px; }
+.lg-wrap { max-width: 780px; margin: 0 auto; padding: clamp(24px, 5vw, 56px) clamp(16px, 5vw, 40px); }
+.lg-wide { max-width: 1000px; }
+.lg-h1 { font-size: clamp(30px, 5vw, 42px); line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 12px; }
+.lg-lead { font-size: 20px; color: var(--muted); max-width: 40em; margin: 0 0 24px; }
+.lg-small { font-size: 16px; color: var(--muted); }
+.lg-home { background: var(--amber-bg); border: 1px solid var(--amber-line); border-radius: 20px; padding: clamp(24px, 5vw, 48px); }
+.lg-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.lg-actions .lg-btn { width: auto; display: inline-grid; place-items: center; text-decoration: none; padding: 0 28px; }
+.lg-actions .kp-primary { color: var(--on-primary); }
+.lg-actions .kp-secondary { color: var(--text); background: var(--bg); }
+.lg-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 24px; }
+.lg-card { display: flex; flex-direction: column; gap: 6px; padding: 20px; background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius); color: var(--text); text-decoration: none; }
+.lg-card:hover { border-color: var(--green); }
+.lg-card strong { color: var(--green); font-size: 19px; }
+.lg-card span { font-size: 16px; color: var(--muted); }
+.lg-doc { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: clamp(20px, 5vw, 48px); }
+.lg-meta { color: var(--muted); font-size: 16px; margin: 0 0 24px; }
+.lg-doc h2 { font-size: 24px; margin: 36px 0 10px; }
+.lg-doc ol, .lg-doc ul { padding-inline-start: 28px; }
+.lg-doc li { margin: 6px 0; }
+.lg-doc li ul { margin: 6px 0; }
+.lg-tablewrap { overflow-x: auto; margin: 16px 0; }
+.lg-doc table { border-collapse: collapse; width: 100%; font-size: 16px; }
+.lg-doc th, .lg-doc td { border: 1px solid var(--border); padding: 10px 12px; text-align: start; vertical-align: top; }
+.lg-doc th { background: var(--alt); }
+/* The tick box on sign-up forms. */
+.kp-check.lg-agree { font-size: 16px; line-height: 1.45; }
+.kp-check.lg-agree a { font-size: inherit; }
