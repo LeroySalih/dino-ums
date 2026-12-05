@@ -39,15 +39,18 @@ Each teacher account has one of two statuses: unverified or verified.
 3. An unverified teacher can:
    - make classes in the apps that permit unverified teachers
    - add and remove co-teachers in their own classes
-   - see the work that pupils save in their classes.
+   - run class games
+   - mark the work files that pupils hand in.
 4. An unverified teacher cannot:
    - collect the names or email addresses of pupils
+   - make accounts for pupils
+   - keep pupil work on our servers
    - see progress reports for pupils
    - see the history of a pupil across classes or across apps.
-5. Only verified teachers and verified schools can keep and see pupil history.
+5. Only verified teachers and verified schools can keep pupil work on our servers and see pupil history.
 6. DINO operates only with verified schools.
 7. When the last teacher leaves a class, we delete the class and all of its data. We cannot recover this data. Add a co-teacher if you want another teacher to keep the class.
-8. If nobody uses an "Unverified teacher - work" class for 12 months, we delete the class. We send an email to the teacher before we delete the class.
+8. If nobody uses an "Unverified teacher - work" class for 12 months, we delete the class. This class has only the class details and the teacher details. We send an email to the teacher before we delete the class.
 
 ## 4. Schools
 
@@ -61,16 +64,16 @@ Each teacher account has one of two statuses: unverified or verified.
 
 Pupils do not accept these terms. The teacher or the school that uses an app with pupils accepts these terms for that use. Pupils use the apps in one of these four ways:
 
-1. **Guest.** The pupil does not have an account. The app keeps the work only in the browser on the device. We do not receive this work.
+1. **Guest.** The pupil does not have an account. The app does not keep the work on our servers or in the browser. The pupil opens a file to start and downloads a file to save the work. The app removes the work when the pupil closes it.
 2. **Unverified teacher - game** (The Materials Shop). The pupil types a game code and a nickname. The pupil does not have an account. The teacher can remove a pupil before the game starts. We delete the results when the game ends.
-3. **Unverified teacher - work** (Kerf and db-sim). The pupil types a class code. Then the pupil makes a username and a password. We do not ask for a name or an email address. The pupil gets a UMS ID. We keep the work that the pupil saves. We do not make progress reports. We do not connect the work to other classes.
+3. **Unverified teacher - work** (Kerf and db-sim). The pupil does not have an account. We do not ask for a name or an email address. The app does not keep the work on our servers or in the browser. Browsers are often shared between classes and pupils. The pupil opens a file to start and downloads a file to save or hand in the work. The app removes the work when the pupil closes it. After the teacher marks handed-in work, the teacher's copy is deleted. [To be decided: how the pupil gives the file to the teacher.]
 4. **Class of a verified school.** The school gives the details of the pupil, for example the name, a school ID or an email address. The school and its verified teachers can see the history of the pupil across apps.
 
-You must use the correct way for the age of your pupils and for the rules of your school.
+Only route 4 keeps pupil work on our servers. You must use the correct way for the age of your pupils and for the rules of your school.
 
 ## 6. Pupil passwords
 
-1. A teacher can set a new password for a pupil in their class.
+1. A verified teacher can set a new password for a pupil in their class. (Only pupils of verified schools have accounts.)
 2. We record each password change in the audit log.
 3. We tell the pupil about the change the next time the pupil signs in.
 4. Do not use this function to get access to the work of a pupil without a good reason.

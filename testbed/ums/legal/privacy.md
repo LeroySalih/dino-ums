@@ -39,14 +39,14 @@ The data that we keep changes with the way that the pupil uses the app.
 
 | How the pupil uses the app | Data that we keep |
 |---|---|
-| **Guest** (no account) | None. The work stays in the browser on the device. |
+| **Guest** (no account) | None. The app does not keep the work on our servers or in the browser. The pupil downloads a file to save the work. |
 | **Unverified teacher - game** (The Materials Shop, no account) | The nickname and the answers, only while the game operates. We delete them when the game ends. |
-| **Unverified teacher - work** (Kerf, db-sim) | A UMS ID, the username, the class and the work that the pupil saves. We do not ask for a name or an email address. We do not make progress reports. We do not connect the work to other classes. |
+| **Unverified teacher - work** (Kerf, db-sim, no account) | None. The pupil opens a file to start and downloads a file to save or hand in the work. The app does not keep the work on our servers or in the browser, because browsers are often shared. The teacher's copy of handed-in work is deleted after the teacher marks it. [To be decided: how the pupil gives the file to the teacher.] |
 | **Class of a verified school** | The details that the school gives, for example the name, a school ID or an email address. Also the classes and summaries of activity: sign-ins, activities started and completed, and scores. |
 
 1. A pupil password is kept only in an encrypted form. We cannot read it.
-2. Only verified teachers and verified schools can see the history of a pupil.
-3. A teacher can set a new password for a pupil. We record each change in the audit log. We tell the pupil the next time the pupil signs in.
+2. Only verified schools keep pupil work on our servers. Only verified teachers and verified schools can see the history of a pupil.
+3. A verified teacher can set a new password for a pupil. We record each change in the audit log. We tell the pupil the next time the pupil signs in.
 4. We never send pupil data to Paddle.
 5. We never use pupil data for advertisements.
 6. We do not ask pupils for their age. The school or the teacher decides if an app is correct for the pupil. [Legal review: the PDPL asks for the consent of a guardian for a person without full legal capacity. Confirm who must get this consent in each case.]
@@ -54,7 +54,7 @@ The data that we keep changes with the way that the pupil uses the app.
 ## 5. Who can see the data
 
 1. A pupil can see their own work.
-2. A teacher can see the pupils and the work in their own classes.
+2. A teacher can see the pupils and the work in their own classes. For unverified teachers, this is only the work files that pupils hand in.
 3. A verified teacher can also see the history of the pupils in their classes.
 4. A school administrator can see the data of the school.
 5. A parent can see the data of their own child, only when the verified school connects the parent to the child.
@@ -78,7 +78,7 @@ We use these services. Each service gets only the data that it needs.
 
 | Data | How long |
 |---|---|
-| Class for "Unverified teacher - work" | Until the last teacher leaves the class, or until nobody uses the class for 12 months. Then we delete it. |
+| Class for "Unverified teacher - work" (class and teacher details only, no pupil data) | Until the last teacher leaves the class, or until nobody uses the class for 12 months. Then we delete it. |
 | Game for "Unverified teacher - game" | Until the game ends |
 | School data after a school licence ends | 12 months, read-only. Then we delete it. If the school renews in the 12 months, we restore all of it. |
 | Teacher account after you close it | We delete it in [30 days, to be decided] |

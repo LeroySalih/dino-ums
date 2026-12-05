@@ -61,8 +61,11 @@ unverified classes, the 12-month read-only period after a school licence ends
 Kingdom. **Much of this is not built yet.** Do not publish the documents as
 final until the code matches them, in particular:
 
-- the join page still asks pupils for first and last names, which the
-  documents say unverified classes do not collect;
+- "Unverified teacher - work" (Kerf, db-sim) now keeps NOTHING on the server
+  or in the browser and pupils get no account (Leroy, Dec 5 04:00): pupils
+  open and download files. The join page still makes pupil accounts with
+  names, so it must change before the documents go live;
+- how a pupil gives a handed-in file to the teacher is not decided;
 - teacher status (verified/unverified), the auto-delete sweep, the pupil
   notice after a password reset, licence-lapse retention and export links
   are not built.
