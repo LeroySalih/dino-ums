@@ -29,7 +29,7 @@ import { joinClass } from "./classes.js";
 import { agreeBox, footer, parseAgree, recordAcceptance } from "./legal.js";
 import { createWebSession, safeNext } from "./websession.js";
 import { requirePupilData } from "./agreements.js";
-import { requirePilotClass } from "./pilot.js";
+import { schoolOpen } from "./pilot.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -346,7 +346,7 @@ signup.get("/callback", async (req, res) => {
     if (e.code === "email_in_use") return messagePage(res, { app, status: 409, title: "You already have an account",
       text: "That email already has an mr-salih.org account. Sign in with it instead.", link: { href: `/signup/existing${qs(app, session.return_to)}`, label: "Sign in" } });
     if (e.code === "invitation_required") return startPage(res, { app, returnTo: session.return_to });
-    if (e.code === "no_such_class" || e.code === "staff_cannot_join" || e.code === "school_agreement_required" || e.code === "school_read_only" || e.code === "class_not_in_pilot") return messagePage(res, { app, status: 409, title: "Couldn't join the class", text: e.message });
+    if (e.code === "no_such_class" || e.code === "staff_cannot_join" || e.code === "school_agreement_required" || e.code === "school_read_only") return messagePage(res, { app, status: 409, title: "Couldn't join the class", text: e.message });
     if (e.code === "invitation_email_mismatch") return messagePage(res, { app, status: 403, title: "Different email",
       text: "This invitation is for another email address. Sign up or sign in with the address the invitation was sent to." });
     if (e.code === "invitation_gone") return messagePage(res, { app, status: 410, title: "Invitation can't be used",
@@ -426,7 +426,7 @@ export async function classForCode(db, code) {
     `select c.*, s.name as school_name, s.short_code as school_code
        from class c join school s on s.id = c.school_id
       where c.join_code = $1 and c.status = 'active' and c.join_policy <> 'closed' and s.status = 'active'
-        and s.verification = 'verified' and not s.is_personal`, [c])).rows[0] ?? null;
+        and ${schoolOpen("s")} and not s.is_personal`, [c])).rows[0] ?? null;
 }
 
 /**
@@ -503,10 +503,8 @@ ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : 
 async function notTakingPupils(cls) {
   try {
     await requirePupilData(pool, cls.group_id);
-    await requirePilotClass(pool, cls.id);
     return null;
   } catch (e) {
-    if (e.code === "class_not_in_pilot") return "Your school is trying out mr-salih.org accounts with a few classes, and this class isn't one of them yet. Keep using the apps as a guest.";
     if (e.code === "school_agreement_required") return "Your school is still setting up its account. Ask your teacher when the class opens.";
     if (e.code === "school_read_only") return "This school no longer uses mr-salih.org accounts, so you can't join its classes.";
     throw e;

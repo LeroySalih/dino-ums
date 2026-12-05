@@ -13,6 +13,7 @@ import { query, tx } from "./db.js";
 import { audit, ensureMembership, ensurePerson } from "./people.js";
 import { mailConfigured, send } from "./mailer.js";
 import { requireWritable } from "./agreements.js";
+import { isSchoolOpen } from "./pilot.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const hash = (token) => createHash("sha256").update(token).digest("hex");
@@ -42,7 +43,7 @@ export async function createInvitation(db, { schoolId, email, role = "teacher", 
   const school = (await db.query(`select * from school where id = $1 and status = 'active' and not is_personal`, [schoolId])).rows[0];
   if (!school) throw fail(404, "not_found", "No such school");
   // Staff accounts exist only in verified schools (Leroy, Dec 5, 2026).
-  if (school.verification !== "verified") throw fail(403, "school_not_verified", "Verify the school before inviting staff");
+  if (!isSchoolOpen(school)) throw fail(403, "school_not_verified", "Verify the school (or start its pilot) before inviting staff");
   await requireWritable(db, school.group_id);
   const already = (await db.query(
     `select 1 from account a join person p on p.account_id = a.id
@@ -82,10 +83,10 @@ export async function sendInvitation(db, { invitation, token, school }) {
 export async function findInvitation(db, token) {
   if (typeof token !== "string" || !/^[\w-]{20,64}$/.test(token)) return { error: "not_found" };
   const inv = (await db.query(
-    `select i.*, s.name as school_name, s.status as school_status, s.verification as school_verification
+    `select i.*, s.name as school_name, s.status as school_status, s.verification as school_verification, s.rollout as school_rollout, s.pilot_until as school_pilot_until
        from invitation i join school s on s.id = i.school_id
       where i.token_hash = $1`, [hash(token)])).rows[0];
-  if (!inv || inv.school_status !== "active" || inv.school_verification !== "verified") return { error: "not_found" };
+  if (!inv || inv.school_status !== "active" || !isSchoolOpen({ verification: inv.school_verification, rollout: inv.school_rollout, pilot_until: inv.school_pilot_until })) return { error: "not_found" };
   if (inv.revoked_at) return { error: "revoked", invitation: inv };
   if (inv.accepted_at) return { error: "accepted", invitation: inv };
   if (new Date(inv.expires_at) < new Date()) return { error: "expired", invitation: inv };
@@ -99,10 +100,11 @@ export async function findInvitation(db, token) {
  */
 export async function acceptInvitation(db, { invitationId, account, via }) {
   const inv = (await db.query(
-    `select i.*, s.verification as school_verification from invitation i join school s on s.id = i.school_id
+    `select i.*, s.verification as school_verification, s.rollout as school_rollout, s.pilot_until as school_pilot_until
+       from invitation i join school s on s.id = i.school_id
       where i.id = $1 for update of i`, [invitationId])).rows[0];
   if (!inv || inv.revoked_at || inv.accepted_at || new Date(inv.expires_at) < new Date()) throw fail(410, "invitation_gone", "This invitation can no longer be used");
-  if (inv.school_verification !== "verified") throw fail(410, "invitation_gone", "This school is not verified");
+  if (!isSchoolOpen({ verification: inv.school_verification, rollout: inv.school_rollout, pilot_until: inv.school_pilot_until })) throw fail(410, "invitation_gone", "This school is not verified");
   if (!account.email || account.email.toLowerCase() !== inv.email.toLowerCase()) {
     throw fail(403, "invitation_email_mismatch", "This invitation is for a different email address");
   }

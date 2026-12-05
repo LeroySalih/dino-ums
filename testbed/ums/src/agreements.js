@@ -6,6 +6,8 @@
 //
 // A group's data state:
 //   active     an agreement is in force: everything works
+//   pilot      never signed, but a school in the group runs a pilot that has
+//              not reached its end date: pupils are allowed, as if signed
 //   none       never signed: staff can sign in and set up, but no pupil
 //              features (pupil sign-in to apps, class joins, pupil cards)
 //   read_only  the last agreement ended less than UMS_READ_ONLY_MONTHS (12)
@@ -42,7 +44,17 @@ export async function agreementState(db, groupId, now = new Date()) {
       read_only_until: null, delete_after: null };
   }
   const ended = rows.filter((a) => a.ended_at).sort((a, b) => new Date(b.ended_at) - new Date(a.ended_at))[0];
-  if (!ended) return { state: "none", agreement: null, needs_new_version: false, read_only_until: null, delete_after: null };
+  if (!ended) {
+    // Never signed, but running a pilot (Leroy, Dec 5 2026): pupils allowed
+    // until the pilot's end date (src/pilot.js).
+    const pilot = (await db.query(
+      `select bool_or(pilot_until is null) as open_ended, max(pilot_until) as until from school
+        where group_id = $1 and not is_personal and rollout = 'pilot'
+          and (pilot_until is null or pilot_until >= ($2::timestamptz at time zone 'Asia/Riyadh')::date)`, [groupId, now])).rows[0];
+    const running = pilot.open_ended !== null;
+    if (running) return { state: "pilot", agreement: null, needs_new_version: false, read_only_until: null, delete_after: null, pilot_until: pilot.open_ended ? null : pilot.until };
+    return { state: "none", agreement: null, needs_new_version: false, read_only_until: null, delete_after: null };
+  }
   const until = addMonths(ended.ended_at, config.retention.readOnlyMonths);
   return { state: until > now ? "read_only" : "expired", agreement: ended, needs_new_version: false,
     read_only_until: until.toISOString(), delete_after: until.toISOString() };
@@ -51,7 +63,7 @@ export async function agreementState(db, groupId, now = new Date()) {
 /** For pupil features (pupil sign-in, joins, pupil cards): needs an agreement in force. */
 export async function requirePupilData(db, groupId) {
   const s = await agreementState(db, groupId);
-  if (s.state === "active") return s;
+  if (s.state === "active" || s.state === "pilot") return s;
   if (s.state === "none" && !config.retention.requireAgreement) return s;
   if (s.state === "none") throw fail(403, "school_agreement_required", "This school has not signed its data agreement yet, so pupils can't use the apps");
   throw fail(403, "school_read_only", "This school's data agreement has ended. Its data is read-only");

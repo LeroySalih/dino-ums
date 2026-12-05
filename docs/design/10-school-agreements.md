@@ -39,6 +39,7 @@ mr-salih.org the processor).
 |---|---|---|
 | `none` | never signed | Staff sign in, set up the school, invite staff, make classes, sign. **No pupil features**: pupils and parents get `403 school_agreement_required` from `POST /v1/context`; class joins, join approvals and pupil cards are refused; the join page says the class is not open yet. |
 | `active` | an agreement is in force | Everything. |
+| `pilot` | never signed, but a school in the group runs a pilot that has not reached `pilot_until` | Everything, as if signed (see Pilot schools). |
 | `read_only` | the last agreement ended less than 12 months ago (`UMS_READ_ONLY_MONTHS`) | Everyone signs in; the context token says `data: "read_only"` and apps must not write. UMS refuses new classes, joins, approvals, pupil cards, invitations and switching apps on (`403 school_read_only`). Exports work. |
 | `expired` | over 12 months after the end | Nobody signs in (`403 school_data_expired`); due for deletion. |
 
@@ -46,7 +47,7 @@ A new agreement at any time before deletion makes the group `active` again
 with everything as it was. A paid plan ending is billing only: the group
 drops to the free plan and its data state does not change.
 
-Every context token carries `data` (`active`, `none` or `read_only`), and
+Every context token carries `data` (`active`, `pilot`, `none` or `read_only`), and
 `GET /v1/me/groups` shows `data_state` and `read_only_until` per group.
 
 ### Deletion after the read-only time
@@ -70,28 +71,40 @@ Leroy chose the interim agreement for BISAK).
 
 ## Pilot schools
 
-Leroy, Dec 5 2026: a school can run a **pilot**: pupils use the apps under
-test conditions, not school-wide. `school.rollout` is `pilot` or
-`school_wide` (default); `class.pilot` marks the classes in the pilot.
+Leroy, Dec 5 2026: pilot is a **school-level** setting, not a class setting.
+`school.rollout` is `pilot` or `school_wide` (default), and
+`school.pilot_until` is the pilot's last day (Riyadh date; empty = no end).
 
-In a pilot school:
+While a school's pilot runs:
 
-- pupils can join a class, be let in, or be given a pupil card only in a
-  pilot class (`403 class_not_in_pilot`; the join page tells them to keep
-  using the apps as a guest);
-- a pupil, or a parent, gets a context token only if they (or a child) have
-  an active place in a pilot class, or at a school-wide school
-  (`403 not_in_pilot`);
-- staff are not limited.
+- the whole school works as normal: every class, every pupil and parent,
+  all staff;
+- the school does not need to be verified yet (it counts as open for
+  invitations, classes, joins and sign-in);
+- no data agreement is needed: the group's data state is `pilot`, and pupil
+  features work as if an agreement were in force.
 
-The pilot does not replace the other rules: the school is still verified and
-still needs a data agreement in force (an interim one for BISAK).
+When the pilot ends (the day after `pilot_until`), the usual rules apply: the
+school must be verified and have a data agreement in force. Once it is, the
+school just carries on: same classes, same pupils, same data. Nothing moves.
+If the pilot ends before that, pupil features stop (state `none`) until the
+school is verified and signs; no data is deleted.
 
-Leroy sets the status with the connector tool `set_school_rollout` and marks
-classes with `set_class_pilot` (`list_classes` shows `pilot`). The school
-admin page shows a "Pilot" section where the school admin ticks the pilot
-classes. `GET /v1/me/classes` and `GET /v1/me/groups` show `rollout` and
-`pilot`.
+BISAK (Senior) is set to pilot until 30 June 2027.
+
+Leroy sets the status with the connector tool `set_school_rollout`
+(`rollout`, `pilot_until`). `/account` and the school admin page show
+"Pilot until 30 June 2027 · …". `GET /v1/me/classes` and `GET /v1/me/groups`
+show `rollout` and `pilot_until`.
+
+**Controller note.** During a pilot with no signed data agreement, there is
+no agreement that makes the school the controller and mr-salih.org its
+processor. Until the school signs, mr-salih.org (Leroy) is likely to be
+treated as the **controller** of the pilot's personal data under the Saudi
+PDPL, with the controller's duties (lawful basis, privacy notice, guardian
+consent for children, records of processing, breach notice). Getting the
+school to sign the agreement (even an interim one) during the pilot moves
+that role to the school. This is a note, not legal advice.
 
 ## Verification step
 
