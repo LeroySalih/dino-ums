@@ -21,7 +21,7 @@ import * as keycloak from "./keycloak.js";
 import { markNoticesSeen, unseenNotices } from "./notices.js";
 import { agreementState } from "./agreements.js";
 import { findExport, requestTeacherExport, schoolExport, selfExport, useExport } from "./exports.js";
-import { limitedApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
+import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 
 export { sweepWebSessions };
 
@@ -141,18 +141,33 @@ async function schoolPageAccess(req, res) {
 }
 
 /** One app's "which classes the licence covers" form (also used by the site admin pages). */
+/** "Classes each app covers": one folding section per switched-on app (Leroy, Dec 5 2026). */
+export function classChoiceSection(school, apps, classes, csrf, actionFor = () => `/school/${school.id}/licensed-classes`) {
+  if (!apps.length) return "";
+  return `<h2 id="classes">Classes each app covers</h2>
+<p>Each app can cover different classes. Until you choose for an app, it uses its own rule${apps.some((a) => a.limit === null) ? " (for most apps, every class)" : ""}.</p>
+${apps.map((a) => licensedClassesForm(school, a, classes, csrf, actionFor(a))).join("")}`;
+}
+
 export function licensedClassesForm(school, a, classes, csrf, action = `/school/${school.id}/licensed-classes`) {
   const on = new Set(a.class_ids);
-  return `<h2 id="classes-${esc(a.app)}">Classes ${esc(a.name)} covers</h2>
-<p>The school's licence for ${esc(a.name)} covers up to <strong>${a.limit}</strong> classes. ${a.chosen
-    ? `<strong>${on.size} of ${a.limit}</strong> chosen. Other classes keep their pupils and results, but take no new pupils or games in ${esc(a.name)}.`
-    : `None chosen yet, so ${esc(a.name)} uses its own rule (its oldest classes). Tick the classes to cover.`}</p>
+  const capped = a.limit !== null && a.limit !== undefined;
+  const summary = a.chosen ? `${on.size}${capped ? ` of ${a.limit}` : ""} chosen` : (capped ? `up to ${a.limit}, none chosen yet` : "every class (none chosen)");
+  return `<details class="lc-app" id="classes-${esc(a.app)}"${a.chosen || capped ? " open" : ""}><summary><strong>Classes ${esc(a.name)} covers</strong>: ${esc(summary)}</summary>
+<p>${capped
+    ? `The school's licence for ${esc(a.name)} covers up to <strong>${a.limit}</strong> classes. ${a.chosen
+      ? `<strong>${on.size} of ${a.limit}</strong> chosen. Other classes keep their pupils and results, but take no new pupils or games in ${esc(a.name)}.`
+      : `None chosen yet, so ${esc(a.name)} uses its own rule (its oldest classes). Tick the classes to cover.`}`
+    : a.chosen
+      ? `<strong>${on.size}</strong> chosen. Only these classes use ${esc(a.name)}. Other classes keep their work, but take no new work in ${esc(a.name)}.`
+      : `None chosen yet, so every class can use ${esc(a.name)}. Tick classes to limit it to those.`}</p>
 <form method="post" action="${action}">${csrf}<input type="hidden" name="app" value="${esc(a.app)}">
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Covered</th><th scope="col">Class</th></tr></thead><tbody>
 ${classes.map((c) => `<tr><td><input type="checkbox" name="class" value="${c.id}" aria-label="${esc(c.code ?? c.name)}"${on.has(c.id) ? " checked" : ""}></td><td>${esc(c.code ?? "")}${c.code && c.name && c.name !== c.code ? ` · ${esc(c.name)}` : c.code ? "" : esc(c.name)}</td></tr>`).join("")}
 </tbody></table></div>
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Save classes</button>
 ${a.chosen ? `<button class="kp-btn kp-secondary lg-inline-btn" type="submit" name="reset" value="yes">Clear the choice</button>` : ""}</form>
+</details>
 `;
 }
 
@@ -172,7 +187,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const apps = await schoolApps(pool, school.id);
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const v = currentAgreementVersion();
-  const limited = await limitedApps(pool, school);
+  const limited = await classChoiceApps(pool, school);
   const classes = limited.length ? await schoolClasses(pool, school.id) : [];
   const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", classes: "Saved. The app picks up the change within a few minutes." }[req.query.done];
   page(res, { title: school.name, wide: true, body: `<article class="lg-doc">
@@ -211,7 +226,7 @@ ${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Save apps</button>
 <a href="/school/${school.id}/apps.csv">Download the list (CSV)</a></form>
 
-${limited.map((a) => licensedClassesForm(school, a, classes, csrf)).join("")}
+${classChoiceSection(school, limited, classes, csrf)}
 <h2>Export</h2>
 <p><a href="/school/${school.id}/export.json">Export everything</a>: people, classes, memberships, agreements and activity, as JSON. Work kept in each app is exported from that app.</p>
 </article>` });

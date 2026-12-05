@@ -6,7 +6,8 @@
 # - The return URL prefix is where UMS may send people after sign-up (return_to
 #   must start with it). The first one is also the default.
 # - open (default): anyone signed in may use the app; approval: new users wait.
-# The app's Keycloak client must also be in UMS_APPS in .env (client=appcode).
+# The app's Keycloak client must be its keycloak_client_id in the app table
+# (set at /admin/apps), or be in UMS_APPS in .env (client=appcode).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -ge 2 ]] || { sed -n 2,10p "$0"; exit 2; }

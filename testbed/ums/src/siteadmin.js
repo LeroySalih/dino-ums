@@ -20,7 +20,7 @@ import { shell } from "./legal.js";
 import { readWebSession } from "./websession.js";
 import { adminOp, WEB_VIA } from "./admin.js";
 import { audit } from "./people.js";
-import { licensedClassesForm, schoolStatus } from "./web.js";
+import { classChoiceSection, schoolStatus } from "./web.js";
 import { isPlaceholderVersion } from "./agreements.js";
 import { isSchoolOpen } from "./pilot.js";
 
@@ -231,7 +231,7 @@ ${r.apps.map((a) => `<tr><td>${esc(a.name)}</td><td>${a.enabled ? "<strong>On</s
 <button class="kp-btn kp-secondary sa-small-btn" type="submit">${a.enabled ? "Switch off" : "Switch on"}</button></form></td></tr>`).join("")}
 </tbody></table></div>` : `<p>No apps are approved yet. <a href="/admin/apps">Approve apps</a>.</p>`}
 
-${lc.apps.map((a) => licensedClassesForm(s, a, lc.classes, csrf, `${base}/licensed-classes/${encodeURIComponent(a.app)}`)).join("")}
+${classChoiceSection(s, lc.apps, lc.classes, csrf, (a) => `${base}/licensed-classes/${encodeURIComponent(a.app)}`)}
 <h2>School admins and staff invitations</h2>
 <p>School admins: ${r.school_admins.length ? r.school_admins.map((p) => `<a href="/admin/people/${esc(p.person_id)}">${esc(p.name)}</a>`).join(", ") : "none yet"}.</p>
 ${!isSchoolOpen(s) ? `<p class="kp-alert kp-alert-warning">Verify the school, or start its pilot, before inviting staff.</p>` : `<form class="kp-form" method="post" action="${base}/invitations">${csrf}
@@ -350,8 +350,9 @@ siteAdmin.post("/admin/schools/:id/invitations/:inv/revoke", handle(async (req, 
 siteAdmin.get("/admin/apps", handle(async (req, res) => {
   const { apps } = await op(req, "admin.read.apps");
   const csrf = csrfField(req);
+  const done = { saved: "Saved.", added: "App added. Schools can switch it on once it is approved." }[req.query.done] ?? "";
   page(res, { title: "Apps", body: `<h1 class="lg-h1">Approved apps</h1>
-${notice(req.query.done === "saved" ? "Saved." : "")}
+${notice(done)}
 <p>Schools can switch on only approved apps. An approved app needs a purpose and the data it uses: school admins see both. Apps that keep no personal data are not on the list.</p>
 ${apps.map((a) => `<section class="sa-app"><h2>${esc(a.name)} <span class="lg-small">${esc(a.code)}</span></h2>
 <p>${a.approved ? "<strong>Approved</strong>" : "Not approved"} · ${a.data_mode === "school_agreement" ? "keeps personal data under a school agreement" : "keeps no personal data"} · ${esc(a.status)} · switched on at ${a.schools_on} school${a.schools_on === 1 ? "" : "s"}</p>
@@ -359,7 +360,35 @@ ${a.data_mode === "school_agreement" ? `<form class="kp-form" method="post" acti
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"${a.approved ? " checked" : ""}><span>Approved for schools</span></label>
 <div class="kp-field"><label class="kp-label" for="purpose-${esc(a.code)}">Purpose</label><textarea class="kp-input" id="purpose-${esc(a.code)}" name="purpose" maxlength="500" rows="2">${esc(a.purpose ?? "")}</textarea></div>
 <div class="kp-field"><label class="kp-label" for="data-${esc(a.code)}">Data used</label><textarea class="kp-input" id="data-${esc(a.code)}" name="data_used" maxlength="1000" rows="3">${esc(a.data_used ?? "")}</textarea></div>
-<button class="kp-btn kp-secondary" type="submit">Save</button></form>` : ""}</section>`).join("")}` });
+<details><summary>Sign-in settings</summary>
+<div class="kp-field"><label class="kp-label" for="client-${esc(a.code)}">Keycloak client id</label><input class="kp-input" id="client-${esc(a.code)}" name="keycloak_client_id" maxlength="80" value="${esc(a.keycloak_client_id ?? "")}"></div>
+<div class="kp-field"><label class="kp-label" for="urls-${esc(a.code)}">Addresses UMS may send people back to after sign-up (one per line)</label><textarea class="kp-input" id="urls-${esc(a.code)}" name="return_urls" rows="2">${esc((a.return_urls ?? []).join("\n"))}</textarea></div>
+</details>
+<button class="kp-btn kp-secondary" type="submit">Save</button></form>` : ""}</section>`).join("")}
+
+<section class="sa-app" id="add"><h2>Add an app</h2>
+<p>For an app that signs people in through UMS. Make its Keycloak client in the <code>mrsalih</code> realm first (confidential, standard flow, PKCE). Its context tokens use the app code as <code>aud</code>. Schools see it only once it is approved, and then each school admin switches it on.</p>
+<form class="kp-form" method="post" action="/admin/apps">${csrf}
+<div class="kp-field"><label class="kp-label" for="new-code">App code</label><input class="kp-input" id="new-code" name="code" required maxlength="40" pattern="[a-z][a-z0-9\\-]{1,39}" placeholder="db-sim"></div>
+<div class="kp-field"><label class="kp-label" for="new-name">Name schools see</label><input class="kp-input" id="new-name" name="name" required maxlength="80"></div>
+<div class="kp-field"><label class="kp-label" for="new-client">Keycloak client id (blank = the app code)</label><input class="kp-input" id="new-client" name="keycloak_client_id" maxlength="80"></div>
+<div class="kp-field"><label class="kp-label" for="new-url">The app's address (UMS sends people back here after sign-up)</label><input class="kp-input" id="new-url" name="return_url" type="url" maxlength="200" placeholder="https://app.mr-salih.org/"></div>
+<div class="kp-field"><label class="kp-label" for="new-purpose">Purpose</label><textarea class="kp-input" id="new-purpose" name="purpose" maxlength="500" rows="2"></textarea></div>
+<div class="kp-field"><label class="kp-label" for="new-data">Data used</label><textarea class="kp-input" id="new-data" name="data_used" maxlength="1000" rows="3"></textarea></div>
+<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"><span>Approved for schools (needs purpose and data used)</span></label>
+<button class="kp-btn kp-primary" type="submit">Add the app</button></form></section>` });
+}));
+
+siteAdmin.post("/admin/apps", handle(async (req, res) => {
+  const b = req.body ?? {};
+  try {
+    await op(req, "admin.app.create", { body: { code: b.code, name: b.name, keycloak_client_id: b.keycloak_client_id, return_url: b.return_url,
+      purpose: b.purpose, data_used: b.data_used, approved: b.approved === "yes" } });
+  } catch (e) {
+    if (e.status && e.status < 500) return problem(res, { status: e.status, text: e.message, back: "/admin/apps#add" });
+    throw e;
+  }
+  res.redirect(303, "/admin/apps?done=added");
 }));
 
 siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
@@ -367,8 +396,11 @@ siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
   const cur = (await pool.query(`select name, approved from app where code = $1`, [req.params.code])).rows[0];
   if (cur?.approved && !approved && confirmFirst(req, res, { title: "Take the app off the approved list?", back: "/admin/apps", button: "Take it off",
     lines: [`Schools can no longer switch on ${cur.name}.`] })) return;
+  const body = { approved, purpose: req.body.purpose ?? "", data_used: req.body.data_used ?? "" };
+  if (typeof req.body.keycloak_client_id === "string") body.keycloak_client_id = req.body.keycloak_client_id;
+  if (typeof req.body.return_urls === "string") body.return_urls = req.body.return_urls.split(/\s+/).filter(Boolean);
   try {
-    await op(req, "admin.app.update", { params: { code: req.params.code }, body: { approved, purpose: req.body.purpose ?? "", data_used: req.body.data_used ?? "" } });
+    await op(req, "admin.app.update", { params: { code: req.params.code }, body });
   } catch (e) {
     if (e.status && e.status < 500) return problem(res, { status: e.status, text: e.message, back: "/admin/apps" });
     throw e;

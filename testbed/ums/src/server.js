@@ -26,6 +26,7 @@ import { siteAdmin } from "./siteadmin.js";
 import { startRetentionSweep } from "./retention.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { schoolOpen } from "./pilot.js";
+import { appForClient } from "./apps.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
 
@@ -99,7 +100,7 @@ function bearer(req) {
 async function keycloakAuth(req, _res, next) {
   try {
     const { payload } = await jwtVerify(bearer(req), kcJwks, { issuer: kcIssuer });
-    const appCode = config.apps[payload.azp];
+    const appCode = await appForClient(pool, payload.azp);
     if (!appCode) throw fail(403, "unknown_client", `client ${payload.azp} may not use UMS`);
     const acc = await query(`select * from account where keycloak_sub = $1`, [payload.sub]);
     if (!acc.rowCount) {

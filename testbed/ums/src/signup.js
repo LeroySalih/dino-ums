@@ -30,6 +30,7 @@ import { agreeBox, footer, parseAgree, recordAcceptance } from "./legal.js";
 import { createWebSession, safeNext } from "./websession.js";
 import { requirePupilData } from "./agreements.js";
 import { schoolOpen } from "./pilot.js";
+import { appForClient } from "./apps.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -51,7 +52,7 @@ const COUNTRY_CODES = new Set(COUNTRIES.map(([c]) => c));
 /** The app a sign-up is for, from a Keycloak client id or an app code. Null if unknown. */
 export async function findApp(db, appParam) {
   if (!appParam || typeof appParam !== "string") return null;
-  const code = config.apps[appParam] ?? appParam;
+  const code = (await appForClient(db, appParam)) ?? appParam;
   return (await db.query(
     `select code, name, access_policy, return_urls from app
       where code = $1 and status = 'active' and data_mode = 'school_agreement' and code not in ('ums','ums-admin')`,

@@ -24,7 +24,8 @@ import * as keycloak from "./keycloak.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
 import { setSchoolRollout } from "./pilot.js";
-import { limitedApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
+import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
+import { cleanReturnUrl, createApp } from "./apps.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
 
 const kc = config.keycloak;
@@ -905,24 +906,47 @@ admin.post("/groups/:id/agreements/end", route("admin.agreement.end", async (db,
 
 admin.get("/apps", route("admin.read.apps", async (db) => {
   const rows = (await db.query(
-    `select a.code, a.name, a.status, a.data_mode, a.approved, a.purpose, a.data_used, a.access_policy,
+    `select a.code, a.name, a.status, a.data_mode, a.approved, a.purpose, a.data_used, a.access_policy, a.keycloak_client_id, a.return_urls,
             (select count(*) from school_app sa where sa.app_code = a.code and sa.enabled)::int as schools_on
        from app a where a.code not in ('ums','ums-admin') order by a.name`)).rows;
   return { apps: rows };
 }));
 
+// A new app (no code change needed): it signs in with its own Keycloak client,
+// UMS finds it by keycloak_client_id (src/apps.js). Schools then switch it on.
+admin.post("/apps", route("admin.app.create", async (db, req, a) => {
+  const row = await createApp(db, req.body ?? {});
+  Object.assign(a, { targetType: "app", after: { app: row.code, approved: row.approved, client: row.keycloak_client_id } });
+  return { app: row };
+}, { status: 201 }));
+
 admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
   const code = need(req.params.code, "app code");
   const b = req.body ?? {};
-  const before = await one(db, `select code, approved, purpose, data_used, data_mode from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
+  const before = await one(db, `select code, name, approved, purpose, data_used, data_mode, keycloak_client_id, return_urls from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
   const approved = typeof b.approved === "boolean" ? b.approved : before.approved;
   if (approved && before.data_mode !== "school_agreement") throw fail(409, "no_personal_data_app", "Apps that hold no personal data are not on the school list");
   const purpose = b.purpose === undefined ? before.purpose : (String(b.purpose).trim().slice(0, 500) || null);
   const dataUsed = b.data_used === undefined ? before.data_used : (String(b.data_used).trim().slice(0, 1000) || null);
   if (approved && (!purpose || !dataUsed)) throw fail(400, "bad_request", "An approved app needs a purpose and data_used (the school's list shows them)");
-  const row = (await db.query(`update app set approved = $2, purpose = $3, data_used = $4 where code = $1 returning code, name, approved, purpose, data_used`,
-    [code, approved, purpose, dataUsed])).rows[0];
-  Object.assign(a, { targetType: "app", before: { approved: before.approved }, after: { app: code, approved } });
+  const name = b.name === undefined ? before.name : (String(b.name).trim().slice(0, 80) || before.name);
+  let clientId = before.keycloak_client_id;
+  if (b.keycloak_client_id !== undefined && String(b.keycloak_client_id).trim() && String(b.keycloak_client_id).trim() !== clientId) {
+    clientId = String(b.keycloak_client_id).trim();
+    if (!/^[A-Za-z0-9._-]{2,80}$/.test(clientId)) throw fail(400, "bad_request", "The Keycloak client id has letters, digits, ., _ or - only");
+    if ((await db.query(`select 1 from app where keycloak_client_id = $1 and code <> $2`, [clientId, code])).rowCount)
+      throw fail(409, "client_in_use", `Another app already uses the Keycloak client ${clientId}`);
+  }
+  let returnUrls = before.return_urls;
+  if (b.return_urls !== undefined) {
+    if (!Array.isArray(b.return_urls)) throw fail(400, "bad_request", "return_urls must be a list of URL prefixes");
+    returnUrls = [...new Set(b.return_urls.map(cleanReturnUrl).filter(Boolean))];
+  }
+  const row = (await db.query(
+    `update app set approved = $2, purpose = $3, data_used = $4, name = $5, keycloak_client_id = $6, return_urls = $7 where code = $1
+     returning code, name, keycloak_client_id, return_urls, approved, purpose, data_used`,
+    [code, approved, purpose, dataUsed, name, clientId, returnUrls])).rows[0];
+  Object.assign(a, { targetType: "app", before: { approved: before.approved, client: before.keycloak_client_id }, after: { app: code, approved, client: clientId } });
   return { app: row };
 }));
 
@@ -947,7 +971,7 @@ admin.get("/schools/:id/licensed-classes", route("admin.read.licensed_classes", 
   const id = uuid(req.params.id, "school id");
   const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
   Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
-  return { school_id: id, apps: await limitedApps(db, s), classes: await schoolClasses(db, id) };
+  return { school_id: id, apps: await classChoiceApps(db, s), classes: await schoolClasses(db, id) };
 }));
 
 admin.put("/schools/:id/licensed-classes/:code", route("admin.licensed_classes.set", async (db, req, a) => {
