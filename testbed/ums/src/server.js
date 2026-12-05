@@ -21,6 +21,7 @@ import { acceptanceStatus, currentVersions, legalRoutes, recordAcceptance } from
 import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
 import { schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
+import { siteAdmin } from "./siteadmin.js";
 import { startRetentionSweep } from "./retention.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { schoolOpen } from "./pilot.js";
@@ -78,6 +79,8 @@ app.use(pages);
 
 // UMS's own signed-in pages: /account, /school/<id>, /school-check/<token> (src/web.js).
 app.use(web);
+// Site admin pages for platform admins: /admin (src/siteadmin.js).
+app.use(siteAdmin);
 
 app.use(express.json());
 

@@ -37,3 +37,14 @@
 .lg-doc summary { cursor: pointer; font-weight: 700; }
 .lg-checklist { list-style: none; padding: 0; columns: 2 16em; } .lg-checklist li { margin: 4px 0; }
 .lg-pilot { margin: 0 0 20px; background: var(--bg); border: 1px solid var(--amber); border-inline-start: 5px solid var(--amber); }
+/* Site admin pages (/admin) */
+.sa-nav { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line, #ddd); font-weight: 600; }
+.sa-stats { display: flex; flex-wrap: wrap; gap: 12px; list-style: none; padding: 0; margin: 16px 0; }
+.sa-stats li { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 8px 14px; }
+.sa-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 12px 0; }
+.sa-filter .kp-input { width: auto; min-width: 160px; }
+.sa-radios { border: 0; padding: 0; margin: 0 0 12px; display: flex; gap: 20px; }
+.sa-small-btn { padding: 4px 12px; min-height: 0; font-size: 15px; }
+.sa-app { border-top: 1px solid var(--line, #ddd); margin-top: 20px; }
+.sa-link { word-break: break-all; }
+.sa td form { margin: 0; }

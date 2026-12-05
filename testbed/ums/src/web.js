@@ -98,6 +98,7 @@ web.get("/account", signedIn, async (req, res) => {
 ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
 ${notices.map((x) => `<p class="kp-alert kp-alert-warning" role="status">${esc(x.text)}</p>`).join("")}
 <p class="lg-meta">Signed in as ${esc(a.email ?? a.username)}</p>
+${a.is_platform_admin ? `<p><a class="kp-btn kp-primary lg-inline-btn" href="/admin">Site admin</a></p>` : ""}
 <h2>My schools</h2>
 ${schools.length ? `<ul>${schools.map((s) => `<li><strong>${esc(s.name)}</strong>: ${esc(s.roles.map((r) => role[r] ?? r).join(", "))}${s.roles.includes("school_admin") ? ` · <a href="/school/${s.id}">Set up the school</a>` : ""}
 <br><span class="lg-small">Status: ${esc(schoolStatus(s))}</span></li>`).join("")}</ul>`
