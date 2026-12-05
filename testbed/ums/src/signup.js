@@ -26,6 +26,7 @@ import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
 import { acceptInvitation, findInvitation } from "./invitations.js";
 import { joinClass } from "./classes.js";
+import { agreeBox, footer, parseAgree, recordAcceptance } from "./legal.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -100,6 +101,7 @@ export async function completeSignup(db, { session, user }) {
   const found = (await db.query(`select * from account where keycloak_sub = $1`, [user.sub])).rows[0];
   if (found) {
     if (found.status !== "active") throw fail(403, "account_not_active", `This account is ${found.status}`);
+    await recordSessionAcceptance(db, session, found.id);
     const access = await grantAppAccess(db, found.id, session.app_code, "first_sign_in");
     const joined = session.invitation_id ? await acceptInvitation(db, { invitationId: session.invitation_id, account: found, via: session.app_code ?? "ums" }) : null;
     const classJoin = session.join_code ? await joinClass(db, { account: found, joinCode: session.join_code, via: session.app_code ?? "ums" }) : null;
@@ -119,6 +121,7 @@ export async function completeSignup(db, { session, user }) {
   const account = (await db.query(
     `insert into account (keycloak_sub, email, display_name, country_code) values ($1,$2,$3,$4) returning *`,
     [user.sub, user.email, [given, family].filter(Boolean).join(" ") || null, country])).rows[0];
+  await recordSessionAcceptance(db, session, account.id);
   const access = await grantAppAccess(db, account.id, session.app_code, "signup");
   const joined = await acceptInvitation(db, { invitationId: session.invitation_id, account, via: session.app_code ?? "ums" });
   const groupId = joined.group_id;
@@ -126,6 +129,13 @@ export async function completeSignup(db, { session, user }) {
     action: `signup.${session.kind}`, targetType: "account", targetId: account.id,
     after: { kind: session.kind, country, app: session.app_code ?? null } });
   return { status: "done", existing: false, account_id: account.id, group_id: groupId, app_access: access?.status ?? null, joined };
+}
+
+/** Records the Terms and Privacy versions ticked on the form that started this sign-up, if any. */
+async function recordSessionAcceptance(db, session, accountId) {
+  if (!session.legal_versions) return;
+  await recordAcceptance(db, { accountId, versions: session.legal_versions, via: session.app_code ?? "ums",
+    context: session.invitation_id ? "school_invitation" : "teacher_signup", ip: session.client_ip ?? null });
 }
 
 // --- pages ----------------------------------------------------------------
@@ -154,7 +164,7 @@ function page({ title, app, body, status = 200 }, res) {
 <h1 class="kp-title">${esc(title)}</h1></header>
 <div class="kp-content">${body}</div>
 </div></div></div></main>
-<footer class="dino-foot"><div class="dino-foot-inner"><span>Dino by mr-salih.org</span></div></footer>
+${footer()}
 </div></body></html>`);
 }
 
@@ -192,13 +202,14 @@ function messagePage(res, { app, title, text, link, status = 200 }) {
 
 const b64url = (buf) => buf.toString("base64url");
 
-async function startKeycloak(res, { kind, app, returnTo, country, via, invitation, joinCode, loginHint }) {
+async function startKeycloak(res, { kind, app, returnTo, country, via, invitation, joinCode, loginHint, legalVersions = null, ip = null }) {
   const verifier = b64url(randomBytes(32));
   const nonce = b64url(randomBytes(16));
   const s = (await pool.query(
-    `insert into signup_session (kind, app_code, return_to, country_code, birth_year_month, pkce_verifier, nonce, invitation_id, join_code)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
-    [kind, app?.code ?? null, returnTo, country ?? null, null, verifier, nonce, invitation?.id ?? null, joinCode ?? null])).rows[0];
+    `insert into signup_session (kind, app_code, return_to, country_code, birth_year_month, pkce_verifier, nonce, invitation_id, join_code, legal_versions, client_ip)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
+    [kind, app?.code ?? null, returnTo, country ?? null, null, verifier, nonce, invitation?.id ?? null, joinCode ?? null,
+     legalVersions ? JSON.stringify(legalVersions) : null, ip])).rows[0];
   // Sign-ups use Keycloak's registration page; "sign in instead" (and finishing
   // for someone already signed in) uses the normal sign-in page.
   const endpoint = kind === "existing" || via === "signin" ? "auth" : "registrations";
@@ -254,8 +265,10 @@ signup.get("/", async (req, res) => startPage(res, await ctx(req)));
 signup.get("/teacher", async (req, res) => startPage(res, await ctx(req)));
 signup.get("/existing", async (req, res) => {
   const { app, returnTo, invite } = await ctx(req);
+  // School staff tick the Terms box on the invitation page first.
+  if (invite) return res.redirect(303, `/signup/invite/${encodeURIComponent(invite.token)}`);
   const cls = req.query.join ? await classForCode(pool, req.query.join) : null;
-  await startKeycloak(res, { kind: "existing", app, returnTo, invitation: invite?.invitation, joinCode: cls?.join_code ?? null });
+  await startKeycloak(res, { kind: "existing", app, returnTo, joinCode: cls?.join_code ?? null });
 });
 
 // The link in a school invitation email.
@@ -269,13 +282,14 @@ signup.get("/invite/:token", async (req, res) => {
   }
   const inv = found.invitation;
   const role = { teacher: "a teacher", school_admin: "a school admin", technician: "a technician" }[inv.role] ?? inv.role;
-  const t = encodeURIComponent(req.params.token);
   page({ title: `Join ${inv.school_name}`, body: `
+${req.query.agree === "missing" ? `<p class="kp-alert kp-alert-error" role="alert">Tick the box to agree to the Terms and Conditions and the Privacy Statement.</p>` : ""}
 <p class="kp-lead">You're invited to join <strong>${esc(inv.school_name)}</strong> as ${esc(role)}. Use <strong>${esc(inv.email)}</strong>, the address the invitation went to.</p>
-<form class="kp-form" method="post" action="/signup">${hidden(null, null, { kind: "teacher", invite: req.params.token })}
+<form class="kp-form" method="post" action="/signup">${hidden(null, null, { invite: req.params.token })}
 <input type="hidden" name="country" value="SA">
-<button class="kp-btn kp-primary" type="submit">Create my account</button></form>
-<a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/existing?invite=${t}">I already have an account</a>
+${agreeBox()}
+<button class="kp-btn kp-primary" type="submit" name="kind" value="teacher">Create my account</button>
+<button class="kp-btn kp-secondary" type="submit" name="kind" value="existing">I already have an account</button></form>
 <p class="kp-hint">Already use Dino or another mr-salih.org app with this email? Choose "I already have an account".</p>` }, res);
 });
 
@@ -284,9 +298,13 @@ signup.post("/", async (req, res) => {
   const b = req.body ?? {};
   const kind = b.kind;
   const country = COUNTRY_CODES.has(b.country) ? b.country : null;
-  // Only a school invitation makes a new account.
-  if (kind === "teacher" && c.invite) {
-    return startKeycloak(res, { kind, country: country ?? "SA", ...c, invitation: c.invite.invitation });
+  const legalVersions = parseAgree(b.agree);
+  // Only a school invitation makes a new account. School staff tick the
+  // Terms box on the invitation page, for a new or an existing account.
+  if ((kind === "teacher" || kind === "existing") && c.invite) {
+    if (!legalVersions) return res.redirect(303, `/signup/invite/${encodeURIComponent(c.invite.token)}?agree=missing`);
+    if (kind === "existing") return startKeycloak(res, { kind, ...c, invitation: c.invite.invitation, legalVersions, ip: req.ip });
+    return startKeycloak(res, { kind, country: country ?? "SA", ...c, invitation: c.invite.invitation, legalVersions, ip: req.ip });
   }
   return startPage(res, c);
 });
@@ -444,6 +462,7 @@ ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : 
 <span class="kp-hint">Nobody else can have the same one. You'll use it to sign in.</span></div>
 <div class="kp-field"><label class="kp-label" for="pw">Password</label><input class="kp-input" id="pw" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
 <div class="kp-field"><label class="kp-label" for="pw2">Type it again</label><input class="kp-input" id="pw2" name="password2" type="password" required minlength="8" autocomplete="new-password"></div>
+<p class="kp-hint">Your teacher agreed to our <a href="/legal/terms" target="_blank" rel="noopener">Terms</a> for this class. Our <a href="/legal/privacy" target="_blank" rel="noopener">Privacy Statement</a> tells you what we keep about you.</p>
 <button class="kp-btn kp-primary" type="submit">Create account and join</button></form>
 <p class="kp-info">Already have an account? <a class="kp-textlink" href="/signup/existing${qs(app, returnTo, { join: cls.join_code })}">Sign in and join</a></p>` }, res);
 }

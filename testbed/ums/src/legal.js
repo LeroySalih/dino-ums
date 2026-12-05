@@ -1,0 +1,221 @@
+// The UMS home page, the Terms and Conditions and the Privacy Statement, and
+// the record of who accepted which version (docs/design/09-legal.md).
+//
+// The documents are Markdown files in ../legal/, written in ASD-STE100
+// Simplified Technical English. Each starts with a small front matter block:
+//   ---
+//   title: Terms and Conditions
+//   version: 2026-12-05-draft
+//   effective: "[date to be set]"
+//   ---
+// Change the version whenever the meaning changes: accounts that accepted an
+// older version then show needs_acceptance in GET /v1/me.
+import express from "express";
+import { readFileSync } from "node:fs";
+import { config } from "./config.js";
+import { audit } from "./people.js";
+
+export const DOCS = ["terms", "privacy"];
+const dir = new URL("../legal/", import.meta.url);
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/** Splits "---\nkey: value\n---\nbody" into { meta, body }. */
+export function parseFrontMatter(text) {
+  const m = /^---\n([\s\S]*?)\n---\n?/.exec(text);
+  if (!m) return { meta: {}, body: text };
+  const meta = {};
+  for (const line of m[1].split("\n")) {
+    const kv = /^(\w+):\s*(.*)$/.exec(line);
+    if (kv) meta[kv[1]] = kv[2].replace(/^"(.*)"$/, "$1");
+  }
+  return { meta, body: text.slice(m[0].length) };
+}
+
+const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+
+/**
+ * Markdown to HTML for the small subset the legal files use: ## and ###
+ * headings, paragraphs, numbered lists (with "   - " bullets inside an item),
+ * "- " lists, tables and **bold**. Everything is escaped first.
+ */
+export function renderMarkdown(md) {
+  const out = [];
+  const lines = md.replace(/\r\n/g, "\n").split("\n");
+  let i = 0;
+  const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    let h;
+    if ((h = /^(#{2,3})\s+(.*)$/.exec(line))) {
+      const lvl = h[1].length;
+      out.push(`<h${lvl} id="${slug(h[2])}">${inline(h[2])}</h${lvl}>`);
+      i++;
+      continue;
+    }
+    if (line.startsWith("|")) {
+      const rows = [];
+      while (i < lines.length && lines[i].startsWith("|")) rows.push(lines[i++]);
+      const cells = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const [head, , ...body] = rows;
+      out.push(`<div class="lg-tablewrap"><table><thead><tr>${cells(head).map((c) => `<th scope="col">${inline(c)}</th>`).join("")}</tr></thead><tbody>${
+        body.map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      continue;
+    }
+    if (/^(\d+\.|-)\s/.test(line)) {
+      const ordered = /^\d+\./.test(line);
+      const items = [];
+      while (i < lines.length && (/^(\d+\.|-)\s/.test(lines[i]) || /^\s+-\s/.test(lines[i]))) {
+        const l = lines[i++];
+        if (/^\s+-\s/.test(l) && items.length) items[items.length - 1].sub.push(l.replace(/^\s+-\s+/, ""));
+        else items.push({ text: l.replace(/^(\d+\.|-)\s+/, ""), sub: [] });
+      }
+      const tag = ordered ? "ol" : "ul";
+      out.push(`<${tag}>${items.map((it) => `<li>${inline(it.text)}${it.sub.length ? `<ul>${it.sub.map((s) => `<li>${inline(s)}</li>`).join("")}</ul>` : ""}</li>`).join("")}</${tag}>`);
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{2,3}\s|\||(\d+\.|-)\s)/.test(lines[i])) para.push(lines[i++].trim());
+    out.push(`<p>${inline(para.join(" "))}</p>`);
+  }
+  return out.join("\n");
+}
+
+function load(name) {
+  const { meta, body } = parseFrontMatter(readFileSync(new URL(`${name}.md`, dir), "utf8"));
+  if (!meta.title || !meta.version) throw new Error(`legal/${name}.md needs a title and a version`);
+  return { name, title: meta.title, version: meta.version, effective: meta.effective ?? null, html: renderMarkdown(body) };
+}
+
+/** Loaded once at start-up; a new version needs a restart (a deploy does that). */
+export const legal = Object.fromEntries(DOCS.map((d) => [d, load(d)]));
+
+/** { terms: "<version>", privacy: "<version>" }: what a person agrees to now. */
+export const currentVersions = () => Object.fromEntries(DOCS.map((d) => [d, legal[d].version]));
+
+/**
+ * Records that an account accepted the documents. versions comes from the form
+ * the person ticked (so a deploy between showing and ticking records what they
+ * saw). Repeat acceptance of the same version is ignored.
+ */
+export async function recordAcceptance(db, { accountId, versions, via = "ums", context, ip = null }) {
+  const rows = [];
+  for (const doc of DOCS) {
+    const version = versions?.[doc];
+    if (!version) continue;
+    const r = await db.query(
+      `insert into legal_acceptance (account_id, document, version, context, via, ip)
+       values ($1,$2,$3,$4,$5,$6) on conflict (account_id, document, version) do nothing returning *`,
+      [accountId, doc, version, context, via, ip]);
+    if (r.rowCount) rows.push(r.rows[0]);
+  }
+  if (rows.length) {
+    await audit(db, { actorAccount: accountId, capacity: "self", via, action: "legal.accept", targetType: "account",
+      targetId: accountId, after: { context, versions: Object.fromEntries(rows.map((r) => [r.document, r.version])) } });
+  }
+  return rows;
+}
+
+/** What an account accepted last, against the current versions. */
+export async function acceptanceStatus(db, accountId) {
+  const last = (await db.query(
+    `select distinct on (document) document, version, accepted_at from legal_acceptance
+      where account_id = $1 order by document, accepted_at desc`, [accountId])).rows;
+  const byDoc = Object.fromEntries(last.map((r) => [r.document, r]));
+  const docs = Object.fromEntries(DOCS.map((d) => [d, {
+    current_version: legal[d].version,
+    accepted_version: byDoc[d]?.version ?? null,
+    accepted_at: byDoc[d]?.accepted_at ?? null,
+    url: `${config.publicUrl}/legal/${d}`,
+  }]));
+  // Only teachers and school staff accept the documents; pupils do not.
+  const staff = (await db.query(
+    `select 1 from person p join membership m on m.person_id = p.id
+      where p.account_id = $1 and m.role <> 'pupil' and m.status in ('active','pending','invited') limit 1`, [accountId])).rowCount > 0;
+  const outdated = DOCS.some((d) => docs[d].accepted_version !== docs[d].current_version);
+  return { ...docs, applies: staff, needs_acceptance: staff && outdated };
+}
+
+/** The tick box that teacher and school forms show. Its value carries the versions shown. */
+export function agreeBox({ checked = false } = {}) {
+  const v = currentVersions();
+  return `<label class="kp-check lg-agree"><input class="kp-checkbox" type="checkbox" name="agree" value="${esc(`terms:${v.terms};privacy:${v.privacy}`)}" required${checked ? " checked" : ""}>
+<span>I agree to the <a href="/legal/terms" target="_blank" rel="noopener">Terms and Conditions</a> and I have read the <a href="/legal/privacy" target="_blank" rel="noopener">Privacy Statement</a>.</span></label>`;
+}
+
+/**
+ * The versions from a ticked agree box, or null if it was not ticked. These
+ * are the versions the form showed, which may be one deploy old; a made-up
+ * version only means the account shows needs_acceptance later.
+ */
+export function parseAgree(value) {
+  if (typeof value !== "string") return null;
+  const m = /^terms:([\w.-]{1,40});privacy:([\w.-]{1,40})$/.exec(value);
+  if (!m) return null;
+  return { terms: m[1], privacy: m[2] };
+}
+
+// --- pages ------------------------------------------------------------------
+
+function shell(res, { title, body, wide = false }) {
+  res.type("html").set("Cache-Control", "public, max-age=300").set("X-Frame-Options", "DENY")
+    .set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'")
+    .send(`<!doctype html>
+<html class="dino" lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · mr-salih.org</title>
+<link rel="icon" href="/signup/assets/img/favicon.ico">
+<link rel="stylesheet" href="/signup/assets/css/dino.css">
+<link rel="stylesheet" href="/signup/assets/css/signup.css">
+<link rel="stylesheet" href="/signup/assets/css/legal.css"></head>
+<body class="dino-body"><div class="dino-page">
+<header class="dino-bar"><div class="dino-bar-inner"><a class="dino-brand lg-brand" href="/"><img src="/signup/assets/img/dino-mark.png" alt="" width="44" height="35"><span class="dino-word">mr-salih.org</span></a>
+<nav class="lg-nav" aria-label="Main"><a href="/legal/terms">Terms</a><a href="/legal/privacy">Privacy</a></nav></div></header>
+<main class="dino-main"><div class="lg-wrap${wide ? " lg-wide" : ""}">${body}</div></main>
+${footer()}
+</div></body></html>`);
+}
+
+export const footer = () => `<footer class="dino-foot"><div class="dino-foot-inner"><span>mr-salih.org · data kept in Saudi Arabia</span>
+<span class="lg-footlinks"><a href="/legal/terms">Terms and Conditions</a><a href="/legal/privacy">Privacy Statement</a><a href="mailto:leroy@mr-salih.org">Contact</a></span></div></footer>`;
+
+function homePage(res) {
+  shell(res, { title: "Accounts", wide: true, body: `
+<section class="lg-home">
+<p class="dino-eyebrow">One account for every app</p>
+<h1 class="lg-h1">Your mr-salih.org account</h1>
+<p class="lg-lead">Schools use one account for each teacher and pupil in DINO, The Materials Shop, Kerf, db-sim and our other apps. We keep the data in Saudi Arabia.</p>
+<div class="lg-actions">
+<a class="kp-btn kp-primary lg-btn" href="/join">Join a class with a code</a>
+</div>
+<p class="lg-small"><strong>Teachers:</strong> there is no public sign-up. Your school invites you with an email to your school address.</p>
+<p class="lg-small"><strong>Pupils:</strong> you can use most apps as a guest. We keep nothing about guests. Your teacher gives you a class code when your school uses accounts.</p>
+<p class="lg-small"><strong>Schools:</strong> to join, contact leroy@mr-salih.org. We check each school, and each school signs a data agreement.</p>
+</section>
+<section class="lg-cards" aria-label="Documents">
+<a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that schools and their staff accept when they join. Version ${esc(legal.terms.version)}.</span></a>
+<a class="lg-card" href="/legal/privacy"><strong>Privacy Statement</strong><span>What data we keep, why, where and for how long. Version ${esc(legal.privacy.version)}.</span></a>
+<a class="lg-card" href="/sign-up-flows"><strong>Sign-up flows</strong><span>How teachers and pupils join: the routes for each app, in diagrams.</span></a>
+<a class="lg-card" href="mailto:leroy@mr-salih.org"><strong>Contact</strong><span>Questions about your account, privacy or a payment: leroy@mr-salih.org.</span></a>
+</section>` });
+}
+
+function docPage(res, doc) {
+  shell(res, { title: doc.title, body: `<article class="lg-doc">
+<h1 class="lg-h1">${esc(doc.title)}</h1>
+<p class="lg-meta">Version ${esc(doc.version)} · Effective ${esc(doc.effective ?? "[date to be set]")}</p>
+${doc.html}
+</article>` });
+}
+
+export const legalRoutes = express.Router();
+legalRoutes.get("/", (_req, res) => homePage(res));
+legalRoutes.get("/legal", (_req, res) => res.redirect(302, "/"));
+for (const d of DOCS) {
+  legalRoutes.get(`/legal/${d}`, (_req, res) => docPage(res, legal[d]));
+  // Plain text for apps or anyone who wants the source.
+  legalRoutes.get(`/legal/${d}.md`, (_req, res) => res.type("text/markdown").send(readFileSync(new URL(`${d}.md`, dir), "utf8")));
+}
+legalRoutes.get("/v1/legal", (_req, res) => res.json(Object.fromEntries(DOCS.map((d) => [d, {
+  title: legal[d].title, version: legal[d].version, effective: legal[d].effective, url: `${config.publicUrl}/legal/${d}`,
+}]))));

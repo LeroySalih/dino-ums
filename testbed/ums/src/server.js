@@ -16,6 +16,7 @@ import { entVersion, personEntitlements } from "./licences.js";
 import { grantAppAccess, signup, sweepSignupSessions } from "./signup.js";
 import { classRoutes } from "./classes.js";
 import { invitationRoutes } from "./invitations.js";
+import { acceptanceStatus, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -53,6 +54,9 @@ app.post("/v1/billing/paddle/webhook", express.raw({ type: "*/*", limit: "1mb" }
 
 // Behind Caddy (a private address): req.ip is the browser's address.
 app.set("trust proxy", "loopback, uniquelocal");
+
+// Home page, Terms and Conditions and Privacy Statement (src/legal.js).
+app.use(legalRoutes);
 
 // Sign-up pages (HTML, docs/design/08-sign-up.md). /join/<code> is the class
 // link teachers share.
@@ -118,9 +122,26 @@ app.get("/.well-known/jwks.json", async (_req, res) => {
   res.json({ keys: [(await signingKey()).publicJwk] });
 });
 
-app.get("/v1/me", keycloakAuth, (req, res) => {
+app.get("/v1/me", keycloakAuth, async (req, res) => {
   const a = req.account;
-  res.json({ id: a.id, email: a.email, username: a.username, display_name: a.display_name, locale: a.locale, status: a.status, is_platform_admin: a.is_platform_admin });
+  res.json({ id: a.id, email: a.email, username: a.username, display_name: a.display_name, locale: a.locale, status: a.status, is_platform_admin: a.is_platform_admin,
+    legal: await acceptanceStatus(pool, a.id) });
+});
+
+/**
+ * An app asks a teacher who has not accepted the current Terms and Privacy
+ * Statement (legal.needs_acceptance in GET /v1/me), then posts their yes here.
+ * Body: { "terms": "<version>", "privacy": "<version>" }, the versions the app
+ * showed; they must be the current ones.
+ */
+app.post("/v1/me/legal/accept", keycloakAuth, async (req, res) => {
+  const want = currentVersions();
+  const b = req.body ?? {};
+  if (b.terms !== want.terms || b.privacy !== want.privacy) {
+    throw fail(409, "not_current_version", `Show and accept the current versions: terms ${want.terms}, privacy ${want.privacy}`);
+  }
+  await tx((db) => recordAcceptance(db, { accountId: req.account.id, versions: want, via: req.app_code, context: "app_prompt", ip: req.ip }));
+  res.json(await acceptanceStatus(pool, req.account.id));
 });
 
 /** The apps this account uses, and whether each is active or waiting for a yes. */

@@ -17,7 +17,9 @@ REST + JSON under `/v1`. An OpenAPI file follows once this outline is agreed.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/v1/me` | Keycloak | Account (locale, email, status) |
+| GET | `/v1/me` | Keycloak | Account (locale, email, status), plus `legal`: accepted and current versions of the Terms and Privacy Statement, `needs_acceptance` for staff ([09-legal.md](09-legal.md)) |
+| POST | `/v1/me/legal/accept` | Keycloak | Record that a teacher accepted the current versions (body: `terms`, `privacy` versions shown) |
+| GET | `/v1/legal` | none | Current titles, versions and URLs of the Terms and Privacy Statement |
 | PATCH | `/v1/me` | Keycloak | Locale, display name |
 | GET | `/v1/me/groups` | Keycloak | Groups with an active person, with school names and the person's capacities |
 | POST | `/v1/context` | Keycloak | `{ group_id, app }` → `{ context_token, expires_in }` |

@@ -4,3 +4,6 @@
 .kp-hint strong, .kp-card-panel strong { color: var(--text); }
 .kp-content a.kp-linkbtn-alt { display: grid; place-items: center; text-decoration: none; color: var(--text); font-size: 18px; }
 .kp-content ul.kp-list { padding-inline-start: 0; }
+/* Footer links to the Terms and Privacy Statement (src/legal.js footer()). */
+.lg-footlinks { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.lg-footlinks a { color: var(--green); font-weight: 700; font-size: 16px; text-underline-offset: 3px; }
