@@ -35,3 +35,4 @@
 .lg-inline-btn { width: auto; display: inline-grid; place-items: center; text-decoration: none; padding: 0 24px; margin-inline-end: 16px; }
 .lg-doc details { margin: 16px 0; }
 .lg-doc summary { cursor: pointer; font-weight: 700; }
+.lg-checklist { list-style: none; padding: 0; columns: 2 16em; } .lg-checklist li { margin: 4px 0; }

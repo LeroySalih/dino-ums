@@ -18,6 +18,7 @@ import { agreementView, schoolAccess } from "./schools.js";
 import { endWebSession, readWebSession, safeNext, sweepWebSessions } from "./websession.js";
 import { startKeycloak } from "./signup.js";
 import { markNoticesSeen, unseenNotices } from "./notices.js";
+import { setClassPilot } from "./pilot.js";
 import { findExport, requestTeacherExport, schoolExport, selfExport, useExport } from "./exports.js";
 
 export { sweepWebSessions };
@@ -122,7 +123,9 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const apps = await schoolApps(pool, school.id);
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const v = currentAgreementVersion();
-  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved." }[req.query.done];
+  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", pilot: "Pilot classes saved." }[req.query.done];
+  const classes = school.rollout === "pilot"
+    ? (await pool.query(`select id, name, code, pilot from class where school_id = $1 and status = 'active' order by code nulls last, name`, [school.id])).rows : [];
   page(res, { title: school.name, wide: true, body: `<article class="lg-doc">
 <h1 class="lg-h1">${esc(school.name)}</h1>
 ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
@@ -146,6 +149,12 @@ ${ag.state !== "active" || ag.needs_new_version ? `
 <div class="kp-field"><label class="kp-label" for="reason">Why (optional)</label><input class="kp-input" id="reason" name="reason" maxlength="300"></div>
 <button class="kp-btn kp-secondary" type="submit">End the agreement</button></form></details>`}
 ${ag.history.length > 1 ? `<h3>Earlier agreements</h3><ul>${ag.history.slice(ag.current ? 1 : 0).map((h) => `<li>Version ${esc(h.version)}, signed ${day(h.signed_at)}${h.ended_at ? `, ended ${day(h.ended_at)}` : ""}</li>`).join("")}</ul>` : ""}
+
+${school.rollout === "pilot" ? `<h2>Pilot</h2>
+<p>${esc(school.name)} is running a pilot. Only pupils in the pilot classes ticked below can join classes and use the apps. Staff are not limited. Ask mr-salih.org to go school-wide.</p>
+<form method="post" action="/school/${school.id}/pilot-classes">${csrf}
+${classes.length ? `<ul class="lg-checklist">${classes.map((c) => `<li><label><input type="checkbox" name="class" value="${c.id}"${c.pilot ? " checked" : ""}> ${esc(c.code ? `${c.code}: ` : "")}${esc(c.name)}</label></li>`).join("")}</ul>` : "<p>No classes yet.</p>"}
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Save pilot classes</button></form>` : ""}
 
 <h2>Apps</h2>
 <p>Teachers and pupils see only the apps you switch on. Each app is on mr-salih.org's approved list.</p>
@@ -293,4 +302,18 @@ web.post("/export/:token", signedIn, async (req, res) => {
     return message(res, { status: e.status, title: "Link can't be used", text: e.code === "export_other_account" ? e.message : EXPORT_GONE[e.code.slice(7)] ?? e.message });
   }
   res.set("Cache-Control", "no-store").attachment("class-export.json").json(data);
+});
+
+web.post("/school/:id/pilot-classes", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const want = new Set([req.body?.class ?? []].flat());
+  await tx(async (db) => {
+    const rows = (await db.query(`select id, pilot from class where school_id = $1 and status = 'active'`, [acc.school.id])).rows;
+    for (const c of rows) {
+      if (c.pilot !== want.has(c.id)) await setClassPilot(db, { classId: c.id, pilot: want.has(c.id),
+        actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } });
+    }
+  });
+  res.redirect(303, `/school/${acc.school.id}?done=pilot`);
 });
