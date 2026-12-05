@@ -18,6 +18,9 @@ import { grantAppAccess, signup, sweepSignupSessions } from "./signup.js";
 import { classRoutes } from "./classes.js";
 import { invitationRoutes } from "./invitations.js";
 import { acceptanceStatus, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
+import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
+import { schoolRoutes } from "./schools.js";
+import { web, sweepWebSessions } from "./web.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -67,6 +70,9 @@ app.get("/join/:code", (req, res) => res.redirect(303, `/signup/join/${encodeURI
 
 // Public information pages, e.g. /sign-up-flows (src/pages.js).
 app.use(pages);
+
+// UMS's own signed-in pages: /account, /school/<id>, /school-check/<token> (src/web.js).
+app.use(web);
 
 app.use(express.json());
 
@@ -152,7 +158,13 @@ app.post("/v1/me/legal/accept", keycloakAuth, async (req, res) => {
 app.get("/v1/me/apps", keycloakAuth, async (req, res) => {
   const rows = (await query(
     `select x.app_code as app, a.name, x.status, x.source, x.granted_at
-       from app_access x join app a on a.code = x.app_code where x.account_id = $1 order by x.granted_at`, [req.account.id])).rows;
+       from app_access x join app a on a.code = x.app_code
+      where x.account_id = $1
+        -- Only apps switched on at one of the account's schools (Leroy, Dec 5 2026).
+        and exists (select 1 from person p join school s on s.group_id = p.group_id
+                      join school_app sa on sa.school_id = s.id and sa.app_code = a.code and sa.enabled
+                     where p.account_id = x.account_id and p.status = 'active' and a.approved)
+      order by x.granted_at`, [req.account.id])).rows;
   res.json({ apps: rows });
 });
 
@@ -163,8 +175,14 @@ app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
       where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP} order by g.name`, [req.account.id])).rows;
   const groups = [];
   for (const p of persons) {
-    const schools = (await query(`select id, name, short_code from school where group_id = $1 and not is_personal order by name`, [p.group_id])).rows;
-    groups.push({ group_id: p.group_id, name: p.name, kind: p.kind, person_id: p.person_id, schools, caps: await capsFor(pool, p.person_id) });
+    const schools = (await query(
+      `select s.id, s.name, s.short_code,
+              coalesce((select json_agg(sa.app_code order by sa.app_code) from school_app sa join app a on a.code = sa.app_code
+                         where sa.school_id = s.id and sa.enabled and a.approved), '[]') as apps
+         from school s where s.group_id = $1 and not s.is_personal order by s.name`, [p.group_id])).rows;
+    const st = await agreementState(pool, p.group_id);
+    groups.push({ group_id: p.group_id, name: p.name, kind: p.kind, person_id: p.person_id, schools, caps: await capsFor(pool, p.person_id),
+      data_state: st.state, read_only_until: st.read_only_until });
   }
   res.json({ groups });
 });
@@ -185,6 +203,18 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
   const person = persons.find((p) => p.group_id === groupId);
   if (!person) throw fail(403, "not_in_group", "This account has no active person in that group");
 
+  // The school's data agreement (docs/design/10-school-agreements.md). Staff
+  // can sign in without one (to set up and sign); pupils and parents can't.
+  // Read-only after it ends: everyone signs in, apps must not write.
+  const dataState = await agreementState(pool, groupId);
+  if (dataState.state === "expired") throw fail(403, "school_data_expired", "This school's data agreement ended over a year ago");
+  const staff = (await query(
+    `select 1 from membership where person_id = $1 and status = 'active' and role <> 'pupil'
+     union all select 1 from group_role where person_id = $1 limit 1`, [person.id])).rowCount > 0;
+  if (!staff && dataState.state === "none") await requirePupilData(pool, groupId);
+  // Only apps the school has switched on (Leroy, Dec 5 2026).
+  if (!(await appEnabledFor(pool, person.id, req.app_code))) throw fail(403, "app_not_enabled", "Your school has not switched this app on");
+
   // First sign-in to this app: open apps let the account straight in.
   const access = await grantAppAccess(pool, req.account.id, req.app_code, "first_sign_in");
   if (access && access.status !== "active") {
@@ -195,7 +225,7 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
   const caps = await capsFor(pool, person.id);
   const ent = await entVersion(pool, person.id);
   const key = await signingKey();
-  const token = await new SignJWT({ acct: req.account.id, grp: groupId, caps, ent: new Date(ent).toISOString(), sid: req.kc.sid })
+  const token = await new SignJWT({ acct: req.account.id, grp: groupId, caps, ent: new Date(ent).toISOString(), sid: req.kc.sid, data: dataState.state })
     .setProtectedHeader({ alg: "RS256", typ: "at+jwt", kid: key.kid })
     .setIssuer(config.publicUrl)
     .setAudience(req.app_code)
@@ -274,6 +304,7 @@ app.post("/v1/classes/:id/pupils", contextAuth, async (req, res) => {
   const list = Array.isArray(req.body) ? req.body : [req.body];
   if (!list.length || list.length > 60) throw fail(400, "bad_request", "Send 1 to 60 pupils");
   const school = (await query(`select * from school where id = $1`, [cls.school_id])).rows[0];
+  await requirePupilData(pool, cls.group_id);
   const created = [];
   for (const p of list) {
     if (!p?.given_name) throw fail(400, "bad_request", "given_name is required");
@@ -392,6 +423,7 @@ if (!new URLSearchParams(location.search).get("_ptxn")) document.getElementById(
 
 app.use(classRoutes({ keycloakAuth, contextAuth, fail }));
 app.use(invitationRoutes({ keycloakAuth, contextAuth }));
+app.use(schoolRoutes({ contextAuth }));
 
 // --- platform admin (used by the MCP server, ../ums-mcp) --------------------
 
@@ -409,4 +441,5 @@ await migrate({ log: (m) => console.log(`[migrate] ${m}`) });
 await signingKey();
 startSweep(pool);
 setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup] sweep:", e.message)), 3600_000).unref();
+setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));

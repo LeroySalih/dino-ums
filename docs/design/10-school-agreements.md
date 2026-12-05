@@ -1,0 +1,122 @@
+# School data agreements, verification and approved apps
+
+Status: **built** (Dec 5 2026). The agreement **text is a placeholder**
+(`testbed/ums/legal/school-agreement.md`, version `placeholder-2026-12-05`):
+the real data processing agreement is not written yet. Signing the
+placeholder makes an **interim** agreement.
+
+Leroy's principle (Dec 5): every app either holds **no personal data**, or
+works **under a school's data agreement** (the school is the controller,
+mr-salih.org the processor).
+
+## The agreement
+
+| What | Where |
+|---|---|
+| Table | `school_agreement` (migration `011_school_agreements.sql`) |
+| Rules | `testbed/ums/src/agreements.js` |
+| Text | `GET /legal/school-agreement` (from `legal/school-agreement.md`; front matter `version`) |
+| App API | `testbed/ums/src/schools.js` |
+| School admin pages | `/school/<school id>` (`src/web.js`) |
+
+- An agreement belongs to a **school group** (a standalone school is a group
+  of one). It records the version, who signed (account, person, the name they
+  typed, their role), how (`online` on the school page or in an app,
+  `recorded` by Leroy for a signature made elsewhere), when, and when and why
+  it ended. The signer's name stays in UMS: the admin API shows only role and
+  short name.
+- **No fixed term** (Leroy, Dec 5): an agreement runs until the school or
+  mr-salih.org ends it. Signing again replaces the one in force.
+- `is_interim` is set for a placeholder version. When the real text has a new
+  `version`, school admins see "a new version is ready" (`needs_new_version`).
+- **BISAK** (Leroy, Dec 5 05:38): Leroy records an interim agreement with the
+  admin tool `record_school_agreement` before this goes live, and BISAK signs
+  the real one when it exists.
+
+### Data states (per group)
+
+| State | When | What works |
+|---|---|---|
+| `none` | never signed | Staff sign in, set up the school, invite staff, make classes, sign. **No pupil features**: pupils and parents get `403 school_agreement_required` from `POST /v1/context`; class joins, join approvals and pupil cards are refused; the join page says the class is not open yet. |
+| `active` | an agreement is in force | Everything. |
+| `read_only` | the last agreement ended less than 12 months ago (`UMS_READ_ONLY_MONTHS`) | Everyone signs in; the context token says `data: "read_only"` and apps must not write. UMS refuses new classes, joins, approvals, pupil cards, invitations and switching apps on (`403 school_read_only`). Exports work. |
+| `expired` | over 12 months after the end | Nobody signs in (`403 school_data_expired`); due for deletion. |
+
+A new agreement at any time before deletion makes the group `active` again
+with everything as it was. A paid plan ending is billing only: the group
+drops to the free plan and its data state does not change.
+
+Every context token carries `data` (`active`, `none` or `read_only`), and
+`GET /v1/me/groups` shows `data_state` and `read_only_until` per group.
+
+`UMS_REQUIRE_SCHOOL_AGREEMENT=false` turns the `none` gate off (not used:
+Leroy chose the interim agreement for BISAK).
+
+## Verification step
+
+A school must be verified before it can have staff invitations, classes or
+pupils (PR 24). Leroy verifies by hand, and UMS now checks the evidence is
+there:
+
+1. `create_school` (or `update_school`): the school's **website** and its own
+   **email domain**.
+2. `send_school_email_check`: UMS emails a link to an address **on that
+   domain** (subdomains allowed). The page has a Confirm button (a mail
+   scanner opening the link confirms nothing). The link works once, for 7
+   days. Without UMS email settings the tool returns the link to send by hand.
+3. `set_school_verification` with `verified` refuses until the website, the
+   domain and a confirmed address on it are all there
+   (`409 verification_incomplete`). Changing the domain clears the confirmation.
+
+## Approved apps
+
+- `app.approved`, `app.purpose`, `app.data_used`: Leroy's approved list
+  (`set_app_approval`; an approved app needs a purpose and data used). Apps
+  with `data_mode = no_personal_data` are never on it. Migration 011 approves
+  every existing school-agreement app and writes the purpose and data used
+  for DINO and the Materials Shop; others show "[not written yet]" until set.
+- `school_app`: which approved apps each school has **switched on**. Migration
+  011 switches on, at every school, the approved apps its people already use,
+  so BISAK keeps DINO and anything its staff already signed in to.
+- `POST /v1/context` refuses an app the person's school has not switched on
+  (`403 app_not_enabled`). `GET /v1/me/apps` lists only switched-on apps, and
+  `GET /v1/me/groups` lists each school's `apps`.
+- The school admin switches apps on and off on `/school/<id>` or with
+  `PUT /v1/schools/{id}/apps/{app}`, and downloads the list (app, purpose,
+  data used, on or off) as CSV from the page or `GET /v1/schools/{id}/apps.csv`.
+  Teachers see only the switched-on apps (`GET /v1/schools/{id}/apps`).
+
+## App API (context token)
+
+| Method | Path | Who |
+|---|---|---|
+| GET | `/v1/schools/{id}/agreement` | school staff: state, current, history, text URL |
+| POST | `/v1/schools/{id}/agreement` | school admin: `{ name, role, version }` |
+| POST | `/v1/schools/{id}/agreement/end` | school admin: `{ reason }` |
+| GET | `/v1/schools/{id}/apps` | staff (teachers: switched-on only) |
+| PUT | `/v1/schools/{id}/apps/{app}` | school admin: `{ enabled }` |
+| GET | `/v1/schools/{id}/apps.csv` | school admin |
+
+"School admin" here also means the group's owner or admin.
+
+## UMS's own pages
+
+`/account` and `/school/<id>` need sign-in. "Sign in" goes through Keycloak
+with the sign-up client (`signup_session.kind = 'web'`, same
+`/signup/callback`, so no Keycloak change), then UMS sets an `ums_web`
+cookie (HttpOnly, SameSite=Lax; the database keeps only its hash) for 8
+hours (`UMS_WEB_SESSION_HOURS`). Forms carry a per-session csrf value.
+Ending the agreement on the page asks for the school's name.
+
+## Admin tools (Claude connector)
+
+`update_school`, `send_school_email_check`, `set_school_verification` (now
+checks the evidence), `list_school_agreements`, `record_school_agreement`,
+`end_school_agreement`, `list_apps`, `set_app_approval`, `list_school_apps`,
+`set_school_app`. `get_group` shows the data agreement state.
+
+## Still to do
+
+- **Write the real school data agreement** and give it a new version.
+- Deleting a group's data when the read-only time is over, exports, and the
+  pupil notice after a password reset: later in this thread.

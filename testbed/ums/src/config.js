@@ -64,6 +64,16 @@ export const config = {
     password: env("UMS_SMTP_PASSWORD", ""),
     from: env("UMS_SMTP_FROM", "mr-salih.org <no-reply@mr-salih.org>"),
   },
+  // School data agreements and what happens when one ends
+  // (docs/design/10-school-agreements.md).
+  retention: {
+    // No pupil features until a school's agreement is in force.
+    requireAgreement: env("UMS_REQUIRE_SCHOOL_AGREEMENT", "true") === "true",
+    // After an agreement ends: read-only this long, then deleted.
+    readOnlyMonths: Number(env("UMS_READ_ONLY_MONTHS", 12)),
+  },
+  // UMS's own signed-in pages (/account, /school/...).
+  web: { sessionHours: Number(env("UMS_WEB_SESSION_HOURS", 8)) },
   // Keycloak client id -> UMS app code, for clients allowed to get context tokens.
   // UMS_APPS="clientId=appCode,clientId=appCode", e.g. "dino=dino".
   apps: Object.fromEntries(

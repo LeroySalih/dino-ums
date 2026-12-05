@@ -27,6 +27,8 @@ import { audit } from "./people.js";
 import { acceptInvitation, findInvitation } from "./invitations.js";
 import { joinClass } from "./classes.js";
 import { agreeBox, footer, parseAgree, recordAcceptance } from "./legal.js";
+import { createWebSession, safeNext } from "./websession.js";
+import { requirePupilData } from "./agreements.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -202,17 +204,17 @@ function messagePage(res, { app, title, text, link, status = 200 }) {
 
 const b64url = (buf) => buf.toString("base64url");
 
-async function startKeycloak(res, { kind, app, returnTo, country, via, invitation, joinCode, loginHint, legalVersions = null, ip = null }) {
+export async function startKeycloak(res, { kind, app, returnTo, country, via, invitation, joinCode, loginHint, legalVersions = null, ip = null, nextPath = null }) {
   const verifier = b64url(randomBytes(32));
   const nonce = b64url(randomBytes(16));
   const s = (await pool.query(
-    `insert into signup_session (kind, app_code, return_to, country_code, birth_year_month, pkce_verifier, nonce, invitation_id, join_code, legal_versions, client_ip)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
-    [kind, app?.code ?? null, returnTo, country ?? null, null, verifier, nonce, invitation?.id ?? null, joinCode ?? null,
-     legalVersions ? JSON.stringify(legalVersions) : null, ip])).rows[0];
+    `insert into signup_session (kind, app_code, return_to, country_code, birth_year_month, pkce_verifier, nonce, invitation_id, join_code, legal_versions, client_ip, next_path)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id`,
+    [kind, app?.code ?? null, returnTo ?? null, country ?? null, null, verifier, nonce, invitation?.id ?? null, joinCode ?? null,
+     legalVersions ? JSON.stringify(legalVersions) : null, ip, kind === "web" ? safeNext(nextPath) : null])).rows[0];
   // Sign-ups use Keycloak's registration page; "sign in instead" (and finishing
   // for someone already signed in) uses the normal sign-in page.
-  const endpoint = kind === "existing" || via === "signin" ? "auth" : "registrations";
+  const endpoint = kind === "existing" || kind === "web" || via === "signin" ? "auth" : "registrations";
   const p = new URLSearchParams({
     client_id: kc.signupClientId, response_type: "code", scope: "openid email profile",
     redirect_uri: callbackUrl(), state: s.id, nonce,
@@ -327,6 +329,15 @@ signup.get("/callback", async (req, res) => {
   await pool.query(`update signup_session set completed_at = now() where id = $1`, [session.id]);
   res.clearCookie(COOKIE, { path: "/signup" });
 
+  // Signing in to UMS's own pages (/account, /school/...): no sign-up here.
+  if (session.kind === "web") {
+    const acc = (await pool.query(`select id, status from account where keycloak_sub = $1`, [payload.sub])).rows[0];
+    if (!acc || acc.status !== "active") return messagePage(res, { status: 403, title: "No account here",
+      text: "That sign-in has no mr-salih.org school account, or it can't be used right now." });
+    await createWebSession(pool, res, { accountId: acc.id, ip: req.ip });
+    return res.redirect(303, safeNext(session.next_path));
+  }
+
   let result;
   try {
     result = await tx((db) => completeSignup(db, { session, user: payload }));
@@ -334,7 +345,7 @@ signup.get("/callback", async (req, res) => {
     if (e.code === "email_in_use") return messagePage(res, { app, status: 409, title: "You already have an account",
       text: "That email already has an mr-salih.org account. Sign in with it instead.", link: { href: `/signup/existing${qs(app, session.return_to)}`, label: "Sign in" } });
     if (e.code === "invitation_required") return startPage(res, { app, returnTo: session.return_to });
-    if (e.code === "no_such_class" || e.code === "staff_cannot_join") return messagePage(res, { app, status: 409, title: "Couldn't join the class", text: e.message });
+    if (e.code === "no_such_class" || e.code === "staff_cannot_join" || e.code === "school_agreement_required" || e.code === "school_read_only") return messagePage(res, { app, status: 409, title: "Couldn't join the class", text: e.message });
     if (e.code === "invitation_email_mismatch") return messagePage(res, { app, status: 403, title: "Different email",
       text: "This invitation is for another email address. Sign up or sign in with the address the invitation was sent to." });
     if (e.code === "invitation_gone") return messagePage(res, { app, status: 410, title: "Invitation can't be used",
@@ -467,6 +478,18 @@ ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : 
 <p class="kp-info">Already have an account? <a class="kp-textlink" href="/signup/existing${qs(app, returnTo, { join: cls.join_code })}">Sign in and join</a></p>` }, res);
 }
 
+/** Why a class's school can't take pupils now (no data agreement, or read-only), or null. */
+async function notTakingPupils(cls) {
+  try {
+    await requirePupilData(pool, cls.group_id);
+    return null;
+  } catch (e) {
+    if (e.code === "school_agreement_required") return "Your school is still setting up its account. Ask your teacher when the class opens.";
+    if (e.code === "school_read_only") return "This school no longer uses mr-salih.org accounts, so you can't join its classes.";
+    throw e;
+  }
+}
+
 function classJoinedPage(res, { app, returnTo, joined, login }) {
   const waiting = joined.status !== "active";
   const text = (waiting ? `You've asked to join ${joined.class_name}. Your teacher needs to let you in.` : `You're in ${joined.class_name}.`)
@@ -489,6 +512,8 @@ signup.get("/join/:code", async (req, res) => {
   const c = await ctx(req);
   const cls = await classForCode(pool, req.params.code);
   if (!cls) return messagePage(res, { app: c.app, status: 404, title: "Class not found", text: "This class link doesn't work any more. Ask your teacher for a new one." });
+  const closed = await notTakingPupils(cls);
+  if (closed) return messagePage(res, { app: c.app, status: 403, title: "Not open yet", text: closed });
   joinPage(res, { cls, ...c });
 });
 
@@ -496,6 +521,8 @@ signup.post("/join/:code", async (req, res) => {
   const c = await ctx(req);
   const cls = await classForCode(pool, req.params.code);
   if (!cls) return messagePage(res, { app: c.app, status: 404, title: "Class not found", text: "This class link doesn't work any more. Ask your teacher for a new one." });
+  const closed = await notTakingPupils(cls);
+  if (closed) return messagePage(res, { app: c.app, status: 403, title: "Not open yet", text: closed });
   const b = req.body ?? {};
   const form = { login: normaliseLogin(b.login), given_name: String(b.given_name ?? "").trim().slice(0, 60), family_name: String(b.family_name ?? "").trim().slice(0, 60) };
   const problem = checkPupilForm({ login: form.login, password: b.password, password2: b.password2, given: form.given_name, family: form.family_name });

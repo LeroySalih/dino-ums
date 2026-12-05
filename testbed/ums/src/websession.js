@@ -1,0 +1,58 @@
+// Sessions for UMS's own signed-in pages (/account, /school/...). Sign-in goes
+// through Keycloak with the sign-up client (signup_session kind 'web'), and
+// /signup/callback calls createWebSession. The cookie holds a random value;
+// the database keeps only its hash.
+import { createHash, randomBytes } from "node:crypto";
+import { config } from "./config.js";
+
+export const WEB_COOKIE = "ums_web";
+const hash = (t) => createHash("sha256").update(t).digest("hex");
+
+/** A same-site path to go back to after sign-in, or "/account". */
+export function safeNext(p) {
+  const s = String(p ?? "");
+  return /^\/(?!\/)[\w\-./?=&%]*$/.test(s) && !s.startsWith("/signup") ? s : "/account";
+}
+
+export async function createWebSession(db, res, { accountId, ip = null }) {
+  const token = randomBytes(32).toString("base64url");
+  const csrf = randomBytes(18).toString("base64url");
+  await db.query(
+    `insert into web_session (id_hash, account_id, csrf, expires_at, ip) values ($1,$2,$3, now() + make_interval(hours => $4), $5)`,
+    [hash(token), accountId, csrf, config.web.sessionHours, ip]);
+  res.cookie(WEB_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: config.publicUrl.startsWith("https:"), path: "/",
+    maxAge: config.web.sessionHours * 3600_000 });
+  return { token, csrf };
+}
+
+function cookieOf(req, name) {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(v.join("="));
+  }
+  return null;
+}
+
+/** The signed-in account for this request, with the session's csrf, or null. */
+export async function readWebSession(db, req) {
+  const token = cookieOf(req, WEB_COOKIE);
+  if (!token || token.length > 100) return null;
+  const row = (await db.query(
+    `select s.id_hash, s.csrf, a.* from web_session s join account a on a.id = s.account_id
+      where s.id_hash = $1 and s.expires_at > now()`, [hash(token)])).rows[0];
+  if (!row || row.status !== "active") return null;
+  const { id_hash, csrf, ...account } = row;
+  return { idHash: id_hash, csrf, account };
+}
+
+export async function endWebSession(db, req, res) {
+  const token = cookieOf(req, WEB_COOKIE);
+  if (token) await db.query(`delete from web_session where id_hash = $1`, [hash(token)]);
+  res.clearCookie(WEB_COOKIE, { path: "/" });
+}
+
+export async function sweepWebSessions(db) {
+  await db.query(`delete from web_session where expires_at < now()`);
+}
+
+export const _test = { hash };

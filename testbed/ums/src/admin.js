@@ -23,6 +23,7 @@ import { audit } from "./people.js";
 import * as keycloak from "./keycloak.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
+import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -194,7 +195,9 @@ admin.get("/groups/:id", route("admin.read.group", async (db, req, a) => {
   const subscription = (await db.query(
     `select id, scope, plan_code, status, source, is_trial, starts_at, ends_at, ended_reason, paddle_status, paddle_subscription_id
        from subscription where group_id = $1 order by starts_at desc limit 5`, [id])).rows;
-  return { group: g, schools, group_admins, subscriptions: subscription };
+  const st = await agreementState(db, id);
+  return { group: g, schools, group_admins, subscriptions: subscription,
+    data_agreement: { state: st.state, read_only_until: st.read_only_until, current: st.agreement && st.state === "active" ? publicAgreement(st.agreement) : null } };
 }));
 
 // --- schools -------------------------------------------------------------------
@@ -203,7 +206,7 @@ admin.get("/schools", route("admin.read.schools", async (db, req) => {
   const q = req.query;
   const rows = (await db.query(
     `select s.id, s.group_id, s.name, s.short_code, s.verification, s.status, s.website, s.email_domain, s.country_code, s.city,
-            s.verified_at, s.verification_note,
+            s.verified_at, s.verification_note, s.contact_email_confirmed_at is not null as school_email_confirmed,
             (select count(*) from membership m where m.school_id = s.id and m.status = 'active')::int as active_members,
             (select count(*) from membership m where m.school_id = s.id and m.status = 'pending')::int as pending_members
        from school s
@@ -247,8 +250,12 @@ admin.post("/schools", route("admin.school.create", async (db, req, a) => {
 admin.post("/schools/:id/verification", route("admin.school.verify", async (db, req, a) => {
   const id = uuid(req.params.id, "school id");
   const decision = oneOf(req.body?.decision, "decision", ["verified", "rejected", "unverified"], { required: true });
-  const before = await one(db, `select id, group_id, verification, verification_note from school where id = $1 and not is_personal for update`, [id], "school");
-  Object.assign(a, { targetType: "school", targetId: id, groupId: before.group_id, before });
+  const before = await one(db, `select id, group_id, verification, verification_note, website, email_domain, contact_email, contact_email_confirmed_at
+                                  from school where id = $1 and not is_personal for update`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: before.group_id, before: { verification: before.verification } });
+  // Verified needs a website, the school's email domain and a confirmed address on it (send_school_email_check).
+  const gaps = decision === "verified" && before.verification !== "verified" ? verificationGaps(before) : [];
+  if (gaps.length) throw fail(409, "verification_incomplete", `Not ready to verify. Missing: ${gaps.join(", ")}. Set website/email_domain with update_school, then send_school_email_check.`);
   const s = (await db.query(
     `update school set verification = $2, verification_note = $3,
             verified_by = case when $2 = 'unverified' then null else $4::uuid end,
@@ -715,4 +722,108 @@ admin.post("/invitations/:id/revoke", route("admin.invitation.revoke", async (db
   await db.query(`update invitation set revoked_at = now() where id = $1 and accepted_at is null and revoked_at is null`, [id]);
   Object.assign(a, { targetType: "invitation", targetId: id, groupId: inv.group_id });
   return { invitation_id: id, status: "revoked" };
+}));
+
+// --- schools: details, email check (verification step) -----------------------------
+
+/** Website and email domain, for the verification check. */
+admin.patch("/schools/:id", route("admin.school.update", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const b = req.body ?? {};
+  const s0 = await one(db, `select id, group_id, website, email_domain from school where id = $1 and not is_personal for update`, [id], "school");
+  const website = b.website === undefined ? s0.website : (String(b.website).trim() || null);
+  if (website && !/^https?:\/\/[^\s/]+\.[^\s]+$/i.test(website)) throw fail(400, "bad_request", "website must be a full URL, e.g. https://school.edu.sa");
+  const domain = b.email_domain === undefined ? s0.email_domain : (String(b.email_domain).trim().toLowerCase().replace(/^@/, "") || null);
+  if (domain && !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) throw fail(400, "bad_request", "email_domain must be a domain, e.g. school.edu.sa");
+  const s = (await db.query(
+    `update school set website = $2, email_domain = $3,
+            contact_email_confirmed_at = case when $3 is distinct from email_domain then null else contact_email_confirmed_at end
+      where id = $1 returning id, name, website, email_domain, verification, contact_email_confirmed_at is not null as school_email_confirmed`,
+    [id, website, domain])).rows[0];
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s0.group_id, before: { website: s0.website, email_domain: s0.email_domain }, after: { website, email_domain: domain } });
+  return { school: s };
+}));
+
+/** Emails a confirm link to an address on the school's own domain. */
+admin.post("/schools/:id/email-check", route("admin.school.email_check", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const r = await startEmailCheck(db, { schoolId: id, email: req.body?.email, adminAccountId: req.adminAccountId });
+  Object.assign(a, { targetType: "school", targetId: id, groupId: r.school.group_id, after: { email: maskEmail(r.check.email), emailed: r.emailed } });
+  return { school_id: id, email: maskEmail(r.check.email), emailed: r.emailed, expires_at: r.check.expires_at,
+    ...(r.emailed ? {} : { confirm_url: r.url, note: "UMS has no email settings: send this link to the school address yourself." }) };
+}, { status: 201 }));
+
+// --- school data agreements -----------------------------------------------------------
+
+admin.get("/groups/:id/agreements", route("admin.read.agreements", async (db, req, a) => {
+  const id = uuid(req.params.id, "group id");
+  Object.assign(a, { targetType: "group", targetId: id, groupId: id });
+  await one(db, `select id from "group" where id = $1`, [id], "group");
+  const st = await agreementState(db, id);
+  const rows = (await db.query(
+    `select sa.*, short_name(p.given_name, p.family_name) as signer
+       from school_agreement sa left join person p on p.id = sa.signer_person_id
+      where sa.group_id = $1 order by sa.signed_at desc`, [id])).rows;
+  return { group_id: id, state: st.state, read_only_until: st.read_only_until, current_version: currentAgreementVersion(),
+    agreements: rows.map((r) => ({ ...publicAgreement(r), signer: r.signer ?? null, signer_person_id: r.signer_person_id, recorded: r.method === "recorded" })) };
+}));
+
+/** Records an agreement signed elsewhere (paper, or BISAK's interim one). The signer is a person in the group. */
+admin.post("/groups/:id/agreements", route("admin.agreement.record", async (db, req, a) => {
+  const id = uuid(req.params.id, "group id");
+  const b = req.body ?? {};
+  Object.assign(a, { targetType: "group", targetId: id, groupId: id });
+  const row = await recordAgreement(db, { groupId: id, signerPersonId: uuid(need(b.signer_person_id, "signer_person_id"), "signer_person_id"),
+    role: b.signer_role, version: b.version?.trim() || null, signedAt: date(b.signed_at, "signed_at"), interim: typeof b.interim === "boolean" ? b.interim : null,
+    note: b.note?.trim() || null, adminAccountId: req.adminAccountId });
+  a.after = { agreement: row.id, version: row.version, is_interim: row.is_interim };
+  return { agreement: row, state: (await agreementState(db, id)).state };
+}, { status: 201 }));
+
+admin.post("/groups/:id/agreements/end", route("admin.agreement.end", async (db, req, a) => {
+  const id = uuid(req.params.id, "group id");
+  Object.assign(a, { targetType: "group", targetId: id, groupId: id });
+  const s = await endAgreement(db, { groupId: id, reason: need(req.body?.reason?.trim(), "reason"),
+    actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: VIA } });
+  return { group_id: id, state: s.state, read_only_until: s.read_only_until };
+}));
+
+// --- approved apps and each school's apps -------------------------------------------------
+
+admin.get("/apps", route("admin.read.apps", async (db) => {
+  const rows = (await db.query(
+    `select a.code, a.name, a.status, a.data_mode, a.approved, a.purpose, a.data_used, a.access_policy,
+            (select count(*) from school_app sa where sa.app_code = a.code and sa.enabled)::int as schools_on
+       from app a where a.code not in ('ums','ums-admin') order by a.name`)).rows;
+  return { apps: rows };
+}));
+
+admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
+  const code = need(req.params.code, "app code");
+  const b = req.body ?? {};
+  const before = await one(db, `select code, approved, purpose, data_used, data_mode from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
+  const approved = typeof b.approved === "boolean" ? b.approved : before.approved;
+  if (approved && before.data_mode !== "school_agreement") throw fail(409, "no_personal_data_app", "Apps that hold no personal data are not on the school list");
+  const purpose = b.purpose === undefined ? before.purpose : (String(b.purpose).trim().slice(0, 500) || null);
+  const dataUsed = b.data_used === undefined ? before.data_used : (String(b.data_used).trim().slice(0, 1000) || null);
+  if (approved && (!purpose || !dataUsed)) throw fail(400, "bad_request", "An approved app needs a purpose and data_used (the school's list shows them)");
+  const row = (await db.query(`update app set approved = $2, purpose = $3, data_used = $4 where code = $1 returning code, name, approved, purpose, data_used`,
+    [code, approved, purpose, dataUsed])).rows[0];
+  Object.assign(a, { targetType: "app", before: { approved: before.approved }, after: { app: code, approved } });
+  return { app: row };
+}));
+
+admin.get("/schools/:id/apps", route("admin.read.school_apps", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  return { school_id: id, apps: await schoolApps(db, id) };
+}));
+
+admin.put("/schools/:id/apps/:code", route("admin.school_app.set", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  if (typeof req.body?.enabled !== "boolean") throw fail(400, "bad_request", "enabled must be true or false");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  return await setSchoolApp(db, { schoolId: id, appCode: req.params.code, enabled: req.body.enabled, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: VIA } });
 }));

@@ -55,9 +55,56 @@ export function registerTools(server, ums) {
     WRITE, (a) => ums("POST", "/schools", { body: a }));
 
   tool("set_school_verification", "Verify or reject a school",
-    "Records the manual school check (website plus an email on the school's own domain). decision: verified, rejected, or unverified to undo. The note is kept in UMS.",
+    "Records the manual school check. 'verified' needs a website, the school's email domain and a confirmed address on it (update_school, send_school_email_check). decision: verified, rejected, or unverified to undo. The note is kept in UMS.",
     { school_id: id("School"), decision: z.enum(["verified", "rejected", "unverified"]), note: z.string().max(500).optional() },
     WRITE, (a) => ums("POST", `/schools/${a.school_id}/verification`, { body: { decision: a.decision, note: a.note } }));
+
+  tool("update_school", "Set a school's website and email domain",
+    "Sets the website and the school's own email domain, which the verification check needs. Changing the domain clears an earlier email confirmation.",
+    { school_id: id("School"), website: z.string().max(300).optional().describe("Full URL, e.g. https://alnoor.edu.sa"),
+      email_domain: z.string().max(200).optional().describe("e.g. alnoor.edu.sa") },
+    WRITE, ({ school_id, ...body }) => ums("PATCH", `/schools/${school_id}`, { body }));
+
+  tool("send_school_email_check", "Send the school email check",
+    "Verification step: emails a confirm link to an address on the school's own email domain. When the school presses Confirm, the school shows school_email_confirmed. set_school_verification 'verified' needs a website, the email domain and this confirmation. Without UMS email settings the result has confirm_url to send yourself. The address is shown masked.",
+    { school_id: id("School"), email: z.string().email().max(254).describe("An address on the school's own domain") },
+    WRITE, ({ school_id, email }) => ums("POST", `/schools/${school_id}/email-check`, { body: { email } }));
+
+  // --- school data agreements ------------------------------------------------------
+
+  tool("list_school_agreements", "School data agreements",
+    "A school group's data agreements: state (active, none, read_only, expired), read-only end date, and each agreement's version, interim flag, signer role and short name, signed and ended dates. Without an active agreement, pupils can't use the apps.",
+    { group_id: id("School group") }, READ, (a) => ums("GET", `/groups/${a.group_id}/agreements`));
+
+  tool("record_school_agreement", "Record a school data agreement",
+    "Records a data agreement the school signed elsewhere (on paper, or an interim one while the real text is not written). signer_person_id is a person in the group (e.g. its school admin); no names are sent. Version defaults to the current one; a placeholder version is marked interim. A new agreement replaces the one in force and restores a read-only school.",
+    { group_id: id("School group"), signer_person_id: id("Signer person"), signer_role: z.string().min(1).max(80).describe("e.g. Principal"),
+      version: z.string().max(60).optional(), signed_at: z.string().optional().describe("ISO date; default now"),
+      interim: z.boolean().optional(), note: z.string().max(500).optional() },
+    WRITE, ({ group_id, ...body }) => ums("POST", `/groups/${group_id}/agreements`, { body }));
+
+  tool("end_school_agreement", "End a school data agreement",
+    "Ends the school's agreement now. Its data becomes read-only for 12 months (sign-in and exports only), then is deleted. A new agreement in that time restores everything. Confirm with the user first.",
+    { group_id: id("School group"), reason: z.string().min(3).max(300) },
+    DESTRUCTIVE, ({ group_id, reason }) => ums("POST", `/groups/${group_id}/agreements/end`, { body: { reason } }));
+
+  // --- approved apps ----------------------------------------------------------------
+
+  tool("list_apps", "List apps", "Every app: data mode, approved for schools, purpose, data used, and how many schools have it on.",
+    {}, READ, () => ums("GET", "/apps"));
+
+  tool("set_app_approval", "Approve an app for schools",
+    "Puts an app on (or takes it off) the approved list schools choose from, with its purpose and the data it uses (shown on the school's downloadable list).",
+    { app_code: z.string().max(50), approved: z.boolean().optional(), purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional() },
+    WRITE, ({ app_code, ...body }) => ums("PUT", `/apps/${encodeURIComponent(app_code)}`, { body }));
+
+  tool("list_school_apps", "A school's apps", "The approved apps and whether each is switched on at this school.",
+    { school_id: id("School") }, READ, (a) => ums("GET", `/schools/${a.school_id}/apps`));
+
+  tool("set_school_app", "Switch an app on or off at a school",
+    "Normally the school admin does this. Teachers and pupils of the school only get into apps that are switched on.",
+    { school_id: id("School"), app_code: z.string().max(50), enabled: z.boolean() },
+    WRITE, ({ school_id, app_code, enabled }) => ums("PUT", `/schools/${school_id}/apps/${encodeURIComponent(app_code)}`, { body: { enabled } }));
 
   // --- staff invitations ----------------------------------------------------------
 

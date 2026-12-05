@@ -31,3 +31,7 @@
 /* The tick box on sign-up forms. */
 .kp-check.lg-agree { font-size: 16px; line-height: 1.45; }
 .kp-check.lg-agree a { font-size: inherit; }
+/* Signed-in pages (src/web.js). */
+.lg-inline-btn { width: auto; display: inline-grid; place-items: center; text-decoration: none; padding: 0 24px; margin-inline-end: 16px; }
+.lg-doc details { margin: 16px 0; }
+.lg-doc summary { cursor: pointer; font-weight: 700; }
