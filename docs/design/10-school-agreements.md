@@ -219,3 +219,23 @@ with a school ID and a PIN card (`POST /v1/classes/{id}/pupils` with
 - **Write the real school data agreement** and give it a new version.
 - Apps showing `notices` at sign-in and respecting `data: read_only` (DINO: not until Leroy says).
 - Apps exporting their own work for a teacher's link (UMS only exports what it holds).
+
+## Classes each licence covers (Dec 5 2026)
+
+Some plans cap the classes an app serves across a whole school (features
+`max_classes` + `max_classes_scope: "school"`; the Materials Shop School
+Licence, and the base School plan since migration 017, cover 20). Leroy
+decided the school chooses those classes in UMS, not in each app:
+
+- The school admin page `/school/<id>` has a "Classes <app> covers" list for
+  each switched-on app with such a cap: tick up to the limit, save, or clear
+  the choice. The site admin page `/admin/schools/<id>` has the same list, and
+  the connector has `list_licensed_classes` / `set_licensed_classes`.
+- Stored in `school_app_class_choice` (the school has chosen) and
+  `class_app_licence` (the classes). Every change is audited
+  (`school_app.licensed_classes`).
+- Apps read it with a context token: `GET /v1/me/classes` gives each class
+  `licensed` (true/false for the calling app, or null when the school hasn't
+  chosen), and `GET /v1/me/licensed-classes[?app=]` gives, per school of the
+  person, `{school_id, limit, chosen, class_ids}`. Until a school chooses, the
+  app uses its own default.

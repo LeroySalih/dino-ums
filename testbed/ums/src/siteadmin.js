@@ -20,7 +20,7 @@ import { shell } from "./legal.js";
 import { readWebSession } from "./websession.js";
 import { adminOp, WEB_VIA } from "./admin.js";
 import { audit } from "./people.js";
-import { schoolStatus } from "./web.js";
+import { licensedClassesForm, schoolStatus } from "./web.js";
 import { isPlaceholderVersion } from "./agreements.js";
 import { isSchoolOpen } from "./pilot.js";
 
@@ -145,7 +145,8 @@ siteAdmin.get("/admin/schools/:id", handle(async (req, res) => {
   const csrf = csrfField(req);
   const done = { details: "Saved.", email_check: `Email check sent${req.query.to ? ` to ${req.query.to}` : ""}.`, verification: "Verification saved.",
     rollout: "Pilot setting saved.", agreement: "Agreement recorded.", agreement_end: "Agreement ended.", app: "App saved.",
-    invite: `Invitation sent${req.query.to ? ` to ${req.query.to}` : ""}.`, revoke: "Invitation withdrawn." }[req.query.done];
+    invite: `Invitation sent${req.query.to ? ` to ${req.query.to}` : ""}.`, revoke: "Invitation withdrawn.", classes: "Classes saved." }[req.query.done];
+  const lc = await op(req, "admin.read.licensed_classes", { params: { id: req.params.id } });
   const members = Object.entries(s.members_by_role ?? {}).map(([k, n]) => `${n} ${(ROLE[k] ?? k).toLowerCase()}${n === 1 ? "" : "s"}`).join(", ") || "no members yet";
   const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
   page(res, { title: s.name, body: `<p class="lg-small"><a href="/admin">All schools</a></p>
@@ -230,6 +231,7 @@ ${r.apps.map((a) => `<tr><td>${esc(a.name)}</td><td>${a.enabled ? "<strong>On</s
 <button class="kp-btn kp-secondary sa-small-btn" type="submit">${a.enabled ? "Switch off" : "Switch on"}</button></form></td></tr>`).join("")}
 </tbody></table></div>` : `<p>No apps are approved yet. <a href="/admin/apps">Approve apps</a>.</p>`}
 
+${lc.apps.map((a) => licensedClassesForm(s, a, lc.classes, csrf, `${base}/licensed-classes/${encodeURIComponent(a.app)}`)).join("")}
 <h2>School admins and staff invitations</h2>
 <p>School admins: ${r.school_admins.length ? r.school_admins.map((p) => `<a href="/admin/people/${esc(p.person_id)}">${esc(p.name)}</a>`).join(", ") : "none yet"}.</p>
 ${!isSchoolOpen(s) ? `<p class="kp-alert kp-alert-warning">Verify the school, or start its pilot, before inviting staff.</p>` : `<form class="kp-form" method="post" action="${base}/invitations">${csrf}
@@ -319,6 +321,12 @@ siteAdmin.post("/admin/schools/:id/apps/:code", handle(async (req, res) => {
     lines: [`${req.params.code} is switched off for ${await schoolName(req)}. Its teachers and pupils can't use it until it is switched on again.`] })) return;
   await op(req, "admin.school_app.set", { params: { id: req.params.id, code: req.params.code }, body: { enabled } });
   res.redirect(303, `${schoolBase(req)}?done=app`);
+}));
+
+siteAdmin.post("/admin/schools/:id/licensed-classes/:code", handle(async (req, res) => {
+  const ids = req.body.reset === "yes" ? null : [req.body.class ?? []].flat().map(String);
+  await op(req, "admin.licensed_classes.set", { params: { id: req.params.id, code: req.params.code }, body: { class_ids: ids } });
+  res.redirect(303, `${schoolBase(req)}?done=classes`);
 }));
 
 siteAdmin.post("/admin/schools/:id/invitations", handle(async (req, res) => {

@@ -10,6 +10,7 @@ import { pages } from "./pages.js";
 import { signingKey } from "./keys.js";
 import { capsFor, capacityForClass } from "./caps.js";
 import { audit, createPinPupil } from "./people.js";
+import { licensedClassesFor, licensedMap } from "./licensedclasses.js";
 import { admin } from "./admin.js";
 import { activeSubscriptions, applyPaddleEvent, billingCapacity, createCheckout, currentSubscription, entitlements, planForApp, publicSub, startSweep, startTrial } from "./billing.js";
 import { checkSignature } from "./paddle.js";
@@ -300,7 +301,16 @@ app.get("/v1/me/classes", contextAuth, async (req, res) => {
             case when cm.role = 'teacher' and c.join_code is not null then $2 || '/join/' || c.join_code end as join_url
        from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id
       where cm.person_id = $1 and cm.status = 'active' and c.status = 'active' order by c.code`, [req.ctx.sub, config.publicUrl])).rows;
-  res.json({ classes: rows });
+  // `licensed`: does the school's licence for the calling app cover this class?
+  // null = the school hasn't chosen (src/licensedclasses.js).
+  const lic = await licensedMap(pool, rows.map((r) => r.id), req.ctx.aud);
+  res.json({ classes: rows.map((r) => ({ ...r, licensed: lic.has(r.id) ? lic.get(r.id) : null })) });
+});
+
+/** Which classes the school licence for an app (default: the calling app) covers, per school of the person. */
+app.get("/v1/me/licensed-classes", contextAuth, async (req, res) => {
+  const appCode = typeof req.query.app === "string" && req.query.app ? req.query.app : req.ctx.aud;
+  res.set("Cache-Control", "no-store").json({ app: appCode, schools: await licensedClassesFor(pool, req.ctx.sub, appCode) });
 });
 
 app.get("/v1/me/children", contextAuth, async (req, res) => {

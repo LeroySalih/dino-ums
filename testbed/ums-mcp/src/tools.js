@@ -116,6 +116,15 @@ export function registerTools(server, ums) {
     { school_id: id("School"), app_code: z.string().max(50), enabled: z.boolean() },
     WRITE, ({ school_id, app_code, enabled }) => ums("PUT", `/schools/${school_id}/apps/${encodeURIComponent(app_code)}`, { body: { enabled } }));
 
+  tool("list_licensed_classes", "Classes each app licence covers at a school",
+    "For apps whose plan caps classes across the school (e.g. Materials Shop School Licence: 20): the limit, whether the school has chosen, the chosen class ids, and the school's active classes (id, name, code).",
+    { school_id: id("School") }, READ, (a) => ums("GET", `/schools/${a.school_id}/licensed-classes`));
+
+  tool("set_licensed_classes", "Choose the classes an app licence covers",
+    "Normally the school admin does this on UMS's school page. Sets exactly which classes the app's licence covers (at most the plan's limit). class_ids null clears the choice, and the app goes back to its own default.",
+    { school_id: id("School"), app_code: z.string().max(50), class_ids: z.array(z.string().uuid()).max(500).nullable() },
+    WRITE, ({ school_id, app_code, class_ids }) => ums("PUT", `/schools/${school_id}/licensed-classes/${encodeURIComponent(app_code)}`, { body: { class_ids } }));
+
   // --- staff invitations ----------------------------------------------------------
 
   tool("invite_to_school", "Invite staff to a school",
