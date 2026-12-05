@@ -1,8 +1,8 @@
 // UMS site admin pages, /admin (Leroy, Dec 5 2026). Only for accounts with
 // is_platform_admin (granted with scripts/make-platform-admin.js).
 //
-//   /admin                    overview and every school with its status
-//   /admin/schools/:id        verify, pilot, data agreement, apps, staff invitations
+//   /admin                    overview and every school with its status and licence
+//   /admin/schools/:id        verify, pilot, data agreement, licences, apps, staff invitations
 //   /admin/apps               the approved-app list
 //   /admin/people             find people (id + first name + family initial only)
 //   /admin/people/:id         one person
@@ -29,6 +29,16 @@ const day = (d) => (d ? (d instanceof Date ? new Date(d.getTime() - d.getTimezon
 const when = (d) => (d ? new Date(d).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ROLE = { school_admin: "School admin", teacher: "Teacher", technician: "Technician", pupil: "Pupil", guardian: "Guardian" };
+const LICENCE = { active: "Active", trial: "Trial", past_due: "Payment overdue", paused: "Paused", lapsed: "Lapsed" };
+const HOW = { paddle: "Paid (Paddle)", trial: "Free trial", admin: "Set by site admin", default: "Default" };
+const ENDED = { trial_ended: "trial ended", trial_converted: "trial became paid", paid: "replaced by a paid plan", paddle_canceled: "cancelled in Paddle",
+  paddle_paused: "paused in Paddle", paid_period_lapsed: "paid period ran out", admin_change: "changed by site admin", trial_started: "replaced by a trial" };
+/** "School Licence (The Materials Shop), trial to 2026-12-12": one licence, short, for the schools list. */
+function licenceLine(l) {
+  const app = l.app ? ` (${l.app_name})` : " (all apps)";
+  const end = l.ends_at ? (l.state === "lapsed" || l.state === "paused" ? `, ${l.state === "paused" ? "since" : "ended"} ${day(l.ends_at)}` : ` to ${day(l.ends_at)}`) : "";
+  return `${l.plan_name}${app}: ${(LICENCE[l.state] ?? l.state).toLowerCase()}${end}`;
+}
 const DATA = { active: "In force", pilot: "None (pilot)", none: "None", read_only: "Ended, read-only", expired: "Ended, due for deletion" };
 
 export const siteAdmin = express.Router();
@@ -118,10 +128,11 @@ siteAdmin.get("/admin", handle(async (req, res) => {
 <label class="kp-label" for="verification">Verification</label><select class="kp-input" id="verification" name="verification">
 ${["", "unverified", "verified", "rejected"].map((v) => `<option value="${v}"${v === verification ? " selected" : ""}>${v ? esc(v[0].toUpperCase() + v.slice(1)) : "Any"}</option>`).join("")}</select>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Show</button></form>
-${schools.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">School</th><th scope="col">Pilot or school-wide</th><th scope="col">Verified</th><th scope="col">Data agreement</th><th scope="col">Members</th></tr></thead><tbody>
+${schools.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">School</th><th scope="col">Pilot or school-wide</th><th scope="col">Verified</th><th scope="col">Data agreement</th><th scope="col">Licence</th><th scope="col">Members</th></tr></thead><tbody>
 ${schools.map((s) => `<tr><td><a href="/admin/schools/${s.id}">${esc(s.name)}</a><br><span class="lg-small">${esc(s.short_code)}</span></td>
 <td>${esc(statusOf(s).split(" · ")[0])}</td><td>${esc(ver(s))}</td>
 <td>${esc(DATA[s.data_agreement.state] ?? s.data_agreement.state)}${s.data_agreement.state === "active" && s.data_agreement.is_interim ? " (interim)" : ""}</td>
+<td>${s.licences.length ? s.licences.map((l) => (l.state === "lapsed" ? esc(licenceLine(l)) : `<strong>${esc(licenceLine(l))}</strong>`)).join("<br>") : "Free"}</td>
 <td>${s.active_members}${s.pending_members ? `, ${s.pending_members} waiting` : ""}</td></tr>`).join("")}
 </tbody></table></div>` : `<p>No schools match.</p>`}` });
 }));
@@ -202,6 +213,14 @@ ${ag.state === "active" ? `<details><summary>End the agreement</summary>
 <form class="kp-form" method="post" action="${base}/agreement/end">${csrf}
 <div class="kp-field"><label class="kp-label" for="reason">Reason</label><input class="kp-input" id="reason" name="reason" required maxlength="300"></div>
 <button class="kp-btn kp-secondary" type="submit">End the agreement</button></form></details>` : ""}
+
+<h2>Licences</h2>
+${r.licences.length ? `<p>Licences belong to the school's group${s.schools_in_group > 1 ? `, so they cover all ${s.schools_in_group} of its schools` : ""}. One per app; the latest is shown, running or not.</p>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">App</th><th scope="col">Plan</th><th scope="col">Status</th><th scope="col">How</th><th scope="col">Started</th><th scope="col">Ends</th></tr></thead><tbody>
+${r.licences.map((l) => `<tr><td>${esc(l.app ? l.app_name : "All apps")}</td><td>${esc(l.plan_name)} <span class="lg-small">${esc(l.plan_code)}</span></td>
+<td>${l.state === "lapsed" ? esc(LICENCE[l.state]) : `<strong>${esc(LICENCE[l.state] ?? l.state)}</strong>`}${l.ended_reason && l.state !== "paused" ? `<br><span class="lg-small">${esc(ENDED[l.ended_reason] ?? l.ended_reason)}</span>` : ""}</td>
+<td>${esc(HOW[l.source] ?? l.source)}</td><td>${day(l.starts_at)}</td><td>${l.ends_at ? day(l.ends_at) : "No end date"}</td></tr>`).join("")}
+</tbody></table></div>` : `<p>No licence: the school is on the free plan for every app.</p>`}
 
 <h2>Apps</h2>
 ${r.apps.length ? `<p>The school's admins switch apps on. You can too. Only approved apps are listed.</p>
