@@ -1,5 +1,5 @@
 // Static information pages served by UMS (no sign-in needed).
-//   /sign-up-flows  diagrams of the agreed sign-up and account flows (Dec 5 2026)
+//   /sign-up-flows  diagrams of the agreed flows: zero-data mode and school agreement mode (Dec 5 2026)
 // The HTML lives in ../pages/. It uses the Geist font from /signup/assets/fonts
 // and loads nothing from other sites.
 import express from "express";

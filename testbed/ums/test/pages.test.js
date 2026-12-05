@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import express from "express";
 import { pages } from "../src/pages.js";
 
-test("GET /sign-up-flows serves the diagrams page without loading other sites", async () => {
+test("GET /sign-up-flows serves the flow diagrams page without loading other sites", async () => {
   const app = express().use(pages);
   const server = app.listen(0);
   try {
@@ -13,7 +13,7 @@ test("GET /sign-up-flows serves the diagrams page without loading other sites", 
     assert.match(res.headers.get("content-security-policy"), /default-src 'none'/);
     const html = await res.text();
     assert.match(html, /<title>UMS sign-up flows<\/title>/);
-    assert.equal((html.match(/<svg /g) || []).length, 4);
+    assert.equal((html.match(/<svg /g) || []).length, 5);
     assert.doesNotMatch(html, /https?:\/\/(?!www\.w3\.org)/);
   } finally {
     server.close();
