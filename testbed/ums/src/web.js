@@ -17,6 +17,7 @@ import { appsCsv, confirmEmailCheck, currentAgreementVersion, endAgreement, find
 import { agreementView, schoolAccess } from "./schools.js";
 import { endWebSession, readWebSession, safeNext, sweepWebSessions } from "./websession.js";
 import { startKeycloak } from "./signup.js";
+import * as keycloak from "./keycloak.js";
 import { markNoticesSeen, unseenNotices } from "./notices.js";
 import { setClassPilot } from "./pilot.js";
 import { agreementState } from "./agreements.js";
@@ -59,10 +60,21 @@ async function ctxFor(account, schoolId) {
 
 web.get("/account/sign-in", (req, res) => startKeycloak(res, { kind: "web", nextPath: safeNext(req.query.next) }));
 
+// Ends the Keycloak sign-in session as well as UMS's own (tests replace this).
+let endKeycloakSession = (sid) => keycloak.deleteSession(sid);
+export const _setEndKeycloakSession = (fn) => { endKeycloakSession = fn; };
+
 web.get("/account/sign-out", async (req, res) => {
-  await endWebSession(pool, req, res);
+  const sid = await endWebSession(pool, req, res);
+  let ended = true;
+  // Without this, "Sign in" would let the person straight back in, on a shared
+  // school computer too (Leroy, Dec 5 2026). It also signs them out of the
+  // apps that share the same sign-in.
+  if (sid) await endKeycloakSession(sid).catch((e) => { ended = false; console.error("[web] sign-out:", e.message); });
   shell(res, { title: "Signed out", body: `<article class="lg-doc"><h1 class="lg-h1">Signed out</h1>
-<p>You're signed out of this site. Close the browser on a shared computer.</p></article>` });
+${ended ? `<p>You're signed out of your mr-salih.org account, here and in the apps on this browser. You'll need your password to sign in again.</p>`
+  : `<p class="kp-alert kp-alert-warning" role="alert">You're signed out of this page, but we couldn't end your sign-in everywhere. Close the browser, especially on a shared computer.</p>`}
+<p><a class="kp-btn kp-primary lg-inline-btn" href="/">Home</a></p></article>` });
 });
 
 web.get("/account", signedIn, async (req, res) => {

@@ -14,12 +14,12 @@ export function safeNext(p) {
   return /^\/(?!\/)[\w\-./?=&%]*$/.test(s) && !s.startsWith("/signup") ? s : "/account";
 }
 
-export async function createWebSession(db, res, { accountId, ip = null }) {
+export async function createWebSession(db, res, { accountId, ip = null, kcSid = null }) {
   const token = randomBytes(32).toString("base64url");
   const csrf = randomBytes(18).toString("base64url");
   await db.query(
-    `insert into web_session (id_hash, account_id, csrf, expires_at, ip) values ($1,$2,$3, now() + make_interval(hours => $4), $5)`,
-    [hash(token), accountId, csrf, config.web.sessionHours, ip]);
+    `insert into web_session (id_hash, account_id, csrf, expires_at, ip, kc_sid) values ($1,$2,$3, now() + make_interval(hours => $4), $5, $6)`,
+    [hash(token), accountId, csrf, config.web.sessionHours, ip, kcSid]);
   res.cookie(WEB_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: config.publicUrl.startsWith("https:"), path: "/",
     maxAge: config.web.sessionHours * 3600_000 });
   return { token, csrf };
@@ -45,10 +45,12 @@ export async function readWebSession(db, req) {
   return { idHash: id_hash, csrf, account };
 }
 
+/** Ends the UMS session. Returns the Keycloak session id to end too, or null. */
 export async function endWebSession(db, req, res) {
   const token = cookieOf(req, WEB_COOKIE);
-  if (token) await db.query(`delete from web_session where id_hash = $1`, [hash(token)]);
+  const row = token ? (await db.query(`delete from web_session where id_hash = $1 returning kc_sid`, [hash(token)])).rows[0] : null;
   res.clearCookie(WEB_COOKIE, { path: "/" });
+  return row?.kc_sid ?? null;
 }
 
 export async function sweepWebSessions(db) {

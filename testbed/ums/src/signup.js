@@ -335,7 +335,7 @@ signup.get("/callback", async (req, res) => {
     const acc = (await pool.query(`select id, status from account where keycloak_sub = $1`, [payload.sub])).rows[0];
     if (!acc || acc.status !== "active") return messagePage(res, { status: 403, title: "No account here",
       text: "That sign-in has no mr-salih.org school account, or it can't be used right now." });
-    await createWebSession(pool, res, { accountId: acc.id, ip: req.ip });
+    await createWebSession(pool, res, { accountId: acc.id, ip: req.ip, kcSid: payload.sid ?? null });
     return res.redirect(303, safeNext(session.next_path));
   }
 

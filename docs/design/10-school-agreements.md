@@ -149,6 +149,14 @@ cookie (HttpOnly, SameSite=Lax; the database keeps only its hash) for 8
 hours (`UMS_WEB_SESSION_HOURS`). Forms carry a per-session csrf value.
 Ending the agreement on the page asks for the school's name.
 
+**Sign out** (`/account/sign-out`) ends the UMS session **and the Keycloak
+sign-in session** it came from (the id token's `sid`, kept in
+`web_session.kc_sid`; ended with the admin API as UMS's service account), so
+signing in again needs the password, also on a shared school computer. It
+also signs the person out of the apps sharing that sign-in in the same
+browser. If Keycloak can't be reached the page says so and asks them to
+close the browser.
+
 ## Admin tools (Claude connector)
 
 `update_school`, `send_school_email_check`, `set_school_verification` (now
