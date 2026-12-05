@@ -21,6 +21,8 @@ import { acceptanceStatus, currentVersions, legalRoutes, recordAcceptance } from
 import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
 import { schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
+import { startRetentionSweep } from "./retention.js";
+import * as keycloakAdmin from "./keycloak.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -441,5 +443,6 @@ await migrate({ log: (m) => console.log(`[migrate] ${m}`) });
 await signingKey();
 startSweep(pool);
 setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup] sweep:", e.message)), 3600_000).unref();
+startRetentionSweep({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));

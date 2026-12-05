@@ -49,6 +49,22 @@ drops to the free plan and its data state does not change.
 Every context token carries `data` (`active`, `none` or `read_only`), and
 `GET /v1/me/groups` shows `data_state` and `read_only_until` per group.
 
+### Deletion after the read-only time
+
+`src/retention.js`: every 6 hours (`UMS_RETENTION_SWEEP_HOURS`) the server
+deletes each `expired` group with everything in it (schools, classes,
+people, memberships, guardian links, invitations, activity, plans,
+agreements, switched-on apps), using the same deletion as the solo-space
+cleanup. A login goes only if the account has no person in another group; a
+platform admin's login is always kept, and Keycloak users of deleted logins
+are deleted too. The audit log is kept, with one `retention.delete` row per
+group (ids and counts only). Each group is re-checked under a lock first, so
+an agreement signed at the last minute stops it.
+
+Preview or run it by hand: `docker compose exec ums node scripts/retention.js`
+(preview) and `... --confirm`. `UMS_RETENTION_AUTO_DELETE=false` stops the
+automatic sweep.
+
 `UMS_REQUIRE_SCHOOL_AGREEMENT=false` turns the `none` gate off (not used:
 Leroy chose the interim agreement for BISAK).
 
@@ -118,5 +134,4 @@ checks the evidence), `list_school_agreements`, `record_school_agreement`,
 ## Still to do
 
 - **Write the real school data agreement** and give it a new version.
-- Deleting a group's data when the read-only time is over, exports, and the
-  pupil notice after a password reset: later in this thread.
+- Exports, and the pupil notice after a password reset: later in this thread.

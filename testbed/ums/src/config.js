@@ -71,6 +71,9 @@ export const config = {
     requireAgreement: env("UMS_REQUIRE_SCHOOL_AGREEMENT", "true") === "true",
     // After an agreement ends: read-only this long, then deleted.
     readOnlyMonths: Number(env("UMS_READ_ONLY_MONTHS", 12)),
+    // Then the server deletes the group's data (src/retention.js).
+    autoDelete: env("UMS_RETENTION_AUTO_DELETE", "true") === "true",
+    sweepHours: Number(env("UMS_RETENTION_SWEEP_HOURS", 6)),
   },
   // UMS's own signed-in pages (/account, /school/...).
   web: { sessionHours: Number(env("UMS_WEB_SESSION_HOURS", 8)) },
