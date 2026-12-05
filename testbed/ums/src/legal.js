@@ -194,7 +194,6 @@ function homePage(res) {
 </div>
 <p class="lg-small"><strong>Teachers:</strong> there is no public sign-up. Your school invites you with an email to your school address.</p>
 <p class="lg-small"><strong>Pupils:</strong> you can use most apps as a guest. We keep nothing about guests. Your teacher gives you a class code when your school uses accounts.</p>
-<p class="lg-small"><strong>Schools:</strong> to join, contact leroy@mr-salih.org. We check each school, and each school signs a data agreement.</p>
 </section>
 <section class="lg-cards" aria-label="Documents">
 <a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that schools and their staff accept when they join. Version ${esc(legal.terms.version)}.</span></a>
