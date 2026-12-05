@@ -74,6 +74,22 @@ await tx(async (db) => {
   }
 });
 
+// Testbed schools: switch on DINO and the Materials Shop, and record an interim
+// data agreement (signed by a school admin or teacher) where there is none, so
+// pupils can sign in (docs/design/10-school-agreements.md).
+await pool.query(`insert into school_app (school_id, app_code)
+                  select s.id, a.code from school s cross join app a
+                   where not s.is_personal and s.verification = 'verified' and a.approved and a.code in ('dino','material-shop')
+                  on conflict do nothing`);
+await pool.query(`insert into school_agreement (group_id, version, is_interim, method, signer_person_id, signer_account_id, signer_name, signer_role, note)
+                  select distinct on (s.group_id) s.group_id, 'testbed', true, 'recorded', p.id, p.account_id,
+                         coalesce(nullif(trim(concat_ws(' ', p.given_name, p.family_name)), ''), 'Testbed'), 'Testbed', 'seed-extra'
+                    from school s join membership m on m.school_id = s.id and m.status = 'active' and m.role in ('school_admin','teacher')
+                    join person p on p.id = m.person_id
+                   where not s.is_personal and s.verification = 'verified'
+                     and not exists (select 1 from school_agreement sa where sa.group_id = s.group_id and sa.ended_at is null)
+                   order by s.group_id, (m.role = 'school_admin') desc`);
+
 // Sign-up (docs/design/08-sign-up.md): UMS may send people back to DINO-lite.
 await pool.query(`update app set return_urls = '{http://localhost:3000/}' where code = 'dino' and return_urls = '{}'`);
 

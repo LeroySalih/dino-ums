@@ -169,11 +169,8 @@ link comes back to whoever invited.
 ## Not built yet
 
 - School self-registration (Leroy creates and verifies schools by hand with
-  the admin tools `create_school` and `set_school_verification`), and
-  recording each school's signed data agreement in UMS.
-- Retention (Leroy, Dec 5 2026): when a school's **data agreement** ends (not
-  only its paid licence), its data is kept 12 months read-only and
-  exportable, then deleted (audit log kept longer). Not modelled in UMS yet.
-- Teachers resetting a username pupil's password, and rotating a leaked join code.
+  the admin tools). Data agreements, retention, exports, password resets and
+  school ID logins: see [10-school-agreements.md](10-school-agreements.md).
+- Rotating a leaked join code.
 - Teachers asking to join a school without an invitation.
 - Microsoft and Google sign-in.

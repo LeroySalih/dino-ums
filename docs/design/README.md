@@ -13,6 +13,7 @@ Draft for review. Each file is short enough to read on its own.
 | [07-billing.md](07-billing.md) | Plans, 7-day trials in UMS, paid plans through Paddle |
 | [08-sign-up.md](08-sign-up.md) | Central sign-up: teachers by email, pupils by class link or code, app access, staff invitations (built) |
 | [09-legal.md](09-legal.md) | Home page, Terms and Conditions, Privacy Statement (ASD-STE100), and the record of who agreed to which version (draft text) |
+| [10-school-agreements.md](10-school-agreements.md) | School data agreements (placeholder text), data states (none, active, read-only, expired), the school verification email check, approved apps per school, school admin pages |
 
 ## Vocabulary
 

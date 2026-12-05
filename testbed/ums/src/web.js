@@ -1,0 +1,296 @@
+// UMS's own signed-in pages (docs/design/10-school-agreements.md).
+//
+//   /account                     my account: my schools, links to school set-up
+//   /account/sign-in?next=/...   sign in through Keycloak, then back
+//   /account/sign-out
+//   /school/:id                  school admin: data agreement, apps, downloads
+//   /school-check/:token         a school's contact confirms their address (public)
+//   /export/:token               a teacher's emailed export link (sign-in as the same account)
+//
+// Sign-in is required for everything but /school-check. Forms carry the
+// session's csrf value; cookies are SameSite=Lax as well.
+import express from "express";
+import { pool, tx } from "./db.js";
+import { capsFor } from "./caps.js";
+import { shell } from "./legal.js";
+import { appsCsv, confirmEmailCheck, currentAgreementVersion, endAgreement, findEmailCheck, isPlaceholderVersion, schoolApps, setSchoolApp, signAgreement } from "./agreements.js";
+import { agreementView, schoolAccess } from "./schools.js";
+import { endWebSession, readWebSession, safeNext, sweepWebSessions } from "./websession.js";
+import { startKeycloak } from "./signup.js";
+import { markNoticesSeen, unseenNotices } from "./notices.js";
+import { findExport, requestTeacherExport, schoolExport, selfExport, useExport } from "./exports.js";
+
+export { sweepWebSessions };
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : "");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const web = express.Router();
+web.use(["/account", "/school", "/school-check", "/export"], express.urlencoded({ extended: false, limit: "8kb" }));
+
+const page = (res, opts) => shell(res, { signedIn: true, ...opts });
+const message = (res, { title, text, status = 200, link }) => page(res, { title, status, body: `<article class="lg-doc">
+<h1 class="lg-h1">${esc(title)}</h1><p>${esc(text)}</p>${link ? `<p><a class="kp-btn kp-primary lg-inline-btn" href="${esc(link.href)}">${esc(link.label)}</a></p>` : ""}</article>` });
+
+/** Signed in, or off to sign in and back. */
+async function signedIn(req, res, next) {
+  try {
+    const s = await readWebSession(pool, req);
+    if (!s) return res.redirect(303, `/account/sign-in?next=${encodeURIComponent(req.originalUrl)}`);
+    req.web = s;
+    if (req.method === "POST" && req.body?.csrf !== s.csrf) return message(res, { status: 403, title: "Try again", text: "This form is out of date. Go back, reload the page and try again." });
+    next();
+  } catch (e) {
+    next(e);
+  }
+}
+
+/** The caller as a context token would describe them in this school's group. */
+async function ctxFor(account, schoolId) {
+  const s = (await pool.query(`select group_id from school where id = $1`, [schoolId])).rows[0];
+  if (!s) return null;
+  const p = (await pool.query(`select id from person where account_id = $1 and group_id = $2 and status = 'active'`, [account.id, s.group_id])).rows[0];
+  if (!p) return null;
+  return { sub: p.id, acct: account.id, grp: s.group_id, aud: "ums", caps: await capsFor(pool, p.id) };
+}
+
+web.get("/account/sign-in", (req, res) => startKeycloak(res, { kind: "web", nextPath: safeNext(req.query.next) }));
+
+web.get("/account/sign-out", async (req, res) => {
+  await endWebSession(pool, req, res);
+  shell(res, { title: "Signed out", body: `<article class="lg-doc"><h1 class="lg-h1">Signed out</h1>
+<p>You're signed out of this site. Close the browser on a shared computer.</p></article>` });
+});
+
+web.get("/account", signedIn, async (req, res) => {
+  const a = req.web.account;
+  const schools = (await pool.query(
+    `select distinct s.id, s.name, m.role, s.verification
+       from person p join membership m on m.person_id = p.id and m.status = 'active'
+       join school s on s.id = m.school_id and not s.is_personal
+      where p.account_id = $1 and p.status = 'active' order by s.name`, [a.id])).rows;
+  const role = { school_admin: "School admin", teacher: "Teacher", technician: "Technician", pupil: "Pupil" };
+  const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
+  const done = { export_sent: `We emailed a link to ${req.query.to ?? "your school address"}. It works once, for 24 hours, after you sign in.` }[req.query.done];
+  const teaching = schools.filter((s) => s.role === "teacher");
+  // Shown once here (and in apps at sign-in), then marked seen.
+  const notices = await unseenNotices(pool, a.id);
+  if (notices.length) await markNoticesSeen(pool, a.id, notices.map((x) => x.id));
+  page(res, { title: "My account", body: `<article class="lg-doc">
+<h1 class="lg-h1">My account</h1>
+${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
+${notices.map((x) => `<p class="kp-alert kp-alert-warning" role="status">${esc(x.text)}</p>`).join("")}
+<p class="lg-meta">Signed in as ${esc(a.email ?? a.username)}</p>
+<h2>My schools</h2>
+${schools.length ? `<ul>${schools.map((s) => `<li>${esc(s.name)}: ${esc(role[s.role] ?? s.role)}${s.role === "school_admin" ? ` · <a href="/school/${s.id}">Set up the school</a>` : ""}</li>`).join("")}</ul>`
+  : `<p>Your account is not part of a school.</p>`}
+<h2>My data</h2>
+<p><a href="/account/my-data.json">Download my data</a> (what mr-salih.org accounts keep about you). Work you made in an app is downloaded from that app.</p>
+${teaching.length ? `<h2>Export my classes</h2>
+<p>We email a link to your school email address. It works once, for 24 hours, and you must sign in to use it.</p>
+${teaching.map((s) => `<form method="post" action="/account/exports">${csrf}<input type="hidden" name="school_id" value="${s.id}">
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Email me a link for my classes at ${esc(s.name)}</button></form>`).join("")}` : ""}
+</article>` });
+});
+
+// --- school admin ----------------------------------------------------------------
+
+async function schoolPageAccess(req, res) {
+  if (!UUID.test(req.params.id)) { message(res, { status: 404, title: "Not found", text: "No such school." }); return null; }
+  const ctx = await ctxFor(req.web.account, req.params.id);
+  const access = ctx ? await schoolAccess(pool, ctx, req.params.id).catch(() => null) : null;
+  if (!access || access.role !== "admin") {
+    message(res, { status: 403, title: "School admins only", text: "Only the school's admins can open this page.", link: { href: "/account", label: "My account" } });
+    return null;
+  }
+  return { ctx, ...access };
+}
+
+const STATE_TEXT = {
+  active: "In force.",
+  none: "Not signed yet. Pupils can't use the apps until a school admin signs it.",
+  read_only: "Ended. The school's data is read-only, and you can export it. It will be deleted on the date below unless the school signs again.",
+  expired: "Ended over 12 months ago. The data is due for deletion.",
+};
+
+web.get("/school/:id", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const { school } = acc;
+  const ag = await agreementView(pool, school.group_id);
+  const apps = await schoolApps(pool, school.id);
+  const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
+  const v = currentAgreementVersion();
+  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved." }[req.query.done];
+  page(res, { title: school.name, wide: true, body: `<article class="lg-doc">
+<h1 class="lg-h1">${esc(school.name)}</h1>
+${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
+<p class="lg-meta">Verification: ${esc(school.verification)}${school.verification !== "verified" ? " (mr-salih.org checks the school's website and an email on its own domain)" : ""}</p>
+
+<h2>Data agreement</h2>
+<p><strong>${esc(STATE_TEXT[ag.state])}</strong>${ag.read_only_until ? ` Read-only until ${day(ag.read_only_until)}.` : ""}</p>
+${ag.current ? `<p>Version ${esc(ag.current.version)}${ag.current.is_interim ? " (interim)" : ""}, signed ${day(ag.current.signed_at)} by the ${esc(ag.current.signer_role)}.</p>` : ""}
+${ag.needs_new_version ? `<p class="kp-alert kp-alert-warning">A new version of the agreement is ready. Please read and sign it.</p>` : ""}
+${ag.state !== "active" || ag.needs_new_version ? `
+<p>Read the <a href="/legal/school-agreement" target="_blank" rel="noopener">School Data Agreement</a> (version ${esc(v)}).${isPlaceholderVersion(v) ? " <strong>This version is a placeholder: signing it makes an interim agreement.</strong>" : ""}</p>
+<form class="kp-form" method="post" action="/school/${school.id}/agreement">${csrf}<input type="hidden" name="version" value="${esc(v)}">
+<div class="kp-field"><label class="kp-label" for="name">Your full name</label><input class="kp-input" id="name" name="name" required minlength="3" maxlength="120" autocomplete="name"></div>
+<div class="kp-field"><label class="kp-label" for="role">Your role at the school</label><input class="kp-input" id="role" name="role" required maxlength="80" placeholder="Principal"></div>
+<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="authorised" value="yes" required><span>I can sign for ${esc(school.name)}, and I agree to this data agreement for the school.</span></label>
+<button class="kp-btn kp-primary" type="submit">Sign the agreement</button></form>` : `
+<details><summary>End the agreement</summary>
+<p>When it ends, the school's data is read-only for 12 months, then deleted. Pupils can still download their own work in that time. Signing again in the 12 months brings everything back.</p>
+<form class="kp-form" method="post" action="/school/${school.id}/agreement/end">${csrf}
+<div class="kp-field"><label class="kp-label" for="confirm">Type the school's name to confirm</label><input class="kp-input" id="confirm" name="confirm" required></div>
+<div class="kp-field"><label class="kp-label" for="reason">Why (optional)</label><input class="kp-input" id="reason" name="reason" maxlength="300"></div>
+<button class="kp-btn kp-secondary" type="submit">End the agreement</button></form></details>`}
+${ag.history.length > 1 ? `<h3>Earlier agreements</h3><ul>${ag.history.slice(ag.current ? 1 : 0).map((h) => `<li>Version ${esc(h.version)}, signed ${day(h.signed_at)}${h.ended_at ? `, ended ${day(h.ended_at)}` : ""}</li>`).join("")}</ul>` : ""}
+
+<h2>Apps</h2>
+<p>Teachers and pupils see only the apps you switch on. Each app is on mr-salih.org's approved list.</p>
+<form method="post" action="/school/${school.id}/apps">${csrf}
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">On</th><th scope="col">App</th><th scope="col">Purpose</th><th scope="col">Data used</th></tr></thead><tbody>
+${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)}" aria-label="${esc(a.name)}"${a.enabled ? " checked" : ""}></td><td>${esc(a.name)}</td><td>${esc(a.purpose ?? "[not written yet]")}</td><td>${esc(a.data_used ?? "[not written yet]")}</td></tr>`).join("")}
+</tbody></table></div>
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Save apps</button>
+<a href="/school/${school.id}/apps.csv">Download the list (CSV)</a></form>
+
+<h2>Export</h2>
+<p><a href="/school/${school.id}/export.json">Export everything</a>: people, classes, memberships, agreements and activity, as JSON. Work kept in each app is exported from that app.</p>
+</article>` });
+});
+
+web.post("/school/:id/agreement", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  if (req.body?.authorised !== "yes") return message(res, { status: 400, title: "Not signed", text: "Tick the box to confirm you can sign for the school.", link: { href: `/school/${acc.school.id}`, label: "Back" } });
+  try {
+    await tx((db) => signAgreement(db, { groupId: acc.school.group_id, accountId: req.web.account.id, personId: acc.ctx.sub,
+      name: req.body.name, role: req.body.role, version: req.body.version, capacity: acc.capacity, via: "ums", ip: req.ip }));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not signed", text: e.message, link: { href: `/school/${acc.school.id}`, label: "Back" } });
+    throw e;
+  }
+  res.redirect(303, `/school/${acc.school.id}?done=signed`);
+});
+
+web.post("/school/:id/agreement/end", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  if (String(req.body?.confirm ?? "").trim().toLowerCase() !== acc.school.name.trim().toLowerCase()) {
+    return message(res, { status: 400, title: "Not ended", text: "The name you typed is not the school's name.", link: { href: `/school/${acc.school.id}`, label: "Back" } });
+  }
+  await tx((db) => endAgreement(db, { groupId: acc.school.group_id, reason: req.body.reason,
+    actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } }));
+  res.redirect(303, `/school/${acc.school.id}?done=ended`);
+});
+
+web.post("/school/:id/apps", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const want = new Set([req.body?.app ?? []].flat());
+  try {
+    await tx(async (db) => {
+      for (const a of await schoolApps(db, acc.school.id)) {
+        if (a.enabled !== want.has(a.app)) await setSchoolApp(db, { schoolId: acc.school.id, appCode: a.app, enabled: want.has(a.app),
+          actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } });
+      }
+    });
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: { href: `/school/${acc.school.id}`, label: "Back" } });
+    throw e;
+  }
+  res.redirect(303, `/school/${acc.school.id}?done=apps`);
+});
+
+web.get("/school/:id/apps.csv", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  res.type("text/csv").set("Cache-Control", "no-store").attachment(`${acc.school.short_code}-apps.csv`)
+    .send(appsCsv(acc.school, await schoolApps(pool, acc.school.id)));
+});
+
+// --- verification: the school's contact confirms their address (no sign-in) ----------
+
+web.get("/school-check/:token", async (req, res) => {
+  const c = await findEmailCheck(pool, req.params.token);
+  if (!c) return shell(res, { status: 410, title: "Link expired", body: `<article class="lg-doc"><h1 class="lg-h1">This link can't be used</h1><p>It has expired or was already used.</p></article>` });
+  // A button, not the link itself, so mail scanners that open links confirm nothing.
+  shell(res, { title: "Confirm your school", body: `<article class="lg-doc"><h1 class="lg-h1">Confirm ${esc(c.school_name)}</h1>
+<p>mr-salih.org is checking ${esc(c.school_name)}. Press the button to confirm that ${esc(c.email)} is a school address.</p>
+<form method="post" action="/school-check/${esc(req.params.token)}"><button class="kp-btn kp-primary lg-inline-btn" type="submit">Confirm</button></form></article>` });
+});
+
+web.post("/school-check/:token", async (req, res) => {
+  try {
+    const r = await tx((db) => confirmEmailCheck(db, req.params.token, req.ip));
+    shell(res, { title: "Confirmed", body: `<article class="lg-doc"><h1 class="lg-h1">Thank you</h1><p>${esc(r.school_name)}'s email is confirmed. mr-salih.org will finish the check and contact the school.</p></article>` });
+  } catch (e) {
+    if (e.code !== "check_gone") throw e;
+    shell(res, { status: 410, title: "Link expired", body: `<article class="lg-doc"><h1 class="lg-h1">This link can't be used</h1><p>It has expired or was already used.</p></article>` });
+  }
+});
+
+// --- exports -------------------------------------------------------------------------
+
+web.get("/account/my-data.json", signedIn, async (req, res) => {
+  const data = await tx(async (db) => {
+    const d = await selfExport(db, req.web.account.id);
+    await db.query(`insert into audit_log (actor_account_id, capacity, via_app, action, target_type, target_id, outcome)
+                    values ($1,'self','ums','export.self','account',$1,'ok')`, [req.web.account.id]);
+    return d;
+  });
+  res.set("Cache-Control", "no-store").attachment("my-data.json").json(data);
+});
+
+web.post("/account/exports", signedIn, async (req, res) => {
+  const schoolId = String(req.body?.school_id ?? "");
+  if (!UUID.test(schoolId)) return message(res, { status: 400, title: "Not sent", text: "Pick a school." });
+  const s = (await pool.query(`select group_id from school where id = $1`, [schoolId])).rows[0];
+  const p = s && (await pool.query(`select id from person where account_id = $1 and group_id = $2 and status = 'active'`, [req.web.account.id, s.group_id])).rows[0];
+  if (!p) return message(res, { status: 404, title: "Not sent", text: "You're not at that school." });
+  try {
+    const r = await tx((db) => requestTeacherExport(db, { personId: p.id, accountId: req.web.account.id, schoolId }));
+    res.redirect(303, `/account?done=export_sent&to=${encodeURIComponent(r.emailed_to)}`);
+  } catch (e) {
+    if (e.status && e.status < 600 && e.code) return message(res, { status: e.status, title: "Not sent", text: e.message, link: { href: "/account", label: "My account" } });
+    throw e;
+  }
+});
+
+web.get("/school/:id/export.json", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const data = await tx(async (db) => {
+    const d = await schoolExport(db, acc.school.group_id);
+    await db.query(`insert into audit_log (actor_account_id, actor_person_id, capacity, via_app, group_id, action, target_type, target_id, outcome)
+                    values ($1,$2,$3,'ums',$4,'export.school','group',$4,'ok')`, [req.web.account.id, acc.ctx.sub, acc.capacity, acc.school.group_id]);
+    return d;
+  });
+  res.set("Cache-Control", "no-store").attachment(`${acc.school.short_code}-export.json`).json(data);
+});
+
+const EXPORT_GONE = { used: "This link was already used. Ask for a new one from My account.", expired: "This link has expired. Ask for a new one from My account.",
+  not_found: "This link is not right. Check you opened all of it." };
+
+web.get("/export/:token", signedIn, async (req, res) => {
+  const f = await findExport(pool, req.params.token);
+  if (f.error) return message(res, { status: f.error === "not_found" ? 404 : 410, title: "Link can't be used", text: EXPORT_GONE[f.error], link: { href: "/account", label: "My account" } });
+  if (f.export.account_id !== req.web.account.id) return message(res, { status: 403, title: "Different account", text: "Sign out, then sign in with the account that asked for this export." });
+  page(res, { title: "Download your export", body: `<article class="lg-doc"><h1 class="lg-h1">Download your class export</h1>
+<p>${f.export.class_ids.length} class${f.export.class_ids.length === 1 ? "" : "es"}. The link works once: keep the file safe, it has pupils' details.</p>
+<form method="post" action="/export/${esc(req.params.token)}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Download</button></form></article>` });
+});
+
+web.post("/export/:token", signedIn, async (req, res) => {
+  let data;
+  try {
+    data = await tx((db) => useExport(db, { token: req.params.token, accountId: req.web.account.id }));
+  } catch (e) {
+    if (!e.code?.startsWith("export_")) throw e;
+    return message(res, { status: e.status, title: "Link can't be used", text: e.code === "export_other_account" ? e.message : EXPORT_GONE[e.code.slice(7)] ?? e.message });
+  }
+  res.set("Cache-Control", "no-store").attachment("class-export.json").json(data);
+});

@@ -102,6 +102,19 @@ export async function applyCleanup(db, { paddleEnv = null, cancelPaddle = null, 
   }
   const G = plan.groups.map((g) => g.id);
   const A = plan.accounts.filter((a) => a.action === "delete").map((a) => a.id);
+  const subs = await deleteGroupsAndAccounts(db, G, A);
+
+  await audit(db, { actorAccount: actor, capacity: "platform_admin", via: "cleanup-unverified", action: "cleanup.schools_only",
+    after: { ...plan.removes, paddle_cancelled: plan.paddle_to_cancel.length } });
+  return { ...plan, keycloak_subs: subs };
+}
+
+/**
+ * Deletes groups G with everything in them, then accounts A. The audit log is
+ * kept. Returns the Keycloak ids of the deleted accounts: delete those from
+ * Keycloak after the transaction commits. Also used by src/retention.js.
+ */
+export async function deleteGroupsAndAccounts(db, G, A) {
   const q = (sql, params = [G]) => db.query(sql, params);
   const P = (await q(`select id from person where group_id = any($1::uuid[])`)).rows.map((r) => r.id);
   const pq = (sql) => db.query(sql, [P]);
@@ -132,6 +145,22 @@ export async function applyCleanup(db, { paddleEnv = null, cancelPaddle = null, 
   await q(`delete from licence_pause where teacher_group_id = any($1::uuid[]) or covering_group_id = any($1::uuid[])`);
   await q(`delete from trial_claim where group_id = any($1::uuid[])`);
   await q(`delete from subscription where group_id = any($1::uuid[])`);
+  // School agreements, apps and checks (migration 011), and later tables, if present.
+  const has = async (t) => Boolean((await db.query(`select to_regclass($1) as t`, [t])).rows[0].t);
+  if (await has("school_agreement")) {
+    await pq(`update school_agreement set signer_person_id = null where signer_person_id = any($1::uuid[])`);
+    await q(`delete from school_agreement where group_id = any($1::uuid[])`);
+    await q(`delete from school_app where school_id in (select id from school where group_id = any($1::uuid[]))`);
+    await q(`delete from school_email_check where school_id in (select id from school where group_id = any($1::uuid[]))`);
+  }
+  if (await has("data_export")) {
+    await q(`delete from data_export where group_id = any($1::uuid[])`);
+    await pq(`delete from data_export where person_id = any($1::uuid[])`);
+  }
+  if (await has("account_notice")) {
+    await pq(`update account_notice set actor_person_id = null where actor_person_id = any($1::uuid[])`);
+    await pq(`delete from account_notice where person_id = any($1::uuid[])`);
+  }
   await pq(`delete from person where id = any($1::uuid[])`);
   await q(`delete from school where group_id = any($1::uuid[])`);
   await q(`delete from "group" where id = any($1::uuid[])`);
@@ -146,11 +175,18 @@ export async function applyCleanup(db, { paddleEnv = null, cancelPaddle = null, 
   await aq(`update consent_record set guardian_account_id = null where guardian_account_id = any($1::uuid[])`);
   await aq(`delete from consent_record where subject_account_id = any($1::uuid[])`);
   await aq(`delete from app_access where account_id = any($1::uuid[])`);
+  if (await has("school_agreement")) {
+    await aq(`update school_agreement set signer_account_id = null where signer_account_id = any($1::uuid[])`);
+    await aq(`update school_agreement set ended_by = null where ended_by = any($1::uuid[])`);
+    await aq(`update school_agreement set recorded_by = null where recorded_by = any($1::uuid[])`);
+    await aq(`update school_app set changed_by_account = null where changed_by_account = any($1::uuid[])`);
+    await aq(`update school_email_check set created_by = null where created_by = any($1::uuid[])`);
+    await aq(`delete from web_session where account_id = any($1::uuid[])`);
+  }
+  if (await has("account_notice")) await aq(`delete from account_notice where account_id = any($1::uuid[])`);
+  if (await has("data_export")) await aq(`delete from data_export where account_id = any($1::uuid[])`);
   // Tables from other branches (e.g. legal_acceptance), if present.
   if ((await db.query(`select to_regclass('legal_acceptance') as t`)).rows[0].t) await aq(`delete from legal_acceptance where account_id = any($1::uuid[])`);
   await aq(`delete from account where id = any($1::uuid[])`);
-
-  await audit(db, { actorAccount: actor, capacity: "platform_admin", via: "cleanup-unverified", action: "cleanup.schools_only",
-    after: { ...plan.removes, paddle_cancelled: plan.paddle_to_cancel.length } });
-  return { ...plan, keycloak_subs: subs };
+  return subs;
 }

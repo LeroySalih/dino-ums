@@ -142,6 +142,10 @@ async function ensureSchool(db) {
   await db.query(`insert into school_sign_in_method (school_id, method, enabled) values ($1,'email_password',true), ($1,'pupil_pin',true)`, [school.id]);
   // DINO's school has every feature today, so it gets the paid plan.
   await db.query(`insert into subscription (group_id, plan_code, status, billing_ref) values ($1, 'school', 'active', 'dino-import')`, [group.id]);
+  // DINO's own school uses DINO (docs/design/10-school-agreements.md). The
+  // school still needs a data agreement before pupils can sign in.
+  await db.query(`insert into school_app (school_id, app_code) select $1, 'dino' where exists (select 1 from app where code = 'dino' and approved)
+                  on conflict do nothing`, [school.id]);
   bump("schools_created");
   return school;
 }

@@ -226,6 +226,23 @@ school; a platform admin's login is always kept. Unverified schools are
 listed but kept. Then archive the retired Teacher product in the Paddle
 sandbox: `docker compose exec ums node scripts/paddle-catalog.js --map`.
 
+### School data agreements (once, when deploying migration 011)
+
+From migration 011 (docs/design/10-school-agreements.md) a school's pupils
+and parents can only sign in to apps while the school has a **data agreement**
+in force, and only to apps the school has **switched on**. The migration
+switches on, at each school, the approved apps its people already use. Before
+pupils use UMS apps again, record BISAK's **interim** agreement with the Claude
+connector:
+
+1. `list_schools` (search "BISAK") gives the school's `group_id`.
+2. `list_people` in that group (first name "Leroy") gives your `person_id`.
+3. `record_school_agreement` with that `group_id`, `signer_person_id` and
+   `signer_role` (e.g. "School admin"). The placeholder version makes it
+   interim. Check with `list_school_agreements`.
+
+School admins sign and switch apps on at `https://<UMS_DOMAIN>/school/<school id>`.
+
 ## 3. Upgrades
 
 ```sh

@@ -12,6 +12,7 @@ import { config } from "./config.js";
 import { query, tx } from "./db.js";
 import { audit, ensureMembership, ensurePerson } from "./people.js";
 import { mailConfigured, send } from "./mailer.js";
+import { requireWritable } from "./agreements.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const hash = (token) => createHash("sha256").update(token).digest("hex");
@@ -42,6 +43,7 @@ export async function createInvitation(db, { schoolId, email, role = "teacher", 
   if (!school) throw fail(404, "not_found", "No such school");
   // Staff accounts exist only in verified schools (Leroy, Dec 5, 2026).
   if (school.verification !== "verified") throw fail(403, "school_not_verified", "Verify the school before inviting staff");
+  await requireWritable(db, school.group_id);
   const already = (await db.query(
     `select 1 from account a join person p on p.account_id = a.id
        join membership m on m.person_id = p.id and m.school_id = $2 and m.role = $3 and m.status = 'active'

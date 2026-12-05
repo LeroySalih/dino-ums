@@ -82,14 +82,17 @@ export function renderMarkdown(md) {
   return out.join("\n");
 }
 
-function load(name) {
+export function loadDoc(name) {
   const { meta, body } = parseFrontMatter(readFileSync(new URL(`${name}.md`, dir), "utf8"));
   if (!meta.title || !meta.version) throw new Error(`legal/${name}.md needs a title and a version`);
   return { name, title: meta.title, version: meta.version, effective: meta.effective ?? null, html: renderMarkdown(body) };
 }
 
 /** Loaded once at start-up; a new version needs a restart (a deploy does that). */
-export const legal = Object.fromEntries(DOCS.map((d) => [d, load(d)]));
+export const legal = Object.fromEntries(DOCS.map((d) => [d, loadDoc(d)]));
+
+/** The school data agreement (docs/design/10-school-agreements.md). A placeholder until Leroy's DPA is written. */
+export const schoolAgreement = loadDoc("school-agreement");
 
 /** { terms: "<version>", privacy: "<version>" }: what a person agrees to now. */
 export const currentVersions = () => Object.fromEntries(DOCS.map((d) => [d, legal[d].version]));
@@ -158,19 +161,20 @@ export function parseAgree(value) {
 
 // --- pages ------------------------------------------------------------------
 
-function shell(res, { title, body, wide = false }) {
-  res.type("html").set("Cache-Control", "public, max-age=300").set("X-Frame-Options", "DENY")
-    .set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'")
+/** The site page frame. signedIn pages are never cached and have no indexing. */
+export function shell(res, { title, body, wide = false, signedIn = false, status = 200 }) {
+  res.status(status).type("html").set("Cache-Control", signedIn ? "no-store" : "public, max-age=300").set("X-Frame-Options", "DENY")
+    .set("Content-Security-Policy", `default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; form-action 'self' ${config.keycloak.publicUrl}`)
     .send(`<!doctype html>
 <html class="dino" lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · mr-salih.org</title>
+<title>${esc(title)} · mr-salih.org</title>${signedIn ? `\n<meta name="robots" content="noindex, nofollow">` : ""}
 <link rel="icon" href="/signup/assets/img/favicon.ico">
 <link rel="stylesheet" href="/signup/assets/css/dino.css">
 <link rel="stylesheet" href="/signup/assets/css/signup.css">
 <link rel="stylesheet" href="/signup/assets/css/legal.css"></head>
 <body class="dino-body"><div class="dino-page">
 <header class="dino-bar"><div class="dino-bar-inner"><a class="dino-brand lg-brand" href="/"><img src="/signup/assets/img/dino-mark.png" alt="" width="44" height="35"><span class="dino-word">mr-salih.org</span></a>
-<nav class="lg-nav" aria-label="Main"><a href="/legal/terms">Terms</a><a href="/legal/privacy">Privacy</a></nav></div></header>
+<nav class="lg-nav" aria-label="Main"><a href="/legal/terms">Terms</a><a href="/legal/privacy">Privacy</a>${signedIn ? `<a href="/account">My account</a><a href="/account/sign-out">Sign out</a>` : ""}</nav></div></header>
 <main class="dino-main"><div class="lg-wrap${wide ? " lg-wide" : ""}">${body}</div></main>
 ${footer()}
 </div></body></html>`);
@@ -216,6 +220,8 @@ for (const d of DOCS) {
   // Plain text for apps or anyone who wants the source.
   legalRoutes.get(`/legal/${d}.md`, (_req, res) => res.type("text/markdown").send(readFileSync(new URL(`${d}.md`, dir), "utf8")));
 }
+legalRoutes.get("/legal/school-agreement", (_req, res) => docPage(res, schoolAgreement));
+legalRoutes.get("/legal/school-agreement.md", (_req, res) => res.type("text/markdown").send(readFileSync(new URL("school-agreement.md", dir), "utf8")));
 legalRoutes.get("/v1/legal", (_req, res) => res.json(Object.fromEntries(DOCS.map((d) => [d, {
   title: legal[d].title, version: legal[d].version, effective: legal[d].effective, url: `${config.publicUrl}/legal/${d}`,
 }]))));

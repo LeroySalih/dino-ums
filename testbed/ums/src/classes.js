@@ -15,6 +15,7 @@ import { query, tx } from "./db.js";
 import { capacityForClass } from "./caps.js";
 import { audit, ensurePerson } from "./people.js";
 import { config } from "./config.js";
+import { requirePupilData, requireWritable } from "./agreements.js";
 
 /** The link a teacher shares: opens the pupil "join and make an account" page. */
 export const joinUrl = (code) => `${config.publicUrl}/join/${code}`;
@@ -45,6 +46,7 @@ export async function classTarget(db, ctx, schoolId) {
 export async function createClass(db, { ctx, schoolId, name, subject, yearGroup, academicYear, code, joinPolicy }) {
   const { school, capacity } = await classTarget(db, ctx, schoolId);
   if (!name?.trim()) throw Object.assign(new Error("name is required"), { status: 400, code: "bad_request" });
+  await requireWritable(db, school.group_id);
   if (joinPolicy && !["open", "approval", "closed"].includes(joinPolicy)) throw Object.assign(new Error("join_policy must be open, approval or closed"), { status: 400, code: "bad_request" });
   let cls;
   for (let i = 0; !cls; i++) {
@@ -83,6 +85,8 @@ export async function joinClass(db, { account, joinCode, via }) {
         and s.verification = 'verified' and not s.is_personal`, [code])).rows;
   if (cls.length !== 1 || cls[0].school_status !== "active") throw Object.assign(new Error("No class has that code"), { status: 404, code: "no_such_class" });
   const c = cls[0];
+  // Pupils only under the school's data agreement (Leroy, Dec 5 2026).
+  await requirePupilData(db, c.group_id);
   const staff = (await db.query(
     `select 1 from person p join membership m on m.person_id = p.id
       where p.account_id = $1 and p.group_id = $2 and m.role <> 'pupil' and m.status in ('active','pending')`, [account.id, c.group_id])).rowCount;
@@ -127,6 +131,7 @@ export async function decideJoin(db, { ctx, classId, personId, approve }) {
     `select * from class_member where class_id = $1 and person_id = $2 and role = 'pupil' and status = 'pending' for update`, [classId, personId])).rows[0];
   if (!row) throw Object.assign(new Error("Nobody is waiting with that id"), { status: 404, code: "not_found" });
   if (approve) {
+    await requirePupilData(db, cls.group_id);
     await db.query(`update class_member set status = 'active', joined_at = now(), added_by = $3 where class_id = $1 and person_id = $2 and role = 'pupil'`, [classId, personId, ctx.sub]);
     await db.query(`update membership set status = 'active', started_at = coalesce(started_at, now())
                      where person_id = $1 and school_id = $2 and role = 'pupil' and status = 'pending'`, [personId, cls.school_id]);

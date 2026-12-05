@@ -1,0 +1,207 @@
+// Exports (school admin, teacher link, own data), logged pupil password
+// resets with a notice at next sign-in, and school ID logins.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID, randomBytes, createHash } from "node:crypto";
+import express from "express";
+
+process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
+if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
+
+const { pool, tx } = await import("../src/db.js");
+const { migrate } = await import("../src/migrate.js");
+const ex = await import("../src/exports.js");
+const nt = await import("../src/notices.js");
+const ag = await import("../src/agreements.js");
+const su = await import("../src/signup.js");
+
+let n = 0;
+const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
+
+/** A verified school on school.test with an agreement, a teacher with two classes (one pupil each) and another teacher's class. */
+async function school({ domain = "school.test" } = {}) {
+  const g = (await one(`insert into "group" (kind, name, country_code) values ('school',$1,'SA') returning id`, [`Ex ${++n}`])).id;
+  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, email_domain) values ($1,$2,$3,'SA','verified',$4) returning *`,
+    [g, `Ex School ${n}`, `ex-${n}-${Date.now()}`, domain]);
+  await pool.query(`insert into school_agreement (group_id, version, method, signer_name, signer_role) values ($1,'t','recorded','X','Principal')`, [g]);
+  const mk = async (role, email, given = "Pat") => {
+    const acc = await one(`insert into account (keycloak_sub, email, username) values ($1,$2,$3) returning *`, [randomUUID(), email, email ? null : `ex${++n}`]);
+    const p = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,'Quinn') returning id`, [acc.id, g, given])).id;
+    await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,$3,'active')`, [p, s.id, role]);
+    return { account: acc, personId: p };
+  };
+  const teacher = await mk("teacher", `t${++n}@${domain}`, "Tom");
+  const other = await mk("teacher", `o${++n}@${domain}`, "Oli");
+  const admin = await mk("school_admin", `a${++n}@${domain}`, "Ada");
+  const cls = async (t, name) => {
+    const c = (await one(`insert into class (school_id, group_id, name) values ($1,$2,$3) returning id`, [s.id, g, name])).id;
+    await pool.query(`insert into class_member (class_id, person_id, role) values ($1,$2,'teacher')`, [c, t.personId]);
+    const pupil = await mk("pupil", null, "Kim");
+    await pool.query(`insert into class_member (class_id, person_id, role) values ($1,$2,'pupil')`, [c, pupil.personId]);
+    await pool.query(`insert into activity_event (app_code, idempotency_key, group_id, class_id, person_id, event_type, occurred_at) values ('dino',$1,$2,$3,$4,'activity_completed',now())`,
+      [randomUUID(), g, c, pupil.personId]);
+    return { id: c, pupil };
+  };
+  const c1 = await cls(teacher, "7A"), c2 = await cls(teacher, "7B"), c3 = await cls(other, "8C");
+  return { groupId: g, school: s, teacher, other, admin, c1, c2, c3 };
+}
+
+const mailbox = [];
+const sendMail = async (m) => { mailbox.push(m); return true; };
+const tokenFrom = (m) => /\/export\/([\w-]+)/.exec(m.text)[1];
+
+before(async () => { await migrate({ log: () => {} }); });
+after(async () => { await pool.end(); });
+
+test("school admin export: everything in the group, nothing from other groups", async () => {
+  const t = await school(), other = await school();
+  const d = await ex.schoolExport(pool, t.groupId);
+  assert.equal(d.people.length, 6);
+  assert.equal(d.classes.length, 3);
+  assert.equal(d.activity.length, 3);
+  assert.equal(d.data_agreements.length, 1);
+  assert.ok(!d.people.some((p) => p.id === other.teacher.personId));
+  assert.match(d.note, /exported from that app/);
+});
+
+test("teacher export: emailed link to the school address, own classes only, once, same account", async () => {
+  const t = await school();
+  mailbox.length = 0;
+  const r = await tx((db) => ex.requestTeacherExport(db, { personId: t.teacher.personId, accountId: t.teacher.account.id, schoolId: t.school.id, sendMail }));
+  assert.equal(r.export.classes, 2);
+  assert.match(r.emailed_to, /^t\*\*\*@school\.test$/);
+  assert.equal(mailbox.length, 1);
+  assert.equal(mailbox[0].to, t.teacher.account.email);
+  assert.ok(!mailbox[0].attachments, "a link, never a file");
+  const hours = (new Date(r.export.expires_at) - Date.now()) / 3600_000;
+  assert.ok(hours <= 24 && hours > 23.9);
+  const token = tokenFrom(mailbox[0]);
+  const stored = await one(`select token_hash from data_export where id = $1`, [r.export.id]);
+  assert.notEqual(stored.token_hash, token, "only the hash is kept");
+
+  await assert.rejects(tx((db) => ex.useExport(db, { token, accountId: t.other.account.id })), (e) => e.code === "export_other_account");
+  const d = await tx((db) => ex.useExport(db, { token, accountId: t.teacher.account.id }));
+  assert.deepEqual(d.classes.map((c) => c.name).sort(), ["7A", "7B"]);
+  assert.equal(d.activity.length, 2);
+  assert.ok(!d.members.some((m) => m.person_id === t.c3.pupil.personId));
+  await assert.rejects(tx((db) => ex.useExport(db, { token, accountId: t.teacher.account.id })), (e) => e.code === "export_used");
+  assert.ok(await one(`select 1 as x from audit_log where action = 'export.download' and target_id = $1`, [r.export.id]));
+});
+
+test("teacher export: only to an address on the school's domain; expired links don't work", async () => {
+  const t = await school();
+  await pool.query(`update account set email = $2 where id = $1`, [t.teacher.account.id, `t${++n}@gmail.test`]);
+  await assert.rejects(tx((db) => ex.requestTeacherExport(db, { personId: t.teacher.personId, accountId: t.teacher.account.id, schoolId: t.school.id, sendMail })),
+    (e) => e.code === "no_school_email");
+  await assert.rejects(tx((db) => ex.requestTeacherExport(db, { personId: t.admin.personId, accountId: t.admin.account.id, schoolId: t.school.id, sendMail })),
+    (e) => e.code === "no_classes");
+  await assert.rejects(tx((db) => ex.requestTeacherExport(db, { personId: t.other.personId, accountId: t.other.account.id, schoolId: t.school.id, sendMail: async () => false })),
+    (e) => e.code === "email_not_configured");
+
+  mailbox.length = 0;
+  const r = await tx((db) => ex.requestTeacherExport(db, { personId: t.other.personId, accountId: t.other.account.id, schoolId: t.school.id, sendMail }));
+  await pool.query(`update data_export set created_at = now() - interval '2 days', expires_at = now() - interval '1 day' where id = $1`, [r.export.id]);
+  await assert.rejects(tx((db) => ex.useExport(db, { token: tokenFrom(mailbox[0]), accountId: t.other.account.id })), (e) => e.code === "export_expired");
+});
+
+test("own data: a pupil can download theirs, also after the school's agreement ended", async () => {
+  const t = await school();
+  await tx((db) => ag.endAgreement(db, { groupId: t.groupId, reason: "test", actor: {} }));
+  const d = await ex.selfExport(pool, t.c1.pupil.account.id);
+  assert.equal(d.account.id, t.c1.pupil.account.id);
+  assert.equal(d.classes.length, 1);
+  assert.equal(d.activity.length, 1);
+});
+
+test("password reset: temporary password, logged, and the pupil is told once", async () => {
+  const t = await school();
+  const calls = [];
+  const kc = { setPassword: async (sub, value, opts) => calls.push({ sub, value, opts }) };
+  const actor = { accountId: t.teacher.account.id, personId: t.teacher.personId, capacity: `teacher:class:${t.c1.id}`, via: "dino", groupId: t.groupId };
+  const r = await tx((db) => nt.resetPupilPassword(db, { personId: t.c1.pupil.personId, actor, kc }));
+  assert.match(r.temporary_password, /^[a-z2-9]{5}-[a-z2-9]{5}$/);
+  assert.equal(calls[0].opts.temporary, true, "the pupil must choose a new one");
+  assert.ok(await one(`select 1 as x from audit_log where action = 'pupil.reset_password' and target_id = $1`, [t.c1.pupil.personId]));
+
+  const notes = await nt.unseenNotices(pool, t.c1.pupil.account.id);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].text, /^Your teacher \(Tom Q\.\) reset your password on \d{4}-\d{2}-\d{2}\./);
+  assert.equal(await nt.markNoticesSeen(pool, t.c1.pupil.account.id), 1);
+  assert.equal((await nt.unseenNotices(pool, t.c1.pupil.account.id)).length, 0);
+
+  await assert.rejects(tx((db) => nt.resetPupilPassword(db, { personId: t.other.personId, actor, kc })), (e) => e.code === "not_a_pupil");
+});
+
+test("school ID instead of an email: <school>.<id> login, unique in the school", async () => {
+  const t = await school();
+  const code = "SID" + randomBytes(3).toString("hex").toUpperCase();
+  await pool.query(`update class set join_code = $2 where id = $1`, [t.c1.id, code]);
+  assert.equal(su.checkPupilForm({ login: "12345", schoolId: "12345", password: "long-pass-1", password2: "long-pass-1", given: "A", family: "B" }), null);
+  assert.match(su.checkPupilForm({ login: "12 34", schoolId: "12 34", password: "long-pass-1", password2: "long-pass-1", given: "A", family: "B" }), /school ID/);
+
+  const users = new Map();
+  const kc = { findUserByUsername: async (u) => [...users.values()].find((x) => x.username === u) ?? null, findUserByEmail: async () => null,
+    createUser: async (u) => { const id = randomUUID(); users.set(id, { id, ...u }); return id; }, deleteUser: async (id) => users.delete(id) };
+  const r = await su.createJoiningPupil({ code, login: "s-1001", schoolId: "s-1001", password: "long-pass-1", given: "Sam", family: "Ray", kc });
+  assert.equal(r.login, `${t.school.short_code}.s-1001`);
+  const acc = await one(`select email, username from account where id = $1`, [r.account_id]);
+  assert.equal(acc.email, null);
+  assert.equal(acc.username, `${t.school.short_code}.s-1001`);
+  assert.equal((await one(`select pupil_code from membership where person_id = $1 and role = 'pupil'`, [r.person_id])).pupil_code, "s-1001");
+  await assert.rejects(su.createJoiningPupil({ code, login: "s-1001", schoolId: "s-1001", password: "long-pass-1", given: "X", family: "Y", kc }),
+    (e) => e.code === "login_taken");
+});
+
+// --- pages -------------------------------------------------------------------------------
+
+const { web } = await import("../src/web.js");
+let base, server;
+before(async () => {
+  const app = express();
+  app.use(web);
+  app.use((err, _req, res, _next) => res.status(err.status ?? 500).json({ error: err.code ?? "internal", message: err.message }));
+  await new Promise((r) => { server = app.listen(0, r); });
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server?.close());
+async function sessionFor(accountId) {
+  const token = randomBytes(32).toString("base64url"), csrf = "c" + randomBytes(8).toString("hex");
+  await pool.query(`insert into web_session (id_hash, account_id, csrf, expires_at) values ($1,$2,$3, now() + interval '1 hour')`,
+    [createHash("sha256").update(token).digest("hex"), accountId, csrf]);
+  return { cookie: `ums_web=${token}`, csrf };
+}
+const get = (path, s) => fetch(base + path, { headers: s ? { cookie: s.cookie } : {}, redirect: "manual" });
+const post = (path, s, form) => fetch(base + path, { method: "POST", redirect: "manual",
+  headers: { "content-type": "application/x-www-form-urlencoded", ...(s ? { cookie: s.cookie } : {}) }, body: new URLSearchParams(form) });
+
+test("pages: school export, own data, export link needs sign-in as the right account, notices shown once", async () => {
+  const t = await school();
+  const admin = await sessionFor(t.admin.account.id);
+  const sx = await get(`/school/${t.school.id}/export.json`, admin);
+  assert.equal(sx.status, 200);
+  assert.equal((await sx.json()).classes.length, 3);
+  assert.equal((await get(`/school/${t.school.id}/export.json`, await sessionFor(t.teacher.account.id))).status, 403);
+
+  const pupil = await sessionFor(t.c1.pupil.account.id);
+  const mine = await get(`/account/my-data.json`, pupil);
+  assert.equal(mine.status, 200);
+  assert.equal((await mine.json()).account.id, t.c1.pupil.account.id);
+
+  mailbox.length = 0;
+  await tx((db) => ex.requestTeacherExport(db, { personId: t.teacher.personId, accountId: t.teacher.account.id, schoolId: t.school.id, sendMail }));
+  const path = `/export/${tokenFrom(mailbox[0])}`;
+  assert.equal((await get(path)).status, 303, "sign-in first");
+  assert.equal((await get(path, admin)).status, 403, "another account");
+  const me = await sessionFor(t.teacher.account.id);
+  assert.equal((await get(path, me)).status, 200);
+  const dl = await post(path, me, { csrf: me.csrf });
+  assert.equal(dl.status, 200);
+  assert.equal((await dl.json()).classes.length, 2);
+  assert.equal((await post(path, me, { csrf: me.csrf })).status, 410);
+
+  const kc = { setPassword: async () => {} };
+  await tx((db) => nt.resetPupilPassword(db, { personId: t.c1.pupil.personId, kc,
+    actor: { accountId: t.teacher.account.id, personId: t.teacher.personId, capacity: "teacher:class:x", via: "dino", groupId: t.groupId } }));
+  assert.match(await (await get(`/account`, pupil)).text(), /reset your password/);
+  assert.doesNotMatch(await (await get(`/account`, pupil)).text(), /reset your password/);
+});

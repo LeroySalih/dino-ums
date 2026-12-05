@@ -40,6 +40,8 @@ async function schoolWithAdmin({ verified = true } = {}) {
   const acc = (await pool.query(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `adm${n}-${Date.now()}@example.test`])).rows[0].id;
   const pe = (await pool.query(`insert into person (account_id, group_id, given_name) values ($1,$2,'Adm') returning id`, [acc, g])).rows[0].id;
   await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'school_admin','active')`, [pe, s.id]);
+  // Pupils only under a signed school data agreement (Dec 5, 2026).
+  await pool.query(`insert into school_agreement (group_id, version, method, signer_name, signer_role) values ($1,'test','recorded','Adm','Principal')`, [g]);
   return { school: s, ctx: { sub: pe, acct: acc, grp: g, aud: "dino", caps: await capsFor(pool, pe) } };
 }
 
