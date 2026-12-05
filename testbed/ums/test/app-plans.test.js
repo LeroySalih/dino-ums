@@ -110,3 +110,17 @@ test("a teacher gets their school's Materials licence; there is no personal plan
   assert.equal(ent.personal, undefined);
   assert.equal((await lic.personEntitlements(pool, pa, "dino")).plan.plan_code, "free", "other apps unchanged");
 });
+
+test("the base School plan (All apps) gives the Materials Shop the School Licence features", async () => {
+  const sch = await school();
+  await pool.query(`update subscription set status = 'cancelled', ends_at = now() where group_id = $1 and scope = '*'`, [sch.groupId]);
+  await pool.query(`insert into subscription (group_id, plan_code, status, source) values ($1,'school','active','admin')`, [sch.groupId]);
+  const ent = await billing.entitlements(pool, sch.groupId, APP);
+  assert.equal(ent.subscription.plan_code, "school");
+  const want = (await billing.entitlements(pool, sch.groupId, "dino")).features;
+  assert.equal(want.ai_marking, true, "DINO features unchanged");
+  const lic = Object.fromEntries((await pool.query(
+    `select feature_key, value from plan_feature where plan_code = $1 and app_code = $2`, [SCHOOL, APP])).rows.map((r) => [r.feature_key, r.value]));
+  assert.deepEqual(ent.features, lic);
+  assert.equal(ent.features.max_classes_scope, "school");
+});
