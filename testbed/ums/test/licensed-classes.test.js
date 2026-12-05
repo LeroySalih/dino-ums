@@ -46,12 +46,26 @@ const actor = { capacity: "test", via: "test" };
 before(async () => { await migrate({ log: () => {} }); });
 after(async () => { await pool.end(); });
 
-test("the School plan caps the Materials Shop at 20 classes across the school; DINO has no cap", async () => {
+test("the School plan caps the Materials Shop at 20 classes across the school; DINO has no cap, but is listed too", async () => {
   const t = await school();
   assert.equal(await lc.classLimit(pool, t.groupId, APP), 20);
   assert.equal(await lc.classLimit(pool, t.groupId, "dino"), null);
-  const apps = await lc.limitedApps(pool, t.school);
-  assert.deepEqual(apps.map((a) => [a.app, a.limit, a.chosen]), [[APP, 20, false]]);
+  const apps = await lc.classChoiceApps(pool, t.school);
+  assert.deepEqual(apps.map((a) => [a.app, a.limit, a.chosen]).sort(), [["dino", null, false], [APP, 20, false]]);
+});
+
+test("an app with no cap: the school can still choose its classes, as many as it likes", async () => {
+  const t = await school({ k: 3 });
+  const r = await tx((db) => lc.setLicensedClasses(db, { schoolId: t.school.id, appCode: "dino", classIds: t.classes, actor }));
+  assert.equal(r.limit, null);
+  assert.equal(r.class_ids.length, 3);
+  const one1 = await tx((db) => lc.setLicensedClasses(db, { schoolId: t.school.id, appCode: "dino", classIds: [t.classes[2]], actor }));
+  assert.deepEqual(one1.class_ids, [t.classes[2]]);
+  const m = await lc.licensedMap(pool, t.classes, "dino");
+  assert.equal(m.get(t.classes[2]), true);
+  assert.equal(m.get(t.classes[0]), false);
+  assert.deepEqual(await lc.licensedMap(pool, t.classes, APP), new Map(), "each app has its own choice");
+  await assert.rejects(tx((db) => lc.setLicensedClasses(db, { schoolId: t.school.id, appCode: "db-sim", classIds: [], actor })), (e) => e.code === "app_not_enabled");
 });
 
 test("choose, refuse too many or other schools' classes, clear", async () => {
@@ -78,7 +92,6 @@ test("choose, refuse too many or other schools' classes, clear", async () => {
   } finally {
     await pool.query(`update plan_feature set value = '20' where plan_code = 'school' and app_code = $1 and feature_key = 'max_classes'`, [APP]);
   }
-  await assert.rejects(tx((db) => lc.setLicensedClasses(db, { schoolId: t.school.id, appCode: "dino", classIds: [], actor })), (e) => e.code === "no_class_limit");
 
   const cleared = await tx((db) => lc.setLicensedClasses(db, { schoolId: t.school.id, appCode: APP, classIds: null, actor }));
   assert.equal(cleared.chosen, false);
@@ -116,7 +129,9 @@ test("school admin page: pick the classes; teachers can't", async () => {
   const t = await school({ k: 3 });
   const s = await sessionFor(t.admin.account.id);
   const html = await (await get(`/school/${t.school.id}`, s)).text();
+  assert.match(html, /Classes each app covers/);
   assert.match(html, /Classes The Materials Shop covers/);
+  assert.match(html, /Classes DINO covers<\/strong>: every class \(none chosen\)/);
   assert.match(html, /None chosen yet/);
   assert.match(html, /26-10-DT/);
   assert.match(html, /<script src="\/signup\/assets\/js\/class-table.js" defer><\/script>/, "filter and sort script");
@@ -140,7 +155,8 @@ test("site admin: read and set through the admin op and page", async () => {
   const t = await school({ k: 2 });
   const me = await account(true);
   const r = await adminOp("admin.read.licensed_classes", { accountId: me.id, params: { id: t.school.id } });
-  assert.equal(r.apps[0].limit, 20);
+  assert.equal(r.apps.find((x) => x.app === APP).limit, 20);
+  assert.equal(r.apps.find((x) => x.app === "dino").limit, null);
   assert.equal(r.classes.length, 2);
   const set = await adminOp("admin.licensed_classes.set", { accountId: me.id, params: { id: t.school.id, code: APP }, body: { class_ids: [t.classes[1]] } });
   assert.deepEqual(set.class_ids, [t.classes[1]]);

@@ -8,7 +8,8 @@ for (const form of document.querySelectorAll("form[data-class-table]")) {
   const tbody = form.querySelector("tbody");
   const count = form.querySelector(".ct-count");
   const shown = form.querySelector(".ct-shown");
-  const limit = Number(form.dataset.limit);
+  // No data-limit: the app has no class cap, so just count the ticks.
+  const limit = form.dataset.limit ? Number(form.dataset.limit) : null;
   if (!tools || !filter || !sort || !tbody) continue;
   tools.hidden = false;
   const rows = [...tbody.rows];
@@ -36,8 +37,8 @@ for (const form of document.querySelectorAll("form[data-class-table]")) {
   function counted() {
     const n = rows.filter(ticked).length;
     if (count) {
-      count.textContent = `${n} of ${limit} ticked`;
-      count.classList.toggle("ct-over", n > limit);
+      count.textContent = limit === null ? `${n} ticked` : `${n} of ${limit} ticked`;
+      count.classList.toggle("ct-over", limit !== null && n > limit);
     }
   }
   filter.addEventListener("input", apply);

@@ -104,9 +104,16 @@ export function registerTools(server, ums) {
     {}, READ, () => ums("GET", "/apps"));
 
   tool("set_app_approval", "Approve an app for schools",
-    "Puts an app on (or takes it off) the approved list schools choose from, with its purpose and the data it uses (shown on the school's downloadable list).",
-    { app_code: z.string().max(50), approved: z.boolean().optional(), purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional() },
+    "Puts an app on (or takes it off) the approved list schools choose from, with its purpose and the data it uses (shown on the school's downloadable list). Can also change its name, Keycloak client id and return URL prefixes.",
+    { app_code: z.string().max(50), approved: z.boolean().optional(), purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(),
+      name: z.string().max(80).optional(), keycloak_client_id: z.string().max(80).optional(), return_urls: z.array(z.string().url().max(200)).max(10).optional() },
     WRITE, ({ app_code, ...body }) => ums("PUT", `/apps/${encodeURIComponent(app_code)}`, { body }));
+
+  tool("add_app", "Add an app",
+    "Adds an app that signs people in through UMS with its own Keycloak client (made first in the mrsalih realm). keycloak_client_id defaults to the app code; return_url is the app's address that UMS may send people back to after sign-up. Not approved unless approved is true (then purpose and data_used are needed). Schools then switch it on.",
+    { code: z.string().min(2).max(40), name: z.string().max(80), keycloak_client_id: z.string().max(80).optional(), return_url: z.string().url().max(200).optional(),
+      purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(), approved: z.boolean().optional() },
+    WRITE, (body) => ums("POST", "/apps", { body }));
 
   tool("list_school_apps", "A school's apps", "The approved apps and whether each is switched on at this school.",
     { school_id: id("School") }, READ, (a) => ums("GET", `/schools/${a.school_id}/apps`));
@@ -117,11 +124,11 @@ export function registerTools(server, ums) {
     WRITE, ({ school_id, app_code, enabled }) => ums("PUT", `/schools/${school_id}/apps/${encodeURIComponent(app_code)}`, { body: { enabled } }));
 
   tool("list_licensed_classes", "Classes each app licence covers at a school",
-    "For apps whose plan caps classes across the school (e.g. Materials Shop School Licence: 20): the limit, whether the school has chosen, the chosen class ids, and the school's active classes (id, name, code).",
+    "For every app switched on at the school: the class limit (null = no cap; e.g. Materials Shop School Licence: 20), whether the school has chosen, the chosen class ids, and the school's active classes (id, name, code). Not chosen = the app's own default (usually every class).",
     { school_id: id("School") }, READ, (a) => ums("GET", `/schools/${a.school_id}/licensed-classes`));
 
   tool("set_licensed_classes", "Choose the classes an app licence covers",
-    "Normally the school admin does this on UMS's school page. Sets exactly which classes the app's licence covers (at most the plan's limit). class_ids null clears the choice, and the app goes back to its own default.",
+    "Normally the school admin does this on UMS's school page. Sets exactly which classes the app covers at the school (at most the plan's limit, when it has one). class_ids null clears the choice, and the app goes back to its own default.",
     { school_id: id("School"), app_code: z.string().max(50), class_ids: z.array(z.string().uuid()).max(500).nullable() },
     WRITE, ({ school_id, app_code, class_ids }) => ums("PUT", `/schools/${school_id}/licensed-classes/${encodeURIComponent(app_code)}`, { body: { class_ids } }));
 

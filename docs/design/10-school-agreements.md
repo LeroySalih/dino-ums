@@ -222,13 +222,18 @@ with a school ID and a PIN card (`POST /v1/classes/{id}/pupils` with
 
 ## Classes each licence covers (Dec 5 2026)
 
+Update (Leroy, Dec 5 2026, "each app can have different classes"): the list
+is shown for **every** switched-on app, not only capped ones. An app with no
+cap can cover any number of classes; until the school chooses, it covers every
+class. Each app has its own choice. Apps honour it by reading `licensed`.
+
 Some plans cap the classes an app serves across a whole school (features
 `max_classes` + `max_classes_scope: "school"`; the Materials Shop School
 Licence, and the base School plan since migration 017, cover 20). Leroy
 decided the school chooses those classes in UMS, not in each app:
 
 - The school admin page `/school/<id>` has a "Classes <app> covers" list for
-  each switched-on app with such a cap: tick up to the limit, save, or clear
+  each switched-on app: tick (up to the limit, where there is one), save, or clear
   the choice. The site admin page `/admin/schools/<id>` has the same list, and
   the connector has `list_licensed_classes` / `set_licensed_classes`.
 - Stored in `school_app_class_choice` (the school has chosen) and
@@ -239,3 +244,11 @@ decided the school chooses those classes in UMS, not in each app:
   chosen), and `GET /v1/me/licensed-classes[?app=]` gives, per school of the
   person, `{school_id, limit, chosen, class_ids}`. Until a school chooses, the
   app uses its own default.
+
+## More apps (Dec 5 2026)
+
+Database Practice (`db-sim`) and Kerf (`kerf-sabre`) are approved apps
+(migration 019), off at every school until its admin switches them on. UMS
+maps a Keycloak client to an app through `app.keycloak_client_id` (`UMS_APPS`
+still wins where set), so the site admin adds future apps at `/admin/apps`
+("Add an app") or with the connector's `add_app`, with no code change.

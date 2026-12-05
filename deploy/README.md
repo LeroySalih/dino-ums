@@ -151,6 +151,24 @@ scripts/app-signup.sh dino https://dino.mr-salih.org/                    # where
 scripts/app-signup.sh material-shop https://materials.mr-salih.org/
 ```
 
+### Adding an app
+
+DINO, the Materials Shop, Database Practice (`db-sim`) and Kerf (`kerf-sabre`)
+are in UMS's app list (migration 019). Another app needs no code change:
+
+1. Keycloak admin console, realm `mrsalih`, Clients, Create client: client id
+   (usually the app code), client authentication on, standard flow, PKCE S256,
+   the app's redirect URI and web origin.
+2. UMS site admin, `https://UMS_DOMAIN/admin/apps`, **Add an app**: app code,
+   name, Keycloak client id, the app's address, purpose and data used, approved.
+   (Or the connector's `add_app`.) The app asks for context tokens with that
+   client; their `aud` is the app code.
+3. Each school admin switches it on, and can choose which classes it covers.
+
+UMS finds an app by its Keycloak client id in the app table. `UMS_APPS` in
+`.env` is only needed where a client id differs from the table (today
+`dino=dino`, since the testbed's DINO client is `dino-lite`).
+
 Keycloak must be able to send email (Realm settings, Email), since new
 accounts confirm their email. UMS emails school invitations with the same
 settings: `enable-signup.sh` copies them from Keycloak into `.env` as

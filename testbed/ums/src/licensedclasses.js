@@ -1,10 +1,12 @@
 // Which classes an app's school licence covers (Leroy, Dec 5 2026;
 // docs/design/10-school-agreements.md, "Classes each licence covers").
 //
-// Some plans cap the classes an app serves across a whole school (features
-// max_classes + max_classes_scope = "school": the Materials Shop School Licence
-// covers 20). A school admin chooses those classes on UMS's school page
-// (/school/:id). Apps read the choice with a context token:
+// Each app switched on at a school can cover different classes (Leroy, Dec 5
+// 2026: "each app can have different classes"). A school admin chooses them on
+// UMS's school page (/school/:id). Some plans also cap how many classes an app
+// serves across the school (features max_classes + max_classes_scope =
+// "school": the Materials Shop School Licence covers 20); other apps have no
+// cap. Apps read the choice with a context token:
 //   GET /v1/me/classes            each class has `licensed`: true/false, or null
 //                                 when the school hasn't chosen for that app
 //   GET /v1/me/licensed-classes   per school: chosen, limit, class_ids
@@ -39,13 +41,12 @@ export async function choiceFor(db, schoolId, appCode) {
   return { chosen: Boolean(row), changed_at: row?.changed_at ?? null, class_ids: ids };
 }
 
-/** The apps switched on at the school whose plan caps classes across the school, with their choice. */
-export async function limitedApps(db, school) {
+/** Every app switched on at the school, with its class limit (null = no cap) and its choice. */
+export async function classChoiceApps(db, school) {
   const out = [];
   for (const a of await schoolApps(db, school.id)) {
     if (!a.enabled) continue;
     const limit = await classLimit(db, school.group_id, a.app);
-    if (limit === null) continue;
     out.push({ app: a.app, name: a.name, limit, ...(await choiceFor(db, school.id, a.app)) });
   }
   return out;
@@ -62,14 +63,13 @@ export async function setLicensedClasses(db, { schoolId, appCode, classIds, acto
   const app = (await schoolApps(db, schoolId)).find((a) => a.app === appCode && a.enabled);
   if (!app) throw fail(404, "app_not_enabled", "That app is not switched on at this school");
   const limit = await classLimit(db, s.group_id, appCode);
-  if (limit === null) throw fail(409, "no_class_limit", `${app.name} has no class limit at this school, so every class is covered`);
   const before = await choiceFor(db, schoolId, appCode);
   if (classIds === null) {
     await db.query(`delete from class_app_licence l using class c where c.id = l.class_id and c.school_id = $1 and l.app_code = $2`, [schoolId, appCode]);
     await db.query(`delete from school_app_class_choice where school_id = $1 and app_code = $2`, [schoolId, appCode]);
   } else {
     const want = [...new Set(classIds.map(String))];
-    if (want.length > limit) throw fail(409, "too_many_classes", `${app.name}'s licence covers ${limit} classes. You picked ${want.length}.`);
+    if (limit !== null && want.length > limit) throw fail(409, "too_many_classes", `${app.name}'s licence covers ${limit} classes. You picked ${want.length}.`);
     const ok = want.length ? (await db.query(
       `select id from class where school_id = $1 and status = 'active' and id::text = any($2::text[])`, [schoolId, want])).rows.map((r) => r.id) : [];
     if (ok.length !== want.length) throw fail(400, "bad_class", "Some of those classes are not active classes of this school");
