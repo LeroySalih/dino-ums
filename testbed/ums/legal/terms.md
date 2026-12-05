@@ -88,14 +88,15 @@ Do not type personal data into these apps, for example a name in a file title.
 5. Paddle sends the refund to the card or account that you paid with.
 6. These terms do not change your legal rights as a consumer.
 
-## 10. When a school licence ends
+## 10. When a school data agreement ends
 
-1. When a school licence ends, we keep the school data for 12 months. The data is read-only during this time.
+1. When the data agreement of a school ends, we keep the school data for 12 months. The data is read-only during this time. This applies to schools on all plans, also the free plan.
 2. A school administrator can export all school data.
 3. A teacher can export only the data of their own classes. We send the export link to the school email address of the teacher. The link operates one time. The link stops after one day or less. The teacher must sign in to use it.
 4. Pupils can download their own work.
-5. If the school renews in the 12 months, we restore all data.
+5. If the school signs a new data agreement in the 12 months, we restore all data.
 6. After 12 months, we delete the school data. We keep the audit log for longer. Our Privacy Statement gives the period.
+7. When only a paid plan ends, the data agreement continues. The school goes back to the free plan and keeps its data. Section 9 tells you more.
 
 ## 11. Your content
 

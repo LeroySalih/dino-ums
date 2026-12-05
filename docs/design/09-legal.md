@@ -60,7 +60,7 @@ guest files, games with random player names such as red-wood-fox, file-only
 work in Kerf/db-sim with nothing kept on the server or in the browser) or works
 **under a school agreement** (verified school, data agreement, approved-apps
 list). No unverified or solo teachers; school licences only, no teacher plans.
-After a school licence ends: 12 months read-only and exportable, then deleted.
+After a school's DATA AGREEMENT ends (any plan, also free; Leroy Dec 5 05:17): 12 months read-only and exportable, then deleted. A paid plan ending alone only drops the school to the free plan.
 
 Not built yet, so the documents must not go live until it is:
 

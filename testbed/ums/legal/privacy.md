@@ -91,13 +91,13 @@ We use these services. Each service gets only the data that it needs.
 | Data | How long |
 |---|---|
 | Game results | Until the game ends |
-| School data after a school licence ends | 12 months, read-only. Then we delete it. If the school renews in the 12 months, we restore all of it. |
+| School data after the school data agreement ends (all plans, also the free plan) | 12 months, read-only. Then we delete it. If the school signs a new agreement in the 12 months, we restore all of it. |
 | Staff or pupil account that the school removes | We delete it in [30 days, to be decided] |
 | Invitation and export links | One use. Export links stop after one day or less. |
 | Backups | 14 days on our server. [Period for the second copy to be decided.] |
 | Audit log | [Period to be decided by a lawyer]. We keep it for longer than other data, for security and legal reasons. |
 
-When a school licence ends:
+When the data agreement of a school ends:
 
 1. A school administrator can export all school data.
 2. A teacher can export the data of their own classes. We send the export link to the school email address of the teacher. The teacher must sign in to use the link.
