@@ -186,6 +186,7 @@ export const footer = () => `<footer class="dino-foot"><div class="dino-foot-inn
 function homePage(res) {
   shell(res, { title: "Accounts", wide: true, body: `
 <section class="lg-home">
+<p class="kp-alert kp-alert-warning lg-pilot" role="note"><strong>This is a pilot site.</strong> This app is undergoing testing.</p>
 <p class="dino-eyebrow">One account for every app</p>
 <h1 class="lg-h1">Your mr-salih.org account</h1>
 <p class="lg-lead">Schools use one account for each teacher and pupil in DINO, The Materials Shop, Kerf, db-sim and our other apps. We keep the data in Saudi Arabia.</p>
