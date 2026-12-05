@@ -1,55 +1,35 @@
-// Pilot schools (Leroy, Dec 5 2026): pupils only in pilot classes.
-//
-// school.rollout = 'pilot' | 'school_wide'; class.pilot marks the classes in
-// the pilot. In a pilot school a pupil can join, be let in, be given a pupil
-// card, or sign in to an app only through a pilot class. A parent signs in
-// only for a child who can. Staff are not limited.
+// Pilot schools (Leroy, Dec 5 2026). Pilot is a SCHOOL setting: while a
+// school's pilot runs (school.rollout = 'pilot', until school.pilot_until),
+// the school works normally (all classes, all pupils) even before it is
+// verified and before a data agreement is recorded. Then the school is
+// verified, signs its agreement and simply carries on. After the pilot's last
+// day, the usual rules apply: verified, with a data agreement in force.
 import { audit } from "./people.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
-/** Throws unless the class can take pupils (school-wide school, or a pilot class). */
-export async function requirePilotClass(db, classId) {
-  const c = (await db.query(`select c.pilot, s.rollout from class c join school s on s.id = c.school_id where c.id = $1`, [classId])).rows[0];
-  if (c && c.rollout === "pilot" && !c.pilot) throw fail(403, "class_not_in_pilot", "This school is running a pilot, and this class is not part of it yet");
-}
+/** SQL: school `a` is running a pilot today (Riyadh date). */
+export const pilotRunning = (a = "s") =>
+  `(${a}.rollout = 'pilot' and (${a}.pilot_until is null or ${a}.pilot_until >= (now() at time zone 'Asia/Riyadh')::date))`;
+/** SQL: school `a` can have staff, classes and pupils: verified, or in a running pilot. */
+export const schoolOpen = (a = "s") => `(${a}.verification = 'verified' or ${pilotRunning(a)})`;
 
-/**
- * Can this person (a pupil, or a parent) sign in? True if any pupil place they
- * have (or a child has) is at a school-wide school or in a pilot class.
- * People with no pupil place and no children are not limited here.
- */
-export async function pupilMaySignIn(db, personId) {
-  const r = (await db.query(
-    `with who as (
-       select $1::uuid as pid
-       union select g.pupil_person_id from guardianship g where g.guardian_person_id = $1 and g.status = 'active'),
-     places as (
-       select m.person_id, s.rollout,
-              exists (select 1 from class_member cm join class c on c.id = cm.class_id
-                       where cm.person_id = m.person_id and cm.role = 'pupil' and cm.status = 'active'
-                         and c.school_id = s.id and c.status = 'active' and c.pilot) as in_pilot_class
-         from membership m join school s on s.id = m.school_id
-        where m.person_id in (select pid from who) and m.role = 'pupil' and m.status = 'active')
-     select count(*)::int as places, count(*) filter (where rollout = 'school_wide' or in_pilot_class)::int as allowed from places`, [personId])).rows[0];
-  return r.places === 0 || r.allowed > 0;
-}
+const riyadhToday = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+const ymd = (d) => (d instanceof Date ? new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10) : String(d).slice(0, 10));
+/** The same as schoolOpen, for a school row. */
+export const isPilotRunning = (s) => s?.rollout === "pilot" && (!s.pilot_until || ymd(s.pilot_until) >= riyadhToday());
+export const isSchoolOpen = (s) => s?.verification === "verified" || isPilotRunning(s);
 
-export async function setSchoolRollout(db, { schoolId, rollout, actor }) {
+/** pilot_until: 'YYYY-MM-DD', the last day of the pilot (Riyadh time); null = no end date. */
+export async function setSchoolRollout(db, { schoolId, rollout, pilotUntil = null, actor }) {
   if (!["pilot", "school_wide"].includes(rollout)) throw fail(400, "bad_request", "rollout must be pilot or school_wide");
-  const s = (await db.query(`select id, group_id, rollout from school where id = $1 and not is_personal for update`, [schoolId])).rows[0];
+  if (pilotUntil != null && !/^\d{4}-\d{2}-\d{2}$/.test(String(pilotUntil))) throw fail(400, "bad_request", "pilot_until must be a date, e.g. 2027-06-30");
+  if (rollout !== "pilot") pilotUntil = null;
+  const s = (await db.query(`select id, group_id, rollout, pilot_until from school where id = $1 and not is_personal for update`, [schoolId])).rows[0];
   if (!s) throw fail(404, "not_found", "No such school");
-  await db.query(`update school set rollout = $2 where id = $1`, [schoolId, rollout]);
+  await db.query(`update school set rollout = $2, pilot_until = $3 where id = $1`, [schoolId, rollout, pilotUntil]);
   await audit(db, { actorAccount: actor.accountId ?? null, actorPerson: actor.personId ?? null, capacity: actor.capacity ?? null, via: actor.via,
-    groupId: s.group_id, action: "school.rollout", targetType: "school", targetId: schoolId, before: { rollout: s.rollout }, after: { rollout } });
-  return { school_id: schoolId, rollout };
-}
-
-export async function setClassPilot(db, { classId, pilot, actor }) {
-  const c = (await db.query(`select id, group_id, school_id, pilot from class where id = $1 for update`, [classId])).rows[0];
-  if (!c) throw fail(404, "not_found", "No such class");
-  await db.query(`update class set pilot = $2 where id = $1`, [classId, !!pilot]);
-  await audit(db, { actorAccount: actor.accountId ?? null, actorPerson: actor.personId ?? null, capacity: actor.capacity ?? null, via: actor.via,
-    groupId: c.group_id, action: pilot ? "class.pilot_on" : "class.pilot_off", targetType: "class", targetId: classId });
-  return { class_id: classId, school_id: c.school_id, pilot: !!pilot };
+    groupId: s.group_id, action: "school.rollout", targetType: "school", targetId: schoolId,
+    before: { rollout: s.rollout, pilot_until: s.pilot_until }, after: { rollout, pilot_until: pilotUntil } });
+  return { school_id: schoolId, rollout, pilot_until: pilotUntil };
 }

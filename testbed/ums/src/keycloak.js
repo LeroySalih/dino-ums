@@ -86,3 +86,9 @@ export async function setPassword(userId, value, { temporary = false } = {}) {
   const res = await call("PUT", `${admin}/users/${userId}/reset-password`, { type: "password", value, temporary });
   if (res.status !== 204) throw new Error(`keycloak set password: ${res.status}`);
 }
+
+/** Ends one Keycloak sign-in session (all apps using it are signed out). */
+export async function deleteSession(sessionId) {
+  const res = await call("DELETE", `${admin}/sessions/${encodeURIComponent(sessionId)}`);
+  if (res.status !== 204 && res.status !== 404) throw new Error(`keycloak delete session: ${res.status}`);
+}

@@ -17,15 +17,17 @@ import { appsCsv, confirmEmailCheck, currentAgreementVersion, endAgreement, find
 import { agreementView, schoolAccess } from "./schools.js";
 import { endWebSession, readWebSession, safeNext, sweepWebSessions } from "./websession.js";
 import { startKeycloak } from "./signup.js";
+import * as keycloak from "./keycloak.js";
 import { markNoticesSeen, unseenNotices } from "./notices.js";
-import { setClassPilot } from "./pilot.js";
 import { agreementState } from "./agreements.js";
 import { findExport, requestTeacherExport, schoolExport, selfExport, useExport } from "./exports.js";
 
 export { sweepWebSessions };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : "");
+const day = (d) => (d ? (d instanceof Date ? new Date(d.getTime() - d.getTimezoneOffset() * 60000) : new Date(d)).toISOString().slice(0, 10) : "");
+const longDay = (d) => (d ? new Date(`${day(d)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "");
+const riyadhToday = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const web = express.Router();
@@ -59,16 +61,27 @@ async function ctxFor(account, schoolId) {
 
 web.get("/account/sign-in", (req, res) => startKeycloak(res, { kind: "web", nextPath: safeNext(req.query.next) }));
 
+// Ends the Keycloak sign-in session as well as UMS's own (tests replace this).
+let endKeycloakSession = (sid) => keycloak.deleteSession(sid);
+export const _setEndKeycloakSession = (fn) => { endKeycloakSession = fn; };
+
 web.get("/account/sign-out", async (req, res) => {
-  await endWebSession(pool, req, res);
+  const sid = await endWebSession(pool, req, res);
+  let ended = true;
+  // Without this, "Sign in" would let the person straight back in, on a shared
+  // school computer too (Leroy, Dec 5 2026). It also signs them out of the
+  // apps that share the same sign-in.
+  if (sid) await endKeycloakSession(sid).catch((e) => { ended = false; console.error("[web] sign-out:", e.message); });
   shell(res, { title: "Signed out", body: `<article class="lg-doc"><h1 class="lg-h1">Signed out</h1>
-<p>You're signed out of this site. Close the browser on a shared computer.</p></article>` });
+${ended ? `<p>You're signed out of your mr-salih.org account, here and in the apps on this browser. You'll need your password to sign in again.</p>`
+  : `<p class="kp-alert kp-alert-warning" role="alert">You're signed out of this page, but we couldn't end your sign-in everywhere. Close the browser, especially on a shared computer.</p>`}
+<p><a class="kp-btn kp-primary lg-inline-btn" href="/">Home</a></p></article>` });
 });
 
 web.get("/account", signedIn, async (req, res) => {
   const a = req.web.account;
   const schools = (await pool.query(
-    `select s.id, s.name, s.group_id, s.verification, s.rollout, array_agg(distinct m.role order by m.role) as roles
+    `select s.id, s.name, s.group_id, s.verification, s.rollout, s.pilot_until, array_agg(distinct m.role order by m.role) as roles
        from person p join membership m on m.person_id = p.id and m.status = 'active'
        join school s on s.id = m.school_id and not s.is_personal
       where p.account_id = $1 and p.status = 'active' group by s.id order by s.name`, [a.id])).rows;
@@ -100,12 +113,15 @@ ${teaching.map((s) => `<form method="post" action="/account/exports">${csrf}<inp
 
 /** One line for a school's status: rollout, verification and data agreement. */
 export function schoolStatus(s) {
-  const rollout = s.rollout === "pilot" ? "Pilot (only pilot classes use the apps)" : "School-wide";
+  const pilotOn = s.rollout === "pilot" && (!s.pilot_until || day(s.pilot_until) >= riyadhToday());
+  const rollout = pilotOn ? `Pilot${s.pilot_until ? ` until ${longDay(s.pilot_until)}` : ""}`
+    : s.rollout === "pilot" ? `Pilot ended ${longDay(s.pilot_until)}` : "School-wide";
   const verified = { verified: "verified", unverified: "not verified yet", rejected: "not verified" }[s.verification] ?? s.verification;
   const st = s.data?.state;
   const agreement = st === "active" ? `data agreement in force${s.data.agreement?.is_interim ? " (interim)" : ""}`
     : st === "read_only" ? `data agreement ended, read-only until ${day(s.data.read_only_until)}`
-    : st === "expired" ? "data agreement ended, data due for deletion" : "no data agreement yet";
+    : st === "expired" ? "data agreement ended, data due for deletion"
+    : st === "pilot" ? "no data agreement yet (not needed during the pilot)" : "no data agreement yet";
   return `${rollout} · ${verified} · ${agreement}`;
 }
 
@@ -125,6 +141,7 @@ async function schoolPageAccess(req, res) {
 const STATE_TEXT = {
   active: "In force.",
   none: "Not signed yet. Pupils can't use the apps until a school admin signs it.",
+  pilot: "Not signed yet. During the pilot, all classes can use the apps without it. After the pilot, a school admin must sign it.",
   read_only: "Ended. The school's data is read-only, and you can export it. It will be deleted on the date below unless the school signs again.",
   expired: "Ended over 12 months ago. The data is due for deletion.",
 };
@@ -137,9 +154,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const apps = await schoolApps(pool, school.id);
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const v = currentAgreementVersion();
-  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", pilot: "Pilot classes saved." }[req.query.done];
-  const classes = school.rollout === "pilot"
-    ? (await pool.query(`select id, name, code, pilot from class where school_id = $1 and status = 'active' order by code nulls last, name`, [school.id])).rows : [];
+  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved." }[req.query.done];
   page(res, { title: school.name, wide: true, body: `<article class="lg-doc">
 <h1 class="lg-h1">${esc(school.name)}</h1>
 ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
@@ -165,10 +180,7 @@ ${ag.state !== "active" || ag.needs_new_version ? `
 ${ag.history.length > 1 ? `<h3>Earlier agreements</h3><ul>${ag.history.slice(ag.current ? 1 : 0).map((h) => `<li>Version ${esc(h.version)}, signed ${day(h.signed_at)}${h.ended_at ? `, ended ${day(h.ended_at)}` : ""}</li>`).join("")}</ul>` : ""}
 
 ${school.rollout === "pilot" ? `<h2>Pilot</h2>
-<p>${esc(school.name)} is running a pilot. Only pupils in the pilot classes ticked below can join classes and use the apps. Staff are not limited. Ask mr-salih.org to go school-wide.</p>
-<form method="post" action="/school/${school.id}/pilot-classes">${csrf}
-${classes.length ? `<ul class="lg-checklist">${classes.map((c) => `<li><label><input type="checkbox" name="class" value="${c.id}"${c.pilot ? " checked" : ""}> ${esc(c.code ? `${c.code}: ` : "")}${esc(c.name)}</label></li>`).join("")}</ul>` : "<p>No classes yet.</p>"}
-<button class="kp-btn kp-primary lg-inline-btn" type="submit">Save pilot classes</button></form>` : ""}
+<p>${esc(school.name)} is running a pilot${school.pilot_until ? ` until ${esc(longDay(school.pilot_until))}` : ""}. All classes can use the apps as normal during the pilot. After the pilot, the school needs to be verified and to sign the data agreement, and then it carries on as before.</p>` : ""}
 
 <h2>Apps</h2>
 <p>Teachers and pupils see only the apps you switch on. Each app is on mr-salih.org's approved list.</p>
@@ -316,18 +328,4 @@ web.post("/export/:token", signedIn, async (req, res) => {
     return message(res, { status: e.status, title: "Link can't be used", text: e.code === "export_other_account" ? e.message : EXPORT_GONE[e.code.slice(7)] ?? e.message });
   }
   res.set("Cache-Control", "no-store").attachment("class-export.json").json(data);
-});
-
-web.post("/school/:id/pilot-classes", signedIn, async (req, res) => {
-  const acc = await schoolPageAccess(req, res);
-  if (!acc) return;
-  const want = new Set([req.body?.class ?? []].flat());
-  await tx(async (db) => {
-    const rows = (await db.query(`select id, pilot from class where school_id = $1 and status = 'active'`, [acc.school.id])).rows;
-    for (const c of rows) {
-      if (c.pilot !== want.has(c.id)) await setClassPilot(db, { classId: c.id, pilot: want.has(c.id),
-        actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } });
-    }
-  });
-  res.redirect(303, `/school/${acc.school.id}?done=pilot`);
 });
