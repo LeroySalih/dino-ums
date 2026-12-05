@@ -242,3 +242,46 @@ test("audit log page lists changes made here", async () => {
   assert.match(html, /admin\.[a-z_.]+/);
   assert.doesNotMatch(html, /admin\.read\./, "page views are not listed");
 });
+
+test("licences: a column on the schools list and a table on the school page, per app, with status and end date", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  // No licence yet: free.
+  const page0 = await (await get(`/admin/schools/${t.school.id}`, me)).text();
+  assert.match(page0, /No licence: the school is on the free plan/);
+
+  // A running Materials Shop trial, and a base plan that lapsed.
+  await pool.query(`insert into subscription (group_id, plan_code, status, source, is_trial, scope, starts_at, ends_at)
+                    values ($1,'materials-shop-school','active','trial',true,'material-shop', now(), '2099-01-08')`, [t.groupId]);
+  await pool.query(`insert into subscription (group_id, plan_code, status, source, scope, starts_at, ends_at, ended_reason)
+                    values ($1,'school','expired','admin','*', now() - interval '60 days', '2026-11-01', 'paid_period_lapsed')`, [t.groupId]);
+
+  const list = await (await get(`/admin?q=${encodeURIComponent(t.school.name)}`, me)).text();
+  assert.match(list, /<th scope="col">Licence<\/th>/);
+  assert.match(list, /School Licence \(The Materials Shop\): trial to 2099-01-08/);
+  assert.match(list, /\(all apps\): lapsed, ended 2026-11-01/);
+
+  const res = await get(`/admin/schools/${t.school.id}`, me);
+  const html = await res.text();
+  assert.match(html, /<h2>Licences<\/h2>/);
+  assert.match(html, /materials-shop-school/);
+  assert.match(html, /<strong>Trial<\/strong>/);
+  assert.match(html, /Lapsed<br><span class="lg-small">paid period ran out/);
+  assert.match(html, /2099-01-08/);
+  assert.doesNotMatch(html, /Secretname/);
+
+  // The same data reaches the Claude connector.
+  const r = await adminOp("admin.read.school", { accountId: me.account.id, params: { id: t.school.id } });
+  assert.deepEqual(r.licences.map((l) => [l.app, l.plan_code, l.state]), [["material-shop", "materials-shop-school", "trial"], [null, "school", "lapsed"]]);
+});
+
+test("licence states: past due, paused and an active row past its end date", async () => {
+  const { licenceState } = await import("../src/admin.js");
+  const future = new Date(Date.now() + 86_400_000), past = new Date(Date.now() - 86_400_000);
+  assert.equal(licenceState({ status: "active", source: "paddle", paddle_status: "active", ends_at: future }), "active");
+  assert.equal(licenceState({ status: "active", source: "paddle", paddle_status: "past_due", ends_at: future }), "past_due");
+  assert.equal(licenceState({ status: "active", source: "admin", ends_at: null }), "active");
+  assert.equal(licenceState({ status: "active", is_trial: true, ends_at: past }), "lapsed");
+  assert.equal(licenceState({ status: "cancelled", ended_reason: "paddle_paused", ends_at: past }), "paused");
+  assert.equal(licenceState({ status: "cancelled", ended_reason: "paddle_canceled", ends_at: past }), "lapsed");
+});

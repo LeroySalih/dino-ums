@@ -175,6 +175,36 @@ const SCHOOL_LABEL = `case when s.is_personal then 'Personal school' else s.name
 const inviteView = (i) => ({ id: i.id, role: i.role, email: maskEmail(i.email), sent: Boolean(i.sent_at), expires_at: i.expires_at,
   status: i.accepted_at ? "accepted" : i.revoked_at ? "revoked" : new Date(i.expires_at) < new Date() ? "expired" : "open" });
 
+// A group's licences: per app (and its base plan for every app), the latest
+// paid or trial subscription, whether it is running or has lapsed. The
+// default free plan is not a licence. No people here: plans, statuses, dates.
+const LICENCE_STATE = { trial: "trial", active: "active", past_due: "past_due", paused: "paused", lapsed: "lapsed" };
+export function licenceState(r, now = new Date()) {
+  if (r.status !== "active") return r.ended_reason === "paddle_paused" ? LICENCE_STATE.paused : LICENCE_STATE.lapsed;
+  if (r.ends_at && new Date(r.ends_at) <= now) return LICENCE_STATE.lapsed;
+  if (r.is_trial) return LICENCE_STATE.trial;
+  if (r.paddle_status === "past_due") return LICENCE_STATE.past_due;
+  if (r.paddle_status === "paused") return LICENCE_STATE.paused;
+  return LICENCE_STATE.active;
+}
+const LICENCE_ORDER = { active: 0, trial: 1, past_due: 2, paused: 3, lapsed: 4 };
+async function groupLicences(db, groupIds) {
+  const byGroup = new Map(groupIds.map((g) => [g, []]));
+  if (!groupIds.length) return byGroup;
+  const rows = (await db.query(
+    `select distinct on (s.group_id, s.scope) s.group_id, s.scope, coalesce(a.name, 'All apps') as app_name,
+            s.plan_code, p.name as plan_name, s.status, s.source, s.is_trial, s.paddle_status, s.starts_at, s.ends_at, s.ended_reason
+       from subscription s join plan p on p.code = s.plan_code left join app a on a.code = s.scope
+      where s.group_id = any($1::uuid[]) and not p.is_default
+      order by s.group_id, s.scope, s.starts_at desc, s.id`, [groupIds])).rows;
+  for (const r of rows) {
+    byGroup.get(r.group_id)?.push({ app: r.scope === "*" ? null : r.scope, app_name: r.app_name, plan_code: r.plan_code, plan_name: r.plan_name,
+      state: licenceState(r), source: r.source, starts_at: r.starts_at, ends_at: r.ends_at, ended_reason: r.ended_reason });
+  }
+  for (const list of byGroup.values()) list.sort((x, y) => LICENCE_ORDER[x.state] - LICENCE_ORDER[y.state] || String(x.app_name).localeCompare(y.app_name));
+  return byGroup;
+}
+
 export const admin = Router();
 admin.use(adminAuth);
 
@@ -261,6 +291,8 @@ admin.get("/schools", route("admin.read.schools", async (db, req) => {
     const st = states.get(s.group_id);
     s.data_agreement = { state: st.state, is_interim: st.agreement?.is_interim ?? null, read_only_until: st.read_only_until };
   }
+  const licences = await groupLicences(db, [...states.keys()]);
+  for (const s of rows) s.licences = licences.get(s.group_id) ?? [];
   return { schools: rows };
 }));
 
@@ -290,7 +322,8 @@ admin.get("/schools/:id", route("admin.read.school", async (db, req, a) => {
   const invitations = (await db.query(
     `select id, role, email, sent_at, expires_at, accepted_at, revoked_at from invitation
       where school_id = $1 and role in ('teacher','school_admin','technician') order by expires_at desc limit 50`, [id])).rows;
-  return { school: s, school_admins, apps: await schoolApps(db, id),
+  const licences = (await groupLicences(db, [s.group_id])).get(s.group_id);
+  return { school: s, school_admins, apps: await schoolApps(db, id), licences,
     data_agreement: { state: st.state, read_only_until: st.read_only_until, needs_new_version: st.needs_new_version,
       current: st.agreement && st.state === "active" ? publicAgreement(st.agreement) : null, current_version: currentAgreementVersion(),
       history: agreements.map((r) => ({ ...publicAgreement(r), signer: r.signer ?? null, signer_person_id: r.signer_person_id, recorded: r.method === "recorded" })) },
