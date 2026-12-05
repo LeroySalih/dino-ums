@@ -101,7 +101,7 @@ export async function signAgreement(db, { groupId, accountId, personId, name, ro
  * for BISAK). The signer is a person in the group, so no name passes through
  * the admin API.
  */
-export async function recordAgreement(db, { groupId, signerPersonId, role, version = null, signedAt = null, interim = null, note = null, adminAccountId }) {
+export async function recordAgreement(db, { groupId, signerPersonId, role, version = null, signedAt = null, interim = null, note = null, adminAccountId, via = "ums-admin" }) {
   const p = (await db.query(`select id, account_id, given_name, family_name from person where id = $1 and group_id = $2`, [signerPersonId, groupId])).rows[0];
   if (!p) throw fail(400, "bad_request", "signer_person_id must be a person in this group");
   const v = version ?? currentAgreementVersion();
@@ -110,7 +110,7 @@ export async function recordAgreement(db, { groupId, signerPersonId, role, versi
   const name = [p.given_name, p.family_name].filter(Boolean).join(" ") || "(no name)";
   return insertAgreement(db, { groupId, version: v, method: "recorded", is_interim: interim ?? isPlaceholderVersion(v),
     signer_account_id: p.account_id, signer_person_id: p.id, signer_name: name, signer_role: title,
-    signed_at: signedAt, recorded_by: adminAccountId, note, actor: { accountId: adminAccountId, capacity: "platform_admin", via: "ums-admin" } });
+    signed_at: signedAt, recorded_by: adminAccountId, note, actor: { accountId: adminAccountId, capacity: "platform_admin", via } });
 }
 
 async function insertAgreement(db, a) {

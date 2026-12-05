@@ -41,10 +41,14 @@ export function registerTools(server, ums) {
     { group_id: id("Group") }, READ, (a) => ums("GET", `/groups/${a.group_id}`));
 
   tool("list_schools", "List schools",
-    "Schools (not solo teachers' personal ones) with verification state, website, email domain and member counts. Use verification=unverified to see schools waiting for approval.",
+    "Schools (not solo teachers' personal ones) with verification state, pilot, data agreement state, website, email domain and member counts. Use verification=unverified to see schools waiting for approval.",
     { verification: z.enum(["unverified", "verified", "rejected"]).optional(), group_id: id("Group").optional(),
       search: z.string().max(100).optional().describe("Part of the school name, or the start of its short code"), ...page },
     READ, (a) => ums("GET", "/schools", { query: { verification: a.verification, group_id: a.group_id, q: a.search, limit: a.limit, offset: a.offset } }));
+
+  tool("get_school", "Get a school",
+    "One school: verification details, pilot, data agreement state and history, switched-on apps, staff invitations (masked emails) and its school admins (short names).",
+    { school_id: id("School") }, READ, (a) => ums("GET", `/schools/${a.school_id}`));
 
   tool("create_school", "Create a school",
     "Creates a school, unverified, with email and pupil PIN sign-in on. Without group_id it is a standalone school in a new group of its own on the free plan; with group_id it joins that organisation.",
@@ -155,7 +159,7 @@ export function registerTools(server, ums) {
   // --- people, memberships, accounts -----------------------------------------
 
   tool("list_people", "List people",
-    "People in a group, school or class (send one of the three), as person_id + short name, with memberships, sign-in kind (email or pin) and guardian counts.",
+    "People in a group, school or class, or across UMS by 2+ letters of a first name, as person_id + short name, with memberships, sign-in kind (email or pin) and guardian counts.",
     { group_id: id("Group").optional(), school_id: id("School").optional(), class_id: id("Class").optional(),
       role: z.enum(["school_admin", "teacher", "technician", "pupil", "guardian"]).optional(),
       status: z.enum(["active", "left", "pending_deletion"]).optional(),

@@ -91,33 +91,69 @@ async function adminAuth(req, _res, next) {
   }
 }
 
+// Every handler below is also kept in `ops` by its audit action, so UMS's
+// own site admin pages (src/siteadmin.js) run exactly the same code, checks,
+// redaction and audit rows as the Claude connector. Only via_app differs.
+const ops = new Map();
+
+function toError(e) {
+  return e.status ? e : (e.code === "23505" ? fail(409, "conflict", e.detail ?? e.message)
+    : e.code === "P0001" || e.code === "23514" || e.code === "23503" ? fail(400, "bad_request", e.message) : e);
+}
+
 /**
- * Wraps a handler in a transaction plus one audit row.
+ * Runs one handler in a transaction plus one audit row.
  * handler(db, req, a) returns the JSON body; it fills `a` (target, group,
  * before/after) for the audit row. before/after stay inside UMS.
+ * req needs adminAccountId, via, params, query and body.
  */
+async function runOp(action, handler, req) {
+  const a = { targetType: null, targetId: null, groupId: null, before: null, after: null };
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    const body = await handler(client, req, a);
+    await audit(client, { actorAccount: req.adminAccountId, capacity: CAPACITY, via: req.via, action, ...a });
+    await client.query("commit");
+    return body;
+  } catch (e) {
+    await client.query("rollback").catch(() => {});
+    const err = toError(e);
+    await audit(pool, { actorAccount: req.adminAccountId, capacity: CAPACITY, via: req.via, action, ...a,
+      before: null, after: { error: err.code ?? "internal" }, outcome: (err.status ?? 500) < 500 ? "refused" : "error" }).catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** An Express handler for one admin action (Bearer token, via ums-admin). */
 function route(action, handler, { status = 200 } = {}) {
+  if (ops.has(action)) throw new Error(`admin action ${action} defined twice`);
+  ops.set(action, handler);
   return async (req, res, next) => {
-    const a = { targetType: null, targetId: null, groupId: null, before: null, after: null };
-    const client = await pool.connect();
     try {
-      await client.query("begin");
-      const body = await handler(client, req, a);
-      await audit(client, { actorAccount: req.adminAccountId, capacity: CAPACITY, via: VIA, action, ...a });
-      await client.query("commit");
-      res.status(status).json(body);
+      req.via = VIA;
+      res.status(status).json(await runOp(action, handler, req));
     } catch (e) {
-      await client.query("rollback").catch(() => {});
-      const err = e.status ? e : (e.code === "23505" ? fail(409, "conflict", e.detail ?? e.message)
-        : e.code === "P0001" || e.code === "23514" || e.code === "23503" ? fail(400, "bad_request", e.message) : e);
-      await audit(pool, { actorAccount: req.adminAccountId, capacity: CAPACITY, via: VIA, action, ...a,
-        before: null, after: { error: err.code ?? "internal" }, outcome: (err.status ?? 500) < 500 ? "refused" : "error" }).catch(() => {});
-      next(err);
-    } finally {
-      client.release();
+      next(e);
     }
   };
 }
+
+/**
+ * Runs an admin action for UMS's site admin pages. The caller has already
+ * checked that accountId is an active platform admin (src/siteadmin.js);
+ * this checks again inside UMS so a mistake there can't skip it.
+ */
+export async function adminOp(action, { accountId, params = {}, query = {}, body = {}, via = WEB_VIA }) {
+  const handler = ops.get(action);
+  if (!handler) throw new Error(`no admin action ${action}`);
+  const acc = (await pool.query(`select status, is_platform_admin from account where id = $1`, [accountId])).rows[0];
+  if (!acc || acc.status !== "active" || !acc.is_platform_admin) throw fail(403, "forbidden", "Only an active site admin can do this");
+  return runOp(action, handler, { adminAccountId: accountId, via, params, query, body });
+}
+export const WEB_VIA = "ums-admin-web";
 
 const one = async (db, sql, params, what) => {
   const row = (await db.query(sql, params)).rows[0];
@@ -135,6 +171,9 @@ const GROUP_LABEL = `case when g.kind in ('solo_teacher','personal')
   else g.name end`;
 // Same for a solo teacher's hidden personal school.
 const SCHOOL_LABEL = `case when s.is_personal then 'Personal school' else s.name end`;
+
+const inviteView = (i) => ({ id: i.id, role: i.role, email: maskEmail(i.email), sent: Boolean(i.sent_at), expires_at: i.expires_at,
+  status: i.accepted_at ? "accepted" : i.revoked_at ? "revoked" : new Date(i.expires_at) < new Date() ? "expired" : "open" });
 
 export const admin = Router();
 admin.use(adminAuth);
@@ -216,7 +255,46 @@ admin.get("/schools", route("admin.read.schools", async (db, req) => {
         and ($3::text is null or s.name ilike '%' || $3 || '%' or s.short_code ilike $3 || '%')
       order by s.name limit $4 offset $5`,
     [oneOf(q.verification, "verification", ["unverified", "verified", "rejected"]), uuid(q.group_id, "group_id"), q.q || null, limit(q), offset(q)])).rows;
+  const states = new Map();
+  for (const s of rows) {
+    if (!states.has(s.group_id)) states.set(s.group_id, await agreementState(db, s.group_id));
+    const st = states.get(s.group_id);
+    s.data_agreement = { state: st.state, is_interim: st.agreement?.is_interim ?? null, read_only_until: st.read_only_until };
+  }
   return { schools: rows };
+}));
+
+/** One school: details, data agreement, apps, staff invitations and its school admins (short names). */
+admin.get("/schools/:id", route("admin.read.school", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db,
+    `select s.id, s.group_id, s.name, s.short_code, s.verification, s.status, s.website, s.email_domain, s.country_code, s.city,
+            s.verified_at, s.verification_note, s.contact_email_confirmed_at is not null as school_email_confirmed, s.rollout, s.pilot_until,
+            g.kind as group_kind, ${GROUP_LABEL} as group_name,
+            (select count(*) from school o where o.group_id = s.group_id and not o.is_personal)::int as schools_in_group,
+            (select count(*) from class c where c.school_id = s.id and c.status = 'active')::int as classes,
+            (select coalesce(json_object_agg(role, n), '{}') from (select m.role, count(*)::int n from membership m
+                where m.school_id = s.id and m.status = 'active' group by m.role) r) as members_by_role,
+            (select count(*) from membership m where m.school_id = s.id and m.status = 'pending')::int as pending_members
+       from school s join "group" g on g.id = s.group_id where s.id = $1 and not s.is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  const st = await agreementState(db, s.group_id);
+  const agreements = (await db.query(
+    `select sa.*, short_name(p.given_name, p.family_name) as signer
+       from school_agreement sa left join person p on p.id = sa.signer_person_id
+      where sa.group_id = $1 order by sa.signed_at desc`, [s.group_id])).rows;
+  const school_admins = (await db.query(
+    `select p.id as person_id, short_name(p.given_name, p.family_name) as name
+       from membership m join person p on p.id = m.person_id
+      where m.school_id = $1 and m.role = 'school_admin' and m.status = 'active' and p.status = 'active' order by 2`, [id])).rows;
+  const invitations = (await db.query(
+    `select id, role, email, sent_at, expires_at, accepted_at, revoked_at from invitation
+      where school_id = $1 and role in ('teacher','school_admin','technician') order by expires_at desc limit 50`, [id])).rows;
+  return { school: s, school_admins, apps: await schoolApps(db, id),
+    data_agreement: { state: st.state, read_only_until: st.read_only_until, needs_new_version: st.needs_new_version,
+      current: st.agreement && st.state === "active" ? publicAgreement(st.agreement) : null, current_version: currentAgreementVersion(),
+      history: agreements.map((r) => ({ ...publicAgreement(r), signer: r.signer ?? null, signer_person_id: r.signer_person_id, recorded: r.method === "recorded" })) },
+    invitations: invitations.map(inviteView) };
 }));
 
 /** Creates a school. Without group_id, it is a standalone school: a new group of kind "school" on the free plan. */
@@ -351,8 +429,9 @@ admin.get("/people", route("admin.read.people", async (db, req, a) => {
   const groupId = uuid(q.group_id, "group_id");
   const schoolId = uuid(q.school_id, "school_id");
   const classId = uuid(q.class_id, "class_id");
-  if (!groupId && !schoolId && !classId) throw fail(400, "bad_request", "send group_id, school_id or class_id");
-  Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : "group", targetId: classId ?? schoolId ?? groupId });
+  // Across all of UMS by the start of a first name (2+ letters), or within a group, school or class.
+  if (!groupId && !schoolId && !classId && String(q.first_name ?? "").trim().length < 2) throw fail(400, "bad_request", "send group_id, school_id, class_id or 2+ letters of a first_name");
+  if (groupId || schoolId || classId) Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : "group", targetId: classId ?? schoolId ?? groupId });
   const role = oneOf(q.role, "role", ["school_admin", "teacher", "technician", "pupil", "guardian"]);
   const rows = (await db.query(
     `select p.id as person_id, short_name(p.given_name, p.family_name) as name, p.group_id, p.status,
@@ -373,7 +452,7 @@ admin.get("/people", route("admin.read.people", async (db, req, a) => {
         and ($5::text is null or p.status = $5)
         and ($6::text is null or p.given_name ilike $6 || '%')
       order by p.given_name, p.family_name, p.id limit $7 offset $8`,
-    [groupId, schoolId, classId, role, oneOf(q.status, "status", ["active", "left", "pending_deletion"]), q.first_name || null, limit(q), offset(q)])).rows;
+    [groupId, schoolId, classId, role, oneOf(q.status, "status", ["active", "left", "pending_deletion"]), String(q.first_name ?? "").trim() || null, limit(q), offset(q)])).rows;
   return { people: rows };
 }));
 
@@ -699,7 +778,7 @@ admin.post("/invitations", route("admin.invitation.create", async (db, req, a) =
   const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
   const role = oneOf(b.role, "role", ROLES) ?? "teacher";
   const made = await createInvitation(db, { schoolId, email: need(b.email, "email"), role,
-    actor: { acct: req.adminAccountId, capacity: CAPACITY, via: VIA } });
+    actor: { acct: req.adminAccountId, capacity: CAPACITY, via: req.via } });
   const emailed = await sendInvitation(db, made);
   Object.assign(a, { targetType: "invitation", targetId: made.invitation.id, groupId: made.school.group_id,
     after: { school: schoolId, role, email: maskEmail(made.invitation.email), emailed } });
@@ -713,8 +792,7 @@ admin.get("/invitations", route("admin.read.invitations", async (db, req) => {
   const rows = (await db.query(
     `select id, role, email, sent_at, expires_at, accepted_at, revoked_at from invitation
       where school_id = $1 and role in ('teacher','school_admin','technician') order by expires_at desc limit 200`, [schoolId])).rows;
-  return { invitations: rows.map((i) => ({ id: i.id, role: i.role, email: maskEmail(i.email), sent: Boolean(i.sent_at), expires_at: i.expires_at,
-    status: i.accepted_at ? "accepted" : i.revoked_at ? "revoked" : new Date(i.expires_at) < new Date() ? "expired" : "open" })) };
+  return { invitations: rows.map(inviteView) };
 }));
 
 admin.post("/invitations/:id/revoke", route("admin.invitation.revoke", async (db, req, a) => {
@@ -776,7 +854,7 @@ admin.post("/groups/:id/agreements", route("admin.agreement.record", async (db, 
   Object.assign(a, { targetType: "group", targetId: id, groupId: id });
   const row = await recordAgreement(db, { groupId: id, signerPersonId: uuid(need(b.signer_person_id, "signer_person_id"), "signer_person_id"),
     role: b.signer_role, version: b.version?.trim() || null, signedAt: date(b.signed_at, "signed_at"), interim: typeof b.interim === "boolean" ? b.interim : null,
-    note: b.note?.trim() || null, adminAccountId: req.adminAccountId });
+    note: b.note?.trim() || null, adminAccountId: req.adminAccountId, via: req.via });
   a.after = { agreement: row.id, version: row.version, is_interim: row.is_interim };
   return { agreement: row, state: (await agreementState(db, id)).state };
 }, { status: 201 }));
@@ -785,7 +863,7 @@ admin.post("/groups/:id/agreements/end", route("admin.agreement.end", async (db,
   const id = uuid(req.params.id, "group id");
   Object.assign(a, { targetType: "group", targetId: id, groupId: id });
   const s = await endAgreement(db, { groupId: id, reason: need(req.body?.reason?.trim(), "reason"),
-    actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: VIA } });
+    actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
   return { group_id: id, state: s.state, read_only_until: s.read_only_until };
 }));
 
@@ -826,7 +904,7 @@ admin.put("/schools/:id/apps/:code", route("admin.school_app.set", async (db, re
   if (typeof req.body?.enabled !== "boolean") throw fail(400, "bad_request", "enabled must be true or false");
   const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
   Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
-  return await setSchoolApp(db, { schoolId: id, appCode: req.params.code, enabled: req.body.enabled, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: VIA } });
+  return await setSchoolApp(db, { schoolId: id, appCode: req.params.code, enabled: req.body.enabled, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
 }));
 
 // --- pilot schools --------------------------------------------------------------------------
@@ -836,6 +914,6 @@ admin.put("/schools/:id/rollout", route("admin.school.rollout", async (db, req, 
   const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
   Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
   const rollout = oneOf(req.body?.rollout, "rollout", ["pilot", "school_wide"], { required: true });
-  return await setSchoolRollout(db, { schoolId: id, rollout, pilotUntil: req.body?.pilot_until ?? null, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: VIA } });
+  return await setSchoolRollout(db, { schoolId: id, rollout, pilotUntil: req.body?.pilot_until ?? null, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
 }));
 
