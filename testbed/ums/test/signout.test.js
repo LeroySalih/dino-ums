@@ -57,3 +57,13 @@ test("if Keycloak can't end the session, the page says so", async () => {
   assert.match(await out.text(), /couldn't end your sign-in everywhere/);
   assert.equal((await get("/account", cookie)).status, 303);
 });
+
+test("nothing signed-in is cached, and UMS's own sign-in always asks for the password", async () => {
+  _setEndKeycloakSession(async () => {});
+  const cookie = await signedIn(randomUUID());
+  assert.equal((await get("/account", cookie)).headers.get("cache-control"), "no-store");
+  assert.equal((await get("/account/sign-out", cookie)).headers.get("cache-control"), "no-store");
+  const go = await get("/account/sign-in?next=/account");
+  assert.equal(go.status, 303);
+  assert.equal(new URL(go.headers.get("location"), base).searchParams.get("prompt"), "login");
+});

@@ -72,7 +72,7 @@ web.get("/account/sign-out", async (req, res) => {
   // school computer too (Leroy, Dec 5 2026). It also signs them out of the
   // apps that share the same sign-in.
   if (sid) await endKeycloakSession(sid).catch((e) => { ended = false; console.error("[web] sign-out:", e.message); });
-  shell(res, { title: "Signed out", body: `<article class="lg-doc"><h1 class="lg-h1">Signed out</h1>
+  shell(res, { title: "Signed out", noStore: true, body: `<article class="lg-doc"><h1 class="lg-h1">Signed out</h1>
 ${ended ? `<p>You're signed out of your mr-salih.org account, here and in the apps on this browser. You'll need your password to sign in again.</p>`
   : `<p class="kp-alert kp-alert-warning" role="alert">You're signed out of this page, but we couldn't end your sign-in everywhere. Close the browser, especially on a shared computer.</p>`}
 <p><a class="kp-btn kp-primary lg-inline-btn" href="/">Home</a></p></article>` });
