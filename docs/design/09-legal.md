@@ -54,7 +54,7 @@ checked for sentence length with a script, not with an STE dictionary checker.
 ## What the documents describe
 
 The agreed Dec 5 design: unverified and verified teachers, the four pupil
-routes (guest, class game, unverified class with username only, verified
+routes (guest, "Unverified teacher - game", "Unverified teacher - work", verified
 school), logged teacher resets of pupil passwords, auto-delete of unused
 unverified classes, the 12-month read-only period after a school licence ends
 (replacing the 90-day rule), and the processors Resend and Paddle outside the

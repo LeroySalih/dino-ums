@@ -40,8 +40,8 @@ The data that we keep changes with the way that the pupil uses the app.
 | How the pupil uses the app | Data that we keep |
 |---|---|
 | **Guest** (no account) | None. The work stays in the browser on the device. |
-| **Class game** in The Materials Shop (no account) | The nickname and the answers, only while the game operates. We delete them when the game ends. |
-| **Class of an unverified teacher** (Kerf, db-sim) | A UMS ID, the username, the class and the work that the pupil saves. We do not ask for a name or an email address. We do not make progress reports. We do not connect the work to other classes. |
+| **Unverified teacher - game** (The Materials Shop, no account) | The nickname and the answers, only while the game operates. We delete them when the game ends. |
+| **Unverified teacher - work** (Kerf, db-sim) | A UMS ID, the username, the class and the work that the pupil saves. We do not ask for a name or an email address. We do not make progress reports. We do not connect the work to other classes. |
 | **Class of a verified school** | The details that the school gives, for example the name, a school ID or an email address. Also the classes and summaries of activity: sign-ins, activities started and completed, and scores. |
 
 1. A pupil password is kept only in an encrypted form. We cannot read it.
@@ -78,8 +78,8 @@ We use these services. Each service gets only the data that it needs.
 
 | Data | How long |
 |---|---|
-| Class of an unverified teacher | Until the last teacher leaves the class, or until nobody uses the class for [90 days, to be decided]. Then we delete it. |
-| Class game | Until the game ends |
+| Class for "Unverified teacher - work" | Until the last teacher leaves the class, or until nobody uses the class for [90 days, to be decided]. Then we delete it. |
+| Game for "Unverified teacher - game" | Until the game ends |
 | School data after a school licence ends | 12 months, read-only. Then we delete it. If the school renews in the 12 months, we restore all of it. |
 | Teacher account after you close it | We delete it in [30 days, to be decided] |
 | Sign-up, invitation and export links | One use. Export links stop after one day or less. |

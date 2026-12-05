@@ -47,7 +47,7 @@ Each teacher account has one of two statuses: unverified or verified.
 5. Only verified teachers and verified schools can keep and see pupil history.
 6. DINO operates only with verified schools.
 7. When the last teacher leaves a class, we delete the class and all of its data. We cannot recover this data. Add a co-teacher if you want another teacher to keep the class.
-8. If nobody uses a class of an unverified teacher for [90 days, to be decided], we delete the class. We send an email to the teacher before we delete the class.
+8. If nobody uses an "Unverified teacher - work" class for [90 days, to be decided], we delete the class. We send an email to the teacher before we delete the class.
 
 ## 4. Schools
 
@@ -62,8 +62,8 @@ Each teacher account has one of two statuses: unverified or verified.
 Pupils do not accept these terms. The teacher or the school that uses an app with pupils accepts these terms for that use. Pupils use the apps in one of these four ways:
 
 1. **Guest.** The pupil does not have an account. The app keeps the work only in the browser on the device. We do not receive this work.
-2. **Class game** (The Materials Shop). The pupil types a game code and a nickname. The pupil does not have an account. The teacher can remove a pupil before the game starts. We delete the results when the game ends.
-3. **Class of an unverified teacher** (Kerf and db-sim). The pupil types a class code. Then the pupil makes a username and a password. We do not ask for a name or an email address. The pupil gets a UMS ID. We keep the work that the pupil saves. We do not make progress reports. We do not connect the work to other classes.
+2. **Unverified teacher - game** (The Materials Shop). The pupil types a game code and a nickname. The pupil does not have an account. The teacher can remove a pupil before the game starts. We delete the results when the game ends.
+3. **Unverified teacher - work** (Kerf and db-sim). The pupil types a class code. Then the pupil makes a username and a password. We do not ask for a name or an email address. The pupil gets a UMS ID. We keep the work that the pupil saves. We do not make progress reports. We do not connect the work to other classes.
 4. **Class of a verified school.** The school gives the details of the pupil, for example the name, a school ID or an email address. The school and its verified teachers can see the history of the pupil across apps.
 
 You must use the correct way for the age of your pupils and for the rules of your school.
