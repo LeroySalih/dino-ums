@@ -192,7 +192,6 @@ function homePage(res) {
 <p class="lg-lead">Schools use one account for each teacher and pupil in DINO, The Materials Shop, Kerf, db-sim and our other apps. We keep the data in Saudi Arabia.</p>
 <div class="lg-actions">
 <a class="kp-btn kp-primary lg-btn" href="/account">Sign in to my account</a>
-<a class="kp-btn kp-secondary lg-btn" href="/join">Join a class with a code</a>
 </div>
 <p class="lg-small"><strong>Teachers:</strong> there is no public sign-up. Your school invites you with an email to your school address. After that, sign in here to see your account and, for school admins, your school.</p>
 <p class="lg-small"><strong>Pupils:</strong> you can use most apps as a guest. We keep nothing about guests. Your teacher gives you a class code when your school uses accounts.</p>
