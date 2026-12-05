@@ -72,3 +72,25 @@ test("schools are school-wide unless set to pilot", async () => {
   assert.equal(s.rollout, "school_wide");
   await assert.rejects(tx((db) => pl.setSchoolRollout(db, { schoolId: randomUUID(), rollout: "beta", actor: {} })), (e) => e.status === 400);
 });
+
+test("the account page shows each school once, with its status (pilot, verified, agreement)", async () => {
+  const express = (await import("express")).default;
+  const { createHash, randomBytes } = await import("node:crypto");
+  const { web } = await import("../src/web.js");
+  const t = await pilotSchool();
+  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'school_admin','active')`, [t.teacherPerson, t.school.id]);
+  const app = express();
+  app.use(web);
+  const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  try {
+    const token = randomBytes(32).toString("base64url");
+    await pool.query(`insert into web_session (id_hash, account_id, csrf, expires_at) values ($1,$2,'x', now() + interval '1 hour')`,
+      [createHash("sha256").update(token).digest("hex"), t.ctx.acct]);
+    const html = await (await fetch(`http://127.0.0.1:${server.address().port}/account`, { headers: { cookie: `ums_web=${token}` } })).text();
+    assert.match(html, /School admin, Teacher/);
+    assert.match(html, /Status: Pilot \(only pilot classes use the apps\) · verified · data agreement in force/);
+    assert.equal(html.split(t.school.name).length - 1, 2, "school named once in the list (plus the export button)");
+  } finally {
+    server.close();
+  }
+});
