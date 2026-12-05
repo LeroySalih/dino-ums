@@ -129,8 +129,10 @@ async function contextAuth(req, _res, next) {
 // --- session and context ---------------------------------------------------
 
 app.get("/health", async (_req, res) => {
-  await query("select 1");
-  res.json({ ok: true });
+  // schema = the newest database migration applied: a quick way to see which
+  // version is live (e.g. 016_pilot_until.sql = PR 29 or later).
+  const m = (await query("select max(name) as name from schema_migrations")).rows[0];
+  res.set("Cache-Control", "no-store").json({ ok: true, schema: m?.name ?? null });
 });
 
 app.get("/.well-known/jwks.json", async (_req, res) => {

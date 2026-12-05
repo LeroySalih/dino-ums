@@ -162,8 +162,8 @@ export function parseAgree(value) {
 // --- pages ------------------------------------------------------------------
 
 /** The site page frame. signedIn pages are never cached and have no indexing. */
-export function shell(res, { title, body, wide = false, signedIn = false, status = 200 }) {
-  res.status(status).type("html").set("Cache-Control", signedIn ? "no-store" : "public, max-age=300").set("X-Frame-Options", "DENY")
+export function shell(res, { title, body, wide = false, signedIn = false, status = 200, noStore = false }) {
+  res.status(status).type("html").set("Cache-Control", signedIn || noStore ? "no-store" : "public, max-age=300").set("X-Frame-Options", "DENY")
     .set("Content-Security-Policy", `default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; form-action 'self' ${config.keycloak.publicUrl}`)
     .send(`<!doctype html>
 <html class="dino" lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

@@ -220,6 +220,10 @@ export async function startKeycloak(res, { kind, app, returnTo, country, via, in
     client_id: kc.signupClientId, response_type: "code", scope: "openid email profile",
     redirect_uri: callbackUrl(), state: s.id, nonce,
     code_challenge: b64url(createHash("sha256").update(verifier).digest()), code_challenge_method: "S256",
+    // UMS's own pages (exports, signing the data agreement) always ask for the
+    // password, even if a sign-in session is still alive in the browser
+    // (Leroy, Dec 5 2026: signed out, then straight back in).
+    ...(kind === "web" ? { prompt: "login" } : {}),
     ...(invitation ? { login_hint: invitation.email } : loginHint ? { login_hint: loginHint } : {}),
   });
   res.cookie(COOKIE, s.id, { httpOnly: true, sameSite: "lax", secure: config.publicUrl.startsWith("https:"), path: "/signup", maxAge: 3600_000 });
