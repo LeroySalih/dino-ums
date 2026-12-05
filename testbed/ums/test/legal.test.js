@@ -11,11 +11,23 @@ const { pool, tx } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
 const lg = await import("../src/legal.js");
 const su = await import("../src/signup.js");
+const inv = await import("../src/invitations.js");
 
 let n = 0;
 const user = () => ({ sub: randomUUID(), email: `lg${++n}-${Date.now()}@example.test`, email_verified: true, given_name: "Sam", family_name: "Lee" });
 
 before(async () => { await migrate({ log: () => {} }); });
+
+/** A new teacher's sign-up from a verified school's invitation (the only way in since Dec 5). */
+async function invitedSignup(extra = {}) {
+  const g = (await pool.query(`insert into "group" (kind, name, country_code) values ('school', $1, 'SA') returning id`, [`Lg school ${++n}`])).rows[0].id;
+  const school = (await pool.query(`insert into school (group_id, name, short_code, country_code, verification) values ($1,$2,$3,'SA','verified') returning id`,
+    [g, `Lg School ${n}`, `lg-${n}-${Date.now()}`])).rows[0].id;
+  await pool.query(`insert into subscription (group_id, plan_code, status, source) values ($1,'free','active','default')`, [g]);
+  const u = user();
+  const made = await tx((db) => inv.createInvitation(db, { schoolId: school, email: u.email }));
+  return tx((db) => su.completeSignup(db, { session: { kind: "teacher", app_code: "material-shop", country_code: "SA", invitation_id: made.invitation.id, ...extra }, user: u }));
+}
 after(async () => { await pool.end(); });
 
 test("both documents load with a title and a version, and render to HTML", () => {
@@ -42,14 +54,13 @@ test("the agree box carries the current versions and parses back", () => {
   assert.equal(lg.parseAgree("terms:x;privacy:<script>"), null);
 });
 
-test("teacher sign-up records the ticked versions; a new version needs a new yes", async () => {
+test("invited teacher sign-up records the ticked versions; a new version needs a new yes", async () => {
   const versions = lg.currentVersions();
-  const r = await tx((db) => su.completeSignup(db, {
-    session: { kind: "teacher", app_code: "material-shop", country_code: "SA", legal_versions: versions, client_ip: "10.0.0.1" }, user: user() }));
+  const r = await invitedSignup({ legal_versions: versions, client_ip: "10.0.0.1" });
   const rows = (await pool.query(`select document, version, context, via from legal_acceptance where account_id = $1 order by document`, [r.account_id])).rows;
   assert.deepEqual(rows, [
-    { document: "privacy", version: versions.privacy, context: "teacher_signup", via: "material-shop" },
-    { document: "terms", version: versions.terms, context: "teacher_signup", via: "material-shop" },
+    { document: "privacy", version: versions.privacy, context: "school_invitation", via: "material-shop" },
+    { document: "terms", version: versions.terms, context: "school_invitation", via: "material-shop" },
   ]);
   let st = await lg.acceptanceStatus(pool, r.account_id);
   assert.equal(st.applies, true);
@@ -73,7 +84,7 @@ test("teacher sign-up records the ticked versions; a new version needs a new yes
 });
 
 test("a sign-up with no ticked box records nothing", async () => {
-  const r = await tx((db) => su.completeSignup(db, { session: { kind: "teacher", app_code: null, country_code: "SA" }, user: user() }));
+  const r = await invitedSignup();
   const c = (await pool.query(`select count(*)::int n from legal_acceptance where account_id = $1`, [r.account_id])).rows[0].n;
   assert.equal(c, 0);
   assert.equal((await lg.acceptanceStatus(pool, r.account_id)).needs_acceptance, true);

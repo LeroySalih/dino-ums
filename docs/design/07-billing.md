@@ -3,6 +3,20 @@
 Decided Dec 4, 2026 (Leroy): the 7-day free trial needs no card and runs in
 UMS. Paddle (Paddle Billing) is only involved when someone in a group pays.
 
+## Schools only (Leroy, Dec 5, 2026)
+
+After the Saudi PDPL review, UMS keeps no personal data outside schools, so
+**only schools are billed**. A trial or a checkout is refused unless the group
+is a `school` or `organisation` group with at least one verified school
+(`403 school_billing_only` / `school_not_verified`). There are no personal
+teacher plans: the Materials Shop Teacher plan (`materials-shop-teacher-paid`,
+£20/yr) is inactive (migration `010_schools_only.sql`), `POST /v1/me/trial`
+and `POST /v1/me/checkout` are gone, and nothing is paused or resumed in
+Paddle for teachers any more (`syncLicencePauses` removed). The
+`licence_pause` table stays for history until the cleanup script
+(`scripts/cleanup-unverified.js`) removes the solo groups it points to. Keep
+testing in the Paddle **sandbox** only.
+
 ## Why not Paddle's own cardless trials
 
 Paddle Billing has cardless trials (`trial_period.requires_payment_method:
@@ -48,10 +62,9 @@ New tables:
 - `plan_price`: which Paddle price id buys which paid plan. Set per Paddle
   environment (sandbox and live ids differ) with the admin tool
   `set_billing_price`.
-- `trial_claim`: one row per used trial key. Keys: the group; each verified
-  school email domain in the group; and, for a solo teacher group, the
-  account. Never deleted, so a trial cannot be repeated by leaving and
-  rejoining, or by a teacher making a new group of one.
+- `trial_claim`: one row per used trial key. Keys: the group and each verified
+  school email domain in the group. Never deleted (except with a removed
+  leftover solo group), so a trial cannot be repeated by leaving and rejoining.
 - `paddle_event`: every signed Paddle webhook, once, with the outcome
   (`applied`, `ignored`, `stale`, `unmatched`, `error`). Ids and statuses
   only, no names or emails.
@@ -59,9 +72,9 @@ New tables:
 ## Flows
 
 **Start a trial.** `POST /v1/groups/{id}/trial` with a context token for that
-group. Allowed for group owner, billing or admin; a school admin of a
-standalone school; the teacher of a solo teacher group. Refused when the
-group already has a paid plan or any of its trial keys is used. The group
+group. Allowed for group owner, billing or admin, or a school admin of a
+standalone school. Refused when the group is not a verified school group,
+already has a paid plan, or any of its trial keys is used. The group
 moves to `UMS_TRIAL_PLAN` (default `school`) until `ends_at`.
 
 **Trial ends.** A sweep every 5 minutes (and every read of a group's plan)
@@ -114,14 +127,14 @@ the sandbox products archived.
 | Plan | Code | Price | Features (`material-shop`) |
 |---|---|---|---|
 | Teacher Free | `free` (base plan) | £0 | `max_classes` 1, `max_pupils_per_class` 30, `live_games` |
-| Teacher | `materials-shop-teacher-paid` | £20/year | 5 classes, plus `pupil_history` (with spreadsheet download), `homework` |
+| ~~Teacher~~ | `materials-shop-teacher-paid` | retired Dec 5, 2026 | inactive: no per-teacher billing |
 | School Licence | `materials-shop-school` | £100/year | 20 classes school-wide (`max_classes_scope` "school"), covers every teacher, plus `shared_results`, `results_by_material`, `school_code` |
 
 Annual only. Tax is **added on top** at checkout (`tax_mode: external`, Leroy Dec 4 08:40); Paddle is the
 merchant of record. 14-day full refund. The 7-day no-card trial stays (Leroy,
-Dec 4): the app starts it with `POST /v1/groups/{id}/trial` or
-`/v1/me/trial` and `{ "plan_code": "materials-shop-school" }` (or the Teacher
-plan). One trial per group, school domain or teacher account, across all apps.
+Dec 4): the app starts it with `POST /v1/groups/{id}/trial` and
+`{ "plan_code": "materials-shop-school" }`. One trial per group or school
+domain, across all apps.
 
 When a plan ends the group is back on Teacher Free: nothing is deleted, the
 app keeps the first class running and pauses the rest.
@@ -174,7 +187,7 @@ which has the database URL.
 
 There is no billing page in an app yet, so `scripts/billing-test.js` drives
 it from the `ums` container: `new-group` (a throwaway standalone school on
-Free), `trial <group>`, `checkout <group> <plan|price>` (prints Paddle's
+Free, marked verified so it can trial and buy), `trial <group>`, `checkout <group> <plan|price>` (prints Paddle's
 checkout URL; sandbox only unless `--production`) and `status <group>` (plan
 plus that group's Paddle events).
 
@@ -182,38 +195,17 @@ UMS always returns its own checkout URL, `https://UMS_DOMAIN/billing/checkout?_p
 plain page that loads Paddle.js with `PADDLE_CLIENT_TOKEN` and opens the
 checkout. Set that page as Paddle's default payment link.
 
-## Teacher plans and school licences
+## What a person gets
 
-Decided Dec 4, 2026 (Leroy): teachers in one school can each have their own
-plan; a paid school licence covers all its teachers; while it does, each
-covered teacher's personal Paddle subscription is **paused**, and it
-**resumes** when the licence ends. While paused, the licence's features also
-apply to the teacher's own classes outside the school. No refund for overlap.
+`GET /v1/me/entitlements?app=` (context token): the plan and features of the
+person's school group for that app (or its base plan). `plan.source` is
+always `group`. The context token's `ent` changes when the group's plan does.
 
-- **Personal plan** = the plan of the teacher's `solo_teacher` group.
-  `POST /v1/me/trial` and `POST /v1/me/checkout` (context token, teachers
-  only) create that group if needed and trial or buy on it. Refused with 409
-  `covered_by_school_licence` while a licence covers them.
-- **Licence** = an active, paid, non-trial subscription (Paddle or admin) on a
-  school or organisation group. A school trial is not a licence. Licences are
-  per app too: a licence covers, and pauses, only the teacher's plan in the
-  same scope (a Materials School Licence pauses a Materials Teacher plan).
-- **What a person gets** (`GET /v1/me/entitlements?app=`): the best by
-  `plan.rank` of their group's plan and, for a teacher, their personal plan
-  (or, while it is paused for a licence, the best covering licence). The
-  response says which (`source`: `group`, `personal`, `school_licence`).
-  The context token's `ent` now changes when any of these change.
-- **Pause and resume** (`syncLicencePauses`, run on the 5-minute sweep and
-  right after any applied webhook): covered teacher with a live Paddle
-  subscription → `POST /subscriptions/{id}/pause` with `effective_from:
-  next_billing_period` (no paid time is cut short); no longer covered →
-  before the pause starts, `PATCH` `scheduled_change: null`; after, `POST
-  /resume` `immediately`. Tracked in `licence_pause`; Paddle errors are kept
-  and retried.
+The Dec 4 design of personal teacher plans paused by a school licence was
+dropped on Dec 5, 2026 (see "Schools only" above).
 
 ## Not done yet
 
-- Emails to a teacher when their plan pauses and before it resumes (the draft terms promise these).
 - Serving the legal pages (terms, privacy, refunds, contact) at `/legal/*` once Leroy approves the text.
 
 - A billing page in an app (trial button, upgrade, "trial ends in N days").

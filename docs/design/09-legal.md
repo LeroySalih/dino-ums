@@ -1,6 +1,6 @@
 # Terms and Conditions, Privacy Statement and home page
 
-Status: **built, documents are drafts**. A lawyer must review the text before
+Status: **built, documents are drafts** (version 2026-12-05-draft-2, schools only). A lawyer must review the text before
 it is used for real (see "Points for a lawyer" below).
 
 Leroy, Dec 5 2026: teachers and schools agree to one UMS Terms and Conditions
@@ -21,22 +21,24 @@ Technical English.
 
 ## Who agrees, and when
 
-- **New teacher** (`/signup`, `/signup/teacher`): a required tick box
-  ("I agree to the Terms and Conditions and I have read the Privacy
-  Statement"). The box's value carries the versions shown. They ride on the
-  sign-up session through Keycloak and are recorded when the account is made
-  (`context = teacher_signup`).
-- **School staff invitation** (`/signup/invite/<token>`): one tick box above
-  both "Create my account" and "I already have an account". Recorded with
-  `context = school_invitation`. `/signup/existing?invite=` now goes back to
-  the invitation page so the box cannot be skipped.
-- **Existing teachers** (for example migrated DINO staff) and **new versions**:
+Since Dec 5 (PR 24, schools only) there is no public teacher sign-up, so:
+
+- **School staff invitation** (`/signup/invite/<token>`): one required tick
+  box ("I agree to the Terms and Conditions and I have read the Privacy
+  Statement") above both "Create my account" and "I already have an account".
+  The box's value carries the versions shown. They ride on the sign-up session
+  through Keycloak and are recorded once the account exists
+  (`context = school_invitation`). `/signup/existing?invite=` goes back to the
+  invitation page so the box cannot be skipped.
+- **Existing staff** (for example migrated DINO staff) and **new versions**:
   `GET /v1/me` returns `legal.needs_acceptance` for accounts that hold a
   non-pupil membership and have not accepted the current versions. The app
   shows the documents and posts `POST /v1/me/legal/accept` with the versions
   (`context = app_prompt`). Apps are not changed yet (no DINO changes).
-- **Pupils** do not accept the terms. The teacher or school accepts for that
-  use. The class join page links to the Privacy Statement.
+- **Pupils** do not accept the terms; the school does, for them. The class
+  join page links to the Privacy Statement.
+- **Schools** also sign a separate data agreement (school = controller,
+  mr-salih.org = processor). Not written yet.
 
 Each acceptance writes one row per document and version (repeat yes is a
 no-op) and an audit entry `legal.accept`. Change `version` in a document's
@@ -53,32 +55,30 @@ checked for sentence length with a script, not with an STE dictionary checker.
 
 ## What the documents describe
 
-The agreed Dec 5 design: unverified and verified teachers, the four pupil
-routes (guest, "Unverified teacher - game", "Unverified teacher - work", verified
-school), logged teacher resets of pupil passwords, auto-delete of unused
-unverified classes, the 12-month read-only period after a school licence ends
-(replacing the 90-day rule), and the processors Resend and Paddle outside the
-Kingdom. **Much of this is not built yet.** Do not publish the documents as
-final until the code matches them, in particular:
+Leroy's rule (Dec 5): every app either handles **no personal data** (no UMS:
+guest files, games with random player names such as red-wood-fox, file-only
+work in Kerf/db-sim with nothing kept on the server or in the browser) or works
+**under a school agreement** (verified school, data agreement, approved-apps
+list). No unverified or solo teachers; school licences only, no teacher plans.
+After a school licence ends: 12 months read-only and exportable, then deleted.
 
-- "Unverified teacher - work" (Kerf, db-sim) now keeps NOTHING on the server
-  or in the browser and pupils get no account (Leroy, Dec 5 04:00): pupils
-  open and download files. The join page still makes pupil accounts with
-  names, so it must change before the documents go live;
-- how a pupil gives a handed-in file to the teacher is not decided;
-- teacher status (verified/unverified), the auto-delete sweep, the pupil
-  notice after a password reset, licence-lapse retention and export links
-  are not built.
+Not built yet, so the documents must not go live until it is:
+
+- the school data agreement and the approved-apps list;
+- the "no personal data" modes in the apps (random game names, file-only work);
+- how a pupil gives a handed-in file to the teacher (not decided);
+- the pupil notice after a teacher resets a password; licence-lapse retention
+  and export links.
 
 ## Points for a lawyer
 
 - Legal entity name and address; effective date.
-- Controller or processor, per route (verified school vs unverified teacher).
+- Controller or processor: school = controller under the data agreement; is mr-salih.org also a controller for payment records and security logs?
 - PDPL guardian consent for minors, and who must obtain it.
 - PDPL rules for transfers outside the Kingdom (Resend, Paddle). SDAIA
   published draft amendments to the Implementing Regulations in Oct 2026.
 - Breach notification time limits; whether registration with SDAIA is needed.
 - Liability cap, governing courts, consumer law for buyers in other countries.
 - Retention periods: audit log, closed teacher accounts, off-site backups,
-  reply time for requests. (Unused "Unverified teacher - work" classes: 12 months, Leroy Dec 5.)
+  reply time for requests.
 - Name of the server company (processor in the Kingdom).

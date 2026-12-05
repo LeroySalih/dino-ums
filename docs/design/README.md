@@ -31,6 +31,13 @@ DINO and UMS both say "group", and they mean different things. In these docs:
 
 ## Agreed decisions this design rests on
 
+- **Schools only (Leroy, Dec 5, 2026, supersedes the solo-teacher and
+  self-signed-up pupil points below):** UMS keeps no personal data outside
+  schools. Every app either handles zero personal data or works under a
+  school's data agreement (`app.data_mode`). Staff accounts come only from a
+  verified school; pupils only join verified schools' classes; only schools
+  are billed. See 08-sign-up.md and 07-billing.md.
+
 - Tenant = group → school → class. A standalone school is a group of one; a
   solo teacher is a group of one; a self-signed-up pupil gets a personal group.
 - Account → person (one per account per group) → memberships and

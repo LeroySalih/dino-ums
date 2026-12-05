@@ -7,7 +7,7 @@ create table legal_acceptance (
   account_id   uuid not null references account(id) on delete cascade,
   document     text not null check (document in ('terms','privacy')),
   version      text not null,
-  context      text not null,             -- teacher_signup | school_invitation | app_prompt
+  context      text not null,             -- school_invitation | app_prompt (teacher_signup: before Dec 5 schools-only)
   via          text,                      -- app code, or 'ums'
   ip           inet,
   accepted_at  timestamptz not null default now(),

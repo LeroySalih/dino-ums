@@ -1,11 +1,14 @@
-// End-to-end test of central sign-up (docs/design/08-sign-up.md) in a headless
-// browser: DINO-lite -> UMS sign-up -> Keycloak registration -> email check
-// (read from Mailpit) -> back in DINO-lite signed in. Also a pupil making an
-// account from a class link and waiting for the teacher, and a school invitation.
-// Needs the testbed running (docker compose up) with Mailpit.
-//   node e2e/signup.cjs [screenshot dir]
+// End-to-end test of sign-up (docs/design/08-sign-up.md) in a headless browser.
+// Schools only (Leroy, Dec 5, 2026): there is no public teacher sign-up, so
+// the teacher comes from a verified school's invitation: invite link ->
+// Keycloak registration -> email check (read from Mailpit) -> teacher at the
+// school. Then the teacher makes a class in DINO-lite, a pupil makes an
+// account from the class link and waits for the teacher.
+// Needs the testbed running (docker compose up) with Mailpit, and an invitation
+// to a verified school (e.g. the invite_to_school admin tool):
+//   INVITE_URL=... INVITE_EMAIL=... node e2e/signup.cjs [screenshot dir]
 // Env: DINO_LITE_URL (default http://localhost:3000), UMS_URL (http://localhost:4000),
-//      MAILPIT_URL (http://localhost:8025), INVITE_URL (optional: an invite link to accept)
+//      MAILPIT_URL (http://localhost:8025). Without INVITE_URL only the first checks run.
 const { chromium } = require("playwright");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -81,7 +84,7 @@ async function register(page, { email, first, last }) {
 
 let joinCode = null;
 let joinLink = null;
-const teacherEmail = `t${stamp}@signup.test`;
+const teacherEmail = process.env.INVITE_EMAIL ?? `t${stamp}@signup.test`;
 
 (async () => {
   browser = await chromium.launch();
@@ -92,16 +95,27 @@ const teacherEmail = `t${stamp}@signup.test`;
     if (!href?.startsWith(`${UMS}/signup?app=dino-lite`)) throw new Error(`link is ${href}`);
   });
 
-  await check("teacher signs up from DINO-lite and lands signed in with a solo group", async (p) => {
+  await check("the sign-up page has no teacher sign-up: accounts come from schools", async (p) => {
     await p.goto(DINO);
-    await p.click("text=Create a teacher account");
-    await expectText(p, "Creating an account for DINO");
-    await shot(p, "teacher-1-start");
-    await p.click("button:has-text('Create teacher account')");
-    await register(p, { email: teacherEmail, first: "Tara", last: "Teacher" });
-    await p.waitForURL(`${DINO}/**`, { timeout: 15000 });
-    await expectText(p, "Hello Tara Teacher");
-    await expectText(p, "solo_teacher");
+    await p.click("text=How accounts work");
+    await expectText(p, "Accounts come from your school");
+    await shot(p, "start-schools-only");
+    if (await p.locator("button:has-text('Create teacher account')").count()) throw new Error("a teacher sign-up button is still there");
+    const r = await p.request.post(`${UMS}/signup`, { form: { kind: "teacher", country: "SA" }, maxRedirects: 0 });
+    if (r.status() !== 200 || !(await r.text()).includes("Accounts come from your school")) throw new Error(`POST /signup gave ${r.status()}`);
+  });
+
+  if (!process.env.INVITE_URL) {
+    console.log("skip the rest: set INVITE_URL and INVITE_EMAIL (an invitation to a verified school)");
+  } else {
+  await check("invited teacher signs up from the email link and joins the school", async (p) => {
+    await p.goto(process.env.INVITE_URL);
+    await expectText(p, "You're invited to join");
+    await shot(p, "invite-1-page");
+    await p.click("button:has-text('Create my account')");
+    await register(p, { email: teacherEmail, first: "Ivy", last: "Invited" });
+    await expectText(p, "You're now a teacher at");
+    await shot(p, "invite-2-joined");
   });
 
   await check("teacher makes a class and gets a join code", async (p) => {
@@ -109,7 +123,7 @@ const teacherEmail = `t${stamp}@signup.test`;
     await p.fill("#username", teacherEmail);
     await p.fill("#password", PW);
     await p.click("#kc-login");
-    await expectText(p, "Hello Tara");
+    await expectText(p, "Hello Ivy");
     await p.fill("input[name=name]", "Year 9 Design");
     await p.click("button:has-text('Make class')");
     await expectText(p, "Year 9 Design");
@@ -173,19 +187,9 @@ const teacherEmail = `t${stamp}@signup.test`;
     await p.fill("#password", PW);
     await p.click("#kc-login");
     await p.waitForURL(`${DINO}/**`, { timeout: 15000 });
-    await expectText(p, "Hello Tara");
+    await expectText(p, "Hello Ivy");
   });
 
-  if (process.env.INVITE_URL) {
-    await check("invited teacher signs up from the email link and joins the school", async (p) => {
-      await p.goto(process.env.INVITE_URL);
-      await expectText(p, "You're invited to join");
-      await shot(p, "invite-1-page");
-      await p.click("button:has-text('Create my account')");
-      await register(p, { email: process.env.INVITE_EMAIL, first: "Ivy", last: "Invited" });
-      await expectText(p, "You're now a teacher at");
-      await shot(p, "invite-2-joined");
-    });
   }
 
   await browser.close();

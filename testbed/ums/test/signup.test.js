@@ -28,62 +28,110 @@ test("return_to must sit under one of the app's URLs", () => {
   assert.equal(su.safeReturnTo(null, "https://materials.mr-salih.org/"), null);
 });
 
-test("teacher sign-up: account, solo group on the free plan, owner and teacher, app access", async () => {
+// --- schools only (Leroy, Dec 5, 2026) --------------------------------------------
+
+const inv = await import("../src/invitations.js");
+
+async function schoolWithAdmin({ verified = true } = {}) {
+  const g = (await pool.query(`insert into "group" (kind, name, country_code) values ('school', $1, 'SA') returning id`, [`Inv school ${++n}`])).rows[0].id;
+  const s = (await pool.query(`insert into school (group_id, name, short_code, country_code, verification) values ($1,$2,$3,'SA',$4) returning *`,
+    [g, `Inv School ${n}`, `inv-${n}-${Date.now()}`, verified ? "verified" : "unverified"])).rows[0];
+  await pool.query(`insert into subscription (group_id, plan_code, status, source) values ($1,'free','active','default')`, [g]);
+  const acc = (await pool.query(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `adm${n}-${Date.now()}@example.test`])).rows[0].id;
+  const pe = (await pool.query(`insert into person (account_id, group_id, given_name) values ($1,$2,'Adm') returning id`, [acc, g])).rows[0].id;
+  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'school_admin','active')`, [pe, s.id]);
+  return { school: s, ctx: { sub: pe, acct: acc, grp: g, aud: "dino", caps: await capsFor(pool, pe) } };
+}
+
+/** A teacher who joined a verified school from its invitation; returns a context like a token's. */
+async function invitedTeacher(extra = {}) {
+  const { school } = await schoolWithAdmin();
   const u = user();
-  const r = await tx((db) => su.completeSignup(db, { session: session("teacher"), user: u }));
-  assert.equal(r.status, "done");
-  assert.equal(r.existing, false);
-  assert.equal(r.app_access, "active");
-  const g = (await pool.query(`select kind, country_code from "group" where id = $1`, [r.group_id])).rows[0];
-  assert.deepEqual(g, { kind: "solo_teacher", country_code: "SA" });
-  const pe = (await pool.query(`select id from person where account_id = $1`, [r.account_id])).rows[0];
-  const caps = await capsFor(pool, pe.id);
-  assert.ok(caps.some((c) => c.r === "teacher"));
-  assert.ok(caps.some((c) => c.r === "group_owner"));
-  const sub = (await pool.query(`select plan_code from subscription where group_id = $1 and status = 'active'`, [r.group_id])).rows[0];
-  assert.equal(sub.plan_code, "free");
+  const made = await tx((db) => inv.createInvitation(db, { schoolId: school.id, email: u.email }));
+  const r = await tx((db) => su.completeSignup(db, { session: session("teacher", { invitation_id: made.invitation.id, ...extra }), user: u }));
+  return { r, u, school, made };
+}
+async function teacherCtx() {
+  const { r } = await invitedTeacher();
+  const pe = r.joined.person_id;
+  return { sub: pe, acct: r.account_id, grp: r.group_id, aud: "material-shop", caps: await capsFor(pool, pe) };
+}
+
+test("no public teacher sign-up: without a school invitation no account is made", async () => {
+  const u = user();
+  await assert.rejects(tx((db) => su.completeSignup(db, { session: session("teacher"), user: u })), { code: "invitation_required" });
+  assert.equal((await pool.query(`select 1 from account where keycloak_sub = $1`, [u.sub])).rowCount, 0);
 });
 
-test("same Keycloak user signing up again, or signing in to another app, just gets the app added", async () => {
-  const u = user();
-  const first = await tx((db) => su.completeSignup(db, { session: session("teacher"), user: u }));
+test("signing in with a login that has no UMS account says it isn't part of a school", async () => {
+  const r = await tx((db) => su.completeSignup(db, { session: session("existing"), user: user() }));
+  assert.equal(r.status, "not_in_school");
+});
+
+test("a new teacher signs up from an invitation: teacher at the school, app access, no solo group", async () => {
+  const { r, school, made } = await invitedTeacher();
+  assert.equal(r.status, "done");
+  assert.equal(r.group_id, school.group_id);
+  assert.equal(r.app_access, "active");
+  const kinds = (await pool.query(`select g.kind from person p join "group" g on g.id = p.group_id where p.account_id = $1`, [r.account_id])).rows.map((x) => x.kind);
+  assert.deepEqual(kinds, ["school"]);
+  const caps = await capsFor(pool, r.joined.person_id);
+  assert.ok(caps.some((c) => c.r === "teacher" && c.school === school.id));
+  assert.ok(!caps.some((c) => c.r === "group_owner"));
+  assert.equal((await inv.findInvitation(pool, made.token)).error, "accepted");
+});
+
+test("signing in to another app just adds the app", async () => {
+  const { r, u } = await invitedTeacher();
   const again = await tx((db) => su.completeSignup(db, { session: session("existing", { app_code: "dino" }), user: u }));
   assert.equal(again.existing, true);
-  assert.equal(again.account_id, first.account_id);
-  const apps = (await pool.query(`select app_code, source from app_access where account_id = $1 order by app_code`, [first.account_id])).rows;
+  assert.equal(again.account_id, r.account_id);
+  const apps = (await pool.query(`select app_code, source from app_access where account_id = $1 order by app_code`, [r.account_id])).rows;
   assert.deepEqual(apps, [{ app_code: "dino", source: "first_sign_in" }, { app_code: "material-shop", source: "signup" }]);
-  const groups = (await pool.query(`select count(*)::int n from person where account_id = $1`, [first.account_id])).rows[0].n;
-  assert.equal(groups, 1);
-});
-
-test("sign in instead, with no UMS account yet, asks teacher or pupil", async () => {
-  const r = await tx((db) => su.completeSignup(db, { session: session("existing"), user: user() }));
-  assert.equal(r.status, "choose_kind");
 });
 
 test("an email that already has an account is refused", async () => {
-  const u = user();
-  await tx((db) => su.completeSignup(db, { session: session("teacher"), user: u }));
-  await assert.rejects(tx((db) => su.completeSignup(db, { session: session("teacher"), user: { ...u, sub: randomUUID() } })), { code: "email_in_use" });
+  const { u, school } = await invitedTeacher();
+  const { school: other } = await schoolWithAdmin();
+  const made = await tx((db) => inv.createInvitation(db, { schoolId: other.id, email: u.email }));
+  await assert.rejects(tx((db) => su.completeSignup(db, { session: session("teacher", { invitation_id: made.invitation.id }), user: { ...u, sub: randomUUID() } })),
+    { code: "email_in_use" });
+  assert.ok(school);
 });
 
 test("unverified email is refused", async () => {
-  await assert.rejects(tx((db) => su.completeSignup(db, { session: session("teacher"), user: user({ email_verified: false }) })), { code: "email_not_verified" });
+  const { school } = await schoolWithAdmin();
+  const u = user({ email_verified: false });
+  const made = await tx((db) => inv.createInvitation(db, { schoolId: school.id, email: u.email }));
+  await assert.rejects(tx((db) => su.completeSignup(db, { session: session("teacher", { invitation_id: made.invitation.id }), user: u })),
+    { code: "email_not_verified" });
 });
 
 test("an app that needs approval starts pending", async () => {
   await pool.query(`insert into app (code, name, keycloak_client_id, access_policy) values ('gated-test', 'Gated', 'gated-test', 'approval') on conflict do nothing`);
-  const r = await tx((db) => su.completeSignup(db, { session: session("teacher", { app_code: "gated-test" }), user: user() }));
+  const { r } = await invitedTeacher({ app_code: "gated-test" });
   assert.equal(r.app_access, "pending");
 });
 
-async function teacherCtx() {
-  const r = await tx((db) => su.completeSignup(db, { session: session("teacher"), user: user() }));
-  const pe = (await pool.query(`select id from person where account_id = $1`, [r.account_id])).rows[0].id;
-  return { sub: pe, acct: r.account_id, grp: r.group_id, aud: "material-shop", caps: await capsFor(pool, pe) };
-}
+test("an app that holds no personal data can't send people to sign up", async () => {
+  await pool.query(`insert into app (code, name, keycloak_client_id, data_mode) values ('guest-test', 'Guest game', 'guest-test', 'no_personal_data') on conflict do nothing`);
+  assert.equal(await su.findApp(pool, "guest-test"), null);
+  assert.equal((await su.findApp(pool, "material-shop")).code, "material-shop");
+});
 
-test("a solo teacher makes a class in their personal school, with a join code", async () => {
+test("staff can only be invited to a verified school, and a link stops working if the school loses it", async () => {
+  const { school } = await schoolWithAdmin({ verified: false });
+  await assert.rejects(tx((db) => inv.createInvitation(db, { schoolId: school.id, email: user().email })), { code: "school_not_verified" });
+  const { school: ok } = await schoolWithAdmin();
+  const u = user();
+  const made = await tx((db) => inv.createInvitation(db, { schoolId: ok.id, email: u.email }));
+  await pool.query(`update school set verification = 'unverified' where id = $1`, [ok.id]);
+  assert.equal((await inv.findInvitation(pool, made.token)).error, "not_found");
+  await assert.rejects(tx((db) => su.completeSignup(db, { session: session("teacher", { invitation_id: made.invitation.id }), user: u })),
+    { code: "invitation_gone" });
+});
+
+test("a school teacher makes a class in their school, with a join code", async () => {
   const ctx = await teacherCtx();
   const c = await tx((db) => cl.createClass(db, { ctx, name: "Year 8 DT", joinPolicy: "open" }));
   assert.match(c.join_code, /^[A-Z2-9]{6}$/);
@@ -92,7 +140,27 @@ test("a solo teacher makes a class in their personal school, with a join code", 
   assert.ok(caps.find((x) => x.r === "teacher").classes.includes(c.id));
   // Someone else's token cannot make classes in this group.
   const other = await teacherCtx();
-  await assert.rejects(tx((db) => cl.createClass(db, { ctx: { ...other, grp: ctx.grp }, name: "x" })), { status: 403 });
+  await assert.rejects(tx((db) => cl.createClass(db, { ctx: { ...other, grp: ctx.grp }, name: "x" })), { status: 404 });
+});
+
+test("no classes, and no joining, in an unverified school", async () => {
+  const { school, ctx } = await schoolWithAdmin({ verified: false });
+  await assert.rejects(tx((db) => cl.createClass(db, { ctx, schoolId: school.id, name: "Nope" })), { code: "school_not_verified" });
+  await pool.query(`insert into class (school_id, group_id, name, join_code) values ($1,$2,'Old class','UNVER7')`, [school.id, school.group_id]);
+  assert.equal(await su.classForCode(pool, "UNVER7"), null);
+  await assert.rejects(su.createJoiningPupil({ code: "UNVER7", login: `u${++n}`, password: "pupil-pass-1", given: "A", family: "B", kc: fakeKeycloak() }),
+    { code: "no_such_class" });
+  const acc = (await pool.query(`insert into account (keycloak_sub, username) values ($1,$2) returning *`, [randomUUID(), `uv${n}`])).rows[0];
+  await assert.rejects(tx((db) => cl.joinClass(db, { account: acc, joinCode: "UNVER7", via: "dino" })), { code: "no_such_class" });
+});
+
+test("a leftover solo teacher can't make classes, and their old class links don't work", async () => {
+  const { legacySoloTeacher } = await import("./legacy.js");
+  const t = await tx((db) => legacySoloTeacher(db));
+  const ctx = { sub: t.personId, acct: t.account_id, grp: t.group_id, aud: "dino", caps: await capsFor(pool, t.personId) };
+  await assert.rejects(tx((db) => cl.createClass(db, { ctx, name: "Solo class" })), (e) => [400, 403, 404].includes(e.status));
+  await pool.query(`insert into class (school_id, group_id, name, join_code) values ($1,$2,'Solo class','SOLO77')`, [t.school_id, t.group_id]);
+  assert.equal(await su.classForCode(pool, "SOLO77"), null);
 });
 
 test("a signed-in pupil joins a second class by code: waits, then the teacher says yes", async () => {
@@ -117,20 +185,6 @@ test("a signed-in pupil joins a second class by code: waits, then the teacher sa
   assert.equal(r.classJoin.group_id, t3.grp);
 });
 
-// --- school invitations (teachers) -----------------------------------------------
-
-const inv = await import("../src/invitations.js");
-
-async function schoolWithAdmin() {
-  const g = (await pool.query(`insert into "group" (kind, name, country_code) values ('school', $1, 'SA') returning id`, [`Inv school ${++n}`])).rows[0].id;
-  const s = (await pool.query(`insert into school (group_id, name, short_code, country_code) values ($1,$2,$3,'SA') returning *`,
-    [g, `Inv School ${n}`, `inv-${n}-${Date.now()}`])).rows[0];
-  const acc = (await pool.query(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `adm${n}-${Date.now()}@example.test`])).rows[0].id;
-  const pe = (await pool.query(`insert into person (account_id, group_id, given_name) values ($1,$2,'Adm') returning id`, [acc, g])).rows[0].id;
-  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'school_admin','active')`, [pe, s.id]);
-  return { school: s, ctx: { sub: pe, acct: acc, grp: g, aud: "dino", caps: await capsFor(pool, pe) } };
-}
-
 test("only a school admin (or group owner/admin) of that school may invite", async () => {
   const { school, ctx } = await schoolWithAdmin();
   assert.match(inv.inviteCapacity(ctx, school), /^school_admin:school:/);
@@ -139,25 +193,9 @@ test("only a school admin (or group owner/admin) of that school may invite", asy
   assert.equal(inv.inviteCapacity({ ...ctx, grp: randomUUID() }, school), null);
 });
 
-test("a new teacher signs up from an invitation: teacher at the school, no solo group", async () => {
+test("a teacher at one school accepts another school's invitation and keeps both", async () => {
+  const { r: first, u } = await invitedTeacher();
   const { school } = await schoolWithAdmin();
-  const u = user();
-  const made = await tx((db) => inv.createInvitation(db, { schoolId: school.id, email: u.email.toUpperCase() }));
-  const found = await inv.findInvitation(pool, made.token);
-  assert.equal(found.invitation.id, made.invitation.id);
-  const r = await tx((db) => su.completeSignup(db, { session: session("teacher", { invitation_id: made.invitation.id }), user: u }));
-  assert.equal(r.group_id, school.group_id);
-  const kinds = (await pool.query(`select g.kind from person p join "group" g on g.id = p.group_id where p.account_id = $1`, [r.account_id])).rows.map((x) => x.kind);
-  assert.deepEqual(kinds, ["school"]);
-  const caps = await capsFor(pool, r.joined.person_id);
-  assert.ok(caps.some((c) => c.r === "teacher" && c.school === school.id));
-  assert.equal((await inv.findInvitation(pool, made.token)).error, "accepted");
-});
-
-test("an existing teacher (with their own solo space) accepts and keeps both groups", async () => {
-  const { school } = await schoolWithAdmin();
-  const u = user();
-  const first = await tx((db) => su.completeSignup(db, { session: session("teacher"), user: u }));
   const made = await tx((db) => inv.createInvitation(db, { schoolId: school.id, email: u.email }));
   const r = await tx((db) => su.completeSignup(db, { session: session("existing", { invitation_id: made.invitation.id }), user: u }));
   assert.equal(r.account_id, first.account_id);
@@ -169,7 +207,7 @@ test("an existing teacher (with their own solo space) accepts and keeps both gro
 test("an invitation only works for its own email, once, and a newer one replaces it", async () => {
   const { school } = await schoolWithAdmin();
   const u = user();
-  const old = await tx((db) => inv.createInvitation(db, { schoolId: school.id, email: u.email }));
+  const old = await tx((db) => inv.createInvitation(db, { schoolId: school.id, email: u.email.toUpperCase() }));
   const made = await tx((db) => inv.createInvitation(db, { schoolId: school.id, email: u.email }));
   assert.equal((await inv.findInvitation(pool, old.token)).error, "revoked");
   await assert.rejects(tx((db) => su.completeSignup(db, { session: session("teacher", { invitation_id: made.invitation.id }), user: user() })),

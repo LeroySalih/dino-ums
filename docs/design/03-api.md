@@ -34,7 +34,7 @@ original outline.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/v1/signup/teacher` | After Keycloak registration: makes a `solo_teacher` group, its personal school and an owner person. Returns the group. |
+| ~~POST~~ | ~~`/v1/signup/teacher`~~ | Retired Dec 5, 2026: no solo teacher groups. Staff join from a verified school's invitation (08-sign-up.md). |
 | POST | `/v1/signup/pupil` | `{ birth_year_month, country_code }`. Applies `country_consent_rule`: refuses below `min_signup_age`; below `consent_age` sets the account `pending_consent` and starts a consent request; else makes a `personal` group. |
 | POST | `/v1/consents` | `{ guardian_email }` → emails the parent a consent link |
 | GET / POST | `/v1/consents/{token}` | The parent's page: view what is asked, `grant` or `refuse` |

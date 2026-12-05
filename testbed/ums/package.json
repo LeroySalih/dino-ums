@@ -11,7 +11,8 @@
     "seed:extra": "node scripts/seed-extra.js",
     "make-admin": "node scripts/make-platform-admin.js",
     "test": "node --test --test-concurrency=1 test/*.test.js",
-    "paddle:catalog": "node scripts/paddle-catalog.js"
+    "paddle:catalog": "node scripts/paddle-catalog.js",
+    "cleanup:unverified": "node scripts/cleanup-unverified.js"
   },
   "dependencies": {
     "express": "^5.1.0",

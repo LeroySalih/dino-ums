@@ -47,7 +47,6 @@ Every DINO user keeps their DINO password, **`Dino-test-1`**.
 | Parents (from `father_email` / `mother_email`) | e.g. `khalid.haddad@parents.test`, password `Parent-test-1` | Their children only |
 | Al Noor school admin, teacher (UMS only) | `huda.admin@alnoor.test`, `omar.jeddah@alnoor.test`, password `Ums-test-1` | A group with two schools |
 | Al Noor PIN pupils | school `alnoor-riyadh`, IDs `ro01`, `jh02`, `mz03`, PINs in `ums/out/alnoor-pin-cards.csv` | PIN pupils made through the UMS API |
-| Solo teacher | `sam.taylor@solo.test`, `Ums-test-1` | A group of one |
 
 Parent logins exist only because the import ran with `--activate-guardians`.
 Without it, parents become **unsent invitations**, as the design proposes

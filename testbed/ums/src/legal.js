@@ -184,15 +184,16 @@ function homePage(res) {
 <section class="lg-home">
 <p class="dino-eyebrow">One account for every app</p>
 <h1 class="lg-h1">Your mr-salih.org account</h1>
-<p class="lg-lead">One account signs you in to DINO, The Materials Shop, Kerf, db-sim and our other apps. We keep your data in Saudi Arabia.</p>
+<p class="lg-lead">Schools use one account for each teacher and pupil in DINO, The Materials Shop, Kerf, db-sim and our other apps. We keep the data in Saudi Arabia.</p>
 <div class="lg-actions">
-<a class="kp-btn kp-primary lg-btn" href="/signup">Create teacher account</a>
-<a class="kp-btn kp-secondary lg-btn" href="/join">Join a class with a code</a>
+<a class="kp-btn kp-primary lg-btn" href="/join">Join a class with a code</a>
 </div>
-<p class="lg-small">Pupils do not need an account to use most apps as a guest. Your teacher gives you a class code when you need an account.</p>
+<p class="lg-small"><strong>Teachers:</strong> there is no public sign-up. Your school invites you with an email to your school address.</p>
+<p class="lg-small"><strong>Pupils:</strong> you can use most apps as a guest. We keep nothing about guests. Your teacher gives you a class code when your school uses accounts.</p>
+<p class="lg-small"><strong>Schools:</strong> to join, contact leroy@mr-salih.org. We check each school, and each school signs a data agreement.</p>
 </section>
 <section class="lg-cards" aria-label="Documents">
-<a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that teachers and schools accept when they join. Version ${esc(legal.terms.version)}.</span></a>
+<a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that schools and their staff accept when they join. Version ${esc(legal.terms.version)}.</span></a>
 <a class="lg-card" href="/legal/privacy"><strong>Privacy Statement</strong><span>What data we keep, why, where and for how long. Version ${esc(legal.privacy.version)}.</span></a>
 <a class="lg-card" href="/sign-up-flows"><strong>Sign-up flows</strong><span>How teachers and pupils join: the routes for each app, in diagrams.</span></a>
 <a class="lg-card" href="mailto:leroy@mr-salih.org"><strong>Contact</strong><span>Questions about your account, privacy or a payment: leroy@mr-salih.org.</span></a>

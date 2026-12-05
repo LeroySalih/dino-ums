@@ -88,7 +88,7 @@ app.get("/", async (req, res) => {
     return res.send(page("Sign in", `<div class="card"><h2>Sign in</h2>
       <p>Both buttons go to Keycloak. The second asks for the pupil card form (school code, pupil ID, PIN).</p>
       <p><a class="btn" href="/login">Sign in with email</a> <a class="btn alt" href="/login?pupil=pin">Pupil card sign-in</a></p>
-      <p>Teacher? <a href="${esc(signupUrl())}">Create a teacher account</a> <span class="muted">(UMS's sign-up page)</span></p>
+      <p>Teacher? Your school invites you by email. <a href="${esc(signupUrl())}">How accounts work</a> <span class="muted">(UMS's sign-up page)</span></p>
       <p>Pupil with a class code? <a href="${esc(`${cfg.umsPublic}/join?${new URLSearchParams({ app: cfg.clientId })}`)}">Join your class</a></p></div>
       <div class="card"><h3>Test logins</h3><p class="muted">See testbed/README.md for the full list. DINO users keep their DINO password (<code>Dino-test-1</code>); Keycloak checks the imported bcrypt hash and re-hashes it on first sign-in.</p></div>`));
   }
