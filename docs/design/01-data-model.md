@@ -94,6 +94,9 @@ create table "group" (
 
 - `school`: a standalone school (group of one school).
 - `organisation`: several schools under one group (a trust or chain).
+- `solo_teacher` and `personal` are **retired** (Leroy, Dec 5, 2026: no
+  personal data outside schools; see 08-sign-up.md). No new ones are made;
+  `scripts/cleanup-unverified.js` removes the leftovers. What they were:
 - `solo_teacher`: a teacher who self-served. Has one hidden "personal
   school" row so classes always hang off a school.
 - `personal`: a self-signed-up pupil's own space. No school, no classes.

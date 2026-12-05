@@ -15,15 +15,13 @@ const APP = "material-shop";
 const TEACHER = "materials-shop-teacher-paid";
 const SCHOOL = "materials-shop-school";
 let n = 0;
-const calls = [];
-const api = async (method, path, body) => { calls.push({ method, path, body }); return {}; };
 
 async function account() {
   return (await pool.query(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `a${++n}@example.test`])).rows[0].id;
 }
 async function school() {
   const g = (await pool.query(`insert into "group" (kind, name, country_code) values ('school', $1, 'SA') returning id`, [`App school ${++n}`])).rows[0].id;
-  const s = (await pool.query(`insert into school (group_id, name, short_code, country_code) values ($1,$2,$3,'SA') returning id`, [g, `S${n}`, `ap-${n}-${Date.now()}`])).rows[0].id;
+  const s = (await pool.query(`insert into school (group_id, name, short_code, country_code, verification) values ($1,$2,$3,'SA','verified') returning id`, [g, `S${n}`, `ap-${n}-${Date.now()}`])).rows[0].id;
   await pool.query(`insert into subscription (group_id, plan_code, status, source) values ($1,'free','active','default')`, [g]);
   return { groupId: g, schoolId: s };
 }
@@ -51,9 +49,10 @@ after(() => pool.end());
 
 const price = (p) => p.replace(/-/g, "_");
 
-test("old plans are retired and the Materials plans exist", async () => {
+test("old plans and the per-teacher plan are retired; the Materials School Licence exists", async () => {
   const plans = Object.fromEntries((await pool.query(`select code, active, app_code from plan`)).rows.map((p) => [p.code, p]));
-  for (const p of ["starter", "pro", "advanced"]) assert.equal(plans[p].active, false);
+  for (const p of ["starter", "pro", "advanced", TEACHER]) assert.equal(plans[p].active, false);
+  assert.equal(plans[SCHOOL].active, true);
   assert.equal(plans[TEACHER].app_code, APP);
   assert.equal(plans[SCHOOL].app_code, APP);
   assert.equal(plans.free.app_code, null);
@@ -78,8 +77,8 @@ test("a Materials plan sits beside the base plan and only changes that app", asy
 test("cancelling a Materials plan ends only that app's plan", async () => {
   const sch = await school();
   const sub = `sub_c_${n}`;
-  await apply(evt("subscription.created", sch.groupId, sub, price(TEACHER)));
-  await apply(evt("subscription.canceled", null, sub, price(TEACHER), { status: "canceled" }));
+  await apply(evt("subscription.created", sch.groupId, sub, price(SCHOOL)));
+  await apply(evt("subscription.canceled", null, sub, price(SCHOOL), { status: "canceled" }));
   assert.deepEqual(await active(sch.groupId), { "*": "free" });
   assert.equal((await billing.entitlements(pool, sch.groupId, APP)).features.max_classes, 1);
 });
@@ -90,7 +89,7 @@ test("a Materials trial ends back to the Teacher Free features, base plan untouc
   assert.deepEqual(await active(sch.groupId), { "*": "free", [APP]: SCHOOL });
   assert.equal((await billing.planForApp(pool, sch.groupId, APP)).is_trial, true);
   await assert.rejects(tx((db) => billing.startTrial(db, { groupId: sch.groupId, accountId: null, capacity: "test", via: "test", planCode: TEACHER })),
-    (e) => e.status === 409);
+    { code: "bad_request" }, "the Teacher plan can't be trialled any more");
 
   await pool.query(`update subscription set ends_at = now() - interval '1 minute' where group_id = $1 and scope = $2 and status = 'active'`, [sch.groupId, APP]);
   assert.deepEqual(await active(sch.groupId), { "*": "free" });
@@ -98,33 +97,16 @@ test("a Materials trial ends back to the Teacher Free features, base plan untouc
   assert.deepEqual(ended, { status: "expired", ended_reason: "trial_ended" });
 });
 
-test("a Materials school licence pauses only Materials teacher plans", async () => {
-  calls.length = 0;
+test("a teacher gets their school's Materials licence; there is no personal plan", async () => {
   const sch = await school();
-  const a = await account();
-  const pa = await teach(a, sch);
-  const soloA = await tx((db) => lic.ensureSoloGroup(db, a, { given: "A" }));
-  const subA = `sub_t_${n}`;
-  await apply(evt("subscription.created", soloA, subA, price(TEACHER)));
+  const pa = await teach(await account(), sch);
   let ent = await lic.personEntitlements(pool, pa, APP);
-  assert.equal(ent.plan.plan_code, TEACHER);
-  assert.equal(ent.plan.source, "personal");
-  assert.equal(ent.features.max_classes, 5);
-
-  // A licence for another app (the base School plan, set by the admin) is not a Materials licence.
-  await pool.query(`update subscription set status = 'cancelled', ends_at = now() where group_id = $1 and scope = '*' and status = 'active'`, [sch.groupId]);
-  await pool.query(`insert into subscription (group_id, plan_code, status, source) values ($1,'school','active','admin')`, [sch.groupId]);
-  assert.equal((await lic.syncLicencePauses(pool, { api })).paused, 0);
-  assert.equal((await lic.personEntitlements(pool, pa, APP)).plan.plan_code, TEACHER, "Materials plan wins for Materials");
-
-  // The school buys the Materials licence: the teacher's Materials plan is paused.
+  assert.equal(ent.plan.plan_code, "free");
+  assert.equal(ent.features.max_classes, 1);
   await apply(evt("subscription.created", sch.groupId, `sub_s_${n}`, price(SCHOOL)));
-  assert.equal((await lic.syncLicencePauses(pool, { api })).paused, 1);
-  assert.deepEqual(calls.at(-1), { method: "POST", path: `/subscriptions/${subA}/pause`, body: { effective_from: "next_billing_period" } });
-  await apply(evt("subscription.paused", null, subA, price(TEACHER), { status: "paused" }));
-  const soloPerson = (await pool.query(`select id from person where group_id = $1`, [soloA])).rows[0].id;
-  ent = await lic.personEntitlements(pool, soloPerson, APP);
-  assert.equal(ent.plan.plan_code, SCHOOL);
-  assert.equal(ent.plan.source, "school_licence");
+  ent = await lic.personEntitlements(pool, pa, APP);
+  assert.deepEqual(ent.plan, { app: APP, plan_code: SCHOOL, plan_name: "School Licence", source: "group", is_trial: false });
   assert.equal(ent.features.max_classes, 20);
+  assert.equal(ent.personal, undefined);
+  assert.equal((await lic.personEntitlements(pool, pa, "dino")).plan.plan_code, "free", "other apps unchanged");
 });

@@ -282,7 +282,8 @@ admin.get("/classes", route("admin.read.classes", async (db, req, a) => {
 admin.post("/classes", route("admin.class.create", async (db, req, a) => {
   const b = req.body ?? {};
   const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
-  const school = await one(db, `select id, group_id from school where id = $1 and status = 'active'`, [schoolId], "active school");
+  const school = await one(db, `select id, group_id from school where id = $1 and status = 'active' and verification = 'verified' and not is_personal`,
+    [schoolId], "active verified school");
   const c = (await db.query(
     `insert into class (school_id, group_id, name, code, subject, year_group, academic_year)
      values ($1,$2,$3,$4,$5,$6,$7) returning id, school_id, group_id, code, name, subject, year_group, academic_year, status`,
@@ -476,7 +477,8 @@ admin.post("/memberships", route("admin.membership.create", async (db, req, a) =
   const personId = uuid(need(b.person_id, "person_id"), "person_id");
   const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
   const role = oneOf(b.role, "role", ["school_admin", "teacher", "technician", "pupil"], { required: true });
-  const s = await one(db, `select id, group_id from school where id = $1`, [schoolId], "school");
+  // People are added only to verified schools (Leroy, Dec 5, 2026).
+  const s = await one(db, `select id, group_id from school where id = $1 and verification = 'verified' and not is_personal`, [schoolId], "verified school");
   Object.assign(a, { targetType: "person", targetId: personId, groupId: s.group_id });
   const r = (await db.query(
     `insert into membership (person_id, school_id, role, status, started_at, decided_at) values ($1,$2,$3,'active',now(),now())

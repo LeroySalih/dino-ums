@@ -2,7 +2,8 @@
 // then prints every product and price id. Safe to run again: it finds what it
 // made before by custom_data.ums_catalog and updates it in place. Products
 // and prices it made before that are no longer in CATALOG (Starter, Pro,
-// Advanced) are archived, never deleted.
+// Advanced, and the Materials Shop Teacher plan since Leroy's Dec 5, 2026
+// "schools only" decision) are archived, never deleted.
 //
 //   PADDLE_ENV=sandbox PADDLE_API_KEY=... node scripts/paddle-catalog.js
 //   docker compose exec ums node scripts/paddle-catalog.js            (on the server)
@@ -18,10 +19,8 @@
 // Amounts are in the lowest denomination, as strings: "2000" = 20.00.
 // No dependencies beyond Node 18+, so it also runs outside the container.
 
+// Schools only (Leroy, Dec 5, 2026): no per-teacher plan.
 const CATALOG = [
-  { key: "materials-shop-teacher-paid", name: "The Materials Shop: Teacher",
-    description: "Up to 5 classes of 30, pupil history with spreadsheet download, homework with due dates. Billed yearly.",
-    prices: { year: { currency: "GBP", amount: "2000", overrides: {} } } },
   { key: "materials-shop-school", name: "The Materials Shop: School Licence",
     description: "20 classes across the school, every teacher covered, shared results, results by material, one school code. Billed yearly.",
     prices: { year: { currency: "GBP", amount: "10000", overrides: {} } } },

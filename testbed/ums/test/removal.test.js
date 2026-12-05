@@ -8,21 +8,14 @@ if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Er
 
 const { pool, tx } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
-const su = await import("../src/signup.js");
+const { legacySoloTeacher } = await import("./legacy.js");
 const { planRemoval, removePerson } = await import("../src/removal.js");
 
 let n = 0;
-const sess = { kind: "teacher", app_code: "material-shop", country_code: "SA", birth_year_month: null };
-const user = () => ({ sub: randomUUID(), email: `rm${++n}-${Date.now()}@example.test`, email_verified: true, given_name: "Rami", family_name: "Test" });
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
 const exists = async (table, id) => (await pool.query(`select 1 from ${table} where id = $1`, [id])).rowCount === 1;
 
-async function soloTeacher() {
-  const u = user();
-  const r = await tx((db) => su.completeSignup(db, { session: sess, user: u }));
-  const pe = await one(`select id from person where account_id = $1`, [r.account_id]);
-  return { ...r, sub: u.sub, personId: pe.id };
-}
+const soloTeacher = () => tx((db) => legacySoloTeacher(db));
 
 async function school() {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school', $1, 'SA') returning id`, [`Rm school ${++n}`])).id;

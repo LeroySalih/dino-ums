@@ -14,7 +14,7 @@ const billing = await import("../src/billing.js");
 const { checkSignature } = await import("../src/paddle.js");
 
 let n = 0;
-async function makeGroup(kind = "school", { domain = null, verified = false } = {}) {
+async function makeGroup(kind = "school", { domain = null, verified = true } = {}) {
   const acc = (await pool.query(`insert into account (keycloak_sub, email) values ($1, $2) returning id`,
     [randomUUID(), `t${++n}@example.test`])).rows[0].id;
   const g = (await pool.query(`insert into "group" (kind, name, country_code) values ($1, $2, 'SA') returning id`, [kind, `G${n}`])).rows[0].id;
@@ -70,15 +70,20 @@ test("one trial per verified school email domain", async () => {
   const b = await makeGroup("school", { domain: "SCHOOL-A.sa", verified: true });
   await trial(a);
   await assert.rejects(trial(b), { code: "trial_used", message: /email domain/ });
-  const c = await makeGroup("school", { domain: "school-a.sa", verified: false });
-  await trial(c); // unverified domains are not claimed
+  const c = await makeGroup("school", { domain: "school-b.sa" });
+  await trial(c);
 });
 
-test("a solo teacher gets one trial per account, not one per new group", async () => {
-  const g1 = await makeGroup("solo_teacher");
-  await trial(g1);
-  const g2 = await makeGroup("solo_teacher");
-  await assert.rejects(trial({ ...g2, accountId: g1.accountId }), { code: "trial_used", message: /You have/ });
+test("schools only: no trial for an unverified school, a solo teacher or a personal group", async () => {
+  await assert.rejects(trial(await makeGroup("school", { verified: false })), { code: "school_not_verified" });
+  await assert.rejects(trial(await makeGroup("solo_teacher")), { code: "school_billing_only" });
+  await assert.rejects(trial(await makeGroup("personal")), { code: "school_billing_only" });
+});
+
+test("schools only: the billing capacity never comes from a solo teacher's own group", async () => {
+  const g = await makeGroup("solo_teacher");
+  const cap = await billing.billingCapacity(pool, { grp: g.groupId, caps: [{ r: "teacher", school: randomUUID() }] });
+  assert.equal(cap, null);
 });
 
 test("no trial for a group that already pays", async () => {

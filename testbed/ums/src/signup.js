@@ -1,15 +1,19 @@
 // Central sign-up (docs/design/08-sign-up.md).
 //
-// Apps send people to GET /signup?app=<client id or app code>&return_to=<url>.
-// Teachers: "Create teacher account" opens Keycloak's own registration form
-// (DINO look), which takes name and email, checks the email with a link and
-// then asks for a password. Keycloak sends the person back to /signup/callback,
-// where UMS makes the account, the teacher's own group and the app access, and
-// returns them to the app, already signed in at Keycloak.
+// Schools only (Leroy, Dec 5, 2026): UMS keeps no personal data outside
+// schools. There is no public teacher sign-up and no solo teacher space.
 //
-// Pupils (Leroy, Dec 4): no sign-up of their own. They use the apps as guests
-// until a teacher shares a class link or join code, which opens the join page
-// below (/signup/join/<code>): username or email, and a password, no email check.
+// Apps send people to GET /signup?app=<client id or app code>&return_to=<url>,
+// which explains that accounts come from schools and offers "Sign in".
+// Staff: a verified school's invitation email links to /signup/invite/<token>,
+// which opens Keycloak's own registration form (DINO look) for that email, or
+// the sign-in page for someone who already has an account. Keycloak sends the
+// person back to /signup/callback, where UMS makes the account and puts them
+// in the school, and returns them to the app, already signed in at Keycloak.
+//
+// Pupils: only in a verified school's class. A class link or join code opens
+// the join page below (/signup/join/<code>): username or email, and a
+// password, no email check; the teacher lets each one in.
 //
 // Teachers' passwords are only typed into Keycloak. Pupils' join page posts the
 // chosen password to UMS, which sets it in Keycloak and keeps nothing.
@@ -20,7 +24,6 @@ import { config } from "./config.js";
 import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
-import { ensureSoloGroup } from "./licences.js";
 import { acceptInvitation, findInvitation } from "./invitations.js";
 import { joinClass } from "./classes.js";
 
@@ -46,7 +49,8 @@ export async function findApp(db, appParam) {
   if (!appParam || typeof appParam !== "string") return null;
   const code = config.apps[appParam] ?? appParam;
   return (await db.query(
-    `select code, name, access_policy, return_urls from app where code = $1 and status = 'active' and code not in ('ums','ums-admin')`,
+    `select code, name, access_policy, return_urls from app
+      where code = $1 and status = 'active' and data_mode = 'school_agreement' and code not in ('ums','ums-admin')`,
     [code])).rows[0] ?? null;
 }
 
@@ -85,11 +89,12 @@ export async function grantAppAccess(db, accountId, appCode, source) {
 }
 
 /**
- * Finishes a sign-up once Keycloak has the account.
+ * Finishes a sign-up once Keycloak has the account. A new account is made only
+ * for a school invitation (kind teacher, with invitation_id).
  *   session: the signup_session row (kind teacher | existing, country, app, invitation, join code)
  *   user:    from Keycloak's id token: { sub, email, email_verified, given_name, family_name }
  * Returns { status: 'done', account_id, group_id, existing, app_access } or
- * { status: 'choose_kind' } when someone who only signed in has no UMS account yet.
+ * { status: 'not_in_school' } when someone who only signed in has no UMS account.
  */
 export async function completeSignup(db, { session, user }) {
   const found = (await db.query(`select * from account where keycloak_sub = $1`, [user.sub])).rows[0];
@@ -101,7 +106,9 @@ export async function completeSignup(db, { session, user }) {
     return { status: "done", existing: true, account_id: found.id, group_id: joined?.group_id ?? classJoin?.group_id ?? null,
       app_access: access?.status ?? null, joined, classJoin };
   }
-  if (session.kind === "existing") return { status: session.join_code ? "no_account" : "choose_kind" };
+  if (session.kind === "existing") return { status: session.join_code ? "no_account" : "not_in_school" };
+  if (session.kind !== "teacher") throw fail(400, "bad_kind", "Unknown sign-up kind");
+  if (!session.invitation_id) throw fail(403, "invitation_required", "Teacher accounts come from a school's invitation");
   if (!user.email) throw fail(400, "no_email", "Keycloak returned no email for this account");
   if (user.email_verified === false && config.signup.requireVerifiedEmail) throw fail(403, "email_not_verified", "Check your email first");
   const taken = (await db.query(`select 1 from account where email = $1`, [user.email])).rowCount;
@@ -109,20 +116,12 @@ export async function completeSignup(db, { session, user }) {
 
   const given = user.given_name ?? null, family = user.family_name ?? null;
   const country = session.country_code ?? "SA";
-  let groupId;
-  let account;
-  if (session.kind === "teacher") {
-    account = (await db.query(
-      `insert into account (keycloak_sub, email, display_name, country_code) values ($1,$2,$3,$4) returning *`,
-      [user.sub, user.email, [given, family].filter(Boolean).join(" ") || null, country])).rows[0];
-    // Invited teachers belong to the school; everyone else gets their own free space.
-    if (!session.invitation_id) groupId = await ensureSoloGroup(db, account.id, { given, family, country });
-  } else {
-    throw fail(400, "bad_kind", "Unknown sign-up kind");
-  }
+  const account = (await db.query(
+    `insert into account (keycloak_sub, email, display_name, country_code) values ($1,$2,$3,$4) returning *`,
+    [user.sub, user.email, [given, family].filter(Boolean).join(" ") || null, country])).rows[0];
   const access = await grantAppAccess(db, account.id, session.app_code, "signup");
-  const joined = session.invitation_id ? await acceptInvitation(db, { invitationId: session.invitation_id, account, via: session.app_code ?? "ums" }) : null;
-  groupId ??= joined?.group_id ?? null;
+  const joined = await acceptInvitation(db, { invitationId: session.invitation_id, account, via: session.app_code ?? "ums" });
+  const groupId = joined.group_id;
   await audit(db, { actorAccount: account.id, capacity: "self", via: session.app_code ?? "ums", groupId,
     action: `signup.${session.kind}`, targetType: "account", targetId: account.id,
     after: { kind: session.kind, country, app: session.app_code ?? null } });
@@ -147,8 +146,8 @@ function page({ title, app, body, status = 200 }, res) {
 <header class="dino-bar"><div class="dino-bar-inner"><span class="dino-brand"><img src="/signup/assets/img/dino-mark.png" alt="" width="44" height="35"><span class="dino-word">Dino</span></span></div></header>
 <main class="dino-main"><div class="dino-grid">
 <section class="dino-hero" aria-hidden="true"><p class="dino-eyebrow">One account for every app</p>
-<p class="dino-hero-title">Sign up once — <em>use it everywhere.</em></p>
-<p class="dino-hero-text">Your mr-salih.org account works in Dino, the Materials Shop and the other mr-salih.org apps.</p>
+<p class="dino-hero-title">One school account — <em>every app.</em></p>
+<p class="dino-hero-text">Your school's mr-salih.org account works in Dino, the Materials Shop and the other mr-salih.org apps.</p>
 <img class="dino-hero-img" src="/signup/assets/img/hero-pupils.webp" alt="" width="360" height="360"></section>
 <div class="dino-cardwrap"><div class="kp">
 <header class="kp-head">${app ? `<p class="kp-app"><span class="kp-app-dot" aria-hidden="true"></span>Creating an account for ${esc(app.name)}</p>` : ""}
@@ -172,29 +171,17 @@ const qs = (app, returnTo, extra = {}) => {
   return s ? `?${s}` : "";
 };
 
-const countrySelect = (selected = "SA") => `<div class="kp-field"><label class="kp-label" for="country">Country you live in</label>
-<select class="kp-input" id="country" name="country" required>${COUNTRIES.map(([c, n]) =>
-  `<option value="${c}"${c === selected ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></div>`;
-
-// Just two buttons (Leroy, Dec 4): create a teacher account, or sign in.
-// Pupils join by class link or code only (/signup/join).
+// No public teacher sign-up (Leroy, Dec 5, 2026): accounts come from schools.
 function startPage(res, { app, returnTo, via, note }) {
   const signedIn = via === "signin";
-  page({ title: signedIn ? "Finish setting up" : "Create your account", app, body: `
+  page({ title: signedIn ? "Not part of a school yet" : "Accounts come from your school", app, body: `
 ${note ? `<p class="kp-alert kp-alert-warning" role="status">${esc(note)}</p>` : ""}
-<form class="kp-form" method="post" action="/signup">${hidden(app, returnTo, { kind: "teacher", country: "SA", via })}
-<button class="kp-btn kp-primary" type="submit">Create teacher account</button></form>
-${signedIn ? "" : `<a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/existing${qs(app, returnTo)}">Sign in</a>`}` }, res);
-}
-
-function teacherPage(res, { app, returnTo, via, error }) {
-  page({ title: "Teacher sign-up", app, body: `
-${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
-<form class="kp-form" method="post" action="/signup">${hidden(app, returnTo, { kind: "teacher", via })}
-${countrySelect()}
-<p class="kp-hint">Next you choose your email and password. You get your own free space for classes straight away. Joining a school comes later and needs the school's yes.</p>
-<button class="kp-btn kp-primary" type="submit">Continue</button></form>
-<a class="kp-textlink" href="/signup${qs(app, returnTo, { via })}">« Back</a>` }, res);
+<p class="kp-lead"><strong>Teachers:</strong> your school invites you. Ask your school's admin to send an invitation to your school email address, then use the link in that email.</p>
+<p class="kp-lead"><strong>Pupils:</strong> your teacher gives you a class link or a class code.</p>
+<a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/join">I have a class code</a>
+<p class="kp-hint">Without an account you can still use the apps as a guest. Nothing about you is kept.</p>
+<p class="kp-hint">Is your school new to mr-salih.org? Contact mr-salih.org: we check every school, and it signs a data agreement, before it can join.</p>
+${signedIn ? "" : `<a class="kp-btn kp-primary kp-linkbtn" href="/signup/existing${qs(app, returnTo)}">Sign in</a>`}` }, res);
 }
 
 function messagePage(res, { app, title, text, link, status = 200 }) {
@@ -263,7 +250,8 @@ async function ctx(req) {
 }
 
 signup.get("/", async (req, res) => startPage(res, await ctx(req)));
-signup.get("/teacher", async (req, res) => teacherPage(res, await ctx(req)));
+// The old teacher sign-up page: there is none now.
+signup.get("/teacher", async (req, res) => startPage(res, await ctx(req)));
 signup.get("/existing", async (req, res) => {
   const { app, returnTo, invite } = await ctx(req);
   const cls = req.query.join ? await classForCode(pool, req.query.join) : null;
@@ -296,9 +284,9 @@ signup.post("/", async (req, res) => {
   const b = req.body ?? {};
   const kind = b.kind;
   const country = COUNTRY_CODES.has(b.country) ? b.country : null;
-  if (kind === "teacher") {
-    if (!country) return teacherPage(res, { ...c, error: "Choose your country." });
-    return startKeycloak(res, { kind, country, ...c, invitation: c.invite?.invitation });
+  // Only a school invitation makes a new account.
+  if (kind === "teacher" && c.invite) {
+    return startKeycloak(res, { kind, country: country ?? "SA", ...c, invitation: c.invite.invitation });
   }
   return startPage(res, c);
 });
@@ -327,6 +315,7 @@ signup.get("/callback", async (req, res) => {
   } catch (e) {
     if (e.code === "email_in_use") return messagePage(res, { app, status: 409, title: "You already have an account",
       text: "That email already has an mr-salih.org account. Sign in with it instead.", link: { href: `/signup/existing${qs(app, session.return_to)}`, label: "Sign in" } });
+    if (e.code === "invitation_required") return startPage(res, { app, returnTo: session.return_to });
     if (e.code === "no_such_class" || e.code === "staff_cannot_join") return messagePage(res, { app, status: 409, title: "Couldn't join the class", text: e.message });
     if (e.code === "invitation_email_mismatch") return messagePage(res, { app, status: 403, title: "Different email",
       text: "This invitation is for another email address. Sign up or sign in with the address the invitation was sent to." });
@@ -340,8 +329,8 @@ signup.get("/callback", async (req, res) => {
   if (result.status === "no_account") return messagePage(res, { app, status: 404, title: "No account yet",
     text: "That sign-in isn't set up for the apps. Go back to the class link and make a pupil account instead." });
   if (result.classJoin) return classJoinedPage(res, { app, returnTo: session.return_to, joined: result.classJoin });
-  if (result.status === "choose_kind") return startPage(res, { app, returnTo: session.return_to, via: "signin",
-    note: "You're signed in, but your account isn't set up for the apps yet." });
+  if (result.status === "not_in_school") return startPage(res, { app, returnTo: session.return_to, via: "signin",
+    note: "You're signed in, but your account isn't part of a school." });
 
   if (result.joined) {
     const school = (await pool.query(`select name from school where id = $1`, [result.joined.school_id])).rows[0];
@@ -396,9 +385,10 @@ export async function classForCode(db, code) {
   const c = String(code ?? "").trim().toUpperCase();
   if (!/^[A-Z0-9]{4,12}$/.test(c)) return null;
   return (await db.query(
-    `select c.*, case when s.is_personal then null else s.name end as school_name
+    `select c.*, s.name as school_name
        from class c join school s on s.id = c.school_id
-      where c.join_code = $1 and c.status = 'active' and c.join_policy <> 'closed' and s.status = 'active'`, [c])).rows[0] ?? null;
+      where c.join_code = $1 and c.status = 'active' and c.join_policy <> 'closed' and s.status = 'active'
+        and s.verification = 'verified' and not s.is_personal`, [c])).rows[0] ?? null;
 }
 
 /**

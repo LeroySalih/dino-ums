@@ -40,6 +40,8 @@ export async function createInvitation(db, { schoolId, email, role = "teacher", 
   if (!ROLES.includes(role)) throw fail(400, "bad_role", `role must be one of ${ROLES.join(", ")}`);
   const school = (await db.query(`select * from school where id = $1 and status = 'active' and not is_personal`, [schoolId])).rows[0];
   if (!school) throw fail(404, "not_found", "No such school");
+  // Staff accounts exist only in verified schools (Leroy, Dec 5, 2026).
+  if (school.verification !== "verified") throw fail(403, "school_not_verified", "Verify the school before inviting staff");
   const already = (await db.query(
     `select 1 from account a join person p on p.account_id = a.id
        join membership m on m.person_id = p.id and m.school_id = $2 and m.role = $3 and m.status = 'active'
@@ -78,9 +80,10 @@ export async function sendInvitation(db, { invitation, token, school }) {
 export async function findInvitation(db, token) {
   if (typeof token !== "string" || !/^[\w-]{20,64}$/.test(token)) return { error: "not_found" };
   const inv = (await db.query(
-    `select i.*, s.name as school_name, s.status as school_status from invitation i join school s on s.id = i.school_id
+    `select i.*, s.name as school_name, s.status as school_status, s.verification as school_verification
+       from invitation i join school s on s.id = i.school_id
       where i.token_hash = $1`, [hash(token)])).rows[0];
-  if (!inv || inv.school_status !== "active") return { error: "not_found" };
+  if (!inv || inv.school_status !== "active" || inv.school_verification !== "verified") return { error: "not_found" };
   if (inv.revoked_at) return { error: "revoked", invitation: inv };
   if (inv.accepted_at) return { error: "accepted", invitation: inv };
   if (new Date(inv.expires_at) < new Date()) return { error: "expired", invitation: inv };
@@ -93,12 +96,15 @@ export async function findInvitation(db, token) {
  * The account's email must be the invited one.
  */
 export async function acceptInvitation(db, { invitationId, account, via }) {
-  const inv = (await db.query(`select * from invitation where id = $1 for update`, [invitationId])).rows[0];
+  const inv = (await db.query(
+    `select i.*, s.verification as school_verification from invitation i join school s on s.id = i.school_id
+      where i.id = $1 for update of i`, [invitationId])).rows[0];
   if (!inv || inv.revoked_at || inv.accepted_at || new Date(inv.expires_at) < new Date()) throw fail(410, "invitation_gone", "This invitation can no longer be used");
+  if (inv.school_verification !== "verified") throw fail(410, "invitation_gone", "This school is not verified");
   if (!account.email || account.email.toLowerCase() !== inv.email.toLowerCase()) {
     throw fail(403, "invitation_email_mismatch", "This invitation is for a different email address");
   }
-  // Names: from a person the account already has (e.g. their solo space), else the account's own name.
+  // Names: from a person the account already has (e.g. at another school), else the account's own name.
   const known = (await db.query(`select given_name, family_name from person where account_id = $1 and given_name is not null limit 1`, [account.id])).rows[0];
   const [first, ...rest] = String(account.display_name ?? "").split(" ");
   const person = await ensurePerson(db, { accountId: account.id, groupId: inv.group_id,

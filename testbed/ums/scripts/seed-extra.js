@@ -2,7 +2,6 @@
 //  - "Al Noor Schools", a group with two schools, where Noor Haddad (imported
 //    from DINO) also teaches. She then has two groups and gets the picker.
 //  - A school admin there, and a class of PIN pupils.
-//  - A solo teacher (a group of one with a hidden personal school).
 // Run after the DINO import. Re-runnable. New logins use password UMS_TEST_PASSWORD.
 import { writeFile, mkdir } from "node:fs/promises";
 import { pool, tx } from "../src/db.js";
@@ -73,20 +72,13 @@ await tx(async (db) => {
       cards.push(await createPinPupil(db, { school: riyadh, classId: c7.id, given, family, pupilCode: code, addedBy: noor.id }));
     }
   }
-
-  // A solo teacher: group of one, hidden personal school, owner.
-  const solo = await ensureGroup(db, { kind: "solo_teacher", name: "Sam Taylor (solo)" });
-  const soloSchool = await ensureSchool(db, solo, { name: "Sam Taylor's classes", code: "solo-sam-taylor", personal: true });
-  const sam = await staff(db, solo, soloSchool, { email: "sam.taylor@solo.test", first: "Sam", last: "Taylor", role: "teacher", groupRole: "owner" });
-  const tutor = await ensureClass(db, soloSchool, { code: "TUTOR-1", name: "Saturday tutoring", subject: "Mathematics", year: 10 });
-  await ensureClassMember(db, { classId: tutor.id, personId: sam.id, role: "teacher" });
 });
 
 // Sign-up (docs/design/08-sign-up.md): UMS may send people back to DINO-lite.
 await pool.query(`update app set return_urls = '{http://localhost:3000/}' where code = 'dino' and return_urls = '{}'`);
 
 console.log("Extra UMS test data is in place.");
-console.log(`  Logins made here use password ${PASSWORD}: huda.admin@alnoor.test, omar.jeddah@alnoor.test, sam.taylor@solo.test`);
+console.log(`  Logins made here use password ${PASSWORD}: huda.admin@alnoor.test, omar.jeddah@alnoor.test`);
 console.log("  noor.haddad@westfield.test now has two groups (Westfield and Al Noor), so she sees the group picker.");
 if (cards.length) {
   await mkdir("out", { recursive: true });
