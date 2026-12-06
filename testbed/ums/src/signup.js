@@ -198,8 +198,22 @@ ${note ? `<p class="kp-alert kp-alert-warning" role="status">${esc(note)}</p>` :
 ${signedIn ? "" : `<a class="kp-btn kp-primary kp-linkbtn" href="/signup/existing${qs(app, returnTo)}">Sign in</a>`}` }, res);
 }
 
-function messagePage(res, { app, title, text, link, status = 200 }) {
-  page({ title, app, status, body: `<p class="kp-lead">${esc(text)}</p>${link ? `<a class="kp-btn kp-primary kp-linkbtn" href="${esc(link.href)}">${esc(link.label)}</a>` : ""}` }, res);
+function messagePage(res, { app, title, text, link, status = 200, signOut = false }) {
+  page({ title, app, status, body: `<p class="kp-lead">${esc(text)}</p>${link ? `<a class="kp-btn kp-primary kp-linkbtn" href="${esc(link.href)}">${esc(link.label)}</a>` : ""}${signOut
+    ? `<p class="kp-hint">Signed in with the wrong account? Sign out, then open the link again.</p><a class="kp-btn kp-secondary kp-linkbtn" href="/account/sign-out">Sign out</a>` : ""}` }, res);
+}
+
+/**
+ * The sign-in worked but what it was for didn't (e.g. staff opening a class
+ * link). The person is still signed in to Keycloak, so a "Sign out" button
+ * must end that too: give them a UMS web session tied to this Keycloak sign-in,
+ * which /account/sign-out ends along with it (Leroy, Dec 6 2026). Without a
+ * UMS account there is nothing to tie it to, so no button.
+ */
+export async function signedInProblem(req, res, payload, page) {
+  const acc = (await pool.query(`select id from account where keycloak_sub = $1 and status = 'active'`, [payload.sub])).rows[0];
+  if (acc && payload.sid) await createWebSession(pool, res, { accountId: acc.id, ip: req.ip, kcSid: payload.sid });
+  return messagePage(res, { ...page, signOut: Boolean(acc && payload.sid) });
 }
 
 // --- Keycloak hand-off ------------------------------------------------------
@@ -351,8 +365,8 @@ signup.get("/callback", async (req, res) => {
     if (e.code === "email_in_use") return messagePage(res, { app, status: 409, title: "You already have an account",
       text: "That email already has an mr-salih.org account. Sign in with it instead.", link: { href: `/signup/existing${qs(app, session.return_to)}`, label: "Sign in" } });
     if (e.code === "invitation_required") return startPage(res, { app, returnTo: session.return_to });
-    if (e.code === "no_such_class" || e.code === "staff_cannot_join" || e.code === "school_agreement_required" || e.code === "school_read_only") return messagePage(res, { app, status: 409, title: "Couldn't join the class", text: e.message });
-    if (e.code === "invitation_email_mismatch") return messagePage(res, { app, status: 403, title: "Different email",
+    if (e.code === "no_such_class" || e.code === "staff_cannot_join" || e.code === "school_agreement_required" || e.code === "school_read_only") return signedInProblem(req, res, payload, { app, status: 409, title: "Couldn't join the class", text: e.message });
+    if (e.code === "invitation_email_mismatch") return signedInProblem(req, res, payload, { app, status: 403, title: "Different email",
       text: "This invitation is for another email address. Sign up or sign in with the address the invitation was sent to." });
     if (e.code === "invitation_gone") return messagePage(res, { app, status: 410, title: "Invitation can't be used",
       text: "This invitation has expired, was withdrawn or was already used. Ask the school for a new one." });
