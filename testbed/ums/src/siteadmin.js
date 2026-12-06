@@ -24,7 +24,7 @@ import { shell } from "./legal.js";
 import { readWebSession } from "./websession.js";
 import { adminOp, WEB_VIA } from "./admin.js";
 import { audit } from "./people.js";
-import { classChoiceSection, schoolStatus } from "./web.js";
+import { classChoiceSection, coverPlan, coverStatus, coverToggle, schoolStatus } from "./web.js";
 import { isPlaceholderVersion } from "./agreements.js";
 import { isSchoolOpen } from "./pilot.js";
 import { joinUrl } from "./classes.js";
@@ -293,7 +293,7 @@ ${r.apps.map((a) => `<tr><td>${esc(a.name)}</td><td>${a.enabled ? "<strong>On</s
 <td><form method="post" action="${base}/apps/${encodeURIComponent(a.app)}">${csrf}<input type="hidden" name="enabled" value="${a.enabled ? "no" : "yes"}">
 <button class="kp-btn kp-secondary sa-small-btn" type="submit">${a.enabled ? "Switch off" : "Switch on"}</button></form></td></tr>`).join("")}
 </tbody></table></div>` : `<p>No apps are approved yet. <a href="/admin/apps">Approve apps</a>.</p>`}
-${classChoiceSection(s, lc.apps, lc.classes, csrf, (a) => `${base}/licensed-classes/${encodeURIComponent(a.app)}`)}`;
+${classChoiceSection(s, lc.apps, lc.classes, csrf, `${base}/licensed-classes`)}`;
   },
 
   staff: ({ s, r, base, csrf }) => `<h2>School admins and staff invitations</h2>
@@ -708,6 +708,31 @@ siteAdmin.post("/admin/schools/:id/apps/:code", handle(async (req, res) => {
     lines: [`${req.params.code} is switched off for ${await schoolName(req)}. Its teachers and pupils can't use it until it is switched on again.`] })) return;
   await op(req, "admin.school_app.set", { params: { id: req.params.id, code: req.params.code }, body: { enabled } });
   res.redirect(303, `${schoolBase(req)}?tab=apps&done=app`);
+}));
+
+/** One tick in the grid, saved straight away; answers JSON for the page's script. */
+siteAdmin.post("/admin/schools/:id/licensed-classes/tick", async (req, res, next) => {
+  try {
+    const lc = await op(req, "admin.read.licensed_classes", { params: { id: req.params.id } });
+    const t = coverToggle(lc.apps, req.body);
+    if (t.error) return res.status(t.status).json({ ok: false, error: t.error });
+    const r = await op(req, "admin.licensed_classes.set", { params: { id: req.params.id, code: t.app.app }, body: { class_ids: t.class_ids } });
+    res.json({ ok: true, app: t.app.app, count: r.class_ids.length, status: coverStatus(t.app, r.class_ids.length) });
+  } catch (e) {
+    if (e.status && e.status < 500) return res.status(e.status).json({ ok: false, error: e.message });
+    next(e);
+  }
+});
+
+/** The grid: every app's classes in one save (each app is its own admin action and audit row). */
+siteAdmin.post("/admin/schools/:id/licensed-classes", handle(async (req, res) => {
+  const lc = await op(req, "admin.read.licensed_classes", { params: { id: req.params.id } });
+  const plan = coverPlan(lc.apps, req.body);
+  if (plan.error) return problem(res, { status: 409, title: "Not saved", text: plan.error, back: `${schoolBase(req)}?tab=apps` });
+  for (const c of plan.changes) {
+    await op(req, "admin.licensed_classes.set", { params: { id: req.params.id, code: c.app }, body: { class_ids: c.class_ids } });
+  }
+  res.redirect(303, `${schoolBase(req)}?tab=apps&done=classes`);
 }));
 
 siteAdmin.post("/admin/schools/:id/licensed-classes/:code", handle(async (req, res) => {

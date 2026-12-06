@@ -125,30 +125,64 @@ const get = (path, s) => fetch(base + path, { headers: s ? { cookie: s.cookie } 
 const post = (path, s, form) => fetch(base + path, { method: "POST", redirect: "manual",
   headers: { "content-type": "application/x-www-form-urlencoded", ...(s ? { cookie: s.cookie } : {}) }, body: form });
 
-test("school admin page: pick the classes; teachers can't", async () => {
+test("school admin page: one grid of classes x apps; ticks save at once; teachers can't", async () => {
   const t = await school({ k: 3 });
   const s = await sessionFor(t.admin.account.id);
   const html = await (await get(`/school/${t.school.id}`, s)).text();
   assert.match(html, /Classes each app covers/);
-  assert.match(html, /Classes The Materials Shop covers/);
-  assert.match(html, /Classes DINO covers<\/strong>: every class \(none chosen\)/);
-  assert.match(html, /None chosen yet/);
-  assert.match(html, /26-10-DT/);
-  assert.match(html, /<script src="\/signup\/assets\/js\/class-table.js" defer><\/script>/, "filter and sort script");
-  assert.match(html, /name="ct-filter"[^>]*form="ct-material-shop-none"/, "filter box is not part of the saved form");
+  assert.match(html, /<table class="ct-grid">/);
+  assert.match(html, /<th scope="col" class="ct-app" data-app="material-shop" data-limit="20">[^]*The Materials Shop[^]*up to 20, none chosen/);
+  assert.match(html, /data-app="dino">[^]*DINO[^]*every class \(none chosen\)/);
+  assert.match(html, new RegExp(`<th scope="row">26-10-DT[^]*value="${APP}:${t.classes[0]}"`));
+  assert.match(html, /<script src="\/signup\/assets\/js\/class-table.js\?v=[0-9a-f]+" defer><\/script>/, "filter, sort and tick script");
+  assert.match(html, /data-tick-url="\/school\/[0-9a-f-]+\/licensed-classes\/tick"/);
+  assert.match(html, /name="ct-filter"[^>]*form="ct-none"/, "filter box is not part of the saved form");
 
-  const form = new URLSearchParams([["csrf", s.csrf], ["app", APP], ["class", t.classes[0]], ["class", t.classes[1]]]);
-  const r = await post(`/school/${t.school.id}/licensed-classes`, s, form);
+  // One tick, saved straight away (Leroy, Dec 6 2026).
+  const tick = (who, app, cls, on) => post(`/school/${t.school.id}/licensed-classes/tick`, who,
+    new URLSearchParams([["csrf", who.csrf], ["app", app], ["class_id", cls], ["on", on ? "yes" : "no"]]));
+  let r = await tick(s, APP, t.classes[0], true);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { ok: true, app: APP, count: 1, status: "1 of 20 chosen" });
+  await tick(s, APP, t.classes[1], true);
+  r = await tick(s, APP, t.classes[0], false);
+  assert.equal((await r.json()).count, 1);
+  assert.deepEqual((await lc.choiceFor(pool, t.school.id, APP)).class_ids, [t.classes[1]]);
+  // A tick for DINO (nothing chosen) starts DINO's choice with that one class.
+  await tick(s, "dino", t.classes[2], true);
+  assert.deepEqual((await lc.choiceFor(pool, t.school.id, "dino")).class_ids, [t.classes[2]]);
+  assert.equal((await tick(s, "nope", t.classes[2], true)).status, 404);
+
+  // The whole grid (no script): saves every app that changed; Clear goes back to the app's rule.
+  const form = new URLSearchParams([["csrf", s.csrf], ["apps", APP], ["apps", "dino"], ["cover", `${APP}:${t.classes[0]}`], ["cover", `${APP}:${t.classes[1]}`], ["cover", `dino:${t.classes[2]}`]]);
+  r = await post(`/school/${t.school.id}/licensed-classes`, s, form);
   assert.equal(r.status, 303);
-  assert.match(await (await get(`/school/${t.school.id}`, s)).text(), /2 of 20/);
+  assert.equal((await lc.choiceFor(pool, t.school.id, APP)).class_ids.length, 2);
+  assert.match(await (await get(`/school/${t.school.id}`, s)).text(), /2 of 20 chosen/);
+  r = await post(`/school/${t.school.id}/licensed-classes`, s, new URLSearchParams([["csrf", s.csrf], ["apps", APP], ["apps", "dino"], ["reset", "dino"]]));
+  assert.equal(r.status, 303);
+  assert.equal((await lc.choiceFor(pool, t.school.id, "dino")).chosen, false);
+  assert.equal((await lc.choiceFor(pool, t.school.id, APP)).class_ids.length, 2, "Clear touches only its own app");
 
   const teacher = await sessionFor(t.teacher.account.id);
-  assert.equal((await post(`/school/${t.school.id}/licensed-classes`, teacher, new URLSearchParams([["csrf", teacher.csrf], ["app", APP]]))).status, 403);
+  assert.equal((await tick(teacher, APP, t.classes[2], true)).status, 403);
+  assert.equal((await post(`/school/${t.school.id}/licensed-classes`, teacher, new URLSearchParams([["csrf", teacher.csrf], ["apps", APP]]))).status, 403);
   assert.equal((await lc.choiceFor(pool, t.school.id, APP)).class_ids.length, 2);
 
+  // The older one-app form still works.
   const reset = await post(`/school/${t.school.id}/licensed-classes`, s, new URLSearchParams([["csrf", s.csrf], ["app", APP], ["reset", "yes"]]));
   assert.equal(reset.status, 303);
   assert.equal((await lc.choiceFor(pool, t.school.id, APP)).chosen, false);
+});
+
+test("the grid refuses going over an app's class limit, before saving anything", async () => {
+  const { coverPlan, coverToggle } = await import("../src/web.js");
+  const apps = [{ app: "a", name: "A", limit: 1, chosen: true, class_ids: ["c1"] }, { app: "b", name: "B", limit: null, chosen: false, class_ids: [] }];
+  assert.match(coverToggle(apps, { app: "a", class_id: "c2", on: "yes" }).error, /A can cover 1 classes/);
+  assert.deepEqual(coverToggle(apps, { app: "a", class_id: "c1", on: "no" }).class_ids, []);
+  const plan = coverPlan(apps, { apps: ["a", "b"], cover: ["a:c1", "a:c2", "b:c3"] });
+  assert.match(plan.error, /Nothing was saved/);
+  assert.deepEqual(coverPlan(apps, { apps: ["a", "b"], cover: ["a:c1"] }).changes, [], "unchanged apps and untouched defaults are left alone");
 });
 
 test("site admin: read and set through the admin op and page", async () => {
@@ -167,4 +201,10 @@ test("site admin: read and set through the admin op and page", async () => {
   const p = await post(`/admin/schools/${t.school.id}/licensed-classes/${APP}`, s, new URLSearchParams([["csrf", s.csrf], ["class", t.classes[0]], ["class", t.classes[1]]]));
   assert.equal(p.status, 303);
   assert.equal((await lc.choiceFor(pool, t.school.id, APP)).class_ids.length, 2);
+  // The grid on the site admin page: a tick saves at once, through the admin action.
+  assert.match(html, /data-tick-url="\/admin\/schools\/[0-9a-f-]+\/licensed-classes\/tick"/);
+  const tk = await post(`/admin/schools/${t.school.id}/licensed-classes/tick`, s, new URLSearchParams([["csrf", s.csrf], ["app", APP], ["class_id", t.classes[0]], ["on", "no"]]));
+  assert.equal((await tk.json()).status, "1 of 20 chosen");
+  const row = (await pool.query(`select via_app from audit_log where action = 'admin.licensed_classes.set' order by id desc limit 1`)).rows[0];
+  assert.equal(row.via_app, "ums-admin-web");
 });
