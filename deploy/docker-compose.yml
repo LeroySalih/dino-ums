@@ -67,7 +67,6 @@ services:
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       KC_HOSTNAME: https://${AUTH_DOMAIN}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"   # UMS reaches Keycloak at http://keycloak:8080
-      UMS_PUBLIC_URL: https://${UMS_DOMAIN}       # the sign-in pages' logo links to the UMS home page
       KC_HTTP_ENABLED: "true"                   # TLS ends at Caddy; this port is not published
       KC_PROXY_HEADERS: xforwarded
       KC_HEALTH_ENABLED: "true"
