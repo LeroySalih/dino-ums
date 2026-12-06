@@ -27,6 +27,7 @@ import { audit } from "./people.js";
 import { classChoiceSection, schoolStatus } from "./web.js";
 import { isPlaceholderVersion } from "./agreements.js";
 import { isSchoolOpen } from "./pilot.js";
+import { joinUrl } from "./classes.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const day = (d) => (d ? (d instanceof Date ? new Date(d.getTime() - d.getTimezoneOffset() * 60000) : new Date(d)).toISOString().slice(0, 10) : "");
@@ -169,6 +170,17 @@ const DONE = {
 const JOIN = { open: "Open (teacher still approves)", approval: "Teacher approves each pupil", closed: "Closed: no new pupils" };
 const tabNav = (base, active) => `<nav class="sa-tabs" aria-label="School sections">${TABS.map(([k, label]) =>
   `<a href="${base}?tab=${k}"${k === active ? ` aria-current="page" class="is-active"` : ""}>${esc(label)}</a>`).join("")}</nav>`;
+const copyBtn = (text, label = "Copy link") => `<button class="kp-btn kp-secondary sa-small-btn" type="button" data-copy="${esc(text)}" hidden>${esc(label)}</button>`;
+/** The class's join link for pupils, with a copy button, and why it may not work. */
+function joinLinkBox(c) {
+  if (!c.join_code) return `<p class="sa-joinlink">This class has no join link.</p>`;
+  const url = joinUrl(c.join_code);
+  const off = c.status !== "active" ? "The class is disabled, so the link doesn't work until it is enabled again."
+    : c.join_policy === "closed" ? "Joining is closed, so the link doesn't work until joining is opened below." : "";
+  return `<div class="sa-joinlink"><p class="kp-label">Class link for pupils</p>
+<p><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a> ${copyBtn(url)}</p>
+<p class="lg-small">Join code <code>${esc(c.join_code)}</code>. Pupils open the link, or type the code, to join.${off ? ` <strong>${esc(off)}</strong>` : ""}</p></div>`;
+}
 const classLabel = (c) => (c.code ? `${c.code}${c.name && c.name !== c.code ? ` · ${c.name}` : ""}` : c.name ?? "");
 const hidden = (name, value) => `<input type="hidden" name="${esc(name)}" value="${esc(value)}">`;
 const pager = (href, offset, count, size = 200) => (offset > 0 || count === size)
@@ -313,9 +325,9 @@ ${classFields({})}
 ${[["active", "Active classes"], ["archived", "Disabled classes"], ["all", "All classes"]].map(([v, l]) => `<option value="${v}"${v === status ? " selected" : ""}>${l}</option>`).join("")}</select>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Show</button></form>
 ${classes.length ? `<p class="lg-small">${classes.length}${classes.length === 200 ? "+" : ""} classes.</p>
-<div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Subject</th><th scope="col">Year</th><th scope="col">Teachers</th><th scope="col">Pupils</th><th scope="col">Join code</th><th scope="col">Status</th><th scope="col"></th></tr></thead><tbody>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Subject</th><th scope="col">Year</th><th scope="col">Teachers</th><th scope="col">Pupils</th><th scope="col">Join code and link</th><th scope="col">Status</th><th scope="col"></th></tr></thead><tbody>
 ${classes.map((c) => `<tr><td><a href="${base}/classes/${c.id}">${esc(classLabel(c))}</a></td><td>${esc(c.subject ?? "")}</td><td>${esc(c.year_group ?? "")}</td>
-<td>${c.teachers}</td><td>${c.pupils}</td><td>${c.join_code ? `<code>${esc(c.join_code)}</code>` : ""}</td><td>${c.status === "active" ? "Active" : "Disabled"}</td>
+<td>${c.teachers}</td><td>${c.pupils}</td><td>${c.join_code ? `<code>${esc(c.join_code)}</code> ${copyBtn(joinUrl(c.join_code))}` : ""}</td><td>${c.status === "active" ? "Active" : "Disabled"}</td>
 <td><span class="sa-actions"><a class="kp-btn kp-secondary sa-small-btn" href="${base}/classes/${c.id}">Edit</a><a class="kp-btn kp-secondary sa-small-btn" href="${base}?tab=members&amp;class=${c.id}">Members</a></span></td></tr>`).join("")}
 </tbody></table></div>` : `<p>No classes${status === "archived" ? " are disabled" : ""}.</p>`}`;
   },
@@ -387,7 +399,8 @@ ${rows.map((m) => `<tr><td><a href="${base}/users/${m.person_id}">${esc(m.name)}
     };
     return `<h2>Class membership</h2>${picker}
 <h3>${esc(classLabel(c))}</h3>
-<p class="lg-small"><a href="${base}/classes/${c.id}">Edit the class</a>${c.join_code ? ` · join code <code>${esc(c.join_code)}</code>` : ""}</p>
+${joinLinkBox(c)}
+<p class="lg-small"><a href="${base}/classes/${c.id}">Edit the class</a></p>
 <h4>Teachers</h4>${table("teacher")}
 <h4>Pupils</h4>${table("pupil")}
 <h3>Add people</h3>
@@ -437,7 +450,8 @@ siteAdmin.get("/admin/schools/:id/classes/:cid", handle(async (req, res) => {
   page(res, { title: classLabel(c), body: `<p class="lg-small"><a href="${base}?tab=classes">${esc(await schoolName(req))}: classes</a></p>
 <h1 class="lg-h1">${esc(classLabel(c))}</h1>
 ${notice(DONE[req.query.done])}
-<p>${c.status === "active" ? "Active" : "<strong>Disabled</strong>"} · ${count("teacher")} teachers, ${count("pupil")} pupils${c.join_code ? ` · join code <code>${esc(c.join_code)}</code>` : ""} · <a href="${base}?tab=members&amp;class=${c.id}">Members</a>
+${joinLinkBox(c)}
+<p>${c.status === "active" ? "Active" : "<strong>Disabled</strong>"} · ${count("teacher")} teachers, ${count("pupil")} pupils · <a href="${base}?tab=members&amp;class=${c.id}">Members</a>
 <br><span class="lg-small">Class id ${esc(c.id)}</span></p>
 <h2>Details</h2>
 <form class="kp-form" method="post" action="${here}">${csrf}
