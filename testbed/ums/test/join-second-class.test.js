@@ -79,6 +79,7 @@ test("signed in already: the join page offers 'Join as Pia P.' first, and that a
   assert.match(html, /Join as Pia P\./);
   assert.ok(html.indexOf("Join as Pia P.") < html.indexOf("Or make a new account"));
   assert.match(html, /href="\/account\/sign-out">Sign out/);
+  assert.match(html, /<a class="dino-brand[^"]*" href="\/"/);   // the logo goes home (Leroy, Dec 6)
 
   const r = await post(`/signup/join/${t.second.join_code}/me`, pia);
   assert.equal(r.status, 200);

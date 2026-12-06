@@ -26,7 +26,7 @@ import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
 import { acceptInvitation, findInvitation } from "./invitations.js";
 import { joinClass } from "./classes.js";
-import { agreeBox, footer, parseAgree, recordAcceptance, SIGNUP_CSS_V } from "./legal.js";
+import { agreeBox, footer, parseAgree, recordAcceptance, DINO_CSS_V, SIGNUP_CSS_V } from "./legal.js";
 import { createWebSession, readWebSession, safeNext } from "./websession.js";
 import { requirePupilData } from "./agreements.js";
 import { schoolOpen } from "./pilot.js";
@@ -154,15 +154,15 @@ function page({ title, app, body, status = 200 }, res) {
 <meta name="robots" content="noindex, nofollow">
 <title>${esc(title)} · mr-salih.org</title>
 <link rel="icon" href="/signup/assets/img/favicon.ico">
-<link rel="stylesheet" href="/signup/assets/css/dino.css">
+<link rel="stylesheet" href="/signup/assets/css/dino.css?v=${DINO_CSS_V}">
 <link rel="stylesheet" href="/signup/assets/css/signup.css?v=${SIGNUP_CSS_V}"></head>
 <body class="dino-body"><div class="dino-page">
-<header class="dino-bar"><div class="dino-bar-inner"><span class="dino-brand"><img src="/signup/assets/img/dino-mark.png" alt="" width="44" height="35"><span class="dino-word">Dino</span></span></div></header>
+<header class="dino-bar"><div class="dino-bar-inner"><a class="dino-brand lg-brand" href="/" aria-label="Dino: home"><img src="/signup/assets/img/dino-mark.png" alt="" width="44" height="35"><span class="dino-word">Dino</span></a></div></header>
 <main class="dino-main"><div class="dino-grid">
 <section class="dino-hero" aria-hidden="true"><p class="dino-eyebrow">One account for every app</p>
 <p class="dino-hero-title">One school account — <em>every app.</em></p>
 <p class="dino-hero-text">Your school's mr-salih.org account works in Dino, the Materials Shop and the other mr-salih.org apps.</p>
-<img class="dino-hero-img" src="/signup/assets/img/hero-pupils.webp" alt="" width="360" height="360"></section>
+<img class="dino-hero-img dino-hero-logo" src="/signup/assets/img/dino-mark.png" alt="" width="160" height="128"></section>
 <div class="dino-cardwrap"><div class="kp">
 <header class="kp-head">${app ? `<p class="kp-app"><span class="kp-app-dot" aria-hidden="true"></span>Creating an account for ${esc(app.name)}</p>` : ""}
 <h1 class="kp-title">${esc(title)}</h1></header>

@@ -32,6 +32,7 @@ services:
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
       UMS_SIGNUP_URL: http://localhost:4000/signup   # the sign-in page's "Create an account" link
+      UMS_PUBLIC_URL: http://localhost:4000           # the sign-in pages' logo links here
     ports: ["8080:8080"]
     depends_on:
       postgres: { condition: service_healthy }
