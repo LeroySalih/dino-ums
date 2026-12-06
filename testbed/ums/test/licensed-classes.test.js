@@ -162,7 +162,7 @@ test("site admin: read and set through the admin op and page", async () => {
   assert.deepEqual(set.class_ids, [t.classes[1]]);
 
   const s = await sessionFor(me.id);
-  const html = await (await get(`/admin/schools/${t.school.id}`, s)).text();
+  const html = await (await get(`/admin/schools/${t.school.id}?tab=apps`, s)).text();
   assert.match(html, /1 of 20/);
   const p = await post(`/admin/schools/${t.school.id}/licensed-classes/${APP}`, s, new URLSearchParams([["csrf", s.csrf], ["class", t.classes[0]], ["class", t.classes[1]]]));
   assert.equal(p.status, 303);

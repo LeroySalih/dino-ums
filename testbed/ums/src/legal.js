@@ -12,6 +12,7 @@
 // older version then show needs_acceptance in GET /v1/me.
 import express from "express";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { config } from "./config.js";
 import { audit } from "./people.js";
 
@@ -162,6 +163,9 @@ export function parseAgree(value) {
 // --- pages ------------------------------------------------------------------
 
 /** The site page frame. signedIn pages are never cached and have no indexing. */
+// Stylesheets are cached for a day; a new version of legal.css gets a new address.
+const LEGAL_CSS_V = createHash("sha256").update(readFileSync(new URL("../public/css/legal.css", import.meta.url))).digest("hex").slice(0, 10);
+
 export function shell(res, { title, body, wide = false, signedIn = false, status = 200, noStore = false }) {
   // Pages with a class table get its filter and sort script (public/js/class-table.js).
   const scripts = body.includes("data-class-table") ? `\n<script src="/signup/assets/js/class-table.js" defer></script>` : "";
@@ -173,7 +177,7 @@ export function shell(res, { title, body, wide = false, signedIn = false, status
 <link rel="icon" href="/signup/assets/img/favicon.ico">
 <link rel="stylesheet" href="/signup/assets/css/dino.css">
 <link rel="stylesheet" href="/signup/assets/css/signup.css">
-<link rel="stylesheet" href="/signup/assets/css/legal.css">${scripts}</head>
+<link rel="stylesheet" href="/signup/assets/css/legal.css?v=${LEGAL_CSS_V}">${scripts}</head>
 <body class="dino-body"><div class="dino-page">
 <header class="dino-bar"><div class="dino-bar-inner"><a class="dino-brand lg-brand" href="/"><img src="/signup/assets/img/dino-mark.png" alt="" width="44" height="35"><span class="dino-word">mr-salih.org</span></a>
 <nav class="lg-nav" aria-label="Main"><a href="/legal/terms">Terms</a><a href="/legal/privacy">Privacy</a>${signedIn ? `<a href="/account">My account</a><a href="/account/sign-out">Sign out</a>` : `<a href="/account">Sign in</a>`}</nav></div></header>

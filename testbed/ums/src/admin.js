@@ -19,13 +19,15 @@ import { Router } from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { config } from "./config.js";
 import { pool, query } from "./db.js";
-import { audit } from "./people.js";
+import { audit, resetPin } from "./people.js";
 import * as keycloak from "./keycloak.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
 import { setSchoolRollout } from "./pilot.js";
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 import { cleanReturnUrl, createApp } from "./apps.js";
+import { newJoinCode } from "./classes.js";
+import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
 
 const kc = config.keycloak;
@@ -54,6 +56,13 @@ function oneOf(v, name, allowed, { required = false } = {}) {
   if (!allowed.includes(v)) throw fail(400, "bad_request", `${name} must be one of ${allowed.join(", ")}`);
   return v;
 }
+function num(v, name) {
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 9999) throw fail(400, "bad_request", `${name} must be a whole number`);
+  return n;
+}
+const CLASS_COLS = "id, school_id, group_id, code, name, subject, year_group, academic_year, join_code, join_policy, status";
 function limit(q) {
   const n = Number(q.limit ?? 50);
   return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), 1), 200) : 50;
@@ -142,6 +151,20 @@ function route(action, handler, { status = 200 } = {}) {
     }
   };
 }
+
+/**
+ * An action for UMS's own site admin pages only, with no /v1/admin route, so
+ * the Claude connector can't reach it: making logins, changing names and
+ * passwords (Leroy, Dec 3: no login creation or PIN resets through Claude).
+ */
+function webOnly(action, handler) {
+  if (ops.has(action)) throw new Error(`admin action ${action} defined twice`);
+  ops.set(action, handler);
+}
+
+// Keycloak calls for the web-only actions; tests swap in a fake.
+let kcUsers = keycloak;
+export const _setAdminKeycloak = (k) => { kcUsers = k ?? keycloak; };
 
 /**
  * Runs an admin action for UMS's site admin pages. The caller has already
@@ -389,7 +412,7 @@ admin.get("/classes", route("admin.read.classes", async (db, req, a) => {
   if (!schoolId && !groupId) throw fail(400, "bad_request", "send school_id or group_id");
   Object.assign(a, { groupId, targetType: schoolId ? "school" : "group", targetId: schoolId ?? groupId });
   const rows = (await db.query(
-    `select c.id, c.school_id, c.group_id, c.code, c.name, c.subject, c.year_group, c.academic_year, c.status,
+    `select c.id, c.school_id, c.group_id, c.code, c.name, c.subject, c.year_group, c.academic_year, c.join_code, c.join_policy, c.status,
             (select count(*) from class_member cm where cm.class_id = c.id and cm.role = 'teacher' and cm.status = 'active')::int as teachers,
             (select count(*) from class_member cm where cm.class_id = c.id and cm.role = 'pupil' and cm.status = 'active')::int as pupils
        from class c
@@ -405,11 +428,24 @@ admin.post("/classes", route("admin.class.create", async (db, req, a) => {
   const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
   const school = await one(db, `select id, group_id from school where id = $1 and status = 'active' and verification = 'verified' and not is_personal`,
     [schoolId], "active verified school");
-  const c = (await db.query(
-    `insert into class (school_id, group_id, name, code, subject, year_group, academic_year)
-     values ($1,$2,$3,$4,$5,$6,$7) returning id, school_id, group_id, code, name, subject, year_group, academic_year, status`,
-    [school.id, school.group_id, need(b.name?.trim(), "name"), b.code?.trim() || null, b.subject?.trim() || null,
-     b.year_group ?? null, b.academic_year ?? null])).rows[0];
+  const joinPolicy = oneOf(b.join_policy, "join_policy", ["open", "approval", "closed"]) ?? "approval";
+  // A join code like a teacher's class, so pupils can join it too.
+  let c;
+  for (let i = 0; !c; i++) {
+    await db.query("savepoint new_class");
+    try {
+      c = (await db.query(
+        `insert into class (school_id, group_id, name, code, subject, year_group, academic_year, join_code, join_policy)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning ${CLASS_COLS}`,
+        [school.id, school.group_id, need(b.name?.trim(), "name"), b.code?.trim() || null, b.subject?.trim() || null,
+         num(b.year_group, "year_group"), num(b.academic_year, "academic_year"), newJoinCode(), joinPolicy])).rows[0];
+    } catch (e) {
+      await db.query("rollback to savepoint new_class");
+      if (e.code === "23505" && /join_code/.test(e.constraint ?? e.detail ?? "") && i < 5) continue;
+      if (e.code === "23505") throw fail(409, "class_code_taken", "A class with that code already exists in this school");
+      throw e;
+    }
+  }
   Object.assign(a, { targetType: "class", targetId: c.id, groupId: c.group_id, after: c });
   return { class: c };
 }), );
@@ -417,16 +453,38 @@ admin.post("/classes", route("admin.class.create", async (db, req, a) => {
 admin.patch("/classes/:id", route("admin.class.update", async (db, req, a) => {
   const id = uuid(req.params.id, "class id");
   const b = req.body ?? {};
-  const before = await one(db, `select id, group_id, name, code, subject, year_group, academic_year, status from class where id = $1 for update`, [id], "class");
+  const before = await one(db, `select id, group_id, name, code, subject, year_group, academic_year, join_policy, status from class where id = $1 for update`, [id], "class");
   Object.assign(a, { targetType: "class", targetId: id, groupId: before.group_id, before });
-  const c = (await db.query(
-    `update class set name = coalesce($2, name), code = coalesce($3, code), subject = coalesce($4, subject),
-            year_group = coalesce($5, year_group), academic_year = coalesce($6, academic_year), status = coalesce($7, status)
-      where id = $1 returning id, school_id, group_id, code, name, subject, year_group, academic_year, status`,
-    [id, b.name?.trim() || null, b.code?.trim() || null, b.subject?.trim() || null, b.year_group ?? null, b.academic_year ?? null,
-     oneOf(b.status, "status", ["active", "archived"])])).rows[0];
+  let c;
+  try {
+    await db.query("savepoint upd_class");
+    c = (await db.query(
+      `update class set name = coalesce($2, name), code = coalesce($3, code), subject = coalesce($4, subject),
+              year_group = coalesce($5, year_group), academic_year = coalesce($6, academic_year), status = coalesce($7, status),
+              join_policy = coalesce($8, join_policy)
+        where id = $1 returning ${CLASS_COLS}`,
+      [id, b.name?.trim() || null, b.code?.trim() || null, b.subject?.trim() || null, num(b.year_group, "year_group"), num(b.academic_year, "academic_year"),
+       oneOf(b.status, "status", ["active", "archived"]), oneOf(b.join_policy, "join_policy", ["open", "approval", "closed"])])).rows[0];
+  } catch (e) {
+    await db.query("rollback to savepoint upd_class");
+    if (e.code === "23505") throw fail(409, "class_code_taken", "A class with that code already exists in this school");
+    throw e;
+  }
   a.after = c;
   return { class: c };
+}));
+
+/** One class and everyone in it (id + "Sara A." only). */
+admin.get("/classes/:id", route("admin.read.class", async (db, req, a) => {
+  const id = uuid(req.params.id, "class id");
+  const c = await one(db, `select ${CLASS_COLS} from class where id = $1`, [id], "class");
+  Object.assign(a, { targetType: "class", targetId: id, groupId: c.group_id });
+  const members = (await db.query(
+    `select cm.person_id, short_name(p.given_name, p.family_name) as name, cm.role, cm.status
+       from class_member cm join person p on p.id = cm.person_id
+      where cm.class_id = $1 and ($2 or cm.status <> 'left')
+      order by cm.role desc, cm.status, p.given_name, p.family_name, p.id`, [id, req.query.include_left === "true"])).rows;
+  return { class: c, members };
 }));
 
 admin.post("/classes/:id/members", route("admin.class.add_member", async (db, req, a) => {
@@ -545,6 +603,111 @@ admin.post("/people/:id/remove", route("admin.person.remove", async (db, req, a)
   Object.assign(a, { groupId: r.person.group_id, after: auditPlan(r) });
   return r;
 }));
+
+// --- users: web pages only (see webOnly) -----------------------------------------
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const STAFF_AND_PUPILS = ["school_admin", "teacher", "technician", "pupil"];
+
+/**
+ * Makes a login and a person at a school, active at once: a Keycloak user
+ * with the password the site admin typed, then account, person and membership.
+ * The login is an email or a username. If anything after Keycloak fails, the
+ * Keycloak user is removed again. The audit row keeps ids only, no names.
+ */
+webOnly("admin.person.create", async (db, req, a) => {
+  const b = req.body ?? {};
+  const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
+  const role = oneOf(b.role, "role", STAFF_AND_PUPILS, { required: true });
+  // People are added only to verified schools (Leroy, Dec 5, 2026).
+  const s = await one(db, `select id, group_id, country_code from school where id = $1 and status = 'active' and verification = 'verified' and not is_personal`,
+    [schoolId], "active verified school");
+  Object.assign(a, { targetType: "school", targetId: schoolId, groupId: s.group_id });
+  const given = String(b.given_name ?? "").trim().slice(0, 80);
+  const family = String(b.family_name ?? "").trim().slice(0, 80);
+  const login = normaliseLogin(b.login);
+  const problem = checkPupilForm({ login, password: b.password, password2: b.password, given, family });
+  if (problem) throw fail(400, "bad_request", problem.replace("Your password", "The password").replace("your username", "the login").replace("Type your", "Type the"));
+  const isEmail = login.includes("@");
+  if (isEmail && !EMAIL_RE.test(login)) throw fail(400, "bad_request", "That email address doesn't look right.");
+  if (!(await loginFree(db, login, kcUsers))) throw fail(409, "login_taken", "That email or username already has a login. To add that person to this school, send a staff invitation instead.");
+  const kcId = await kcUsers.createUser({ username: login, email: isEmail ? login : undefined, firstName: given, lastName: family,
+    password: { value: String(b.password), temporary: b.temporary !== false } });
+  try {
+    const account = (await db.query(
+      `insert into account (keycloak_sub, email, username, display_name, country_code) values ($1,$2,$3,$4,$5) returning id`,
+      [kcId, isEmail ? login : null, isEmail ? null : login, `${given} ${family}`, s.country_code])).rows[0];
+    const person = (await db.query(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,$4)
+                                    returning id as person_id, short_name(given_name, family_name) as name`, [account.id, s.group_id, given, family])).rows[0];
+    await db.query(`insert into membership (person_id, school_id, role, status, started_at, decided_at) values ($1,$2,$3,'active',now(),now())`,
+      [person.person_id, schoolId, role]);
+    a.after = { person_id: person.person_id, account_id: account.id, role, sign_in: isEmail ? "email" : "username", temporary_password: b.temporary !== false };
+    return { person: { ...person, role } };
+  } catch (e) {
+    await kcUsers.deleteUser(kcId).catch(() => {});
+    throw e;
+  }
+});
+
+const loginOf = (db, personId) => one(db,
+  `select p.id, p.group_id, p.given_name, p.family_name, acc.id as account_id, acc.keycloak_sub, acc.email, acc.username, acc.status,
+          (select count(*) from person o where o.account_id = p.account_id)::int as people
+     from person p join account acc on acc.id = p.account_id where p.id = $1 for update of p`, [personId], "person");
+
+/** Changes a person's first or family name (blank = unchanged), in UMS and Keycloak. */
+webOnly("admin.person.update", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  const p = await loginOf(db, id);
+  Object.assign(a, { targetType: "person", targetId: id, groupId: p.group_id });
+  const given = String(req.body?.given_name ?? "").trim().slice(0, 80) || p.given_name;
+  const family = String(req.body?.family_name ?? "").trim().slice(0, 80) || p.family_name;
+  if (given === p.given_name && family === p.family_name) return { person: { person_id: id, changed: false } };
+  const r = (await db.query(`update person set given_name = $2, family_name = $3 where id = $1
+                             returning id as person_id, short_name(given_name, family_name) as name`, [id, given, family])).rows[0];
+  // The login's own name (Keycloak, display name) follows when this is its only person.
+  if (p.people === 1) {
+    await db.query(`update account set display_name = $2 where id = $1`, [p.account_id, `${given} ${family}`]);
+    if (p.keycloak_sub) await kcUsers.setNames(p.keycloak_sub, { firstName: given, lastName: family });
+  }
+  a.after = { given_changed: given !== p.given_name, family_changed: family !== p.family_name };
+  return { person: { ...r, changed: true } };
+});
+
+/**
+ * Password help for one person's login:
+ *   email: Keycloak emails a "choose a new password" link (logins with an email),
+ *   set:   the site admin types a new password (temporary unless told otherwise),
+ *   pin:   a new pupil-card PIN, returned once for the site admin to pass on.
+ */
+webOnly("admin.person.password", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  const method = oneOf(req.body?.method, "method", ["email", "set", "pin"], { required: true });
+  const p = await loginOf(db, id);
+  Object.assign(a, { targetType: "person", targetId: id, groupId: p.group_id });
+  if (p.account_id === req.adminAccountId) throw fail(409, "self", "Change your own password from your account, not here");
+  if (p.status !== "active") throw fail(409, "bad_state", `This login is ${p.status}. Switch it back on first.`);
+  if (!p.keycloak_sub) throw fail(409, "no_login", "This person has no login");
+  if (method === "email") {
+    if (!p.email) throw fail(409, "no_email", "This login has no email address. Set a new password instead.");
+    await kcUsers.sendPasswordEmail(p.keycloak_sub);
+    a.after = { method };
+    return { ok: true, method };
+  }
+  if (method === "pin") {
+    if (p.email || !p.username) throw fail(409, "not_pin_pupil", "Only pupils who sign in with a pupil card have a PIN");
+    const r = await resetPin(db, id, kcUsers);
+    a.after = { method };
+    return { ok: true, method, username: r.username, pin: r.pin };
+  }
+  const pw = String(req.body?.password ?? "");
+  if (pw.length < 8) throw fail(400, "bad_request", "The new password needs at least 8 characters.");
+  const login = String(p.email ?? p.username ?? "").toLowerCase();
+  if (pw.toLowerCase() === login || pw.toLowerCase() === login.split("@")[0]) throw fail(400, "bad_request", "The password can't be the login.");
+  const temporary = req.body?.temporary !== false;
+  await kcUsers.setPassword(p.keycloak_sub, pw, { temporary });
+  a.after = { method, temporary };
+  return { ok: true, method, temporary };
+});
 
 // --- memberships ---------------------------------------------------------------
 

@@ -95,7 +95,7 @@ test("schools list shows each school's pilot, verification and agreement state; 
 test("school page shows people as first name + initial only, never emails or family names", async () => {
   const t = await school();
   const me = await session(await account({ admin: true }));
-  const html = await (await get(`/admin/schools/${t.school.id}`, me)).text();
+  const html = await (await get(`/admin/schools/${t.school.id}?tab=staff`, me)).text();
   assert.match(html, /Ada S\./);
   assert.doesNotMatch(html, /Secretname/);
   assert.ok(!html.includes(t.adminEmail));
@@ -170,7 +170,7 @@ test("record and end a data agreement, with confirm steps", async () => {
   assert.equal(st.state, "active");
   assert.equal(st.agreement.is_interim, true);
   assert.equal((await lastAudit("agreement.sign")).via_app, "ums-admin-web");
-  const html = await (await get(page, me)).text();
+  const html = await (await get(`${page}?tab=agreement`, me)).text();
   assert.match(html, /In force/);
   assert.match(html, /Ada S\., Principal/);
 
@@ -210,7 +210,7 @@ test("invite a school admin (confirm first), shown masked, then withdraw", async
   const me = await session(await account({ admin: true }));
   const page = `/admin/schools/${t.school.id}`;
   const email = `head${++n}@sa-invite.example.sa`;
-  assert.match(await (await get(page, me)).text(), /Verify the school, or start its pilot, before inviting staff/);
+  assert.match(await (await get(`${page}?tab=staff`, me)).text(), /Verify the school, or start its pilot, before inviting staff/);
   await pool.query(`update school set rollout = 'pilot' where id = $1`, [t.school.id]);
   assert.match(await (await post(`${page}/invitations`, me, { email, role: "school_admin" })).text(), /Send the invitation\?/);
   assert.equal((await one(`select count(*)::int as c from invitation where school_id = $1`, [t.school.id])).c, 0);
@@ -219,7 +219,7 @@ test("invite a school admin (confirm first), shown masked, then withdraw", async
   assert.match(await made.text(), /\/signup\/invite\//);
   const inv = await one(`select id, role from invitation where school_id = $1`, [t.school.id]);
   assert.equal(inv.role, "school_admin");
-  const html = await (await get(page, me)).text();
+  const html = await (await get(`${page}?tab=staff`, me)).text();
   assert.ok(!html.includes(email), "the school page shows the address masked");
   assert.match(html, /h\*\*\*@sa-invite\.example\.sa/);
 
@@ -247,7 +247,7 @@ test("licences: a column on the schools list and a table on the school page, per
   const t = await school();
   const me = await session(await account({ admin: true }));
   // No licence yet: free.
-  const page0 = await (await get(`/admin/schools/${t.school.id}`, me)).text();
+  const page0 = await (await get(`/admin/schools/${t.school.id}?tab=licences`, me)).text();
   assert.match(page0, /No licence: the school is on the free plan/);
 
   // A running Materials Shop trial, and a base plan that lapsed.
@@ -261,7 +261,7 @@ test("licences: a column on the schools list and a table on the school page, per
   assert.match(list, /School Licence \(The Materials Shop\): trial to 2099-01-08/);
   assert.match(list, /\(all apps\): lapsed, ended 2026-11-01/);
 
-  const res = await get(`/admin/schools/${t.school.id}`, me);
+  const res = await get(`/admin/schools/${t.school.id}?tab=licences`, me);
   const html = await res.text();
   assert.match(html, /<h2>Licences<\/h2>/);
   assert.match(html, /materials-shop-school/);
