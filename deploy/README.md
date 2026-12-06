@@ -263,6 +263,21 @@ School admins sign and switch apps on at `https://<UMS_DOMAIN>/school/<school id
 
 ## 3. Upgrades
 
+One step:
+
+```sh
+cd /opt/dino-ums/deploy
+scripts/deploy.sh          # backup, git pull, build, start, health check, free disk, purge build cache
+```
+
+It stops at the first error. Before deploying it takes a backup (`--no-backup`
+skips it), and only after `https://UMS_DOMAIN/health` answers does it remove
+Docker's build cache and dangling images (`--no-prune` skips that). It never
+prunes volumes, so the databases, the signing key and the certificates are
+safe. If the health check fails it prints how to roll back.
+
+The same steps by hand:
+
 ```sh
 cd /opt/dino-ums/deploy
 scripts/backup-now.sh                 # a backup just before the upgrade
