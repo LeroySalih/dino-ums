@@ -109,7 +109,16 @@ test("classes: make one (with a join code), edit it, disable it after a check, e
   assert.equal(dup.status, 409);
   assert.match(await dup.text(), new RegExp(`href="${page}\\?tab=classes"`));
 
+  // The class page leads with the pupils' join link and a copy button (Leroy, Dec 6).
+  const classPage = await (await get(`${page}/classes/${c.id}`, me)).text();
+  const link = `/join/${c.join_code}`;
+  assert.match(classPage, new RegExp(`Class link for pupils[^]*href="[^"]*${link}"[^]*data-copy="[^"]*${link}"`));
+  assert.ok(classPage.indexOf("Class link for pupils") < classPage.indexOf("<h2>Details</h2>"));
+  assert.match(classPage, /<script src="\/signup\/assets\/js\/copy\.js\?v=/);
+  assert.match(list, new RegExp(`data-copy="[^"]*${link}"`));
+
   assert.equal((await post(`${page}/classes/${c.id}`, me, { name: "Design 10A (Mon)", code: "26-10A-DT", join_policy: "closed" })).status, 303);
+  assert.match(await (await get(`${page}/classes/${c.id}`, me)).text(), /Joining is closed, so the link doesn&#39;t work/);
   assert.equal((await one(`select name, join_policy from class where id = $1`, [c.id])).join_policy, "closed");
 
   const ask = await post(`${page}/classes/${c.id}/status`, me, { status: "archived" });

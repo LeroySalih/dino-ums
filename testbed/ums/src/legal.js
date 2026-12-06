@@ -164,11 +164,13 @@ export function parseAgree(value) {
 
 /** The site page frame. signedIn pages are never cached and have no indexing. */
 // Stylesheets are cached for a day; a new version of legal.css gets a new address.
+const COPY_JS_V = createHash("sha256").update(readFileSync(new URL("../public/js/copy.js", import.meta.url))).digest("hex").slice(0, 10);
 const LEGAL_CSS_V = createHash("sha256").update(readFileSync(new URL("../public/css/legal.css", import.meta.url))).digest("hex").slice(0, 10);
 
 export function shell(res, { title, body, wide = false, signedIn = false, status = 200, noStore = false }) {
   // Pages with a class table get its filter and sort script (public/js/class-table.js).
-  const scripts = body.includes("data-class-table") ? `\n<script src="/signup/assets/js/class-table.js" defer></script>` : "";
+  const scripts = (body.includes("data-class-table") ? `\n<script src="/signup/assets/js/class-table.js" defer></script>` : "")
+    + (body.includes("data-copy=") ? `\n<script src="/signup/assets/js/copy.js?v=${COPY_JS_V}" defer></script>` : "");
   res.status(status).type("html").set("Cache-Control", signedIn || noStore ? "no-store" : "public, max-age=300").set("X-Frame-Options", "DENY")
     .set("Content-Security-Policy", `default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; form-action 'self' ${config.keycloak.publicUrl}`)
     .send(`<!doctype html>
