@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Deploy the latest main on the server in one step. Run from deploy/:
+# Deploy the latest main on the server in one step:
 #
-#   cd /opt/dino-ums/deploy && scripts/deploy.sh
+#   cd /opt/dino-ums && scripts/deploy.sh
 #
-# 1. Backup now (scripts/backup-now.sh), so a bad upgrade can be rolled back.
+# 1. Backup now (deploy/scripts/backup-now.sh), so a bad upgrade can be rolled back.
 #    Skip with --no-backup (for example when the backup service is down).
 # 2. git pull --ff-only (refuses if the server's copy has local changes).
 # 3. docker compose build --pull, then up -d, and shows free disk space.
@@ -13,9 +13,12 @@
 #    never pruned, and nothing a container is using is removed.
 #
 # Options: --no-backup, --no-prune. HEALTH_TIMEOUT (seconds, default 300).
+# The whole script sits in one { } block so bash reads it all before running:
+# git pull may replace this file while it runs.
+{
 set -euo pipefail
 self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../deploy"  # compose project and .env live here
 
 backup=yes
 prune=yes
@@ -30,7 +33,7 @@ done
 
 step() { printf '\n== %s\n' "$*"; }
 
-[[ -f .env ]] || { echo "No deploy/.env here: run from /opt/dino-ums/deploy." >&2; exit 1; }
+[[ -f .env ]] || { echo "No deploy/.env found next to this script (expected /opt/dino-ums/deploy/.env)." >&2; exit 1; }
 domain="$(grep -E '^UMS_DOMAIN=' .env | tail -1 | cut -d= -f2- | tr -d '"'"'"' ')"
 [[ -n "$domain" ]] || { echo "UMS_DOMAIN is not set in .env." >&2; exit 1; }
 
@@ -68,8 +71,8 @@ until body="$(curl -fsS --max-time 10 "https://$domain/health" 2>/dev/null)" && 
     echo "UMS is not healthy after ${timeout}s." >&2
     docker compose ps >&2
     echo >&2
-    echo "Logs: docker compose logs --tail 100 ums keycloak" >&2
-    echo "Roll back: git checkout $old && docker compose up -d --build" >&2
+    echo "Logs: cd $PWD && docker compose logs --tail 100 ums keycloak" >&2
+    echo "Roll back: cd $PWD && git checkout $old && docker compose up -d --build" >&2
     echo "(and restore the backup just taken if the database changed)." >&2
     exit 1
   fi
@@ -89,3 +92,5 @@ if [[ "$prune" == yes ]]; then
 fi
 
 step "Deployed $old -> $new, schema ${schema:-unknown}, $(df -h --output=avail / | tail -1 | tr -d ' ') disk free"
+exit 0
+}

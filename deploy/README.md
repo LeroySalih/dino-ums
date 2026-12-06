@@ -266,7 +266,7 @@ School admins sign and switch apps on at `https://<UMS_DOMAIN>/school/<school id
 One step:
 
 ```sh
-cd /opt/dino-ums/deploy
+cd /opt/dino-ums
 scripts/deploy.sh          # backup, git pull, build, start, health check, free disk, purge build cache
 ```
 
