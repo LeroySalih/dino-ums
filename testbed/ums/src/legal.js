@@ -165,6 +165,7 @@ export function parseAgree(value) {
 /** The site page frame. signedIn pages are never cached and have no indexing. */
 // Stylesheets are cached for a day; a new version of legal.css gets a new address.
 const COPY_JS_V = createHash("sha256").update(readFileSync(new URL("../public/js/copy.js", import.meta.url))).digest("hex").slice(0, 10);
+export const DINO_CSS_V = createHash("sha256").update(readFileSync(new URL("../public/css/dino.css", import.meta.url))).digest("hex").slice(0, 10);
 export const SIGNUP_CSS_V = createHash("sha256").update(readFileSync(new URL("../public/css/signup.css", import.meta.url))).digest("hex").slice(0, 10);
 const LEGAL_CSS_V = createHash("sha256").update(readFileSync(new URL("../public/css/legal.css", import.meta.url))).digest("hex").slice(0, 10);
 
@@ -178,7 +179,7 @@ export function shell(res, { title, body, wide = false, signedIn = false, status
 <html class="dino" lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · mr-salih.org</title>${signedIn ? `\n<meta name="robots" content="noindex, nofollow">` : ""}
 <link rel="icon" href="/signup/assets/img/favicon.ico">
-<link rel="stylesheet" href="/signup/assets/css/dino.css">
+<link rel="stylesheet" href="/signup/assets/css/dino.css?v=${DINO_CSS_V}">
 <link rel="stylesheet" href="/signup/assets/css/signup.css?v=${SIGNUP_CSS_V}">
 <link rel="stylesheet" href="/signup/assets/css/legal.css?v=${LEGAL_CSS_V}">${scripts}</head>
 <body class="dino-body"><div class="dino-page">

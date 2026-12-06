@@ -61,7 +61,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   max-width: 1200px; margin: 0 auto; padding: 12px clamp(20px, 5vw, 40px);
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px;
 }
-.dino-brand { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--green); }
+.dino-brand { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--green); text-decoration: none; }
 .dino-brand img { display: block; width: 44px; height: auto; }
 .dino-word { font-weight: 800; font-size: 26px; letter-spacing: -0.02em; }
 .dino-foot { background: var(--bg); border-top: 1px solid var(--border); font-size: 15px; color: var(--muted); }
@@ -84,6 +84,8 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .dino-hero-title em { color: var(--amber); }
 .dino-hero-text { margin: 0; max-width: 36ch; color: var(--muted); }
 .dino-hero-img { display: block; align-self: center; width: min(360px, 100%); height: auto; margin-top: 8px; }
+/* The main Dino logo in place of the old illustration (Leroy, Dec 6 2026). */
+.dino-hero-img.dino-hero-logo { width: 160px; margin: 24px auto 8px; mix-blend-mode: normal; }
 
 @media (max-width: 860px) {
   .dino-grid { grid-template-columns: minmax(0, 1fr); justify-items: center; }

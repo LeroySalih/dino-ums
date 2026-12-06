@@ -89,10 +89,13 @@
 
     <header class="dino-bar">
         <div class="dino-bar-inner">
-            <span class="dino-brand">
+            <#-- The logo goes to the UMS home page (theme.properties dinoHomeUrl, from UMS_PUBLIC_URL). -->
+            <#assign dinoHome = properties.dinoHomeUrl!"https://ums.mr-salih.org">
+            <#if !dinoHome?starts_with("http")><#assign dinoHome = "https://ums.mr-salih.org"></#if>
+            <a class="dino-brand" href="${dinoHome?remove_ending("/")}/" aria-label="${msg("dinoBrand")}: home">
                 <img src="${url.resourcesPath}/img/dino-mark.png" alt="" width="44" height="35">
                 <span class="dino-word">${msg("dinoBrand")}</span>
-            </span>
+            </a>
             <#-- The language menu stays hidden until the theme has Arabic words (theme.properties dinoLanguageMenu=true). -->
             <#if properties.dinoLanguageMenu?? && properties.dinoLanguageMenu == "true" && realm.internationalizationEnabled && locale.supported?size gt 1>
                 <div class="${properties.kcLocaleMainClass!}" id="kc-locale">
@@ -117,7 +120,7 @@
                 <p class="dino-eyebrow">${msg("dinoHeroEyebrow")}</p>
                 <p class="dino-hero-title">${msg("dinoHeroTitle")} <em>${msg("dinoHeroTitleAccent")}</em></p>
                 <p class="dino-hero-text">${msg("dinoHeroText")}</p>
-                <img class="dino-hero-img" src="${url.resourcesPath}/img/hero-pupils.webp" alt="" width="360" height="360">
+                <img class="dino-hero-img dino-hero-logo" src="${url.resourcesPath}/img/dino-mark.png" alt="" width="160" height="128">
             </section>
 
             <div class="dino-cardwrap">
