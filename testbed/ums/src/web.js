@@ -211,44 +211,75 @@ async function schoolPageAccess(req, res) {
   return { ctx, ...access };
 }
 
-/** "Classes each app covers": one folding section per switched-on app (Leroy, Dec 5 2026). */
-export function classChoiceSection(school, apps, classes, csrf, actionFor = () => `/school/${school.id}/licensed-classes`) {
+/**
+ * "Classes each app covers" (Leroy, Dec 6 2026): one grid, classes in rows and
+ * switched-on apps in columns, a tick per class and app. One form saves every
+ * app; each column can also be cleared back to the app's own rule.
+ * Checkbox values are "<app>:<class id>"; see coverPlan for the save.
+ */
+export function classChoiceSection(school, apps, classes, csrf, action = `/school/${school.id}/licensed-classes`) {
   if (!apps.length) return "";
+  const label = (c) => (c.code ? `${c.code}${c.name && c.name !== c.code ? ` · ${c.name}` : ""}` : c.name ?? "");
+  const capped = (a) => a.limit !== null && a.limit !== undefined;
+  const on = new Map(apps.map((a) => [a.app, new Set(a.class_ids)]));
+  const status = (a) => (a.chosen ? `${on.get(a.app).size}${capped(a) ? ` of ${a.limit}` : ""} chosen` : capped(a) ? `up to ${a.limit}, none chosen` : "every class (none chosen)");
   return `<h2 id="classes">Classes each app covers</h2>
-<p>Each app can cover different classes. Until you choose for an app, it uses its own rule${apps.some((a) => a.limit === null) ? " (for most apps, every class)" : ""}.</p>
-${apps.map((a) => licensedClassesForm(school, a, classes, csrf, actionFor(a))).join("")}`;
+<p>Tick the classes each app covers. An app with nothing chosen uses its own rule: for most apps every class, and for an app with a class limit, its oldest classes. When an app has classes chosen, other classes keep their work but take no new work in it.</p>
+<form method="post" action="${esc(action)}" data-class-grid data-tick-url="${esc(action)}/tick">${csrf}
+${apps.map((a) => `<input type="hidden" name="apps" value="${esc(a.app)}">`).join("")}
+<div class="ct-tools" hidden>
+<div class="kp-field"><label class="kp-label" for="ct-filter">Find a class</label><input class="kp-input" id="ct-filter" name="ct-filter" type="search" placeholder="e.g. DT or 26-10" autocomplete="off" form="ct-none"></div>
+<div class="kp-field"><label class="kp-label" for="ct-sort">Sort and show</label><select class="kp-input" id="ct-sort" name="ct-sort" form="ct-none">
+<option value="az">Class A to Z</option><option value="za">Class Z to A</option><option value="covered">Covered first</option><option value="covered-only">Covered by any app</option></select></div>
+</div>
+<p class="ct-status lg-small" aria-live="polite"><span class="ct-shown"></span></p>
+<div class="lg-tablewrap"><table class="ct-grid"><thead><tr><th scope="col">Class</th>
+${apps.map((a) => `<th scope="col" class="ct-app" data-app="${esc(a.app)}"${capped(a) ? ` data-limit="${a.limit}"` : ""}><span class="ct-appname">${esc(a.name)}</span>
+<span class="lg-small ct-count" data-app="${esc(a.app)}">${esc(status(a))}</span>${a.chosen ? `<br><button class="kp-btn kp-secondary sa-small-btn" type="submit" name="reset" value="${esc(a.app)}" title="Go back to ${esc(a.name)}'s own rule">Clear</button>` : ""}</th>`).join("")}
+</tr></thead><tbody>
+${classes.map((c) => `<tr data-label="${esc(label(c))}"><th scope="row">${esc(label(c))}</th>
+${apps.map((a) => `<td class="ct-cell"><input type="checkbox" name="cover" value="${esc(a.app)}:${c.id}" data-app="${esc(a.app)}" aria-label="${esc(a.name)} covers ${esc(c.code ?? c.name)}"${on.get(a.app).has(c.id) ? " checked" : ""}></td>`).join("")}</tr>`).join("")}
+</tbody></table></div>
+<p class="lg-small">Classes hidden by the filter keep their ticks when you save. An app with no ticks and nothing chosen keeps its own rule.</p>
+<p class="ct-saved lg-small" aria-live="polite" hidden>Each tick is saved as soon as you change it.</p>
+<button class="kp-btn kp-primary lg-inline-btn ct-save" type="submit">Save classes</button></form>
+`;
 }
 
-/** One app's "which classes it covers" form (also used by the site admin pages). */
-export function licensedClassesForm(school, a, classes, csrf, action = `/school/${school.id}/licensed-classes`) {
-  const on = new Set(a.class_ids);
-  const capped = a.limit !== null && a.limit !== undefined;
-  const label = (c) => (c.code ? `${c.code}${c.name && c.name !== c.code ? ` · ${c.name}` : ""}` : c.name ?? "");
-  const f = `ct-${esc(a.app)}`;
-  const summary = a.chosen ? `${on.size}${capped ? ` of ${a.limit}` : ""} chosen` : (capped ? `up to ${a.limit}, none chosen yet` : "every class (none chosen)");
-  return `<details class="lc-app" id="classes-${esc(a.app)}"${a.chosen || capped ? " open" : ""}><summary><strong>Classes ${esc(a.name)} covers</strong>: ${esc(summary)}</summary>
-<p>${capped
-    ? `The school's licence for ${esc(a.name)} covers up to <strong>${a.limit}</strong> classes. ${a.chosen
-      ? `<strong>${on.size} of ${a.limit}</strong> chosen. Other classes keep their pupils and results, but take no new pupils or games in ${esc(a.name)}.`
-      : `None chosen yet, so ${esc(a.name)} uses its own rule (its oldest classes). Tick the classes to cover.`}`
-    : a.chosen
-      ? `<strong>${on.size}</strong> chosen. Only these classes use ${esc(a.name)}. Other classes keep their work, but take no new work in ${esc(a.name)}.`
-      : `None chosen yet, so every class can use ${esc(a.name)}. Tick classes to limit it to those.`}</p>
-<form method="post" action="${action}" data-class-table${capped ? ` data-limit="${a.limit}"` : ""}>${csrf}<input type="hidden" name="app" value="${esc(a.app)}">
-<div class="ct-tools" hidden>
-<div class="kp-field"><label class="kp-label" for="${f}-filter">Find a class</label><input class="kp-input" id="${f}-filter" name="ct-filter" type="search" placeholder="e.g. DT or 26-10" autocomplete="off" form="${f}-none"></div>
-<div class="kp-field"><label class="kp-label" for="${f}-sort">Sort and show</label><select class="kp-input" id="${f}-sort" name="ct-sort" form="${f}-none">
-<option value="az">Class A to Z</option><option value="za">Class Z to A</option><option value="covered">Covered first</option><option value="covered-only">Covered only</option></select></div>
-</div>
-<p class="ct-status lg-small" aria-live="polite"><span class="ct-count"></span> <span class="ct-shown"></span></p>
-<div class="lg-tablewrap"><table><thead><tr><th scope="col">Covered</th><th scope="col">Class</th></tr></thead><tbody>
-${classes.map((c) => `<tr data-label="${esc(label(c))}"><td><input type="checkbox" name="class" value="${c.id}" aria-label="${esc(c.code ?? c.name)}"${on.has(c.id) ? " checked" : ""}></td><td>${esc(label(c))}</td></tr>`).join("")}
-</tbody></table></div>
-<p class="lg-small">Classes hidden by the filter keep their ticks when you save.</p>
-<button class="kp-btn kp-primary lg-inline-btn" type="submit">Save classes</button>
-${a.chosen ? `<button class="kp-btn kp-secondary lg-inline-btn" type="submit" name="reset" value="yes">Clear the choice</button>` : ""}</form>
-</details>
-`;
+/**
+ * What the grid form changes: per app, the ticked classes, or null to clear.
+ * Apps whose ticks match what is saved are left alone, and so is an app with
+ * nothing chosen and no ticks. Refuses the whole save if an app goes over its
+ * class limit, before anything is written.
+ */
+export function coverPlan(apps, body) {
+  const shown = new Set([body?.apps ?? []].flat().map(String));
+  const picks = new Map();
+  for (const v of [body?.cover ?? []].flat().map(String)) {
+    const i = v.lastIndexOf(":");
+    if (i < 1) continue;
+    const app = v.slice(0, i);
+    if (!picks.has(app)) picks.set(app, []);
+    picks.get(app).push(v.slice(i + 1));
+  }
+  const reset = typeof body?.reset === "string" && body.reset ? body.reset : null;
+  if (reset) {
+    const a = apps.find((x) => x.app === reset);
+    return a ? { changes: [{ app: a.app, name: a.name, class_ids: null }] } : { error: "That app is not switched on at this school." };
+  }
+  const changes = [];
+  for (const a of apps) {
+    if (!shown.has(a.app)) continue;
+    const want = [...new Set(picks.get(a.app) ?? [])];
+    if (!a.chosen && !want.length) continue;
+    const have = new Set(a.class_ids);
+    if (a.chosen && want.length === have.size && want.every((id) => have.has(id))) continue;
+    if (a.limit !== null && a.limit !== undefined && want.length > a.limit) {
+      return { error: `${a.name} can cover ${a.limit} classes, and ${want.length} are ticked. Untick some, then save again. Nothing was saved.` };
+    }
+    changes.push({ app: a.app, name: a.name, class_ids: want });
+  }
+  return { changes };
 }
 
 const STATE_TEXT = {
@@ -355,18 +386,66 @@ web.post("/school/:id/apps", signedIn, async (req, res) => {
   res.redirect(303, `/school/${acc.school.id}?done=apps`);
 });
 
+/**
+ * One tick changed in the grid (saved straight away, Leroy Dec 6 2026).
+ * Returns the app's new class list, or an error. Ticking a class for an app
+ * with nothing chosen starts a choice of just that class.
+ */
+export function coverToggle(apps, body) {
+  const a = apps.find((x) => x.app === String(body?.app ?? ""));
+  if (!a) return { status: 404, error: "That app is not switched on at this school." };
+  const classId = String(body?.class_id ?? "");
+  const on = body?.on === "yes";
+  const ids = new Set(a.chosen ? a.class_ids : []);
+  if (on) ids.add(classId); else ids.delete(classId);
+  if (on && a.limit !== null && a.limit !== undefined && ids.size > a.limit) {
+    return { status: 409, error: `${a.name} can cover ${a.limit} classes. Untick another class first.` };
+  }
+  return { app: a, class_ids: [...ids] };
+}
+
+/** What the grid shows above an app's column after a change. */
+export const coverStatus = (a, n) => `${n}${a.limit !== null && a.limit !== undefined ? ` of ${a.limit}` : ""} chosen`;
+
+web.post("/school/:id/licensed-classes/tick", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const apps = await classChoiceApps(pool, acc.school);
+  const t = coverToggle(apps, req.body);
+  if (t.error) return res.status(t.status).json({ ok: false, error: t.error });
+  try {
+    const r = await tx((db) => setLicensedClasses(db, { schoolId: acc.school.id, appCode: t.app.app, classIds: t.class_ids,
+      actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } }));
+    res.json({ ok: true, app: t.app.app, count: r.class_ids.length, status: coverStatus(t.app, r.class_ids.length) });
+  } catch (e) {
+    if (e.status && e.status < 500) return res.status(e.status).json({ ok: false, error: e.message });
+    throw e;
+  }
+});
+
 web.post("/school/:id/licensed-classes", signedIn, async (req, res) => {
   const acc = await schoolPageAccess(req, res);
   if (!acc) return;
-  const classIds = req.body?.reset === "yes" ? null : [req.body?.class ?? []].flat().map(String);
+  const back = { href: `/school/${acc.school.id}#classes`, label: "Back" };
+  // The older one-app form (app=<code>, class=<id>...) still works.
+  const actor = { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" };
   try {
-    await tx((db) => setLicensedClasses(db, { schoolId: acc.school.id, appCode: String(req.body?.app ?? ""), classIds,
-      actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } }));
+    if (req.body?.app && !req.body?.apps) {
+      const classIds = req.body?.reset === "yes" ? null : [req.body?.class ?? []].flat().map(String);
+      await tx((db) => setLicensedClasses(db, { schoolId: acc.school.id, appCode: String(req.body.app), classIds, actor }));
+    } else {
+      const apps = await classChoiceApps(pool, acc.school);
+      const plan = coverPlan(apps, req.body);
+      if (plan.error) return message(res, { status: 409, title: "Not saved", text: plan.error, link: back });
+      await tx(async (db) => {
+        for (const c of plan.changes) await setLicensedClasses(db, { schoolId: acc.school.id, appCode: c.app, classIds: c.class_ids, actor });
+      });
+    }
   } catch (e) {
-    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: { href: `/school/${acc.school.id}`, label: "Back" } });
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: back });
     throw e;
   }
-  res.redirect(303, `/school/${acc.school.id}?done=classes`);
+  res.redirect(303, `/school/${acc.school.id}?done=classes#classes`);
 });
 
 web.get("/school/:id/apps.csv", signedIn, async (req, res) => {
