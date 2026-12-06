@@ -3,9 +3,9 @@
 #
 #   cd /opt/dino-ums && scripts/deploy.sh
 #
-# 1. Backup now (deploy/scripts/backup-now.sh), so a bad upgrade can be rolled back.
-#    Skip with --no-backup (for example when the backup service is down).
-# 2. git pull --ff-only (refuses if the server's copy has local changes).
+# 1. git pull --ff-only (refuses if the server's copy has local changes).
+# 2. Backup now (deploy/scripts/backup-now.sh), before any container changes,
+#    so a bad upgrade can be rolled back. Skip with --no-backup.
 # 3. docker compose build --pull, then up -d, and shows free disk space.
 # 4. Waits for https://UMS_DOMAIN/health and prints the live schema version.
 # 5. Only after a healthy deploy: removes Docker build cache and dangling
@@ -41,11 +41,6 @@ branch="$(git rev-parse --abbrev-ref HEAD)"
 [[ "$branch" == main ]] || { echo "The server is on branch '$branch', not main. Stopping." >&2; exit 1; }
 old="$(git rev-parse --short HEAD)"
 
-if [[ "$backup" == yes ]]; then
-  step "Backup before deploying"
-  scripts/backup-now.sh
-fi
-
 step "Pulling main (now at $old)"
 git pull --ff-only
 new="$(git rev-parse --short HEAD)"
@@ -53,6 +48,14 @@ if [[ "$old" == "$new" ]]; then
   echo "Already up to date at $new; rebuilding anyway."
 else
   git log --oneline "$old..$new"
+fi
+
+# Backup after the pull: the backup reads the compose file, and pulling only
+# changes files on disk, not the running containers, so a broken compose file
+# on the server can be fixed by the pull instead of blocking it.
+if [[ "$backup" == yes ]]; then
+  step "Backup before rebuilding"
+  scripts/backup-now.sh
 fi
 
 step "Building and starting containers"

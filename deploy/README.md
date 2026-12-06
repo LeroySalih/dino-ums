@@ -270,7 +270,7 @@ cd /opt/dino-ums
 scripts/deploy.sh          # backup, git pull, build, start, health check, free disk, purge build cache
 ```
 
-It stops at the first error. Before deploying it takes a backup (`--no-backup`
+It stops at the first error. It pulls first, then takes a backup before rebuilding (`--no-backup`
 skips it), and only after `https://UMS_DOMAIN/health` answers does it remove
 Docker's build cache and dangling images (`--no-prune` skips that). It never
 prunes volumes, so the databases, the signing key and the certificates are
