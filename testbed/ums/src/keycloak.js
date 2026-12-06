@@ -92,3 +92,15 @@ export async function deleteSession(sessionId) {
   const res = await call("DELETE", `${admin}/sessions/${encodeURIComponent(sessionId)}`);
   if (res.status !== 204 && res.status !== 404) throw new Error(`keycloak delete session: ${res.status}`);
 }
+
+/** Changes a user's first and last name (site admin "edit user"). */
+export async function setNames(userId, { firstName, lastName }) {
+  const res = await call("PUT", `${admin}/users/${userId}`, { firstName, lastName });
+  if (res.status !== 204) throw new Error(`keycloak set names: ${res.status}`);
+}
+
+/** Emails the user Keycloak's "choose a new password" link (uses the realm's SMTP settings). */
+export async function sendPasswordEmail(userId) {
+  const res = await call("PUT", `${admin}/users/${userId}/execute-actions-email?lifespan=86400`, ["UPDATE_PASSWORD"]);
+  if (res.status !== 204) throw new Error(`keycloak password email: ${res.status}`);
+}

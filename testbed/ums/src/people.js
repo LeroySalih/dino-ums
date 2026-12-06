@@ -93,11 +93,11 @@ export async function createPinPupil(db, { school, classId, given, family, pupil
 }
 
 /** New PIN for an existing PIN pupil. */
-export async function resetPin(db, personId) {
+export async function resetPin(db, personId, kc = keycloak) {
   const row = (await db.query(
     `select a.keycloak_sub, a.username from person p join account a on a.id = p.account_id where p.id = $1`, [personId])).rows[0];
   if (!row?.username) throw Object.assign(new Error("this pupil signs in with email, not a PIN"), { status: 409, code: "not_pin_pupil" });
   const pin = newPin();
-  await keycloak.setPin(row.keycloak_sub, pin);
+  await kc.setPin(row.keycloak_sub, pin);
   return { username: row.username, pin };
 }
