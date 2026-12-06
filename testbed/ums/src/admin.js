@@ -26,7 +26,7 @@ import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from ".
 import { setSchoolRollout } from "./pilot.js";
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 import { cleanReturnUrl, createApp } from "./apps.js";
-import { newJoinCode } from "./classes.js";
+import { newJoinCode, settleJoin } from "./classes.js";
 import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
 
@@ -414,7 +414,8 @@ admin.get("/classes", route("admin.read.classes", async (db, req, a) => {
   const rows = (await db.query(
     `select c.id, c.school_id, c.group_id, c.code, c.name, c.subject, c.year_group, c.academic_year, c.join_code, c.join_policy, c.status,
             (select count(*) from class_member cm where cm.class_id = c.id and cm.role = 'teacher' and cm.status = 'active')::int as teachers,
-            (select count(*) from class_member cm where cm.class_id = c.id and cm.role = 'pupil' and cm.status = 'active')::int as pupils
+            (select count(*) from class_member cm where cm.class_id = c.id and cm.role = 'pupil' and cm.status = 'active')::int as pupils,
+            (select count(*) from class_member cm where cm.class_id = c.id and cm.role = 'pupil' and cm.status = 'pending')::int as waiting
        from class c
       where ($1::uuid is null or c.school_id = $1) and ($2::uuid is null or c.group_id = $2)
         and ($3::text is null or c.status = $3)
@@ -501,6 +502,16 @@ admin.post("/classes/:id/members", route("admin.class.add_member", async (db, re
      on conflict (class_id, person_id, role) do update set status = 'active', left_at = null`, [classId, personId, role]);
   Object.assign(a, { targetType: "person", targetId: personId, groupId: cls.group_id, after: { class_id: classId, role } });
   return { ok: true, class_id: classId, person_id: personId, role };
+}));
+
+/** Says yes or no to a pupil waiting to join a class by its link or code. */
+admin.post("/classes/:id/join-requests/:personId/:verb", route("admin.class.decide_join", async (db, req, a) => {
+  const classId = uuid(req.params.id, "class id");
+  const personId = uuid(req.params.personId, "person id");
+  const verb = oneOf(req.params.verb, "verb", ["approve", "reject"], { required: true });
+  const cls = await one(db, `select * from class where id = $1`, [classId], "class");
+  Object.assign(a, { targetType: "person", targetId: personId, groupId: cls.group_id, after: { class_id: classId, decision: verb } });
+  return settleJoin(db, { cls, personId, approve: verb === "approve" });
 }));
 
 admin.delete("/classes/:id/members/:personId", route("admin.class.remove_member", async (db, req, a) => {

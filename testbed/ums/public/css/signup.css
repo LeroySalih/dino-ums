@@ -7,3 +7,6 @@
 /* Footer links to the Terms and Privacy Statement (src/legal.js footer()). */
 .lg-footlinks { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .lg-footlinks a { color: var(--green); font-weight: 700; font-size: 16px; text-underline-offset: 3px; }
+/* Join page: already signed in (Dec 6 2026). */
+.kp-joinme { border: 2px solid var(--accent, #1f4d3a); border-radius: 12px; padding: 14px 18px; margin: 0 0 20px; }
+.kp-h2 { font-size: 20px; margin: 24px 0 10px; }
