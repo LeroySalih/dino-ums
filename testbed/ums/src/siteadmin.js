@@ -165,7 +165,7 @@ const DONE = {
   app: "App saved.", revoke: "Invitation withdrawn.", classes: "Classes saved.", class_new: "Class made.", class_saved: "Class saved.",
   class_off: "Class disabled.", class_on: "Class enabled again.", user_new: "User made. Give them their login and password.", user_saved: "Saved.",
   password_set: "New password set.", password_email: "Password email sent.", login_on: "Login switched on.", login_off: "Login switched off.",
-  membership: "Membership changed.", role_added: "Role added.", member_added: "Added to the class.", member_removed: "Taken out of the class.",
+  membership: "Membership changed.", role_added: "Role added.", member_added: "Added to the class.", join_approved: "Let into the class.", join_rejected: "Request turned down.", member_removed: "Taken out of the class.",
 };
 const JOIN = { open: "Open (teacher still approves)", approval: "Teacher approves each pupil", closed: "Closed: no new pupils" };
 const tabNav = (base, active) => `<nav class="sa-tabs" aria-label="School sections">${TABS.map(([k, label]) =>
@@ -375,8 +375,8 @@ ${classes.map((c) => `<option value="${c.id}"${c.id === classId ? " selected" : 
     if (!classId) {
       return `<h2>Class membership</h2>
 <p>Who teaches and who is in each class. Open a class to add or take out people.</p>${picker}
-${classes.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Teachers</th><th scope="col">Pupils</th><th scope="col"></th></tr></thead><tbody>
-${classes.map((c) => `<tr><td>${esc(classLabel(c))}</td><td>${c.teachers}</td><td>${c.pupils}</td><td><a class="kp-btn kp-secondary sa-small-btn" href="${base}?tab=members&amp;class=${c.id}">Open</a></td></tr>`).join("")}
+${classes.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Teachers</th><th scope="col">Pupils</th><th scope="col">Waiting to join</th><th scope="col"></th></tr></thead><tbody>
+${classes.map((c) => `<tr><td>${esc(classLabel(c))}</td><td>${c.teachers}</td><td>${c.pupils}</td><td>${c.waiting ? `<strong>${c.waiting}</strong>` : "0"}</td><td><a class="kp-btn kp-secondary sa-small-btn" href="${base}?tab=members&amp;class=${c.id}">Open</a></td></tr>`).join("")}
 </tbody></table></div>` : `<p>No active classes. Make one in the Classes tab.</p>`}`;
     }
     const { class: c, members: list } = await op(req, "admin.read.class", { params: { id: classId } });
@@ -393,8 +393,10 @@ ${classes.map((c) => `<tr><td>${esc(classLabel(c))}</td><td>${c.teachers}</td><t
       const rows = list.filter((m) => m.role === who);
       return rows.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Id</th><th scope="col">Status</th><th scope="col"></th></tr></thead><tbody>
 ${rows.map((m) => `<tr><td><a href="${base}/users/${m.person_id}">${esc(m.name)}</a></td><td><code>${esc(m.person_id.slice(0, 8))}</code></td><td>${esc(STATUS[m.status] ?? m.status)}</td>
-<td><form method="post" action="${base}/members/remove">${csrf}${hidden("class_id", classId)}${hidden("person_id", m.person_id)}${hidden("role", m.role)}
-<button class="kp-btn kp-secondary sa-small-btn" type="submit">Take out</button></form></td></tr>`).join("")}
+<td><span class="sa-actions">${m.status === "pending" ? ["approve", "reject"].map((v) => `<form method="post" action="${base}/members/decide">${csrf}${hidden("class_id", classId)}${hidden("person_id", m.person_id)}${hidden("decision", v)}
+<button class="kp-btn ${v === "approve" ? "kp-primary" : "kp-secondary"} sa-small-btn" type="submit">${v === "approve" ? "Let in" : "Turn down"}</button></form>`).join("")
+  : `<form method="post" action="${base}/members/remove">${csrf}${hidden("class_id", classId)}${hidden("person_id", m.person_id)}${hidden("role", m.role)}
+<button class="kp-btn kp-secondary sa-small-btn" type="submit">Take out</button></form>`}</span></td></tr>`).join("")}
 </tbody></table></div>` : `<p>None.</p>`;
     };
     return `<h2>Class membership</h2>${picker}
@@ -402,7 +404,7 @@ ${rows.map((m) => `<tr><td><a href="${base}/users/${m.person_id}">${esc(m.name)}
 ${joinLinkBox(c)}
 <p class="lg-small"><a href="${base}/classes/${c.id}">Edit the class</a></p>
 <h4>Teachers</h4>${table("teacher")}
-<h4>Pupils</h4>${table("pupil")}
+<h4>Pupils</h4>${list.some((m) => m.status === "pending") ? `<p>Pupils who used the class link or code wait here until a teacher, or you, lets them in.</p>` : ""}${table("pupil")}
 <h3>Add people</h3>
 <p>Only people with that role at this school are listed. To add someone new, make them in the Users tab first.</p>
 <form class="sa-filter" method="get" action="${base}">${hidden("tab", "members")}${hidden("class", classId)}
@@ -496,6 +498,16 @@ siteAdmin.post("/admin/schools/:id/members/add", handle(async (req, res) => {
   if (!ids.length) return problem(res, { text: "Tick at least one person to add.", back: toTab(req, "members", "", `&class=${c.id}&role=${role}`) });
   for (const id of ids) await op(req, "admin.class.add_member", { params: { id: c.id }, body: { person_id: id, role } });
   res.redirect(303, toTab(req, "members", "member_added", `&class=${c.id}&role=${role}`));
+}));
+
+siteAdmin.post("/admin/schools/:id/members/decide", handle(async (req, res) => {
+  req.params.cid = String(req.body.class_id ?? "");
+  const c = await classAtSchool(req);
+  const approve = req.body.decision === "approve";
+  if (!approve && confirmFirst(req, res, { title: "Turn down the request?", back: toTab(req, "members", "", `&class=${c.id}`), button: "Turn it down",
+    lines: [`They are not let into ${classLabel(c)}. They can ask again with the class link.`] })) return;
+  await op(req, "admin.class.decide_join", { params: { id: c.id, personId: String(req.body.person_id ?? ""), verb: approve ? "approve" : "reject" } });
+  res.redirect(303, toTab(req, "members", approve ? "join_approved" : "join_rejected", `&class=${c.id}`));
 }));
 
 siteAdmin.post("/admin/schools/:id/members/remove", handle(async (req, res) => {

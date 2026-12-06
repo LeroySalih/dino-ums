@@ -3,6 +3,7 @@
 //   /account                     my account: my schools, links to school set-up
 //   /account/sign-in?next=/...   sign in through Keycloak, then back
 //   /account/sign-out
+//   /account/join-requests       teachers (and school admins): pupils waiting to join their classes
 //   /school/:id                  school admin: data agreement, apps, downloads
 //   /school-check/:token         a school's contact confirms their address (public)
 //   /export/:token               a teacher's emailed export link (sign-in as the same account)
@@ -22,6 +23,8 @@ import { markNoticesSeen, unseenNotices } from "./notices.js";
 import { agreementState } from "./agreements.js";
 import { findExport, requestTeacherExport, schoolExport, selfExport, useExport } from "./exports.js";
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
+import { decideJoin } from "./classes.js";
+import { capacityForClass } from "./caps.js";
 
 export { sweepWebSessions };
 
@@ -91,6 +94,8 @@ web.get("/account", signedIn, async (req, res) => {
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const done = { export_sent: `We emailed a link to ${req.query.to ?? "your school address"}. It works once, for 24 hours, after you sign in.` }[req.query.done];
   const teaching = schools.filter((s) => s.roles.includes("teacher"));
+  const staffAt = schools.filter((s) => s.roles.includes("teacher") || s.roles.includes("school_admin"));
+  const waiting = staffAt.length ? (await joinRequestsFor(a)).length : 0;
   // Shown once here (and in apps at sign-in), then marked seen.
   const notices = await unseenNotices(pool, a.id);
   if (notices.length) await markNoticesSeen(pool, a.id, notices.map((x) => x.id));
@@ -104,6 +109,9 @@ ${a.is_platform_admin ? `<p><a class="kp-btn kp-primary lg-inline-btn" href="/ad
 ${schools.length ? `<ul>${schools.map((s) => `<li><strong>${esc(s.name)}</strong>: ${esc(s.roles.map((r) => role[r] ?? r).join(", "))}${s.roles.includes("school_admin") ? ` · <a href="/school/${s.id}">Set up the school</a>` : ""}
 <br><span class="lg-small">Status: ${esc(schoolStatus(s))}</span></li>`).join("")}</ul>`
   : `<p>Your account is not part of a school.</p>`}
+${staffAt.length ? `<h2>Pupils waiting to join</h2>
+<p>${waiting ? `<strong>${waiting}</strong> pupil${waiting === 1 ? " is" : "s are"} waiting to join your classes. <a class="kp-btn kp-primary lg-inline-btn" href="/account/join-requests">Let them in</a>`
+  : `Nobody is waiting to join your classes. <a href="/account/join-requests">Join requests</a>`}</p>` : ""}
 <h2>My data</h2>
 <p><a href="/account/my-data.json">Download my data</a> (what mr-salih.org accounts keep about you). Work you made in an app is downloaded from that app.</p>
 ${teaching.length ? `<h2>Export my classes</h2>
@@ -111,6 +119,69 @@ ${teaching.length ? `<h2>Export my classes</h2>
 ${teaching.map((s) => `<form method="post" action="/account/exports">${csrf}<input type="hidden" name="school_id" value="${s.id}">
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Email me a link for my classes at ${esc(s.name)}</button></form>`).join("")}` : ""}
 </article>` });
+});
+
+/**
+ * Pupils waiting to join classes this account may decide on: the classes it
+ * teaches, and every class at a school where it is a school admin (the same
+ * rule as the apps' join-requests API, capacityForClass).
+ */
+async function joinRequestsFor(account) {
+  const people = (await pool.query(`select id from person where account_id = $1 and status = 'active'`, [account.id])).rows;
+  const out = [];
+  for (const p of people) {
+    const caps = await capsFor(pool, p.id);
+    if (!caps.some((c) => c.r === "teacher" || c.r === "school_admin")) continue;
+    const rows = (await pool.query(
+      `select c.id as class_id, c.school_id, c.code, c.name as class_name, s.name as school_name,
+              cm.person_id, pp.given_name, pp.family_name, cm.joined_at as asked_at
+         from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id
+         join person pp on pp.id = cm.person_id
+        where c.group_id = (select group_id from person where id = $1) and c.status = 'active'
+          and cm.role = 'pupil' and cm.status = 'pending'
+        order by s.name, c.code, c.name, cm.joined_at`, [p.id])).rows;
+    out.push(...rows.filter((r) => capacityForClass(caps, { id: r.class_id, school_id: r.school_id })));
+  }
+  return out;
+}
+
+web.get("/account/join-requests", signedIn, async (req, res) => {
+  const rows = await joinRequestsFor(req.web.account);
+  const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
+  const done = { approved: "Let in.", rejected: "Turned down." }[req.query.done];
+  const byClass = new Map();
+  for (const r of rows) {
+    if (!byClass.has(r.class_id)) byClass.set(r.class_id, { ...r, pupils: [] });
+    byClass.get(r.class_id).pupils.push(r);
+  }
+  page(res, { title: "Pupils waiting to join", body: `<article class="lg-doc">
+<p class="lg-small"><a href="/account">My account</a></p>
+<h1 class="lg-h1">Pupils waiting to join</h1>
+${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
+<p>Pupils who open your class link, or type its code, wait here until you let them in. Check you know each one first.</p>
+${byClass.size ? [...byClass.values()].map((c) => `<h2>${esc(c.code ? `${c.code} · ${c.class_name}` : c.class_name)} <span class="lg-small">${esc(c.school_name)}</span></h2>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Asked</th><th scope="col"></th></tr></thead><tbody>
+${c.pupils.map((p) => `<tr><td>${esc([p.given_name, p.family_name].filter(Boolean).join(" ") || "No name given")}</td><td>${p.asked_at ? esc(new Date(p.asked_at).toISOString().slice(0, 10)) : ""}</td>
+<td>${["approve", "reject"].map((v) => `<form class="jr-form" method="post" action="/account/join-requests/${c.class_id}/${p.person_id}">${csrf}<input type="hidden" name="decision" value="${v}">
+<button class="kp-btn ${v === "approve" ? "kp-primary" : "kp-secondary"} sa-small-btn" type="submit">${v === "approve" ? "Let in" : "Turn down"}</button></form>`).join(" ")}</td></tr>`).join("")}
+</tbody></table></div>`).join("") : "<p>Nobody is waiting.</p>"}
+</article>` });
+});
+
+web.post("/account/join-requests/:classId/:personId", signedIn, async (req, res) => {
+  const ok = /^[0-9a-f-]{36}$/i;
+  if (!ok.test(req.params.classId) || !ok.test(req.params.personId)) return message(res, { status: 404, title: "Not found", text: "No such request." });
+  const cls = (await pool.query(`select school_id from class where id = $1`, [req.params.classId])).rows[0];
+  const ctx = cls ? await ctxFor(req.web.account, cls.school_id) : null;
+  if (!ctx) return message(res, { status: 403, title: "Not your class", text: "Only the class's teachers or a school admin can decide." });
+  const approve = req.body.decision === "approve";
+  try {
+    await tx((db) => decideJoin(db, { ctx: { ...ctx, aud: "ums" }, classId: req.params.classId, personId: req.params.personId, approve }));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not done", text: e.message, link: { href: "/account/join-requests", label: "Back" } });
+    throw e;
+  }
+  res.redirect(303, `/account/join-requests?done=${approve ? "approved" : "rejected"}`);
 });
 
 /** One line for a school's status: rollout, verification and data agreement. */

@@ -128,12 +128,24 @@ export async function decideJoin(db, { ctx, classId, personId, approve }) {
   if (!cls || cls.group_id !== ctx.grp) throw Object.assign(new Error("No such class"), { status: 404, code: "not_found" });
   const capacity = capacityForClass(ctx.caps ?? [], cls);
   if (!capacity) throw Object.assign(new Error("Only the class's teachers or a school admin can decide"), { status: 403, code: "forbidden" });
+  const r = await settleJoin(db, { cls, personId, approve, by: ctx.sub });
+  await audit(db, { actorAccount: ctx.acct, actorPerson: ctx.sub, capacity, via: ctx.aud, groupId: cls.group_id,
+    action: approve ? "class.join_approve" : "class.join_reject", targetType: "person", targetId: personId, after: { class: classId } });
+  return r;
+}
+
+/**
+ * The change itself, once the caller may decide (teachers above; the site
+ * admin through admin.class.decide_join, which writes its own audit row).
+ */
+export async function settleJoin(db, { cls, personId, approve, by = null }) {
+  const classId = cls.id;
   const row = (await db.query(
     `select * from class_member where class_id = $1 and person_id = $2 and role = 'pupil' and status = 'pending' for update`, [classId, personId])).rows[0];
   if (!row) throw Object.assign(new Error("Nobody is waiting with that id"), { status: 404, code: "not_found" });
   if (approve) {
     await requirePupilData(db, cls.group_id);
-    await db.query(`update class_member set status = 'active', joined_at = now(), added_by = $3 where class_id = $1 and person_id = $2 and role = 'pupil'`, [classId, personId, ctx.sub]);
+    await db.query(`update class_member set status = 'active', joined_at = now(), added_by = $3 where class_id = $1 and person_id = $2 and role = 'pupil'`, [classId, personId, by]);
     await db.query(`update membership set status = 'active', started_at = coalesce(started_at, now())
                      where person_id = $1 and school_id = $2 and role = 'pupil' and status = 'pending'`, [personId, cls.school_id]);
   } else {
@@ -144,8 +156,6 @@ export async function decideJoin(db, { ctx, classId, personId, approve }) {
                        and not exists (select 1 from class_member cm join class c on c.id = cm.class_id
                                         where cm.person_id = $1 and c.school_id = $2 and cm.status in ('pending','active'))`, [personId, cls.school_id]);
   }
-  await audit(db, { actorAccount: ctx.acct, actorPerson: ctx.sub, capacity, via: ctx.aud, groupId: cls.group_id,
-    action: approve ? "class.join_approve" : "class.join_reject", targetType: "person", targetId: personId, after: { class: classId } });
   return { class_id: classId, person_id: personId, status: approve ? "active" : "rejected" };
 }
 
