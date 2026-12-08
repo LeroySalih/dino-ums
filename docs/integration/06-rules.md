@@ -1,0 +1,104 @@
+# Rules: do and don't
+
+These are Leroy's decisions. They apply to every app that uses UMS. Each has the reason,
+so you can apply it to cases this page doesn't list.
+
+## 1. Every app is zero personal data or under a school agreement
+
+An app either holds **no personal data at all** (it never signs anyone in), or it works
+**under the school's data agreement**: the school is the controller and mr-salih.org the
+processor. There are no solo teachers, personal accounts or per-teacher plans. Only
+schools are billed. Leroy approves each app once, with its **purpose** and **data used**;
+schools read those before switching it on.
+
+- DO keep the data your app holds to what its "data used" entry says. If you need more, ask
+  Leroy to update the entry first.
+- DON'T accept people who didn't come through UMS.
+
+## 2. Sign-up is UMS's; apps only sign in
+
+Staff accounts come from a verified school's invitation in UMS. Pupils join a class in UMS
+with the teacher's link or code, and the teacher lets each one in.
+
+- DO have one "Sign in" button (and optionally "Sign in with pupil card").
+- DON'T build sign-up, "create account", "join your class", "I have a code", password or
+  account pages, buttons or links. Not even links to UMS's `/signup` or `/join`.
+- DON'T ask anyone for a name, email, password, date of birth or class code.
+- DON'T keep your own accounts, staff passwords, group codes, invitations or other sign-in
+  methods (Google, Microsoft, DINO). They hold personal data outside any school agreement.
+
+## 3. App access follows the school
+
+Leroy approves the app; the **school admin** switches it on and chooses which classes it
+covers; a pupil gets the apps of the classes they are in.
+
+- DO read `licensed` on each class and honour it.
+- DON'T offer a per-person app choice or a join step inside your app.
+
+## 4. No shadow copies: UMS is the only source of people and rosters
+
+- DO key your data on UMS ids only: `person_id` (`sub`), `group_id` (`grp`), school id, class id.
+- DO read names, classes, rosters, roles and plans from UMS when you need them.
+- DO hold UMS answers **in memory** for at most the context token's life (15 minutes).
+- DON'T write people, names, emails, usernames, schools, classes, class names, class lists,
+  memberships, roles or plans to your database, files or browser storage.
+- Session rows (encrypted tokens and ids for the life of a session) are fine. Your app's
+  own settings for a UMS class (e.g. a laser group for a class id) are fine: they are your
+  data, keyed on the UMS id.
+
+## 5. Names, logs and tokens
+
+- Names are for staff screens of the same school only. Never shown to other pupils.
+- Logs carry ids and error codes only: never names, emails, usernames, PINs, temporary
+  passwords, notice text or any token.
+- Tokens stay on your server. Never in the browser, URLs or logs.
+- Admin and AI-facing outputs (for example an MCP server or support screen) show people
+  only as **id + first name + family initial** ("Sara A."). Never full names or emails.
+
+## 6. Data agreement states
+
+- `read_only`: one server-side check refuses every write for that school. Reads, opening
+  and exports keep working.
+- `none`: staff can set up; pupil features off.
+- Missing `data` claim: treat as `active`.
+
+## 7. Guests and shared computers
+
+Pupils may use apps **signed out**, but school computers are shared.
+
+- DO let a guest open a file to start, and download a file to save. Say: "Nothing is saved on
+  this computer. Download your work before you close the page." Warn before leaving with
+  unsaved work.
+- DON'T write guest work to `localStorage`, `sessionStorage`, IndexedDB, cookies or caches.
+  Non-personal settings (e.g. a theme or a bed size) may stay.
+- At sign-out, remove everything of that person from the browser, offering a download first
+  for anything that never reached your server.
+
+## 8. Exports and deletion
+
+UMS exports only what UMS holds. Each app exports its own work.
+
+- DO offer exports: pupil (own work), teacher (own classes), school admin (whole school),
+  keyed on UMS ids. They must work in `read_only`.
+- DO record each export in your audit log (who, what, ids only).
+- DO provide admin commands that delete everything for a `person_id` and for a `group_id`,
+  printing counts. UMS sends no webhooks yet: Leroy tells you when UMS deleted something.
+
+## 9. Hosting
+
+The rule is that data is **hosted in Saudi Arabia**.
+
+- DO keep your database, files and backups on servers in Saudi Arabia.
+- A proxy or tunnel in front (e.g. Cloudflare Tunnel) is fine; the data stays hosted in Saudi Arabia.
+- DON'T send personal data to services outside Saudi Arabia (analytics, error trackers,
+  AI APIs, email providers) without Leroy's say-so.
+
+## 10. Billing
+
+- DO read plan and features from UMS (`entitlements?app=<code>`).
+- DON'T add pricing, plans, trials, checkout or billing pages. Licences are arranged in UMS only.
+
+## 11. Product text
+
+- Button text: "Sign in" or "Sign in with your school account". Not "Sign in with DINO".
+- Your app's text names no school and no other app.

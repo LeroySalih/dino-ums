@@ -1,0 +1,105 @@
+# Integration checklist
+
+Do these in order. Each step says who does it. Tick them off in your own app's docs.
+
+## A. Before you write code (Leroy, in UMS and Keycloak)
+
+Your app cannot do these. Ask Leroy and wait for them.
+
+- [ ] **A1. Keycloak client.** Keycloak admin console, realm `mrsalih`, Clients, Create client:
+  - Client id: the app code (e.g. `db-sim`).
+  - Client authentication: **on** (confidential client; the secret stays on your server).
+  - Standard flow: on. Direct access grants: off. PKCE method: **S256**.
+  - Valid redirect URIs: your callback, e.g. `https://db-sim.mr-salih.org/auth/callback`.
+  - Valid post-logout redirect URIs: e.g. `https://db-sim.mr-salih.org/*`.
+  - Web origins: your app's origin.
+  - The client secret goes into your app's server `.env`, never into git.
+- [ ] **A2. UMS app entry.** UMS site admin, `https://ums.mr-salih.org/admin/apps`, **Add an app**
+  (or the Claude connector's `add_app`): app code, name, Keycloak client id, the app's
+  address, **purpose** and **data used** (schools read these before they switch the app on),
+  and **approved**. UMS finds your app from the Keycloak client id (`azp`) in this table.
+  `UMS_APPS` in UMS's `.env` is only needed if a client id differs from the table.
+- [ ] **A3. Switched on at a school.** The school admin switches the app on at
+  `/school/<id>` (or Leroy uses the connector's `set_school_app`). Apps start **off** at every school.
+- [ ] **A4. Classes (optional).** The school admin chooses which classes the app covers.
+  Not chosen = every class is covered.
+
+Until A1 to A3 are done, every sign-in through UMS is refused (`401 bad_token`,
+`403 unknown_client` or `403 app_not_enabled`).
+
+## B. Your app's settings
+
+Put these in your server's environment (names are suggestions; use your app's style):
+
+```dotenv
+UMS_URL=https://ums.mr-salih.org
+KEYCLOAK_URL=https://auth.mr-salih.org
+KEYCLOAK_REALM=mrsalih
+KEYCLOAK_CLIENT_ID=<app code>
+KEYCLOAK_CLIENT_SECRET=<from Leroy, never committed>
+APP_CODE=<app code>              # the context token's aud must equal this
+APP_BASE_URL=https://<app>.mr-salih.org
+```
+
+## C. Sign-in (your app) — see [02-sign-in.md](02-sign-in.md)
+
+- [ ] **C1.** One "Sign in" button that starts an OIDC authorization-code + PKCE (S256)
+  login at Keycloak, from your **server** (a backend-for-frontend). Tokens never reach the browser.
+- [ ] **C2.** Optional second button "Sign in with pupil card": the same login with
+  `pupil_login=pin&prompt=login` added to the authorize URL (Keycloak shows the school
+  code + pupil ID + PIN form).
+- [ ] **C3.** At the callback: exchange the code, check `state` and `nonce`, keep the Keycloak
+  access and refresh tokens **server-side** (encrypted at rest if stored).
+- [ ] **C4.** `GET /v1/me/groups` with the Keycloak access token. 0 groups → show the
+  `no_school` message. 1 group → use it. More → show a group picker.
+- [ ] **C5.** `POST /v1/context` with `{ "group_id": ... }` → context token + `notices`.
+- [ ] **C6.** Verify the context token: RS256, header `typ: at+jwt`, `iss` = UMS URL,
+  `aud` = your app code, `exp`, `nbf`, keys from UMS's JWKS.
+- [ ] **C7.** Show `notices` once (a dialog), then `POST /v1/me/notices/seen` with their ids.
+- [ ] **C8.** Before the context token expires (15 min): refresh the Keycloak token, then
+  `POST /v1/context` again. A 401 from Keycloak = signed out. A 403 from UMS = signed out
+  **with the matching message** from [05-errors.md](05-errors.md).
+- [ ] **C9.** Sign-out: drop your session, then send the browser to Keycloak's logout
+  (`id_token_hint`, `post_logout_redirect_uri`) so the Keycloak session ends too.
+  On a shared computer nothing of the person may stay in the browser.
+
+## D. Using the token (your app) — see [03-context-token.md](03-context-token.md)
+
+- [ ] **D1.** Your data's owner key is `sub` (person_id). School/tenant key is `grp` (group_id)
+  plus school and class ids from `caps` or `/v1/me/classes`.
+- [ ] **D2.** Permissions from `caps`: one capacity at a time, never merged.
+- [ ] **D3.** `data` claim: `active`/`pilot` = normal; `none` = staff may set up, hide pupil
+  features; `read_only` = refuse every write server-side, show the read-only banner, keep
+  reading and exporting working. Missing or unknown = treat as `active`.
+- [ ] **D4.** Classes: read `GET /v1/me/classes`; leave out classes with `licensed: false`
+  and refuse new work in them (`403 class_not_covered` in your own API). `true` and `null` = covered.
+- [ ] **D5.** Plan and limits: `GET /v1/groups/{grp}/entitlements?app=<app code>`; refetch
+  when `ent` changes. No billing, trial or pricing code in your app.
+
+## E. Teacher tools (only if teachers manage classes in your app) — see [04-api.md](04-api.md)
+
+- [ ] **E1.** Make a class: `POST /v1/classes`. Show its join code and link from `/v1/me/classes`.
+- [ ] **E2.** Waiting pupils: `GET /v1/classes/{id}/join-requests`, then approve or reject.
+- [ ] **E3.** Roster for staff screens: `GET /v1/classes/{id}/members`. Drop `email` and
+  `username` on arrival; never store or log names.
+- [ ] **E4.** Pupil password reset: `POST /v1/persons/{id}/password`; PIN reset:
+  `POST /v1/persons/{id}/pin`. Show the result once; never store or log it.
+- [ ] **E5.** Anything UMS has no API for (rename a class, remove a pupil): send teachers to
+  their school admin. Don't build it in your app.
+
+## F. Data you own (your app) — see [06-rules.md](06-rules.md)
+
+- [ ] **F1.** Exports of your app's own work: pupil (own work), teacher (own classes),
+  school admin (whole school). They must work in `read_only` too. Audit each export (ids only).
+- [ ] **F2.** Deletion: an admin command that deletes everything for a UMS `person_id`, and
+  for a UMS `group_id`, printing counts. UMS sends no webhooks yet: run it when Leroy says
+  UMS deleted the person or group.
+- [ ] **F3.** Guests: signed-out use keeps nothing in `localStorage`, `sessionStorage`,
+  IndexedDB or cookies. Open a file to start, download a file to save. Warn before leaving
+  with unsaved work.
+
+## G. Tests and hand-back — see [07-testing.md](07-testing.md)
+
+- [ ] **G1.** Tests against a fake UMS for every item in the test list.
+- [ ] **G2.** Remove any old sign-in path (DINO sign-in, own accounts) once UMS sign-in works live.
+- [ ] **G3.** Tell Leroy what you did, with ids and counts only.
