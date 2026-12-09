@@ -1,0 +1,51 @@
+# Errors and what to tell people
+
+Every UMS error is `{ "error": "<code>", "message": "<for developers>", "details"?: {...} }`.
+Branch on `error`, never on `message` or only on the HTTP status. Don't show `message` to
+people; show the text below. Log the code, never the token or any name.
+
+Replace `<app>` with your app's name.
+
+## Sign-in and renewal (`GET /v1/me/groups`, `POST /v1/context`)
+
+| Status | `error` | Meaning | Tell the person / do |
+|---|---|---|---|
+| 401 | `no_token`, `bad_token` | Missing, expired or wrong token | Refresh the Keycloak token and retry once; if that fails, signed out: "Please sign in again." |
+| 403 | `unknown_client` | UMS doesn't know your Keycloak client | A setup fault (checklist A1/A2). "Sign-in isn't set up for <app> yet." Tell Leroy. |
+| 403 | `signup_required` | Keycloak login exists, UMS account not finished | "Your account isn't finished. Ask your teacher." **No link to any sign-up page.** |
+| 403 | `account_not_active` | Account suspended or closed | "Your account is switched off. Ask your school." |
+| 403 | `app_holds_no_personal_data` | The app is set up in UMS as a no-personal-data app | Setup fault. Tell Leroy. |
+| 403 | `no_school` | Not in any verified school | "Your account isn't in a school that uses mr-salih.org apps." |
+| 403 | `not_in_group` | The `group_id` you sent isn't one of theirs | Show the group picker again. |
+| 409 | `group_required` | Several groups, none chosen | Show the group picker. |
+| 403 | `school_data_expired` | Agreement ended over 12 months ago | "Your school's account has closed." |
+| 403 | `school_agreement_required` | No agreement yet; pupils and parents can't sign in | "Your school hasn't finished setting up yet. Ask your teacher." |
+| 403 | `app_not_enabled` | The school hasn't switched your app on | "Your school hasn't switched on <app> yet. Ask your school admin." |
+| 403 | `app_access_pending` | App needs approval and hasn't given it | "<app> hasn't let your account in yet." |
+| 403 | `app_access_revoked` | Access was taken away | "<app> no longer lets your account in." |
+
+At **renewal**, any 403 ends the session: show the matching message, not just "signed out".
+
+## Calls with a context token
+
+| Status | `error` | Meaning | Do |
+|---|---|---|---|
+| 400 | `bad_request` | Missing or wrong field | Fix the request; show "Something was missing" to the person. |
+| 403 | `forbidden` | None of the person's capacities allows it | Hide the action for this person. |
+| 404 | `not_found` | No such thing **in this group** (also used for other groups' ids) | Treat as gone. |
+| 403 | `school_read_only` | Agreement ended: no writes | Show the read-only banner ([03-context-token.md](03-context-token.md)). |
+| 403 | `school_agreement_required` | Pupil features before the agreement | "Your school needs to sign its data agreement in UMS first." |
+| 403 | `school_not_verified` | Making a class in a school that isn't verified | "Your school isn't verified yet." |
+| 409 | `not_a_pupil` | Password reset for a staff account | "Staff reset their own password from the sign-in page." |
+| 409 | `no_school_email`, `no_classes` | Teacher export can't be sent | Show the reason in plain words. |
+| 503 | `email_not_configured` | UMS can't send email | "Try again later." |
+| 500 | `internal` | UMS fault | "Something went wrong. Try again." Log the code and time. |
+
+## Your app's own codes
+
+Use the same style in your own API so both read alike:
+
+| Status | `error` | When |
+|---|---|---|
+| 403 | `school_read_only` | Any write while `data` is `read_only` |
+| 403 | `class_not_covered` | New work in a class with `licensed: false` ("Your school hasn't added this class to <app>.") |

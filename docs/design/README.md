@@ -2,6 +2,9 @@
 
 Draft for review. Each file is short enough to read on its own.
 
+Integrating an app? Use [../integration/README.md](../integration/README.md) instead: it is
+checked against the current code, and wins where these design notes are older.
+
 | File | What it covers |
 |---|---|
 | [01-data-model.md](01-data-model.md) | Tables, keys and constraints (PostgreSQL) |

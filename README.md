@@ -8,6 +8,11 @@ apps such as Kerf, share one roster and one sign-in.
 Status: **design draft**. Start with
 [`docs/design/README.md`](docs/design/README.md).
 
+**Adding UMS sign-in to an app?** Read
+[`docs/integration/README.md`](docs/integration/README.md): the integration
+guide for apps and their coding agents (checklist, sign-in flow, token
+claims, API, errors and rules).
+
 [`testbed/`](testbed/README.md) is a runnable stand-in (Keycloak + UMS + a
 DINO-like test app with fake DINO data) for trying sign-in and the DINO
 migration. It does not touch the real DINO or Kerf.

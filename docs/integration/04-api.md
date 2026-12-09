@@ -1,0 +1,214 @@
+# UMS API for apps
+
+Base URL: `https://ums.mr-salih.org`. JSON in and out. Errors are always
+`{ "error": "<code>", "message": "<text>", "details"?: {...} }` (see [05-errors.md](05-errors.md)).
+
+**Auth** column: `KC` = `Authorization: Bearer <Keycloak access token>` from your app's
+client; `CTX` = `Authorization: Bearer <UMS context token>`.
+
+Names in answers (`given_name`, `family_name`) are for **staff screens only**: show them,
+never store or log them. Drop `email` and `username` the moment they arrive.
+
+## Summary
+
+| Method and path | Auth | Who | Use |
+|---|---|---|---|
+| `GET /health` | none | anyone | `{ ok, schema }`: is UMS up, which migration is live |
+| `GET /.well-known/jwks.json` | none | anyone | Keys to verify context tokens |
+| `GET /v1/me` | KC | anyone signed in | Account status, legal acceptance |
+| `GET /v1/me/groups` | KC | anyone signed in | Groups to choose from |
+| `POST /v1/context` | KC | anyone signed in | Get a context token |
+| `GET /v1/me/notices` | KC | anyone signed in | Unseen sign-in notices |
+| `POST /v1/me/notices/seen` | KC | anyone signed in | Mark notices seen |
+| `GET /v1/me/apps` | KC | anyone signed in | Apps this account uses |
+| `GET /v1/me/export` | KC | anyone signed in | The person's own UMS data (JSON) |
+| `GET /v1/me/person` | CTX | anyone | Own name, for "Signed in as" |
+| `GET /v1/me/classes` | CTX | teachers, pupils | Classes, join codes, `licensed` |
+| `GET /v1/me/licensed-classes` | CTX | staff | The school's class choice for an app |
+| `GET /v1/me/children` | CTX | guardians | Their children and classes |
+| `GET /v1/me/entitlements` | CTX | anyone | Plan and features for this person |
+| `GET /v1/groups/{grp}/entitlements` | CTX | anyone in the group | Plan and features for the group |
+| `GET /v1/classes/{id}/members` | CTX | class teacher, school admin | Roster |
+| `POST /v1/classes` | CTX | teacher, school admin | Make a class |
+| `GET /v1/classes/{id}/join-requests` | CTX | class teacher, school admin | Pupils waiting |
+| `POST /v1/classes/{id}/join-requests/{person_id}/approve` | CTX | class teacher, school admin | Let a pupil in |
+| `POST /v1/classes/{id}/join-requests/{person_id}/reject` | CTX | class teacher, school admin | Turn a pupil away |
+| `POST /v1/classes/{id}/pupils` | CTX | class teacher, school admin | Make PIN-card pupils |
+| `POST /v1/persons/{id}/password` | CTX | a teacher of the pupil, school admin | Temporary password for a pupil |
+| `POST /v1/persons/{id}/pin` | CTX | a teacher of the pupil, school admin | New PIN for a PIN pupil |
+| `POST /v1/me/exports` | CTX | teacher | Email the teacher a link to their classes' UMS export |
+
+Not for apps (UMS's own pages do these; link a school admin to
+`https://ums.mr-salih.org/school/<school id>` if you want to): school agreement, switching
+apps on, choosing covered classes, staff invitations, school export. And **never** call
+`POST /v1/classes/join` or link to `/signup` or `/join`: joining a class happens in UMS only.
+
+---
+
+## Account level (Keycloak token)
+
+### `GET /v1/me`
+
+```json
+{ "id": "…account uuid…", "email": "…", "username": null, "display_name": "…", "locale": "en",
+  "status": "active", "is_platform_admin": false,
+  "legal": { "terms": { "current_version": "<version>", "accepted_version": "<version>", "accepted_at": "…", "url": "https://ums.mr-salih.org/legal/terms" },
+             "privacy": { "...": "same shape" }, "applies": true, "needs_acceptance": false } }
+```
+
+Use it for `status` and `legal`. Don't keep `email`, `username` or `display_name`.
+If `legal.needs_acceptance` is true (staff only), show links to both documents and a tick box, then:
+
+```http
+POST /v1/me/legal/accept
+{ "terms": "<current_version>", "privacy": "<current_version>" }
+```
+
+`409 not_current_version` if the versions you send aren't the current ones.
+
+### `GET /v1/me/groups`, `POST /v1/context`, notices
+
+See [02-sign-in.md](02-sign-in.md).
+
+### `GET /v1/me/apps`
+
+```json
+{ "apps": [ { "app": "db-sim", "name": "Database Practice", "status": "active", "source": "first_sign_in", "granted_at": "…" } ] }
+```
+
+---
+
+## Person level (context token)
+
+### `GET /v1/me/person`
+
+```json
+{ "id": "…person uuid…", "given_name": "Sara", "family_name": "Example", "group_name": "Westfield High", "group_kind": "school" }
+```
+
+In memory only, for the "Signed in as" line.
+
+### `GET /v1/me/classes`
+
+```json
+{ "classes": [
+  { "id": "5eed0000-0000-4000-8000-000000000c01", "code": "26-10-DT", "name": "Year 10 D&T",
+    "subject": "D&T", "year_group": 10, "academic_year": "2026-27", "role": "teacher",
+    "school_id": "…", "school_name": "Westfield High", "rollout": "school_wide", "pilot_until": null,
+    "join_code": "K7MNP2", "join_url": "https://ums.mr-salih.org/join/K7MNP2",
+    "licensed": true }
+] }
+```
+
+- `role`: `teacher` or `pupil` in that class. `join_code`/`join_url` only for teachers.
+- `licensed` is for **the calling app** (the token's `aud`): `true` covered, `false` not
+  covered, `null` the school hasn't chosen (= covered).
+- Leave `licensed: false` classes out of class lists; refuse new work in them; keep old work
+  readable and exportable. A pupil whose classes are all `false`: "Your school hasn't added
+  your class to <app>. Ask your teacher."
+- Re-read at each renewal. Don't store it.
+
+### `GET /v1/me/licensed-classes?app=<code>`
+
+`app` defaults to the calling app.
+
+```json
+{ "app": "material-shop", "schools": [
+  { "school_id": "…", "limit": 20, "chosen": true, "class_ids": ["…", "…"] } ] }
+```
+
+`chosen: false` = every class covered. `limit` = the plan's cap across the school (`null` = no cap).
+
+### `GET /v1/me/children` (guardians)
+
+```json
+{ "children": [ { "person_id": "…", "given_name": "Sara", "family_name": "Example",
+  "relationship": "mother", "can_view_progress": true,
+  "classes": [ { "code": "26-10-DT", "name": "Year 10 D&T" } ] } ] }
+```
+
+Show a child's progress only when `can_view_progress` is true.
+
+### `GET /v1/groups/{grp}/entitlements?app=<code>`
+
+`{grp}` must be the token's `grp` (otherwise `404`).
+
+```json
+{ "group_id": "…", "app": "material-shop",
+  "subscription": { "app": "material-shop", "plan_code": "materials-shop-school", "plan_name": "School Licence",
+    "tier": "paid", "source": "paddle", "is_trial": false, "starts_at": "…", "ends_at": "…",
+    "trial_days_left": null, "payment_status": "active" },
+  "features": { "max_classes": 20, "max_classes_scope": "school", "max_pupils_per_class": 30,
+    "live_games": true, "pupil_history": true, "homework": true } }
+```
+
+Use `features` for limits. The answer is the school's plan for your app, or else its base
+plan (which covers every app). `subscription: null, features: {}` = no plan. Refetch when
+the token's `ent` changes. `GET /v1/me/entitlements?app=<code>` gives the same for the person.
+Your app has no pricing, trial or checkout code.
+
+---
+
+## Teacher tools (context token)
+
+### `POST /v1/classes`
+
+```json
+{ "name": "Year 10 D&T", "code": "26-10-DT", "subject": "D&T", "year_group": 10,
+  "academic_year": "2026-27", "school_id": "…optional if the teacher is at one school…" }
+```
+
+`201`:
+
+```json
+{ "class": { "id": "…", "school_id": "…", "group_id": "…", "name": "Year 10 D&T", "code": "26-10-DT",
+  "join_code": "K7MNP2", "join_policy": "approval", "status": "active",
+  "join_url": "https://ums.mr-salih.org/join/K7MNP2" },
+  "note": "Renew the context token to see this class in caps." }
+```
+
+Refusals: `403 school_not_verified`, `403 forbidden`, `403 school_read_only`, `400 bad_request`.
+
+### `GET /v1/classes/{id}/join-requests`
+
+```json
+{ "requests": [ { "person_id": "…", "given_name": "Ali", "family_name": "Example", "asked_at": "…" } ] }
+```
+
+### `POST /v1/classes/{id}/join-requests/{person_id}/approve` (or `/reject`)
+
+No body. `{ "class_id": "…", "person_id": "…", "status": "active" }` (or `"rejected"`).
+Every join waits for a teacher: there is no automatic entry.
+
+### `GET /v1/classes/{id}/members`
+
+```json
+{ "class": { "id": "…", "code": "26-10-DT", "name": "Year 10 D&T" },
+  "capacity": "teacher:class:…",
+  "members": [ { "person_id": "…", "given_name": "Ali", "family_name": "Example", "role": "pupil",
+                 "email": null, "username": "ali.e", "pupil_code": "AE12" } ] }
+```
+
+Drop `email` and `username` on arrival. `pupil_code` (the school's own pupil id) is for staff screens only.
+
+### `POST /v1/classes/{id}/pupils` (PIN-card pupils)
+
+Body: one object or a list (1 to 60): `{ "given_name": "Ali", "family_name": "Example", "pupil_id": "AE12" }`.
+`201 { "pupils": [ { "person_id": "…", "school_code": "westfield", "pupil_id": "AE12", "username": "westfield.ae12", "pin": "123456" } ], "note": "PINs are shown once. Print the cards now." }`.
+Show the PINs once for printing. Never store or log them. Refused unless the school's `data` is `active` or `pilot`.
+
+### `POST /v1/persons/{id}/password`
+
+No body. `{ "username": "ali.e", "temporary_password": "abcde-fghjk", "note": "Shown once. …" }`.
+Pupils only (`409 not_a_pupil` for staff). Keycloak makes the pupil choose a new password
+at the next sign-in, and UMS gives the pupil a notice saying who reset it.
+
+### `POST /v1/persons/{id}/pin`
+
+No body. `{ "username": "westfield.ae12", "pin": "654321", "note": "Shown once. …" }`. Same rules as above.
+
+### `POST /v1/me/exports`
+
+Body `{ "school_id"?: "…", "class_ids"?: ["…"] }`. `202 { "export": { "id", "classes", "expires_at" }, "emailed_to": "a***@school.example" }`.
+UMS emails a single-use 24-hour link to the teacher's **school** address. This is the UMS
+part only; your app exports its own work itself.
