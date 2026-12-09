@@ -210,8 +210,39 @@ function homePage(res) {
 <section class="lg-cards" aria-label="Documents">
 <a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that schools and their staff accept when they join. Version ${esc(legal.terms.version)}.</span></a>
 <a class="lg-card" href="/legal/privacy"><strong>Privacy Statement</strong><span>What data we keep, why, where and for how long. Version ${esc(legal.privacy.version)}.</span></a>
+<a class="lg-card" href="/docs/integration"><strong>For app developers</strong><span>How an app adds sign-in with your mr-salih.org account: the integration guide.</span></a>
 <a class="lg-card" href="/sign-up-flows"><strong>Sign-up flows</strong><span>How teachers and pupils join: the routes for each app, in diagrams.</span></a>
 <a class="lg-card" href="mailto:leroy@mr-salih.org"><strong>Contact</strong><span>Questions about your account, privacy or a payment: leroy@mr-salih.org.</span></a>
+</section>` });
+}
+
+// The app integration guide lives in the repository (docs/integration/); this page points to it.
+export const GUIDE_URL = "https://github.com/LeroySalih/dino-ums/tree/main/docs/integration";
+const GUIDE_FILES = [
+  ["README.md", "Start here", "What UMS is, the fixed values (addresses, issuer, token life) and the reading order."],
+  ["01-checklist.md", "Checklist", "The steps to do, in order, and who does each one."],
+  ["02-sign-in.md", "Sign-in flow", "Keycloak sign-in, choosing a group, the context token, renewal and sign-out."],
+  ["03-context-token.md", "Context token", "Every claim in the token, caps and the data states."],
+  ["04-api.md", "API", "Every UMS endpoint an app may call, with example requests and answers."],
+  ["05-errors.md", "Errors", "Every error code, what it means and what to tell the person."],
+  ["06-rules.md", "Rules", "Do and don't: data, sign-up, guests, names, logs and hosting."],
+  ["07-testing.md", "Testing", "The fake UMS for your tests, the test list and the testbed."],
+];
+
+function integrationPage(res) {
+  const blob = (f) => `https://github.com/LeroySalih/dino-ums/blob/main/docs/integration/${f}`;
+  shell(res, { title: "App integration guide", wide: true, body: `
+<section class="lg-home">
+<p class="dino-eyebrow">For app developers</p>
+<h1 class="lg-h1">App integration guide</h1>
+<p class="lg-lead">This guide tells a developer, or a coding agent, how to connect an app to mr-salih.org accounts: sign-in through Keycloak, the context token from UMS, the API, the errors and the rules about data. DINO, The Materials Shop, Kerf and db-sim all follow it.</p>
+<p class="lg-small">The guide is kept with the UMS code on GitHub, so it always matches what UMS does. Where the guide and the code disagree, the code is correct: tell us so we can fix the guide.</p>
+<div class="lg-actions">
+<a class="kp-btn kp-primary lg-btn" href="${GUIDE_URL}" rel="noopener">Open the guide on GitHub</a>
+</div>
+</section>
+<section class="lg-cards" aria-label="Parts of the guide">
+${GUIDE_FILES.map(([f, t, d]) => `<a class="lg-card" href="${blob(f)}" rel="noopener"><strong>${esc(t)}</strong><span>${esc(d)}</span></a>`).join("\n")}
 </section>` });
 }
 
@@ -226,6 +257,8 @@ ${doc.html}
 export const legalRoutes = express.Router();
 legalRoutes.get("/", (_req, res) => homePage(res));
 legalRoutes.get("/legal", (_req, res) => res.redirect(302, "/"));
+legalRoutes.get("/docs/integration", (_req, res) => integrationPage(res));
+legalRoutes.get("/docs", (_req, res) => res.redirect(302, "/docs/integration"));
 for (const d of DOCS) {
   legalRoutes.get(`/legal/${d}`, (_req, res) => docPage(res, legal[d]));
   // Plain text for apps or anyone who wants the source.
