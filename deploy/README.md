@@ -165,9 +165,12 @@ are in UMS's app list (migration 019). Another app needs no code change:
    client; their `aud` is the app code.
 3. Each school admin switches it on, and can choose which classes it covers.
 
-UMS finds an app by its Keycloak client id in the app table. `UMS_APPS` in
-`.env` is only needed where a client id differs from the table (today
-`dino=dino`, since the testbed's DINO client is `dino-lite`).
+UMS finds an app by its Keycloak client id in the app table, and the table
+wins. `UMS_APPS` in `.env` is only for clients the table doesn't name (today
+`dino=dino`, since the testbed's DINO client is `dino-lite`); a new app needs
+nothing there. At start-up UMS logs an `[apps]` warning for any `UMS_APPS`
+entry that names a missing app or is overridden by the table. Refused
+sign-ins are in the audit log as `context.refused.<code>`.
 
 Keycloak must be able to send email (Realm settings, Email), since new
 accounts confirm their email. UMS emails school invitations with the same

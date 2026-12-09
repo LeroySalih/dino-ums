@@ -18,7 +18,8 @@ Your app cannot do these. Ask Leroy and wait for them.
   (or the Claude connector's `add_app`): app code, name, Keycloak client id, the app's
   address, **purpose** and **data used** (schools read these before they switch the app on),
   and **approved**. UMS finds your app from the Keycloak client id (`azp`) in this table.
-  `UMS_APPS` in UMS's `.env` is only needed if a client id differs from the table.
+  Nothing goes in UMS's `.env` for a new app: the table wins over `UMS_APPS`, which is
+  only for clients the table doesn't name.
 - [ ] **A3. Switched on at a school.** The school admin switches the app on at
   `/school/<id>` (or Leroy uses the connector's `set_school_app`). Apps start **off** at every school.
 - [ ] **A4. Classes (optional).** The school admin chooses which classes the app covers.

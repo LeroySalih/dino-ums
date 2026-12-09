@@ -20,9 +20,15 @@ Replace `<app>` with your app's name.
 | 409 | `group_required` | Several groups, none chosen | Show the group picker. |
 | 403 | `school_data_expired` | Agreement ended over 12 months ago | "Your school's account has closed." |
 | 403 | `school_agreement_required` | No agreement yet; pupils and parents can't sign in | "Your school hasn't finished setting up yet. Ask your teacher." |
-| 403 | `app_not_enabled` | The school hasn't switched your app on | "Your school hasn't switched on <app> yet. Ask your school admin." |
+| 403 | `app_not_enabled` | The school hasn't switched your app on (`details.app` names the app code UMS took your client to be) | "Your school hasn't switched on <app> yet. Ask your school admin." |
 | 403 | `app_access_pending` | App needs approval and hasn't given it | "<app> hasn't let your account in yet." |
 | 403 | `app_access_revoked` | Access was taken away | "<app> no longer lets your account in." |
+
+UMS records every refused `POST /v1/context` in its audit log as
+`context.refused.<code>` (ids, app and error code only), so Leroy can see why
+a sign-in was refused with the connector's `audit_log` (action `context.refused`).
+Which classes your app's licence covers never refuses a sign-in: read `licensed`
+from `GET /v1/me/classes` afterwards.
 
 At **renewal**, any 403 ends the session: show the matching message, not just "signed out".
 
