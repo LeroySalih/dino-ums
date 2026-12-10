@@ -346,7 +346,7 @@ admin.get("/schools/:id", route("admin.read.school", async (db, req, a) => {
       where m.school_id = $1 and m.role = 'school_admin' and m.status = 'active' and p.status = 'active' order by 2`, [id])).rows;
   const invitations = (await db.query(
     `select id, role, email, sent_at, expires_at, accepted_at, revoked_at from invitation
-      where school_id = $1 and role in ('teacher','school_admin','technician') order by expires_at desc limit 50`, [id])).rows;
+      where school_id = $1 and role in ('teacher','school_admin','technician','librarian') order by expires_at desc limit 50`, [id])).rows;
   const licences = (await groupLicences(db, [s.group_id])).get(s.group_id);
   return { school: s, school_admins, apps: await schoolApps(db, id), licences,
     data_agreement: { state: st.state, read_only_until: st.read_only_until, needs_new_version: st.needs_new_version,
@@ -536,7 +536,7 @@ admin.get("/people", route("admin.read.people", async (db, req, a) => {
   // Across all of UMS by the start of a first name (2+ letters), or within a group, school or class.
   if (!groupId && !schoolId && !classId && String(q.first_name ?? "").trim().length < 2) throw fail(400, "bad_request", "send group_id, school_id, class_id or 2+ letters of a first_name");
   if (groupId || schoolId || classId) Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : "group", targetId: classId ?? schoolId ?? groupId });
-  const role = oneOf(q.role, "role", ["school_admin", "teacher", "technician", "pupil", "guardian"]);
+  const role = oneOf(q.role, "role", ["school_admin", "teacher", "technician", "librarian", "pupil", "guardian"]);
   const rows = (await db.query(
     `select p.id as person_id, short_name(p.given_name, p.family_name) as name, p.group_id, p.status,
             case when acc.username is not null and acc.email is null then 'pin' else 'email' end as sign_in,
@@ -618,7 +618,7 @@ admin.post("/people/:id/remove", route("admin.person.remove", async (db, req, a)
 // --- users: web pages only (see webOnly) -----------------------------------------
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const STAFF_AND_PUPILS = ["school_admin", "teacher", "technician", "pupil"];
+const STAFF_AND_PUPILS = ["school_admin", "teacher", "technician", "librarian", "pupil"];
 
 /**
  * Makes a login and a person at a school, active at once: a Keycloak user
@@ -731,7 +731,7 @@ admin.get("/memberships", route("admin.read.memberships", async (db, req) => {
       where m.status = coalesce($1, m.status) and ($2::uuid is null or m.school_id = $2) and ($3::text is null or m.role = $3)
       order by m.requested_at nulls last, m.id limit $4 offset $5`,
     [oneOf(req.query.status, "status", ["pending", "invited", "active", "suspended", "left", "rejected"]) ?? "pending",
-     uuid(q.school_id, "school_id"), oneOf(q.role, "role", ["school_admin", "teacher", "technician", "pupil"]), limit(q), offset(q)])).rows;
+     uuid(q.school_id, "school_id"), oneOf(q.role, "role", ["school_admin", "teacher", "technician", "librarian", "pupil"]), limit(q), offset(q)])).rows;
   return { memberships: rows };
 }));
 
@@ -772,7 +772,7 @@ admin.post("/memberships", route("admin.membership.create", async (db, req, a) =
   const b = req.body ?? {};
   const personId = uuid(need(b.person_id, "person_id"), "person_id");
   const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
-  const role = oneOf(b.role, "role", ["school_admin", "teacher", "technician", "pupil"], { required: true });
+  const role = oneOf(b.role, "role", ["school_admin", "teacher", "technician", "librarian", "pupil"], { required: true });
   // People are added only to verified schools (Leroy, Dec 5, 2026).
   const s = await one(db, `select id, group_id from school where id = $1 and verification = 'verified' and not is_personal`, [schoolId], "verified school");
   Object.assign(a, { targetType: "person", targetId: personId, groupId: s.group_id });
@@ -1000,7 +1000,7 @@ admin.get("/invitations", route("admin.read.invitations", async (db, req) => {
   const schoolId = uuid(need(req.query.school_id, "school_id"), "school_id");
   const rows = (await db.query(
     `select id, role, email, sent_at, expires_at, accepted_at, revoked_at from invitation
-      where school_id = $1 and role in ('teacher','school_admin','technician') order by expires_at desc limit 200`, [schoolId])).rows;
+      where school_id = $1 and role in ('teacher','school_admin','technician','librarian') order by expires_at desc limit 200`, [schoolId])).rows;
   return { invitations: rows.map(inviteView) };
 }));
 

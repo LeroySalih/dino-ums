@@ -90,7 +90,7 @@ web.get("/account", signedIn, async (req, res) => {
        join school s on s.id = m.school_id and not s.is_personal
       where p.account_id = $1 and p.status = 'active' group by s.id order by s.name`, [a.id])).rows;
   for (const s of schools) s.data = await agreementState(pool, s.group_id);
-  const role = { school_admin: "School admin", teacher: "Teacher", technician: "Technician", pupil: "Pupil" };
+  const role = { school_admin: "School admin", teacher: "Teacher", technician: "Technician", librarian: "Librarian", pupil: "Pupil" };
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const done = { export_sent: `We emailed a link to ${req.query.to ?? "your school address"}. It works once, for 24 hours, after you sign in.` }[req.query.done];
   const teaching = schools.filter((s) => s.roles.includes("teacher"));

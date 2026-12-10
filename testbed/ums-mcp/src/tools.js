@@ -135,8 +135,8 @@ export function registerTools(server, ums) {
   // --- staff invitations ----------------------------------------------------------
 
   tool("invite_to_school", "Invite staff to a school",
-    "Invites someone by email to join a VERIFIED school as a teacher (default), school_admin or technician. This is the only way new staff accounts are made (no public teacher sign-up). They follow the link, sign up or sign in with that email, and become active staff at the school. UMS emails the link when it has email settings; otherwise the result has invite_url for you to send. The email is shown masked in results.",
-    { school_id: id("School"), email: z.string().email().max(254), role: z.enum(["teacher", "school_admin", "technician"]).optional() },
+    "Invites someone by email to join a VERIFIED school as a teacher (default), school_admin, technician or librarian. This is the only way new staff accounts are made (no public teacher sign-up). They follow the link, sign up or sign in with that email, and become active staff at the school. UMS emails the link when it has email settings; otherwise the result has invite_url for you to send. The email is shown masked in results.",
+    { school_id: id("School"), email: z.string().email().max(254), role: z.enum(["teacher", "school_admin", "technician", "librarian"]).optional() },
     WRITE, (a) => ums("POST", "/invitations", { body: a }));
 
   tool("list_school_invitations", "List a school's staff invitations",
@@ -177,7 +177,7 @@ export function registerTools(server, ums) {
   tool("list_people", "List people",
     "People in a group, school or class, or across UMS by 2+ letters of a first name, as person_id + short name, with memberships, sign-in kind (email or pin) and guardian counts.",
     { group_id: id("Group").optional(), school_id: id("School").optional(), class_id: id("Class").optional(),
-      role: z.enum(["school_admin", "teacher", "technician", "pupil", "guardian"]).optional(),
+      role: z.enum(["school_admin", "teacher", "technician", "librarian", "pupil", "guardian"]).optional(),
       status: z.enum(["active", "left", "pending_deletion"]).optional(),
       first_name: z.string().max(60).optional().describe("Start of a first name"), ...page },
     READ, (a) => ums("GET", "/people", { query: a }));
@@ -189,7 +189,7 @@ export function registerTools(server, ums) {
   tool("list_memberships", "List memberships",
     "School memberships by status, default pending: teachers and others waiting for approval.",
     { status: z.enum(["pending", "invited", "active", "suspended", "left", "rejected"]).optional(), school_id: id("School").optional(),
-      role: z.enum(["school_admin", "teacher", "technician", "pupil"]).optional(), ...page },
+      role: z.enum(["school_admin", "teacher", "technician", "librarian", "pupil"]).optional(), ...page },
     READ, (a) => ums("GET", "/memberships", { query: a }));
 
   tool("change_membership", "Approve, reject, suspend or end a membership",
@@ -199,7 +199,7 @@ export function registerTools(server, ums) {
 
   tool("add_membership", "Add a person to a school",
     "Gives an existing person in the school's group an active role at the school. The school must be verified.",
-    { person_id: id("Person"), school_id: id("School"), role: z.enum(["school_admin", "teacher", "technician", "pupil"]) },
+    { person_id: id("Person"), school_id: id("School"), role: z.enum(["school_admin", "teacher", "technician", "librarian", "pupil"]) },
     WRITE, (a) => ums("POST", "/memberships", { body: a }));
 
   tool("set_account_status", "Suspend or reactivate a login",
