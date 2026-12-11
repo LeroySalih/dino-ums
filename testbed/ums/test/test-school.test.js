@@ -10,7 +10,7 @@ if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Er
 
 const { pool } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
-const { mirrorTestSchool, compareTestSchool, testPersonId, GIVEN, FAMILY } = await import("../src/testschool.js");
+const { mirrorTestSchool, compareTestSchool, resetTestSchool, testPersonId, GIVEN, FAMILY } = await import("../src/testschool.js");
 
 let n = 0;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
@@ -22,6 +22,7 @@ function fakeKc() {
   return {
     users,
     findUserByUsername: async (u) => [...users.values()].find((x) => x.username === u) ?? null,
+    findUserByEmail: async (e) => [...users.values()].find((x) => x.email === e) ?? null,
     createUser: async (u) => { const id = randomUUID(); users.set(id, { ...u, id, enabled: true }); return id; },
     setEnabled: async (id, enabled) => { users.get(id).enabled = enabled; },
   };
@@ -185,4 +186,72 @@ test("skips a made-up name that a real person has", async () => {
   }
   const r = await run((db) => mirrorTestSchool(db, { from: real.school.short_code, name: "X", code: `test-${real.tag}`, kc }));
   for (const l of r.logins) assert.ok(!l.name.endsWith(` ${fam}`), `${l.name} is not a real person's name`);
+});
+
+test("reset empties the test school and adds just the given logins and one class", async () => {
+  const real = await realSchool();
+  const kc = fakeKc();
+  const code = `test-${real.tag}`;
+  const t = (await run((db) => mirrorTestSchool(db, { from: real.school.short_code, name: "X", code, kc }))).school;
+  // A member of staff who is in the real school too, with one login: their login must survive.
+  const staffAcc = await one(`insert into account (keycloak_sub, email) values ($1,$2) returning id, keycloak_sub`, [randomUUID(), `staff.${real.tag}@real.example`]);
+  await pool.query(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Staffy','Realname')`, [staffAcc.id, real.school.group_id]);
+  const sp = await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Staffy','Realname') returning id`, [staffAcc.id, t.group_id]);
+  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'teacher','active')`, [sp.id, t.id]);
+  const oldSubs = (await rows(`select a.keycloak_sub from account a join person p on p.account_id = a.id where p.group_id = $1 and a.id <> $2`, [t.group_id, staffAcc.id])).map((x) => x.keycloak_sub);
+  assert.equal(oldSubs.length, 8);
+
+  const people = [
+    { email: `staff.${real.tag}@real.example`, role: "school_admin" },
+    { email: `t01.${real.tag}@bisak-test.org`, role: "teacher" },
+    { email: `p01.${real.tag}@bisak-test.org`, role: "pupil" },
+  ];
+  // Never a real school.
+  await assert.rejects(run((db) => resetTestSchool(db, { code: real.school.short_code, people, className: "26-6H", kc })), /real school/);
+
+  const r = await run((db) => resetTestSchool(db, { code, people, className: "26-6H", kc }));
+  assert.equal(r.counts.people_deleted, 9);
+  assert.equal(r.counts.logins_deleted, 8, "the shared login is kept");
+  assert.deepEqual(r.deleteLogins.sort(), oldSubs.sort());
+
+  const cls = await rows(`select * from class where school_id = $1`, [t.id]);
+  assert.deepEqual(cls.map((c) => c.code), ["26-6H"]);
+  assert.deepEqual((await rows(`select app_code from class_app_licence where class_id = $1`, [cls[0].id])).map((x) => x.app_code), ["db-sim"],
+    "the class is covered by apps that choose their classes");
+  const members = await rows(`select a.email, m.role, m.pupil_code, p.given_name from membership m join person p on p.id = m.person_id
+                               join account a on a.id = p.account_id where m.school_id = $1 and m.status = 'active' order by m.role`, [t.id]);
+  assert.deepEqual(members.map((m) => `${m.role}:${m.email}`).sort(), people.map((p) => `${p.role}:${p.email}`).sort());
+  assert.equal(members.find((m) => m.role === "pupil").pupil_code, `p01.${real.tag}`);
+  assert.equal(members.find((m) => m.role === "school_admin").given_name, "Staffy", "an existing login keeps its name");
+  const places = await rows(`select a.email, cm.role from class_member cm join person p on p.id = cm.person_id join account a on a.id = p.account_id
+                              where cm.class_id = $1 order by cm.role`, [cls[0].id]);
+  assert.deepEqual(places.map((x) => `${x.role}:${x.email}`), [`pupil:p01.${real.tag}@bisak-test.org`, `teacher:t01.${real.tag}@bisak-test.org`]);
+  assert.equal((await one(`select count(*)::int n from person where group_id = $1`, [t.group_id])).n, 3);
+  assert.equal((await one(`select count(*)::int n from account where id = $1`, [staffAcc.id])).n, 1);
+  assert.ok(await one(`select 1 from group_role gr join person p on p.id = gr.person_id where p.group_id = $1 and p.account_id = $2 and gr.role = 'admin'`, [t.group_id, staffAcc.id]));
+
+  // New logins get a password; the existing one is left alone.
+  const staffLogin = r.logins.find((l) => l.role === "school_admin");
+  assert.match(staffLogin.password, /existing/);
+  for (const l of r.logins.filter((x) => x.role !== "school_admin")) {
+    const u = [...kc.users.values()].find((x) => x.email === l.email);
+    assert.equal(u.password.value, l.password);
+    assert.equal(u.username, l.email);
+  }
+  // Apps, plan and agreement stay; the real school is untouched.
+  assert.ok(await one(`select 1 from school_app where school_id = $1 and app_code = 'dino' and enabled`, [t.id]));
+  assert.ok(await one(`select 1 from subscription where group_id = $1 and status = 'active'`, [t.group_id]));
+  assert.equal((await one(`select count(*)::int n from person where group_id = $1`, [real.school.group_id])).n, 10);
+  assert.equal((await one(`select count(*)::int n from class where school_id = $1`, [real.school.id])).n, 3);
+
+  // Running it again works: the people from the first reset go, and logins only they used are deleted.
+  const r2 = await run((db) => resetTestSchool(db, { code, people: people.slice(1), className: "26-6H", kc }));
+  assert.equal(r2.counts.people_deleted, 3);
+  assert.equal(r2.counts.logins_deleted, 2);
+
+  // A later sync makes the reset people 'left' but never switches off a login used elsewhere.
+  kc.users.set(staffAcc.keycloak_sub, { id: staffAcc.keycloak_sub, enabled: true });
+  await run((db) => resetTestSchool(db, { code, people: [people[0]], className: "26-6H", kc }));
+  await run((db) => mirrorTestSchool(db, { from: real.school.short_code, name: "X", code, kc }));
+  assert.equal(kc.users.get(staffAcc.keycloak_sub).enabled, true, "the shared login still works");
 });

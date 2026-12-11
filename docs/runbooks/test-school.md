@@ -55,6 +55,32 @@ They are made-up people, but the logins still work on live UMS: don't commit the
 them into apps' repositories. Give an app's agent only the one or two logins it needs. To
 change a test person's password, use the user page in /admin like any other person.
 
+## Reset it to a few named logins
+
+To empty the test school and start again with just the logins you name (Leroy, Dec 11 2026):
+
+```sh
+cd /opt/dino-ums/deploy
+sudo -u deploy scripts/backup-now.sh
+sudo -u deploy scripts/test-school.sh reset --dry-run --class 26-6H \
+  --admin leroysalih@bisak.org --teacher t01@bisak-test.org --pupil p01@bisak-test.org
+sudo -u deploy scripts/test-school.sh reset --class 26-6H \
+  --admin leroysalih@bisak.org --teacher t01@bisak-test.org --pupil p01@bisak-test.org   # type 'reset'
+```
+
+It deletes every class and every person in the test school, and the logins only they used
+(UMS accounts and Keycloak users). A login that is also used in another school, or a platform
+admin's, is kept. The school, its apps, plan, agreement and pilot dates stay. Then it adds
+each email with its role (`--admin` is school admin, also `--teacher`, `--technician`,
+`--pupil`; each can be given more than once) and makes the one class with the teachers and
+pupils in it, covered by every app that chooses its classes. An email that already has a
+login keeps it and its password; a new one gets a random password, written with the others
+to `deploy/test-school-out/test-school-reset-logins-<time>.csv`. The dry run does not ask
+Keycloak, so it calls every login "new".
+
+A later `sync` copies the real school's shape back in; the reset people become 'left' there,
+and their logins are switched off unless another school or site admin uses them.
+
 ## Removing it
 
 Archive it from the Schools list in /admin (it can be unarchived). It is never deleted by

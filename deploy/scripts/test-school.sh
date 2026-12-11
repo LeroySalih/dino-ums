@@ -7,6 +7,9 @@
 #   scripts/test-school.sh dry-run   everything in a transaction, rolled back; Keycloak untouched
 #   scripts/test-school.sh sync      make it, or bring it back in step (asks first)
 #   scripts/test-school.sh compare   list any difference in shape from the real school
+#   scripts/test-school.sh reset [--dry-run] --class 26-6H --admin a@x.org --teacher t@x.org --pupil p@x.org
+#                                    delete every class and person in the test school, then add only
+#                                    these logins and one class (asks first unless --dry-run)
 #
 # Optional .env settings: TEST_SCHOOL_FROM (default bisak-s), TEST_SCHOOL_NAME
 # (default "BISAK (Test)"), TEST_SCHOOL_CODE (default bisak-test).
@@ -16,8 +19,8 @@ cd "$(dirname "$0")/.."
 
 mode=${1:-}; shift || true
 case "$mode" in
-  dry-run|sync|compare) ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+  dry-run|sync|compare|reset) ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
 esac
 
 # Value of KEY in .env (same rules as dino-import.sh).
@@ -50,5 +53,12 @@ case "$mode" in
     [[ "$ok" == "sync" ]] || { echo "Stopped."; exit 1; }
     "${run[@]}" node scripts/test-school.js
     ls -1 test-school-out/*.csv 2>/dev/null | sed 's/^/  Logins: /' || true
+    ;;
+  reset)
+    if [[ " $* " != *" --dry-run "* ]]; then
+      read -r -p "Delete EVERY class and person in test school '$name' ($code) in live UMS and add only the logins given? Take a backup first (scripts/backup-now.sh). Type 'reset' to go on: " ok
+      [[ "$ok" == "reset" ]] || { echo "Stopped."; exit 1; }
+    fi
+    "${run[@]}" node scripts/test-school.js --reset "$@"
     ;;
 esac
