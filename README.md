@@ -13,6 +13,9 @@ Status: **design draft**. Start with
 guide for apps and their coding agents (checklist, sign-in flow, token
 claims, API, errors and rules).
 
+**Road map:** [`docs/ROADMAP.md`](docs/ROADMAP.md): Version 1 (the current goal) and
+ideas for later versions.
+
 [`testbed/`](testbed/README.md) is a runnable stand-in (Keycloak + UMS + a
 DINO-like test app with fake DINO data) for trying sign-in and the DINO
 migration. It does not touch the real DINO or Kerf.
