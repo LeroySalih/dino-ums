@@ -432,7 +432,9 @@ export async function resetTestSchool(db, { code, people, className, kc, onKeycl
   await aq(`delete from data_export where account_id = any($1::uuid[])`);
   await aq(`delete from legal_acceptance where account_id = any($1::uuid[])`);
   await aq(`delete from account where id = any($1::uuid[])`);
-  const deleteLogins = A.map((a) => a.keycloak_sub).filter(Boolean);
+  // Keycloak users are deleted after the transaction commits, so one of them can still be
+  // found by email below: a login being re-added (e.g. made in /admin before the reset) is kept.
+  const deleteLogins = new Set(A.map((a) => a.keycloak_sub).filter(Boolean));
 
   // 2. The one class, covered by every app that chooses its classes.
   let cls;
@@ -465,6 +467,12 @@ export async function resetTestSchool(db, { code, people, className, kc, onKeycl
     if (!account) {
       const existing = await kc.findUserByEmail(email);
       let sub = existing?.id;
+      if (sub && deleteLogins.has(sub)) {
+        // Its old UMS account went in step 1: keep the Keycloak user and give it a new password.
+        deleteLogins.delete(sub);
+        password = newTestPassword();
+        await kc.setPassword(sub, password);
+      }
       if (!sub) {
         password = newTestPassword();
         sub = await kc.createUser({ username: email, email, firstName: given, lastName: family, password: { value: password } });
@@ -490,6 +498,6 @@ export async function resetTestSchool(db, { code, people, className, kc, onKeycl
 
   await audit(db, { via: "test-school", groupId: G, action: "test_school.reset", targetType: "school", targetId: test.id,
     after: { counts, class_id: cls.id, added } });
-  return { school: test, class: cls, counts, added, logins, deleteLogins };
+  return { school: test, class: cls, counts, added, logins, deleteLogins: [...deleteLogins] };
 }
 

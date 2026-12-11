@@ -25,6 +25,7 @@ function fakeKc() {
     findUserByEmail: async (e) => [...users.values()].find((x) => x.email === e) ?? null,
     createUser: async (u) => { const id = randomUUID(); users.set(id, { ...u, id, enabled: true }); return id; },
     setEnabled: async (id, enabled) => { users.get(id).enabled = enabled; },
+    setPassword: async (id, value) => { users.get(id).password = { value }; },
   };
 }
 
@@ -254,4 +255,26 @@ test("reset empties the test school and adds just the given logins and one class
   await run((db) => resetTestSchool(db, { code, people: [people[0]], className: "26-6H", kc }));
   await run((db) => mirrorTestSchool(db, { from: real.school.short_code, name: "X", code, kc }));
   assert.equal(kc.users.get(staffAcc.keycloak_sub).enabled, true, "the shared login still works");
+});
+
+test("reset keeps the Keycloak user of an email that was already a login in the test school", async () => {
+  // Leroy, Dec 11 2026: t01 had been made in /admin before the reset; the reset deleted its old
+  // account, found its Keycloak user by email, reused it, then deleted it after the commit.
+  const real = await realSchool();
+  const kc = fakeKc();
+  const code = `test-${real.tag}`;
+  const t = (await run((db) => mirrorTestSchool(db, { from: real.school.short_code, name: "X", code, kc }))).school;
+  const email = `t01.${real.tag}@bisak-test.org`;
+  const sub = await kc.createUser({ username: email, email, password: { value: "old" } });
+  const acc = await one(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [sub, email]);
+  const p = await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Tess','Kestrel') returning id`, [acc.id, t.group_id]);
+  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'teacher','active')`, [p.id, t.id]);
+
+  const r = await run((db) => resetTestSchool(db, { code, people: [{ email, role: "teacher" }], className: "26-6H", kc }));
+  assert.ok(!r.deleteLogins.includes(sub), "the re-added login's Keycloak user is not deleted");
+  const now = await one(`select a.keycloak_sub from account a where a.email = $1`, [email]);
+  assert.equal(now.keycloak_sub, sub);
+  const login = r.logins.find((l) => l.email === email);
+  assert.equal(kc.users.get(sub).password.value, login.password, "it gets a new password, written to the logins file");
+  assert.notEqual(login.password, "old");
 });
