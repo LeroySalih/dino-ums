@@ -15,7 +15,9 @@
 // Every read and change runs through adminOp() in src/admin.js: the same
 // code, checks, redaction and audit rows as the Claude connector, with
 // via_app 'ums-admin-web'. Like the connector, these pages show people only
-// as id + "Sara A.": no full names, emails, usernames or PINs.
+// as id + "Sara A.": no full names, usernames or PINs, and no emails except
+// a staff member's own on their school person page (Leroy, Dec 11 2026; the
+// web-only admin.read.staff_email, which the connector can't reach).
 // Changes that are hard to undo, or that send email, ask to confirm first.
 // Making logins, changing names and passwords (Users tab) use actions that only
 // these pages have; the Claude connector can't (see webOnly in src/admin.js).
@@ -622,6 +624,7 @@ siteAdmin.get("/admin/schools/:id/users/:pid", handle(async (req, res) => {
   if (!UUID.test(req.params.id) || !UUID.test(req.params.pid)) return problem(res, { status: 404, text: "No such person.", back: "/admin" });
   const r = await op(req, "admin.read.person", { params: { id: req.params.pid } });
   const p = r.person;
+  const { email: staffEmail } = await op(req, "admin.read.staff_email", { params: { id: req.params.pid } });
   const sid = req.params.id;
   const here = r.memberships.filter((m) => m.school_id === sid);
   const base = schoolBase(req), csrf = csrfField(req), me = `${base}/users/${p.person_id}`;
@@ -635,6 +638,7 @@ siteAdmin.get("/admin/schools/:id/users/:pid", handle(async (req, res) => {
 ${notice(DONE[req.query.done])}
 <p><code>${esc(p.person_id)}</code> · ${esc(p.status)} · added ${day(p.created_at)} · <a href="/admin/people/${p.person_id}">Everything about this person</a></p>
 <p>Login: ${p.sign_in === "pin" ? "username" : "email"}, <strong>${esc(p.account_status)}</strong>${p.last_login_at ? `, last sign-in ${when(p.last_login_at)}` : ", never signed in"}${p.groups_for_this_account > 1 ? ` · this login has ${p.groups_for_this_account} people in different groups` : ""}</p>
+${staffEmail ? `<p>Email: <a href="mailto:${esc(staffEmail)}">${esc(staffEmail)}</a></p>` : ""}
 ${!here.length ? `<p class="kp-alert kp-alert-warning">This person has no role at ${esc(schoolLabel)}.</p>` : ""}
 
 <h2>Name</h2>
