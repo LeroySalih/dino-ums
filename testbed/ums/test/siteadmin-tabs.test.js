@@ -494,3 +494,46 @@ test("users: filter by part of an email or username, here and on Find people; th
     assert.doesNotMatch(JSON.stringify(r.after), new RegExp(part, "i"));
   }
 });
+
+test("class membership: one box finds people to add by first name, family name or email; the audit keeps no text", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  await post(`${page}/classes`, me, { name: "Find class", code: `FC${n}` });
+  const c = await one(`select id from class where school_id = $1 and code = $2`, [t.school.id, `FC${n}`]);
+  // A second pupil with another family name and an email with an underscore.
+  const acc = await one(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `odd_one${n}@example.test`]);
+  const other = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Omar','Zedwick') returning id`, [acc.id, t.groupId])).id;
+  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'pupil','active')`, [other, t.school.id]);
+  const find = async (text) => (await get(`${page}?tab=members&class=${c.id}&role=pupil&find=${encodeURIComponent(text)}`, me)).text();
+
+  const form = await find("");
+  assert.match(form, /First name, family name or email<\/label><input class="kp-input" id="m_first" name="find"/);
+  assert.match(form, new RegExp(`value="${t.pupil}"`));
+  assert.match(form, new RegExp(`value="${other}"`));
+  for (const [text, who, not] of [["pi", t.pupil, other], ["ZED", other, t.pupil], ["hiddenname", t.pupil, other], [`odd_one${n}`, other, t.pupil]]) {
+    const html = await find(text);
+    assert.match(html, new RegExp(`name="person" value="${who}"`), text);
+    assert.doesNotMatch(html, new RegExp(`name="person" value="${not}"`), text);
+  }
+  assert.doesNotMatch(await find("o_d"), new RegExp(`value="${other}"`));   // _ is not a wildcard in names
+  const byFamily = await find("Zedwick");   // family names still never shown, only typed back into the box
+  assert.match(byFamily, /Omar Z\./);
+  assert.equal((byFamily.match(/Zedwick/g) ?? []).length, 1);
+  assert.match(byFamily, /value="Zedwick"/);
+
+  // Staff show their email; pupils show the short id, never their email.
+  const teachers = await (await get(`${page}?tab=members&class=${c.id}&role=teacher`, me)).text();
+  const tEmail = (await one(`select acc.email from person p join account acc on acc.id = p.account_id where p.id = $1`, [t.teacher])).email;
+  assert.match(teachers, new RegExp(`Email or id</th>[^]*Tess H\\.</td><td><span class="sa-link">${tEmail.replace(/[.]/g, "\\.")}</span>`));
+  assert.doesNotMatch(form, /odd_one/);
+  assert.match(form, new RegExp(`Omar Z\\.</td><td><code>${other.slice(0, 8)}</code></td><td>None</td>`));
+  // Pupils are told apart by the classes they are in now.
+  const elsewhere = await one(`insert into class (school_id, group_id, code, name) values ($1,$2,$3,'Elsewhere') returning id`, [t.school.id, t.groupId, `EW${n}`]);
+  await pool.query(`insert into class_member (class_id, person_id, role, status) values ($1,$2,'pupil','active')`, [elsewhere.id, other]);
+  assert.match(await find("omar"), new RegExp(`Omar Z\\.</td><td><code>${other.slice(0, 8)}</code></td><td>EW${n} · Elsewhere</td>`));
+
+  const rows = (await pool.query(`select after from audit_log where actor_account_id = $1 and action = 'admin.read.people_search'`, [me.account.id])).rows;
+  assert.ok(rows.length >= 5);
+  for (const r of rows) assert.doesNotMatch(JSON.stringify(r.after), /zed|odd_one|hiddenname/i);
+});

@@ -612,12 +612,12 @@ admin.get("/people", route("admin.read.people", (db, req, a) => findPeople(db, r
  * The people list. `login` (site admin pages only, see admin.read.people_by_login) keeps people whose
  * login email or username contains it; the connector's /v1 route never passes one.
  */
-async function findPeople(db, q, a, { login = null } = {}) {
+async function findPeople(db, q, a, { login = null, text = null } = {}) {
   const groupId = uuid(q.group_id, "group_id");
   const schoolId = uuid(q.school_id, "school_id");
   const classId = uuid(q.class_id, "class_id");
   // Across all of UMS by the start of a first name (2+ letters), or within a group, school or class.
-  if (!groupId && !schoolId && !classId && !login && String(q.first_name ?? "").trim().length < 2) throw fail(400, "bad_request", "send group_id, school_id, class_id or 2+ letters of a first_name");
+  if (!groupId && !schoolId && !classId && !login && !text && String(q.first_name ?? "").trim().length < 2) throw fail(400, "bad_request", "send group_id, school_id, class_id or 2+ letters of a first_name");
   if (groupId || schoolId || classId) Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : "group", targetId: classId ?? schoolId ?? groupId });
   const role = oneOf(q.role, "role", ["school_admin", "teacher", "technician", "pupil", "guardian"]);
   const rows = (await db.query(
@@ -626,6 +626,10 @@ async function findPeople(db, q, a, { login = null } = {}) {
             acc.status as account_status, acc.last_login_at,
             coalesce((select json_agg(json_build_object('school_id', m.school_id, 'role', m.role, 'status', m.status) order by m.role)
                         from membership m where m.person_id = p.id and m.status in ('pending','invited','active','suspended')), '[]') as memberships,
+            coalesce((select json_agg(json_build_object('class_id', c.id, 'code', c.code, 'name', c.name) order by c.code, c.name)
+                        from class_member cm join class c on c.id = cm.class_id
+                       where cm.person_id = p.id and cm.status = 'active' and c.status = 'active'
+                         and ($2::uuid is null or c.school_id = $2)), '[]') as classes,
             (select count(*) from guardianship g where g.pupil_person_id = p.id and g.status = 'active')::int as guardians,
             (select count(*) from guardianship g where g.guardian_person_id = p.id and g.status = 'active')::int as children
        from person p join account acc on acc.id = p.account_id
@@ -639,9 +643,13 @@ async function findPeople(db, q, a, { login = null } = {}) {
         and ($5::text is null or p.status = $5)
         and ($6::text is null or p.given_name ilike $6 || '%')
         and ($9::text is null or strpos(lower(coalesce(acc.email, '')), $9) > 0 or strpos(lower(coalesce(acc.username, '')), $9) > 0)
+        and ($10::text is null or lower(p.given_name) like $11 || '%' or lower(p.family_name) like $11 || '%'
+             or strpos(lower(coalesce(acc.email, '')), $10) > 0 or strpos(lower(coalesce(acc.username, '')), $10) > 0)
       order by p.given_name, p.family_name, p.id limit $7 offset $8`,
     [groupId, schoolId, classId, role, oneOf(q.status, "status", ["active", "left", "pending_deletion"]), String(q.first_name ?? "").trim() || null, limit(q), offset(q),
-     login ? String(login).trim().toLowerCase() : null])).rows;
+     login ? String(login).trim().toLowerCase() : null,
+     text ? String(text).trim().toLowerCase() : null,
+     text ? String(text).trim().toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`) : null])).rows;
   return { people: rows };
 }
 
@@ -650,6 +658,20 @@ async function findPeople(db, q, a, { login = null } = {}) {
  * pages only: the connector must not look people up by email. The list still shows names as first
  * name + initial, and the audit keeps only that a login filter was used, never the text.
  */
+/**
+ * The people list filtered by one box that matches the start of a first or family name, or part of
+ * a login email or username (adding people to a class; Leroy, Dec 11 2026). Site admin pages only,
+ * for the same reason as admin.read.people_by_login; the audit keeps only that it was used.
+ */
+webOnly("admin.read.people_search", async (db, req, a) => {
+  const text = String(req.query?.text ?? "").trim();
+  if (!text || text.length > 254) throw fail(400, "bad_request", "send 1 to 254 characters of a name, email or username");
+  const { text: _, ...q } = req.query;
+  const out = await findPeople(db, q, a, { text });
+  a.after = { ...(a.after ?? {}), text_filter: true, found: out.people.length };
+  return out;
+});
+
 webOnly("admin.read.people_by_login", async (db, req, a) => {
   const login = String(req.query?.login ?? "").trim();
   if (login.length < 3 || login.length > 254) throw fail(400, "bad_request", "send 3 to 254 characters of an email or username");

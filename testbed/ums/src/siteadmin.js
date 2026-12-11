@@ -485,17 +485,24 @@ ${shown.map((c) => `<tr data-label="${esc(label(c))}"><td><a href="${base}?tab=m
     const { class: c, members: list } = await op(req, "admin.read.class", { params: { id: classId } });
     if (c.school_id !== s.id) return `${picker}<p>That class is not at this school.</p>`;
     const role = req.query.role === "teacher" ? "teacher" : "pupil";
-    const name = String(req.query.first_name ?? "").trim().slice(0, 60);
+    // One box: start of a first or family name, or part of an email or username (Leroy, Dec 11 2026).
+    const name = String(req.query.find ?? req.query.first_name ?? "").trim().slice(0, 254);
     const offset = Math.max(Number.parseInt(req.query.offset ?? "0", 10) || 0, 0);
-    const { people } = await op(req, "admin.read.people", { query: { school_id: s.id, role, first_name: name, status: "active", limit: 200, offset } });
+    const { people } = await op(req, name ? "admin.read.people_search" : "admin.read.people",
+      { query: { school_id: s.id, role, status: "active", limit: 200, offset, ...(name ? { text: name } : {}) } });
     const inClass = new Set(list.filter((m) => m.role === role).map((m) => m.person_id));
     const can = people.filter((p) => !inClass.has(p.person_id) && p.memberships.some((m) => m.school_id === s.id && m.role === role && m.status === "active"));
-    const href = (o) => `${base}?tab=members&class=${classId}&role=${role}&first_name=${encodeURIComponent(name)}&offset=${o}`;
+    // Email (or username) where it may show: staff only, never a pupil's or guardian's; otherwise the short id.
+    const shownIds = [...new Set([...can.map((p) => p.person_id), ...list.map((m) => m.person_id)])];
+    const loginOf = new Map(shownIds.length ? (await op(req, "admin.read.person_logins", { body: { person_ids: shownIds } }))
+      .logins.map((x) => [x.person_id, x.email ?? x.username]) : []);
+    const loginCell = (id) => loginOf.get(id) ? `<span class="sa-link">${esc(loginOf.get(id))}</span>` : `<code>${esc(id.slice(0, 8))}</code>`;
+    const href = (o) => `${base}?tab=members&class=${classId}&role=${role}&find=${encodeURIComponent(name)}&offset=${o}`;
     const STATUS = { active: "In the class", pending: "Waiting for the teacher", left: "Left" };
     const table = (who) => {
       const rows = list.filter((m) => m.role === who);
-      return rows.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Id</th><th scope="col">Status</th><th scope="col"></th></tr></thead><tbody>
-${rows.map((m) => `<tr><td><a href="${base}/users/${m.person_id}">${esc(m.name)}</a></td><td><code>${esc(m.person_id.slice(0, 8))}</code></td><td>${esc(STATUS[m.status] ?? m.status)}</td>
+      return rows.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Email or id</th><th scope="col">Status</th><th scope="col"></th></tr></thead><tbody>
+${rows.map((m) => `<tr><td><a href="${base}/users/${m.person_id}">${esc(m.name)}</a></td><td>${loginCell(m.person_id)}</td><td>${esc(STATUS[m.status] ?? m.status)}</td>
 <td><span class="sa-actions">${m.status === "pending" ? ["approve", "reject"].map((v) => `<form method="post" action="${base}/members/decide">${csrf}${hidden("class_id", classId)}${hidden("person_id", m.person_id)}${hidden("decision", v)}
 ${v === "approve" ? iconSubmit("check", "Let in", `Let ${m.name} in`, "kp-primary") : iconSubmit("cross", "Turn down", `Turn down ${m.name}`)}</form>`).join("")
   : `<form method="post" action="${base}/members/remove">${csrf}${hidden("class_id", classId)}${hidden("person_id", m.person_id)}${hidden("role", m.role)}
@@ -513,11 +520,11 @@ ${joinLinkBox(c)}
 <form class="sa-filter" method="get" action="${base}">${hidden("tab", "members")}${hidden("class", classId)}
 <label class="kp-label" for="m_role">Add as</label><select class="kp-input" id="m_role" name="role">
 <option value="pupil"${role === "pupil" ? " selected" : ""}>Pupils</option><option value="teacher"${role === "teacher" ? " selected" : ""}>Teachers</option></select>
-<label class="kp-label" for="m_first">First name starts with</label><input class="kp-input" id="m_first" name="first_name" value="${esc(name)}" maxlength="60">
+<label class="kp-label" for="m_first">First name, family name or email</label><input class="kp-input" id="m_first" name="find" type="search" value="${esc(name)}" maxlength="254" autocapitalize="none" spellcheck="false">
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Find</button></form>
 ${can.length ? `<form method="post" action="${base}/members/add">${csrf}${hidden("class_id", classId)}${hidden("role", role)}
-<div class="lg-tablewrap"><table><thead><tr><th scope="col">Add</th><th scope="col">Person</th><th scope="col">Id</th></tr></thead><tbody>
-${can.map((p) => `<tr><td><input type="checkbox" name="person" value="${p.person_id}" aria-label="${esc(p.name)}"></td><td>${esc(p.name)}</td><td><code>${esc(p.person_id.slice(0, 8))}</code></td></tr>`).join("")}
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Add</th><th scope="col">Person</th><th scope="col">Email or id</th><th scope="col">Classes now</th></tr></thead><tbody>
+${can.map((p) => `<tr><td><input type="checkbox" name="person" value="${p.person_id}" aria-label="${esc(p.name)}"></td><td>${esc(p.name)}</td><td>${loginCell(p.person_id)}</td><td>${esc((p.classes ?? []).map(classLabel).join(", ")) || "None"}</td></tr>`).join("")}
 </tbody></table></div>
 <button class="kp-btn kp-primary" type="submit">Add the ticked ${role === "teacher" ? "teachers" : "pupils"}</button></form>${pager(href, offset, people.length)}`
   : `<p>Nobody else to add${name ? " with that name" : ""}.</p>${pager(href, offset, people.length)}`}`;
