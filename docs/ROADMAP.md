@@ -36,6 +36,21 @@ Version 1 is the basic roster that apps share, and safe access to pupil informat
   ([integration/07-testing.md](integration/07-testing.md)) and must not test against
   live UMS, which holds real schools. Not built yet.
 
+**Backups you can see and test**
+
+- See the backup system's state, for example in the site admin pages: the last backup,
+  the off-site copy, and any failures. Today backups run and are copied off-site, but
+  their state is only visible on the server. Not built yet.
+- Test the backups: restore one on a regular schedule and record that it worked. A
+  restore script exists ([deploy/README.md](../deploy/README.md), "Restore"), but restores
+  are not tested regularly. Not built yet.
+
+**Settings in the database**
+
+- Only the information needed to start the system (with its secrets) stays in the
+  server's `.env` file. All other settings, for example the backup schedule, retention
+  and destinations, are kept in the database. Not built yet.
+
 The rules for apps are in [integration/06-rules.md](integration/06-rules.md).
 
 ## Later versions (ideas)
