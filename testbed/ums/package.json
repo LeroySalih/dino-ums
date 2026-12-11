@@ -12,7 +12,8 @@
     "make-admin": "node scripts/make-platform-admin.js",
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "paddle:catalog": "node scripts/paddle-catalog.js",
-    "cleanup:unverified": "node scripts/cleanup-unverified.js"
+    "cleanup:unverified": "node scripts/cleanup-unverified.js",
+    "test-school": "node scripts/test-school.js"
   },
   "dependencies": {
     "express": "^5.1.0",
