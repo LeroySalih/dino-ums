@@ -41,10 +41,11 @@ export function registerTools(server, ums) {
     { group_id: id("Group") }, READ, (a) => ums("GET", `/groups/${a.group_id}`));
 
   tool("list_schools", "List schools",
-    "Schools (not solo teachers' personal ones) with verification state, pilot, data agreement state, website, email domain and member counts. Use verification=unverified to see schools waiting for approval.",
+    "Schools (not solo teachers' personal ones) with verification state, pilot, data agreement state, website, email domain and member counts. Use verification=unverified to see schools waiting for approval. Archived schools are left out unless status is archived or all.",
     { verification: z.enum(["unverified", "verified", "rejected"]).optional(), group_id: id("Group").optional(),
+      status: z.enum(["active", "archived", "all"]).optional().describe("Default active: archived schools are hidden"),
       search: z.string().max(100).optional().describe("Part of the school name, or the start of its short code"), ...page },
-    READ, (a) => ums("GET", "/schools", { query: { verification: a.verification, group_id: a.group_id, q: a.search, limit: a.limit, offset: a.offset } }));
+    READ, (a) => ums("GET", "/schools", { query: { verification: a.verification, group_id: a.group_id, status: a.status, q: a.search, limit: a.limit, offset: a.offset } }));
 
   tool("get_school", "Get a school",
     "One school: verification details, pilot, data agreement state and history, switched-on apps, staff invitations (masked emails) and its school admins (short names).",
@@ -79,6 +80,20 @@ export function registerTools(server, ums) {
     { school_id: id("School"), rollout: z.enum(["pilot", "school_wide"]),
       pilot_until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Last day of the pilot, e.g. 2027-06-30. Leave out for a pilot with no end date.") },
     WRITE, ({ school_id, ...body }) => ums("PUT", `/schools/${school_id}/rollout`, { body }));
+
+  tool("archive_school", "Archive a school",
+    "For a school that has left, or a test school no longer needed. Disables its classes, suspends its staff and pupil memberships (nobody can use or join it; apps refuse its people with school_archived) and hides it from list_schools. "
+    + "People also in another school keep that school. Nothing is deleted, logins are not switched off, and the data agreement is not changed (end it separately to start the 12 months read-only then deletion). "
+    + "Without confirm it only previews (classes, members by role, logins left with no other school) and changes nothing: always preview, show the user, and get their yes before sending confirm: true. Undo with unarchive_school.",
+    { school_id: id("School"), confirm: z.boolean().optional().describe("true to archive; leave out to preview"),
+      note: z.string().max(300).optional().describe("Why, shown on the school's site admin page") },
+    DESTRUCTIVE, (a) => a.confirm === true
+      ? ums("POST", `/schools/${a.school_id}/archive`, { body: { confirm: true, note: a.note } })
+      : ums("GET", `/schools/${a.school_id}/archive`));
+
+  tool("unarchive_school", "Unarchive a school",
+    "Puts an archived school back: the classes and memberships the archive switched off come back (ones disabled, suspended or ended for another reason stay as they are). Confirm with the user first.",
+    { school_id: id("School") }, WRITE, (a) => ums("POST", `/schools/${a.school_id}/unarchive`));
 
   // --- school data agreements ------------------------------------------------------
 

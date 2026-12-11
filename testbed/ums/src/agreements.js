@@ -241,7 +241,7 @@ export async function setSchoolApp(db, { schoolId, appCode, enabled, actor }) {
 /** Is the app on at a school of the group where the person belongs? (Guardians: any school of the group.) */
 export async function appEnabledFor(db, personId, appCode) {
   return (await db.query(
-    `select 1 from person p join school s on s.group_id = p.group_id and not s.is_personal
+    `select 1 from person p join school s on s.group_id = p.group_id and not s.is_personal and s.status = 'active'
        join school_app sa on sa.school_id = s.id and sa.app_code = $2 and sa.enabled
        join app a on a.code = sa.app_code and a.approved
       where p.id = $1

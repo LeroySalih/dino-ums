@@ -76,3 +76,6 @@
 .ct-grid .ct-cell { text-align: center; }
 .ct-grid .ct-cell input { width: 20px; height: 20px; }
 .ct-saved { min-height: 1.4em; }
+.sa-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sa tr.sa-archived td { color: var(--muted, #555); }
+.sa-archived-note p { margin: 0 0 8px; }

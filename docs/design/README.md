@@ -17,6 +17,7 @@ checked against the current code, and wins where these design notes are older.
 | [08-sign-up.md](08-sign-up.md) | Central sign-up: teachers by email, pupils by class link or code, app access, staff invitations (built) |
 | [09-legal.md](09-legal.md) | Home page, Terms and Conditions, Privacy Statement (ASD-STE100), and the record of who agreed to which version (draft text) |
 | [10-school-agreements.md](10-school-agreements.md) | School data agreements (placeholder text), data states (none, active, read-only, expired), the school verification email check, approved apps per school, school admin pages |
+| [11-archive-school.md](11-archive-school.md) | Archiving a school from the site admin Schools list: what stops, who keeps access, unarchive, and how it sits with memberships and the data agreement's retention |
 
 ## Vocabulary
 
