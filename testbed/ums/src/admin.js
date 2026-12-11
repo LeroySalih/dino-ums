@@ -606,13 +606,18 @@ admin.delete("/classes/:id/members/:personId", route("admin.class.remove_member"
 
 // --- people --------------------------------------------------------------------
 
-admin.get("/people", route("admin.read.people", async (db, req, a) => {
-  const q = req.query;
+admin.get("/people", route("admin.read.people", (db, req, a) => findPeople(db, req.query, a)));
+
+/**
+ * The people list. `login` (site admin pages only, see admin.read.people_by_login) keeps people whose
+ * login email or username contains it; the connector's /v1 route never passes one.
+ */
+async function findPeople(db, q, a, { login = null } = {}) {
   const groupId = uuid(q.group_id, "group_id");
   const schoolId = uuid(q.school_id, "school_id");
   const classId = uuid(q.class_id, "class_id");
   // Across all of UMS by the start of a first name (2+ letters), or within a group, school or class.
-  if (!groupId && !schoolId && !classId && String(q.first_name ?? "").trim().length < 2) throw fail(400, "bad_request", "send group_id, school_id, class_id or 2+ letters of a first_name");
+  if (!groupId && !schoolId && !classId && !login && String(q.first_name ?? "").trim().length < 2) throw fail(400, "bad_request", "send group_id, school_id, class_id or 2+ letters of a first_name");
   if (groupId || schoolId || classId) Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : "group", targetId: classId ?? schoolId ?? groupId });
   const role = oneOf(q.role, "role", ["school_admin", "teacher", "technician", "pupil", "guardian"]);
   const rows = (await db.query(
@@ -633,10 +638,26 @@ admin.get("/people", route("admin.read.people", async (db, req, a) => {
                         and ($2::uuid is null or m.school_id = $2)))
         and ($5::text is null or p.status = $5)
         and ($6::text is null or p.given_name ilike $6 || '%')
+        and ($9::text is null or strpos(lower(coalesce(acc.email, '')), $9) > 0 or strpos(lower(coalesce(acc.username, '')), $9) > 0)
       order by p.given_name, p.family_name, p.id limit $7 offset $8`,
-    [groupId, schoolId, classId, role, oneOf(q.status, "status", ["active", "left", "pending_deletion"]), String(q.first_name ?? "").trim() || null, limit(q), offset(q)])).rows;
+    [groupId, schoolId, classId, role, oneOf(q.status, "status", ["active", "left", "pending_deletion"]), String(q.first_name ?? "").trim() || null, limit(q), offset(q),
+     login ? String(login).trim().toLowerCase() : null])).rows;
   return { people: rows };
-}));
+}
+
+/**
+ * The people list filtered by part of a login email or username (Leroy, Dec 11 2026). Site admin
+ * pages only: the connector must not look people up by email. The list still shows names as first
+ * name + initial, and the audit keeps only that a login filter was used, never the text.
+ */
+webOnly("admin.read.people_by_login", async (db, req, a) => {
+  const login = String(req.query?.login ?? "").trim();
+  if (login.length < 3 || login.length > 254) throw fail(400, "bad_request", "send 3 to 254 characters of an email or username");
+  const { login: _, ...q } = req.query;
+  const out = await findPeople(db, q, a, { login });
+  a.after = { ...(a.after ?? {}), login_filter: true, found: out.people.length };
+  return out;
+});
 
 admin.get("/people/:id", route("admin.read.person", async (db, req, a) => {
   const id = uuid(req.params.id, "person id");

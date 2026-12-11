@@ -468,3 +468,29 @@ test("import pupils from another class: preview who comes over, confirm, skip pe
   const nobody = await session(await account());
   assert.equal((await post(`${page}/classes/${target}/import`, nobody, { from_class_id: old, confirm: "yes" })).status, 403);
 });
+
+test("users: filter by part of an email or username, here and on Find people; the audit keeps no email", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  const email = (await one(`select acc.email from person p join account acc on acc.id = p.account_id where p.id = $1`, [t.teacher])).email;
+  const part = email.split("@")[0].toUpperCase();   // any case, any part
+
+  const tab = await (await get(`${page}?tab=users&email=${encodeURIComponent(part)}`, me)).text();
+  assert.match(tab, /id="u_email" name="email" type="search"/);
+  assert.match(tab, /Tess H\./);
+  assert.doesNotMatch(tab, /Pia H\./);
+  assert.match(await (await get(`${page}?tab=users&email=zz-nobody-has-this`, me)).text(), /Nobody found/);
+  assert.match(await (await get(`${page}?tab=users&email=ab`, me)).text(), /at least 3 characters/);
+
+  const all = await (await get(`/admin/people?email=${encodeURIComponent(part)}`, me)).text();
+  assert.match(all, /Tess H\./);
+  assert.doesNotMatch(all, /Pia H\./);
+
+  const rows = (await pool.query(`select after from audit_log where actor_account_id = $1 and action = 'admin.read.people_by_login'`, [me.account.id])).rows;
+  assert.ok(rows.length >= 3);
+  for (const r of rows) {
+    assert.equal(r.after.login_filter, true);
+    assert.doesNotMatch(JSON.stringify(r.after), new RegExp(part, "i"));
+  }
+});

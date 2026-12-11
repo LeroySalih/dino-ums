@@ -426,10 +426,13 @@ ${classes.map((c) => `<tr data-label="${esc([c.code, c.name, c.subject].filter(B
     const name = String(req.query.first_name ?? "").trim().slice(0, 60);
     const role = ROLE[req.query.role] && req.query.role !== "guardian" ? req.query.role : "";
     const offset = Math.max(Number.parseInt(req.query.offset ?? "0", 10) || 0, 0);
-    const { people } = await op(req, "admin.read.people", { query: { school_id: s.id, first_name: name, role, limit: 200, offset } });
+    const email = String(req.query.email ?? "").trim().slice(0, 254);
+    const emailShort = email.length > 0 && email.length < 3;
+    const { people } = await op(req, email && !emailShort ? "admin.read.people_by_login" : "admin.read.people",
+      { query: { school_id: s.id, first_name: name, role, limit: 200, offset, ...(email && !emailShort ? { login: email } : {}) } });
     const loginOf = new Map(people.length ? (await op(req, "admin.read.person_logins", { body: { person_ids: people.map((p) => p.person_id) } }))
       .logins.map((x) => [x.person_id, x.email ?? x.username]) : []);
-    const href = (o) => `${base}?tab=users&first_name=${encodeURIComponent(name)}&role=${role}&offset=${o}`;
+    const href = (o) => `${base}?tab=users&first_name=${encodeURIComponent(name)}&email=${encodeURIComponent(email)}&role=${role}&offset=${o}`;
     const here = (p) => p.memberships.filter((m) => m.school_id === s.id);
     return `<h2>Users</h2>
 <p>People show as their id, first name and family initial, and how they sign in (with the email or username for staff). Open someone to see their sign-in details, change their name, reset their password, or switch their login or roles.</p>
@@ -446,9 +449,11 @@ ${["teacher", "pupil", "technician", "school_admin"].map((k) => `<option value="
 <button class="kp-btn kp-primary" type="submit">Make the user</button></form>`}</details>
 <form class="sa-filter" method="get" action="${base}">${hidden("tab", "users")}
 <label class="kp-label" for="u_first">First name starts with</label><input class="kp-input" id="u_first" name="first_name" value="${esc(name)}" maxlength="60">
+<label class="kp-label" for="u_email">Email or username contains</label><input class="kp-input" id="u_email" name="email" type="search" value="${esc(email)}" maxlength="254" autocapitalize="none" spellcheck="false">
 <label class="kp-label" for="u_rolef">Role</label><select class="kp-input" id="u_rolef" name="role"><option value="">Any</option>
 ${["school_admin", "teacher", "technician", "pupil"].map((k) => `<option value="${k}"${k === role ? " selected" : ""}>${ROLE[k]}</option>`).join("")}</select>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Show</button></form>
+${emailShort ? `<p class="kp-alert kp-alert-warning">Type at least 3 characters of the email or username.</p>` : ""}
 ${people.length ? `<p class="lg-small">${offset ? `${offset + 1} to ${offset + people.length}` : people.length}${people.length === 200 ? "+" : ""} shown.</p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Id</th><th scope="col">Role here</th><th scope="col">Signs in with</th><th scope="col">Last sign-in</th></tr></thead><tbody>
 ${people.map((p) => `<tr><td><a href="${base}/users/${p.person_id}">${esc(p.name)}</a></td><td><code>${esc(p.person_id.slice(0, 8))}</code></td>
@@ -1032,13 +1037,17 @@ siteAdmin.get("/admin/people", handle(async (req, res) => {
   const id = String(req.query.id ?? "").trim();
   if (UUID.test(id)) return res.redirect(303, `/admin/people/${id}`);
   const { schools } = await op(req, "admin.read.schools", { query: { limit: 200 } });
-  const searched = Boolean(name || schoolId);
-  const people = searched ? (await op(req, "admin.read.people", { query: { first_name: name, school_id: schoolId, role, limit: 200 } })).people : [];
+  const email = String(req.query.email ?? "").trim().slice(0, 254);
+  const byEmail = email.length >= 3;
+  const searched = Boolean(name || schoolId || byEmail);
+  const people = searched ? (await op(req, byEmail ? "admin.read.people_by_login" : "admin.read.people",
+    { query: { first_name: name, school_id: schoolId, role, limit: 200, ...(byEmail ? { login: email } : {}) } })).people : [];
   const schoolOf = new Map(schools.map((s) => [s.id, s.name]));
   page(res, { title: "People", body: `<h1 class="lg-h1">Find people</h1>
 <p>People show as their id, first name and family initial only. Emails, usernames, PINs and full names stay in UMS.</p>
 <form class="sa-filter" method="get" action="/admin/people">
 <label class="kp-label" for="first_name">First name starts with</label><input class="kp-input" id="first_name" name="first_name" value="${esc(name)}" maxlength="60">
+<label class="kp-label" for="email">Email or username contains</label><input class="kp-input" id="email" name="email" type="search" value="${esc(email)}" maxlength="254" autocapitalize="none" spellcheck="false">
 <label class="kp-label" for="school_id">School</label><select class="kp-input" id="school_id" name="school_id"><option value="">Any</option>
 ${schools.map((s) => `<option value="${s.id}"${s.id === schoolId ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
 <label class="kp-label" for="role">Role</label><select class="kp-input" id="role" name="role"><option value="">Any</option>
@@ -1046,7 +1055,7 @@ ${Object.entries(ROLE).map(([k, v]) => `<option value="${k}"${k === role ? " sel
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Find</button></form>
 <form class="sa-filter" method="get" action="/admin/people"><label class="kp-label" for="id">Or a person id</label><input class="kp-input" id="id" name="id" maxlength="36">
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Open</button></form>
-${!searched ? `<p class="lg-small">Pick a school, or type at least 2 letters of a first name.</p>`
+${!searched ? `<p class="lg-small">Pick a school, type at least 2 letters of a first name, or at least 3 characters of an email or username.</p>`
   : people.length ? `<p class="lg-small">${people.length}${people.length === 200 ? "+" : ""} found.</p><div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Id</th><th scope="col">Roles</th><th scope="col">Status</th><th scope="col">Sign-in</th></tr></thead><tbody>
 ${people.map((p) => `<tr><td><a href="/admin/people/${p.person_id}">${esc(p.name)}</a></td><td><code>${esc(p.person_id)}</code></td>
 <td>${esc(p.memberships.map((m) => `${ROLE[m.role] ?? m.role}${m.status !== "active" ? ` (${m.status})` : ""}${schoolId ? "" : `, ${schoolOf.get(m.school_id) ?? "personal"}`}`).join("; "))}${p.children ? `${p.memberships.length ? "; " : ""}Guardian of ${p.children}` : ""}</td>
