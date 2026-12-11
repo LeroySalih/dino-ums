@@ -248,4 +248,10 @@ test("reset empties the test school and adds just the given logins and one class
   const r2 = await run((db) => resetTestSchool(db, { code, people: people.slice(1), className: "26-6H", kc }));
   assert.equal(r2.counts.people_deleted, 3);
   assert.equal(r2.counts.logins_deleted, 2);
+
+  // A later sync makes the reset people 'left' but never switches off a login used elsewhere.
+  kc.users.set(staffAcc.keycloak_sub, { id: staffAcc.keycloak_sub, enabled: true });
+  await run((db) => resetTestSchool(db, { code, people: [people[0]], className: "26-6H", kc }));
+  await run((db) => mirrorTestSchool(db, { from: real.school.short_code, name: "X", code, kc }));
+  assert.equal(kc.users.get(staffAcc.keycloak_sub).enabled, true, "the shared login still works");
 });

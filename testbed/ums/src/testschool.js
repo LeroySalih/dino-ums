@@ -268,10 +268,13 @@ export async function mirrorTestSchool(db, { from, name, code, domain = null, kc
   // Test people whose real counterpart has left the real school leave too.
   const gone = (await db.query(
     `update person set status = 'left', left_at = now() where group_id = $1 and status = 'active' and not (id = any($2))
-     returning id, (select keycloak_sub from account where id = person.account_id) as keycloak_sub`, [test.group_id, [...personMap.values()]])).rows;
+     returning id, account_id, (select keycloak_sub from account where id = person.account_id) as keycloak_sub`, [test.group_id, [...personMap.values()]])).rows;
   for (const g of gone) {
     await db.query(`update membership set status = 'left', ended_at = now() where person_id = $1 and school_id = $2 and status = 'active'`, [g.id, test.id]);
-    await kc.setEnabled(g.keycloak_sub, false);
+    // Switch the login off only when nothing else uses it (e.g. not a real member of staff added by a reset).
+    const shared = (await db.query(`select 1 from account a where a.id = $1 and (a.is_platform_admin
+                                      or exists (select 1 from person o where o.account_id = a.id and o.group_id <> $2))`, [g.account_id, test.group_id])).rowCount;
+    if (!shared) await kc.setEnabled(g.keycloak_sub, false);
   }
   bump("people_left", gone.length);
 

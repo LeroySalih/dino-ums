@@ -78,7 +78,8 @@ login keeps it and its password; a new one gets a random password, written with 
 to `deploy/test-school-out/test-school-reset-logins-<time>.csv`. The dry run does not ask
 Keycloak, so it calls every login "new".
 
-A later `sync` copies the real school's shape back in (the reset people stay, as extras).
+A later `sync` copies the real school's shape back in; the reset people become 'left' there,
+and their logins are switched off unless another school or site admin uses them.
 
 ## Removing it
 
