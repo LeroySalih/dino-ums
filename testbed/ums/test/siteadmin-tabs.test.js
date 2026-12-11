@@ -108,7 +108,8 @@ test("classes: make one (with a join code), edit it, disable it after a check, e
   const made = await post(`${page}/classes`, me, { name: "Design 10A", code: "26-10A-DT", subject: "DT", year_group: "10", academic_year: "2026", join_policy: "approval" });
   assert.equal(made.status, 303);
   const c = await one(`select * from class where school_id = $1 and code = '26-10A-DT'`, [t.school.id]);
-  assert.match(made.headers.get("location"), new RegExp(`tab=members&done=class_new&class=${c.id}`));
+  // A new class goes straight on to "import pupils from another class" (Leroy, Dec 11).
+  assert.equal(made.headers.get("location"), `${page}/classes/${c.id}/import?done=class_new`);
   assert.match(c.join_code, /^[A-Z0-9]{6}$/);
   assert.equal(c.year_group, 10);
   const list = await (await get(`${page}?tab=classes`, me)).text();
@@ -167,7 +168,7 @@ test("users: make a login, then change the name and password; names stay hidden 
   assert.match(userPage, /Quinn S\./);
   assert.doesNotMatch(userPage, /Secretfamily/);
   // The login itself shows on the person page and in the users list (Leroy, Dec 11 2026).
-  assert.ok(userPage.includes(`<code>${login}</code>`));
+  assert.ok(userPage.includes(`<a href="mailto:${login}">${login}</a>`));
   assert.match(userPage, /Signs in with<\/th><td>Email and password/);
   assert.match(userPage, /At their next sign-in they must<\/th><td>choose a new password/);
   const users = await (await get(`${page}?tab=users`, me)).text();
@@ -213,31 +214,32 @@ test("sign-in details: method, login, Keycloak state; the right password help; r
   const t = await school();
   const me = await session(await account({ admin: true }));
   const page = `/admin/schools/${t.school.id}`;
-  const mk = async (fields, kcUser) => {
+  const mk = async (fields, kcUser, role = "pupil") => {
     const sub = randomUUID();
     if (kcUser) kc.users.set(sub, { id: sub, ...kcUser });
     const acc = await one(`insert into account (keycloak_sub, email, username) values ($1,$2,$3) returning *`, [sub, fields.email ?? null, fields.username ?? null]);
     const id = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Sig','Hiddenname') returning id`, [acc.id, t.groupId])).id;
-    await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'pupil','active')`, [id, t.school.id]);
+    await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,$3,'active')`, [id, t.school.id, role]);
     return id;
   };
   // An email login with Google linked, an unconfirmed email, an open session and wrong passwords.
   const email = `sig${n}@tab.example.sa`;
   const a1 = await mk({ email }, { username: email, email, emailVerified: false, password: { value: "x" }, identityProviders: ["google"],
-    sessions: 2, lastSeen: "2026-12-10T09:30:00.000Z", failures: 3, lastFailure: "2026-12-10T09:00:00.000Z", lockedOut: true });
+    sessions: 2, lastSeen: "2026-12-10T09:30:00.000Z", failures: 3, lastFailure: "2026-12-10T09:00:00.000Z", lockedOut: true }, "teacher");
   const h1 = await (await get(`${page}/users/${a1}`, me)).text();
   assert.match(h1, /Signs in with<\/th><td>Email and password; Google/);
-  assert.match(h1, new RegExp(`<code>${email}</code> · <strong>not confirmed</strong>`));
+  assert.ok(h1.includes(`<a href="mailto:${email}">${email}</a> · <strong>not confirmed</strong>`));
   assert.match(h1, /2 sessions, last active 2026-12-10 09:30 UTC/);
   assert.match(h1, /3, last 2026-12-10 09:00 UTC · <strong>locked out for now<\/strong>/);
   assert.match(h1, /Email a password link/);
   assert.doesNotMatch(h1, /Make a new PIN/);
 
-  // A pupil who joined by class link: username and password, so no PIN button.
+  // A pupil who joined by class link: username and password, so no PIN button. A pupil's login never shows.
   const a2 = await mk({ username: `joiner${n}` }, { username: `joiner${n}`, password: { value: "x" } });
   const h2 = await (await get(`${page}/users/${a2}`, me)).text();
   assert.match(h2, /Signs in with<\/th><td>Username and password/);
-  assert.ok(h2.includes(`<code>joiner${n}</code>`));
+  assert.ok(!h2.includes(`joiner${n}`));
+  assert.match(h2, /<th scope="row">Login<\/th><td>a username \(shown for staff only/);
   assert.doesNotMatch(h2, /Make a new PIN|Email a password link/);
 
   // A pupil-card pupil: PIN credential, PIN button.
@@ -253,17 +255,25 @@ test("sign-in details: method, login, Keycloak state; the right password help; r
   const a5 = await mk({ username: `nopass${n}` }, { username: `nopass${n}` });
   assert.match(await (await get(`${page}/users/${a5}`, me)).text(), /No way to sign in yet/);
 
-  // The users list says how each signs in, with the login.
+  assert.ok(!h3.includes(card));
+
+  // A staff member with a username login shows it.
+  const a6 = await mk({ username: `techie${n}` }, { username: `techie${n}`, password: { value: "x" } }, "technician");
+  assert.ok((await (await get(`${page}/users/${a6}`, me)).text()).includes(`<code>techie${n}</code>`));
+
+  // The users list says how each signs in, with the login for staff only.
   const list = await (await get(`${page}?tab=users`, me)).text();
-  assert.ok(list.includes(`Username: <code>joiner${n}</code>`));
-  assert.ok(list.includes(`Pupil card: <code>${card}</code>`));
+  assert.ok(list.includes(`Email: <code>${email}</code>`));
+  assert.ok(list.includes(`Username: <code>techie${n}</code>`));
+  assert.ok(!list.includes(`joiner${n}`) && !list.includes(card));
+  assert.match(list, /<td>Pupil card<\/td>/);
 
   // Each read is audited, and the audit row holds no login.
   const row = await one(`select * from audit_log where action = 'admin.read.person_login' and target_id = $1 order by id desc limit 1`, [a1]);
   assert.equal(row.via_app, "ums-admin-web");
   assert.ok(!JSON.stringify(row).includes(email));
   const rows = await one(`select * from audit_log where action = 'admin.read.person_logins' order by id desc limit 1`);
-  assert.doesNotMatch(JSON.stringify(rows), /joiner|@/);
+  assert.doesNotMatch(JSON.stringify(rows), /joiner|techie|@/);
 });
 
 test("class membership: add ticked pupils, see who is in the class, take one out after a check", async () => {
@@ -295,5 +305,151 @@ test("making logins, passwords and sign-in details have no /v1/admin route, so t
   const routes = admin.stack.filter((l) => l.route).map((l) => `${Object.keys(l.route.methods)[0]} ${l.route.path}`);
   assert.ok(routes.includes("get /classes/:id"));
   assert.ok(!routes.includes("post /people"));
-  assert.ok(!routes.some((r) => /password|names|login/.test(r)));
+  assert.ok(!routes.some((r) => /password|names|login|staff.?email/.test(r)));
+});
+
+test("user page shows a staff member's email, never a pupil's or a guardian's; the audit keeps no email", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  const emailOf = async (pid) => (await one(`select a.email from person p join account a on a.id = p.account_id where p.id = $1`, [pid])).email;
+
+  const teacherEmail = await emailOf(t.teacher);
+  const teacherPage = await (await get(`${page}/users/${t.teacher}`, me)).text();
+  assert.ok(teacherPage.includes(`<th scope="row">Email</th><td><a href="mailto:${teacherEmail}">${teacherEmail}</a>`));
+  assert.doesNotMatch(teacherPage, /Hiddenname/);
+  const row = await one(`select * from audit_log where action = 'admin.read.person_login' and target_id = $1 order by id desc limit 1`, [t.teacher]);
+  assert.equal(row.via_app, "ums-admin-web");
+  assert.equal(row.after.shown, true);
+  assert.ok(!JSON.stringify(row).includes(teacherEmail));
+
+  // A pupil with an email login: no email shown.
+  const pupilEmail = await emailOf(t.pupil);
+  const pupilPage = await (await get(`${page}/users/${t.pupil}`, me)).text();
+  assert.match(pupilPage, /Pia H\./);
+  assert.ok(!pupilPage.includes(pupilEmail));
+  assert.doesNotMatch(pupilPage, /Email: /);
+  assert.equal((await one(`select after from audit_log where action = 'admin.read.person_login' and target_id = $1 order by id desc limit 1`, [t.pupil])).after.shown, false);
+
+  // Technicians and school admins count as staff; a role that has ended does not.
+  for (const role of ["technician", "school_admin"]) {
+    const acc = await account();
+    const pid = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Sam','Hiddenname') returning id`, [acc.id, t.groupId])).id;
+    await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,$3,'active')`, [pid, t.school.id, role]);
+    assert.ok((await (await get(`${page}/users/${pid}`, me)).text()).includes(acc.email), role);
+    await pool.query(`update membership set status = 'left', ended_at = now() where person_id = $1`, [pid]);
+    assert.ok(!(await (await get(`${page}/users/${pid}`, me)).text()).includes(acc.email), `${role} who left`);
+  }
+
+  // A guardian (no school role) is not staff.
+  const gAcc = await account();
+  const guardian = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Gil','Hiddenname') returning id`, [gAcc.id, t.groupId])).id;
+  await pool.query(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status) values ($1,$2,'mother','active')`, [guardian, t.pupil]);
+  assert.ok(!(await (await get(`${page}/users/${guardian}`, me)).text()).includes(gAcc.email));
+
+  // The everything-about-this-person page stays as it was: no emails.
+  assert.ok(!(await (await get(`/admin/people/${t.teacher}`, me)).text()).includes(teacherEmail));
+});
+
+test("classes tab: a text filter over name, code and subject, not a Show dropdown; disabled classes behind a tick", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  const mk = (code, name, subject, status = "active") => pool.query(
+    `insert into class (school_id, group_id, code, name, subject, status) values ($1,$2,$3,$4,$5,$6)`, [t.school.id, t.groupId, code, name, subject, status]);
+  await mk("26-10-DT", "Design 10", "Design Technology");
+  await mk("26-11-CS", "Computing 11", "Computer Science");
+  await mk("25-10-DT", "Old Design 10", "Design Technology", "archived");
+  const all = await (await get(`${page}?tab=classes`, me)).text();
+  assert.doesNotMatch(all, /id="cl_status"|Active classes<\/option>/);
+  assert.match(all, /<input[^>]*name="q"[^>]*data-filter-rows="sa-class-rows"/);
+  assert.match(all, /<script src="\/signup\/assets\/js\/table-filter\.js\?v=/);
+  assert.match(all, /data-label="26-10-DT Design 10 Design Technology"/);
+  assert.match(all, /26-11-CS/);
+  assert.doesNotMatch(all, /25-10-DT/);
+  assert.match(all, /Make a class/);
+  // Without scripts the form filters on the server: by subject, code or name, any case.
+  const dt = await (await get(`${page}?tab=classes&q=design+tech`, me)).text();
+  assert.match(dt, /26-10-DT/);
+  assert.doesNotMatch(dt, /26-11-CS/);
+  assert.match(await (await get(`${page}?tab=classes&q=11-cs`, me)).text(), /26-11-CS/);
+  assert.match(await (await get(`${page}?tab=classes&q=%25`, me)).text(), /No classes match/);
+  // Disabled classes come back with the tick, marked Disabled, with no Import button.
+  const withOff = await (await get(`${page}?tab=classes&q=DT&disabled=yes`, me)).text();
+  assert.match(withOff, /25-10-DT[^]*Disabled/);
+  assert.match(withOff, /26-10-DT/);
+  assert.match(withOff, /name="disabled" value="yes" checked/);
+});
+
+test("import pupils from another class: preview who comes over, confirm, skip people already in it or gone, one audit row", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  const person = async (given, role, status = "active") => {
+    const acc = await account();
+    const id = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,'Hiddenname') returning id`, [acc.id, t.groupId, given])).id;
+    await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,$3,$4)`, [id, t.school.id, role, status]);
+    return id;
+  };
+  const [ana, ben, gone] = [await person("Ana", "pupil"), await person("Ben", "pupil"), await person("Gil", "pupil", "left")];
+  const cls = async (code, status = "active") => (await one(
+    `insert into class (school_id, group_id, code, name, status) values ($1,$2,$3,$3,$4) returning id`, [t.school.id, t.groupId, code, status])).id;
+  const old = await cls("25-10-DT", "archived");
+  const put = (c, p, role, status = "active") => pool.query(`insert into class_member (class_id, person_id, role, status) values ($1,$2,$3,$4)`, [c, p, role, status]);
+  for (const p of [t.pupil, ana, ben, gone]) await put(old, p, "pupil");
+  await put(old, t.teacher, "teacher");
+
+  // Make the new class: on to the import page, which offers last year's (disabled) class.
+  const made = await post(`${page}/classes`, me, { name: "Design 11", code: "26-11-DT" });
+  const target = made.headers.get("location").match(/classes\/([0-9a-f-]{36})\/import/)[1];
+  await put(target, ana, "pupil");
+  const form = await (await get(made.headers.get("location"), me)).text();
+  assert.match(form, /Class made\./);
+  assert.match(form, new RegExp(`<option value="${old}">25-10-DT \\(disabled\\): 4 pupils, 1 teacher</option>`));
+  assert.match(form, /Skip this/);
+  assert.match(await (await get(`${page}?tab=classes`, me)).text(), new RegExp(`href="${page}/classes/${target}/import">Import pupils`));
+
+  // The check page lists who comes over (short names only) and what is skipped; nothing changes yet.
+  const ask = await post(`${page}/classes/${target}/import`, me, { from_class_id: old });
+  assert.equal(ask.status, 200);
+  const html = await ask.text();
+  assert.match(html, /Import into 26-11-DT · Design 11\?/);
+  assert.match(html, /2 pupils\./);
+  assert.match(html, /Pupils: Ben H\., Pia H\.</);
+  assert.match(html, /Skipped: 1 person already in 26-11-DT · Design 11; 1 person no longer at the school/);
+  assert.doesNotMatch(html, /Hiddenname|Gil|Tess/);
+  assert.equal((await one(`select count(*)::int as n from class_member where class_id = $1`, [target])).n, 1);
+
+  const done = await post(`${page}/classes/${target}/import`, me, { from_class_id: old, confirm: "yes" });
+  assert.equal(done.status, 303);
+  assert.equal(done.headers.get("location"), `${page}?tab=members&done=imported&added=2&class=${target}`);
+  assert.match(await (await get(done.headers.get("location"), me)).text(), /Imported: 2 people added to the class\./);
+  const rows = (await pool.query(`select person_id, role from class_member where class_id = $1 and status = 'active' order by person_id`, [target])).rows;
+  assert.deepEqual(rows.map((r) => r.person_id).sort(), [t.pupil, ana, ben].sort());
+  assert.ok(rows.every((r) => r.role === "pupil"));
+  // Still in the old class too.
+  assert.equal((await one(`select count(*)::int as n from class_member where class_id = $1 and status = 'active'`, [old])).n, 5);
+  const a = await one(`select * from audit_log where action = 'admin.class.import_members' order by id desc limit 1`);
+  assert.equal(a.via_app, "ums-admin-web");
+  assert.equal(a.target_id, target);
+  assert.equal(a.after.added, 2);
+  assert.equal(a.after.from_class_id, old);
+  assert.equal(a.after.skipped_already_in, 1);
+  assert.equal(a.after.skipped_not_at_school, 1);
+  assert.doesNotMatch(JSON.stringify(a), /Hiddenname|Ben|Pia/);
+
+  // Again: nobody new. With teachers ticked: just the teacher.
+  assert.match(await (await post(`${page}/classes/${target}/import`, me, { from_class_id: old })).text(), /Nobody to import/);
+  await post(`${page}/classes/${target}/import`, me, { from_class_id: old, teachers: "yes", confirm: "yes" });
+  assert.equal((await one(`select role from class_member where class_id = $1 and person_id = $2`, [target, t.teacher])).role, "teacher");
+
+  // Not from itself, not from another school's class, not into a disabled class.
+  assert.equal((await post(`${page}/classes/${target}/import`, me, { from_class_id: target, confirm: "yes" })).status, 400);
+  const other = await school();
+  const theirs = (await one(`insert into class (school_id, group_id, code, name) values ($1,$2,'X','X') returning id`, [other.school.id, other.groupId])).id;
+  assert.equal((await post(`${page}/classes/${target}/import`, me, { from_class_id: theirs, confirm: "yes" })).status, 409);
+  assert.equal((await post(`${page}/classes/${old}/import`, me, { from_class_id: target, confirm: "yes" })).status, 409);
+  // A non-admin can't.
+  const nobody = await session(await account());
+  assert.equal((await post(`${page}/classes/${target}/import`, nobody, { from_class_id: old, confirm: "yes" })).status, 403);
 });

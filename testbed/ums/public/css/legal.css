@@ -77,3 +77,13 @@
 .ct-grid .ct-cell { text-align: center; }
 .ct-grid .ct-cell input { width: 20px; height: 20px; }
 .ct-saved { min-height: 1.4em; }
+.sa-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sa tr.sa-archived td { color: var(--muted, #555); }
+.sa-archived-note p { margin: 0 0 8px; }
+/* "Make a class" on the Classes tab looks like a button (Dec 11 2026). */
+.lg-doc summary.sa-summary-btn { width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 0 20px; list-style: none; }
+.lg-doc summary.sa-summary-btn::-webkit-details-marker { display: none; }
+.lg-doc summary.sa-summary-btn::before { content: "+"; font-size: 1.2em; }
+.lg-doc details.sa-make[open] summary.sa-summary-btn::before { content: "−"; }
+.lg-doc details.sa-make[open] > .kp-form { margin-top: 12px; }
+#sa-class-rows td:first-child { white-space: nowrap; }

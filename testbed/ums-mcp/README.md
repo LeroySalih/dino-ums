@@ -37,7 +37,7 @@ Claude ──HTTPS──> Caddy ──> ums-mcp ──(admin's own token)──>
 |---|---|
 | Overview | `ums_overview` |
 | Groups and schools | `list_groups`, `get_group`, `list_schools`, `create_school`, `set_school_verification` |
-| Classes | `list_classes`, `create_class`, `update_class`, `add_class_member`, `remove_class_member` |
+| Classes | `list_classes`, `create_class`, `update_class`, `add_class_member`, `import_class_members`, `remove_class_member` |
 | People | `list_people`, `get_person`, `list_memberships`, `change_membership`, `add_membership`, `set_account_status`, `remove_person` |
 | Guardians | `list_guardianships`, `link_guardian`, `set_guardianship_status` |
 | Plans | `list_plans`, `set_group_plan` |

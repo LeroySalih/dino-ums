@@ -94,7 +94,7 @@ test("schools list shows each school's pilot, verification and agreement state; 
   assert.equal(row.capacity, "platform_admin");
 });
 
-test("school page shows people as first name + initial only, never family names; the login shows only on the person page", async () => {
+test("school page shows people as first name + initial only, never emails or family names", async () => {
   const t = await school();
   const me = await session(await account({ admin: true }));
   const html = await (await get(`/admin/schools/${t.school.id}?tab=staff`, me)).text();
@@ -108,9 +108,9 @@ test("school page shows people as first name + initial only, never family names;
   const person = await (await get(`/admin/people/${t.adminPerson}`, me)).text();
   assert.match(person, /Ada S\./);
   assert.doesNotMatch(person, /Secretname/);
-  // The login a person signs in with is the one thing these pages show in full (Leroy, Dec 11 2026).
+  // Sign-in details show, but this page never shows the login itself (Leroy, Dec 11 2026).
   assert.match(person, /<h2>Sign-in<\/h2>/);
-  assert.ok(person.includes(t.adminEmail));
+  assert.ok(!person.includes(t.adminEmail));
   assert.match(person, /Couldn&#39;t read the sign-in details from Keycloak|Couldn't read the sign-in details from Keycloak/);
   // A person id typed in the search box opens that person.
   assert.equal((await get(`/admin/people?id=${t.adminPerson}`, me)).headers.get("location"), `/admin/people/${t.adminPerson}`);

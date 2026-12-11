@@ -26,6 +26,7 @@ import { siteAdmin } from "./siteadmin.js";
 import { startRetentionSweep } from "./retention.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { schoolOpen } from "./pilot.js";
+import { archivedOnly, cutOffByArchive } from "./archive.js";
 import { appForClient } from "./apps.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
@@ -198,7 +199,7 @@ app.get("/v1/me/apps", keycloakAuth, async (req, res) => {
        from app_access x join app a on a.code = x.app_code
       where x.account_id = $1
         -- Only apps switched on at one of the account's schools (Leroy, Dec 5 2026).
-        and exists (select 1 from person p join school s on s.group_id = p.group_id
+        and exists (select 1 from person p join school s on s.group_id = p.group_id and s.status = 'active'
                       join school_app sa on sa.school_id = s.id and sa.app_code = a.code and sa.enabled
                      where p.account_id = x.account_id and p.status = 'active' and a.approved)
       order by x.granted_at`, [req.account.id])).rows;
@@ -209,14 +210,14 @@ app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
   const persons = (await query(
     `select p.id as person_id, g.id as group_id, g.name, g.kind
        from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP} order by g.name`, [req.account.id])).rows;
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP} and not ${cutOffByArchive("p")} order by g.name`, [req.account.id])).rows;
   const groups = [];
   for (const p of persons) {
     const schools = (await query(
       `select s.id, s.name, s.short_code, s.rollout, s.pilot_until,
               coalesce((select json_agg(sa.app_code order by sa.app_code) from school_app sa join app a on a.code = sa.app_code
                          where sa.school_id = s.id and sa.enabled and a.approved), '[]') as apps
-         from school s where s.group_id = $1 and not s.is_personal order by s.name`, [p.group_id])).rows;
+         from school s where s.group_id = $1 and not s.is_personal and s.status = 'active' order by s.name`, [p.group_id])).rows;
     const st = await agreementState(pool, p.group_id);
     groups.push({ group_id: p.group_id, name: p.name, kind: p.kind, person_id: p.person_id, schools, caps: await capsFor(pool, p.person_id),
       data_state: st.state, read_only_until: st.read_only_until });
@@ -231,7 +232,13 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
   let groupId = req.body?.group_id;
   const persons = (await query(
     `select p.* from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP}`, [req.account.id])).rows;
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP} and not ${cutOffByArchive("p")}`, [req.account.id])).rows;
+  // Archived school (Leroy, Dec 11 2026): its people have nothing to sign in to,
+  // unless they are also in another school.
+  if (!persons.length || (groupId && !persons.some((p) => p.group_id === groupId))) {
+    const archived = await archivedOnly(pool, req.account.id, groupId);
+    if (archived) throw fail(403, "school_archived", "This account's school has been archived, so it can't sign in to apps. Ask the school.");
+  }
   if (!groupId) {
     if (!persons.length) throw fail(403, "no_school", "This account is not in a verified school. Teachers join through their school's invitation.");
     if (persons.length !== 1) throw fail(409, "group_required", `This account is in ${persons.length} groups; send group_id`);
