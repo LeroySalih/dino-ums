@@ -735,6 +735,27 @@ const loginOf = (db, personId) => one(db,
           (select count(*) from person o where o.account_id = p.account_id)::int as people
      from person p join account acc on acc.id = p.account_id where p.id = $1 for update of p`, [personId], "person");
 
+/**
+ * A staff member's login email, for the site admin's person page only (Leroy,
+ * Dec 11 2026: "if we have a teacher's email, display it here"). Staff means a
+ * school admin, teacher or technician role that hasn't ended, or a group role.
+ * Pupils, guardians and username logins get null. Web-only, so the Claude
+ * connector still never sees an email; the audit row records only whether one
+ * was shown.
+ */
+webOnly("admin.read.staff_email", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  const p = await one(db,
+    `select p.group_id, acc.email,
+            (exists (select 1 from membership m where m.person_id = p.id and m.role in ('school_admin','teacher','technician')
+                      and m.status not in ('left','rejected'))
+             or exists (select 1 from group_role gr where gr.person_id = p.id)) as staff
+       from person p join account acc on acc.id = p.account_id where p.id = $1`, [id], "person");
+  const email = p.staff ? p.email ?? null : null;
+  Object.assign(a, { targetType: "person", targetId: id, groupId: p.group_id, after: { shown: Boolean(email) } });
+  return { email };
+});
+
 /** Changes a person's first or family name (blank = unchanged), in UMS and Keycloak. */
 webOnly("admin.person.update", async (db, req, a) => {
   const id = uuid(req.params.id, "person id");

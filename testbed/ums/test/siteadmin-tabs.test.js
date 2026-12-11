@@ -157,7 +157,7 @@ test("users: make a login, then change the name and password; names stay hidden 
   const userPage = await (await get(`${page}/users/${pid}`, me)).text();
   assert.match(userPage, /Quinn S\./);
   assert.doesNotMatch(userPage, /Secretfamily/);
-  assert.ok(!userPage.includes(login));
+  assert.ok(userPage.includes(`Email: <a href="mailto:${login}">${login}</a>`)); // a teacher's email shows (Leroy, Dec 11)
   const users = await (await get(`${page}?tab=users`, me)).text();
   assert.match(users, /Quinn S\./);
   assert.match(users, /Tess H\./);
@@ -225,7 +225,50 @@ test("making logins and passwords has no /v1/admin route, so the Claude connecto
   const routes = admin.stack.filter((l) => l.route).map((l) => `${Object.keys(l.route.methods)[0]} ${l.route.path}`);
   assert.ok(routes.includes("get /classes/:id"));
   assert.ok(!routes.includes("post /people"));
-  assert.ok(!routes.some((r) => /password|names/.test(r)));
+  assert.ok(!routes.some((r) => /password|names|staff.?email/.test(r)));
+});
+
+test("user page shows a staff member's email, never a pupil's or a guardian's; the audit keeps no email", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  const emailOf = async (pid) => (await one(`select a.email from person p join account a on a.id = p.account_id where p.id = $1`, [pid])).email;
+
+  const teacherEmail = await emailOf(t.teacher);
+  const teacherPage = await (await get(`${page}/users/${t.teacher}`, me)).text();
+  assert.ok(teacherPage.includes(`Email: <a href="mailto:${teacherEmail}">${teacherEmail}</a>`));
+  assert.doesNotMatch(teacherPage, /Hiddenname/);
+  const row = await one(`select * from audit_log where action = 'admin.read.staff_email' and target_id = $1 order by id desc limit 1`, [t.teacher]);
+  assert.equal(row.via_app, "ums-admin-web");
+  assert.equal(row.after.shown, true);
+  assert.ok(!JSON.stringify(row).includes(teacherEmail));
+
+  // A pupil with an email login: no email shown.
+  const pupilEmail = await emailOf(t.pupil);
+  const pupilPage = await (await get(`${page}/users/${t.pupil}`, me)).text();
+  assert.match(pupilPage, /Pia H\./);
+  assert.ok(!pupilPage.includes(pupilEmail));
+  assert.doesNotMatch(pupilPage, /Email: /);
+  assert.equal((await one(`select after from audit_log where action = 'admin.read.staff_email' and target_id = $1 order by id desc limit 1`, [t.pupil])).after.shown, false);
+
+  // Technicians and school admins count as staff; a role that has ended does not.
+  for (const role of ["technician", "school_admin"]) {
+    const acc = await account();
+    const pid = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Sam','Hiddenname') returning id`, [acc.id, t.groupId])).id;
+    await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,$3,'active')`, [pid, t.school.id, role]);
+    assert.ok((await (await get(`${page}/users/${pid}`, me)).text()).includes(acc.email), role);
+    await pool.query(`update membership set status = 'left', ended_at = now() where person_id = $1`, [pid]);
+    assert.ok(!(await (await get(`${page}/users/${pid}`, me)).text()).includes(acc.email), `${role} who left`);
+  }
+
+  // A guardian (no school role) is not staff.
+  const gAcc = await account();
+  const guardian = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Gil','Hiddenname') returning id`, [gAcc.id, t.groupId])).id;
+  await pool.query(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status) values ($1,$2,'mother','active')`, [guardian, t.pupil]);
+  assert.ok(!(await (await get(`${page}/users/${guardian}`, me)).text()).includes(gAcc.email));
+
+  // The everything-about-this-person page stays as it was: no emails.
+  assert.ok(!(await (await get(`/admin/people/${t.teacher}`, me)).text()).includes(teacherEmail));
 });
 
 test("classes tab: a text filter over name, code and subject, not a Show dropdown; disabled classes behind a tick", async () => {
