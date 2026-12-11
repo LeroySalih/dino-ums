@@ -24,6 +24,7 @@ import * as keycloak from "./keycloak.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
 import { setSchoolRollout } from "./pilot.js";
+import { archivePreview, archiveSchool, refuseIfArchived, unarchiveSchool } from "./archive.js";
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 import { cleanReturnUrl, createApp } from "./apps.js";
 import { newJoinCode, settleJoin } from "./classes.js";
@@ -301,15 +302,18 @@ admin.get("/schools", route("admin.read.schools", async (db, req) => {
   const q = req.query;
   const rows = (await db.query(
     `select s.id, s.group_id, s.name, s.short_code, s.verification, s.status, s.website, s.email_domain, s.country_code, s.city,
-            s.verified_at, s.verification_note, s.contact_email_confirmed_at is not null as school_email_confirmed, s.rollout, s.pilot_until,
+            s.verified_at, s.verification_note, s.contact_email_confirmed_at is not null as school_email_confirmed, s.rollout, s.pilot_until, s.archived_at,
             (select count(*) from membership m where m.school_id = s.id and m.status = 'active')::int as active_members,
             (select count(*) from membership m where m.school_id = s.id and m.status = 'pending')::int as pending_members
        from school s
       where not s.is_personal
         and ($1::text is null or s.verification = $1) and ($2::uuid is null or s.group_id = $2)
         and ($3::text is null or s.name ilike '%' || $3 || '%' or s.short_code ilike $3 || '%')
+        -- Archived schools are hidden unless asked for (Leroy, Dec 11 2026).
+        and ($6::text = 'all' or s.status = $6)
       order by s.name limit $4 offset $5`,
-    [oneOf(q.verification, "verification", ["unverified", "verified", "rejected"]), uuid(q.group_id, "group_id"), q.q || null, limit(q), offset(q)])).rows;
+    [oneOf(q.verification, "verification", ["unverified", "verified", "rejected"]), uuid(q.group_id, "group_id"), q.q || null, limit(q), offset(q),
+     oneOf(q.status, "status", ["active", "archived", "all"]) ?? "active"])).rows;
   const states = new Map();
   for (const s of rows) {
     if (!states.has(s.group_id)) states.set(s.group_id, await agreementState(db, s.group_id));
@@ -327,6 +331,9 @@ admin.get("/schools/:id", route("admin.read.school", async (db, req, a) => {
   const s = await one(db,
     `select s.id, s.group_id, s.name, s.short_code, s.verification, s.status, s.website, s.email_domain, s.country_code, s.city,
             s.verified_at, s.verification_note, s.contact_email_confirmed_at is not null as school_email_confirmed, s.rollout, s.pilot_until,
+            s.archived_at, s.archive_note,
+            (select count(*) from class c where c.school_id = s.id and c.archived_with_school)::int as classes_archived_with_school,
+            (select count(*) from membership m where m.school_id = s.id and m.suspended_with_school)::int as members_archived_with_school,
             g.kind as group_kind, ${GROUP_LABEL} as group_name,
             (select count(*) from school o where o.group_id = s.group_id and not o.is_personal)::int as schools_in_group,
             (select count(*) from class c where c.school_id = s.id and c.status = 'active')::int as classes,
@@ -454,8 +461,9 @@ admin.post("/classes", route("admin.class.create", async (db, req, a) => {
 admin.patch("/classes/:id", route("admin.class.update", async (db, req, a) => {
   const id = uuid(req.params.id, "class id");
   const b = req.body ?? {};
-  const before = await one(db, `select id, group_id, name, code, subject, year_group, academic_year, join_policy, status from class where id = $1 for update`, [id], "class");
+  const before = await one(db, `select id, school_id, group_id, name, code, subject, year_group, academic_year, join_policy, status from class where id = $1 for update`, [id], "class");
   Object.assign(a, { targetType: "class", targetId: id, groupId: before.group_id, before });
+  if (b.status === "active" && before.status !== "active") await refuseIfArchived(db, before.school_id, "enable one of its classes");
   let c;
   try {
     await db.query("savepoint upd_class");
@@ -511,6 +519,7 @@ admin.post("/classes/:id/join-requests/:personId/:verb", route("admin.class.deci
   const verb = oneOf(req.params.verb, "verb", ["approve", "reject"], { required: true });
   const cls = await one(db, `select * from class where id = $1`, [classId], "class");
   Object.assign(a, { targetType: "person", targetId: personId, groupId: cls.group_id, after: { class_id: classId, decision: verb } });
+  if (verb === "approve") await refuseIfArchived(db, cls.school_id, "let anyone into its classes");
   return settleJoin(db, { cls, personId, approve: verb === "approve" });
 }));
 
@@ -751,6 +760,7 @@ admin.post("/memberships/:id/status", route("admin.membership.change", async (db
   Object.assign(a, { targetType: "membership", targetId: id, groupId: m.group_id, before: { status: m.status } });
   const move = MEMBERSHIP_MOVES[action];
   if (!move.from.includes(m.status)) throw fail(409, "bad_state", `Cannot ${action} a membership that is ${m.status}`);
+  if (move.to === "active") await refuseIfArchived(db, m.school_id, `${action} anyone there`);
   const r = (await db.query(
     `update membership set status = $2::text,
             decided_at = case when $3 then now() else decided_at end,
@@ -774,7 +784,7 @@ admin.post("/memberships", route("admin.membership.create", async (db, req, a) =
   const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
   const role = oneOf(b.role, "role", ["school_admin", "teacher", "technician", "pupil"], { required: true });
   // People are added only to verified schools (Leroy, Dec 5, 2026).
-  const s = await one(db, `select id, group_id from school where id = $1 and verification = 'verified' and not is_personal`, [schoolId], "verified school");
+  const s = await one(db, `select id, group_id from school where id = $1 and status = 'active' and verification = 'verified' and not is_personal`, [schoolId], "active verified school");
   Object.assign(a, { targetType: "person", targetId: personId, groupId: s.group_id });
   const r = (await db.query(
     `insert into membership (person_id, school_id, role, status, started_at, decided_at) values ($1,$2,$3,'active',now(),now())
@@ -1165,5 +1175,34 @@ admin.put("/schools/:id/rollout", route("admin.school.rollout", async (db, req, 
   Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
   const rollout = oneOf(req.body?.rollout, "rollout", ["pilot", "school_wide"], { required: true });
   return await setSchoolRollout(db, { schoolId: id, rollout, pilotUntil: req.body?.pilot_until ?? null, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
+}));
+
+// --- archive a school (Leroy, Dec 11 2026; src/archive.js) ---------------------
+
+/** What archiving would change: classes, members by role, logins left with no school. Changes nothing. */
+admin.get("/schools/:id/archive", route("admin.read.school_archive", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const p = await archivePreview(db, id);
+  Object.assign(a, { targetType: "school", targetId: id, groupId: p.school.group_id });
+  return p;
+}));
+
+/** Archives a school: hidden, classes disabled, memberships suspended. Needs confirm: true. */
+admin.post("/schools/:id/archive", route("admin.school.archive", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  if (req.body?.confirm !== true) throw fail(400, "confirm_required", "Preview with GET first, then send confirm: true");
+  const r = await archiveSchool(db, { schoolId: id, note: req.body?.note ?? null, accountId: req.adminAccountId });
+  Object.assign(a, { targetType: "school", targetId: id, groupId: r.group_id, before: { status: "active" },
+    after: { status: "archived", classes_disabled: r.classes_disabled, memberships_suspended: r.memberships_suspended, note: req.body?.note ?? null } });
+  return r;
+}));
+
+/** Unarchives a school: puts back the classes and memberships the archive changed. */
+admin.post("/schools/:id/unarchive", route("admin.school.unarchive", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const r = await unarchiveSchool(db, { schoolId: id });
+  Object.assign(a, { targetType: "school", targetId: id, groupId: r.group_id, before: { status: "archived", archived_at: r.was_archived_at },
+    after: { status: "active", classes_enabled: r.classes_enabled, memberships_restored: r.memberships_restored } });
+  return r;
 }));
 

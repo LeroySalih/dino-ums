@@ -111,7 +111,7 @@ UMS checks, in this order, and refuses with the code shown:
 the app is a known client (`unknown_client`), the account exists and is active
 (`signup_required`, `account_not_active`), the app may receive people
 (`app_holds_no_personal_data`), the account is in a verified school group (`no_school`,
-`not_in_group`, `group_required`), the school's data is not deleted (`school_data_expired`),
+`not_in_group`, `group_required`) whose school is not archived (`school_archived`), the school's data is not deleted (`school_data_expired`),
 pupils and parents only when the school has an agreement (`school_agreement_required`),
 the school switched the app on (`app_not_enabled`), and the account may use the app
 (`app_access_pending`, `app_access_revoked`).
