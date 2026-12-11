@@ -294,6 +294,12 @@ test("class membership: add ticked pupils, see who is in the class, take one out
   assert.doesNotMatch(full, new RegExp(`name="person" value="${t.pupil}"`));   // not offered again
   const overview = await (await get(`${page}?tab=members`, me)).text();
   assert.match(overview, /Members class/);
+  // Choosing a class is a text filter over the table, not a dropdown; without scripts it filters on the server.
+  assert.match(overview, /id="m_q" name="q" type="search"[^>]*data-filter-rows="sa-member-classes"/);
+  assert.doesNotMatch(overview, /<select[^>]*name="class"/);
+  assert.match(await (await get(`${page}?tab=members&q=mc${n}`, me)).text(), /Members class/);
+  assert.match(await (await get(`${page}?tab=members&q=nothing-like-it`, me)).text(), /No classes match "nothing-like-it"/);
+  assert.match(full, new RegExp(`<a href="${page}\\?tab=members">Choose another class</a>`));
 
   const ask = await post(`${page}/members/remove`, me, { class_id: c.id, person_id: t.pupil, role: "pupil" });
   assert.match(await ask.text(), /Take them out of the class\?/);
@@ -405,9 +411,18 @@ test("import pupils from another class: preview who comes over, confirm, skip pe
   await put(target, ana, "pupil");
   const form = await (await get(made.headers.get("location"), me)).text();
   assert.match(form, /Class made\./);
-  assert.match(form, new RegExp(`<option value="${old}">25-10-DT \\(disabled\\): 4 pupils, 1 teacher</option>`));
+  // The class is chosen from a table with a find-as-you-type box, never a dropdown.
+  assert.match(form, /<input class="kp-input" id="imp_q" type="search"[^>]*data-filter-rows="sa-import-from"/);
+  assert.doesNotMatch(form, /<select[^>]*name="from_class_id"/);
+  assert.match(form, new RegExp(`<tr data-label="25-10-DT 25-10-DT"><td><label class="kp-check"><input class="kp-checkbox" type="radio" name="from_class_id" value="${old}" required><span>25-10-DT \\(disabled\\)</span></label></td><td>4</td><td>1</td></tr>`));
   assert.match(form, /Skip this/);
-  assert.match(await (await get(`${page}?tab=classes`, me)).text(), new RegExp(`href="${page}/classes/${target}/import">Import pupils`));
+  // Row actions are 32x32 icon buttons; the words stay as tooltip and screen reader name.
+  const classesTab = await (await get(`${page}?tab=classes`, me)).text();
+  assert.match(classesTab, new RegExp(`<a class="kp-btn kp-secondary sa-icon-btn" href="${page}/classes/${target}/import" aria-label="Import pupils into [^"]+" title="Import pupils"><svg class="sa-icon"[^>]*aria-hidden="true"`));
+  assert.match(classesTab, new RegExp(`href="${page}/classes/${target}" aria-label="Edit [^"]+" title="Edit"><svg`));
+  assert.match(classesTab, /aria-label="Members of [^"]+" title="Members"><svg/);
+  assert.match(classesTab, /data-copy="[^"]+"[^>]*aria-label="Copy link" title="Copy link" hidden><svg/);
+  assert.doesNotMatch(classesTab, /sa-small-btn[^>]*>(Edit|Members|Import pupils|Copy link)</);
 
   // The check page lists who comes over (short names only) and what is skipped; nothing changes yet.
   const ask = await post(`${page}/classes/${target}/import`, me, { from_class_id: old });

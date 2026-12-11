@@ -45,6 +45,9 @@
 .sa-filter .kp-input { width: auto; min-width: 160px; }
 .sa-radios { border: 0; padding: 0; margin: 0 0 12px; display: flex; gap: 20px; }
 .sa-small-btn { padding: 4px 12px; min-height: 0; font-size: 15px; }
+/* Row action icon buttons: 32x32, words in aria-label and title (Dec 11 2026). */
+.sa-icon-btn { display: inline-flex !important; align-items: center; justify-content: center; width: 32px !important; height: 32px; min-height: 0; padding: 0; line-height: 1; }
+.sa-icon-btn .sa-icon { width: 18px; height: 18px; flex: none; }
 .sa-signin th { text-align: left; font-weight: 600; white-space: nowrap; padding-right: 16px; vertical-align: top; }
 .sa-app { border-top: 1px solid var(--line, #ddd); margin-top: 20px; }
 .sa-link { word-break: break-all; }
@@ -64,7 +67,9 @@
 .sa-panel h2:first-of-type { margin-top: 20px; }
 .sa td form { display: inline-block; }
 .sa-pin { font-size: 1.6em; letter-spacing: 0.15em; }
-.sa-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sa-actions { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; }
+.sa-nowrap { white-space: nowrap; }
+.sa-actions .kp-btn, .sa-actions form .kp-btn { margin: 0; }
 .sa-joinlink { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
 .sa-joinlink p { margin: 4px 0; word-break: break-all; }
 .sa-joinlink .kp-btn, .sa td .kp-btn { width: auto; display: inline-block; vertical-align: middle; margin: 2px 0 2px 6px; }
@@ -87,3 +92,5 @@
 .lg-doc details.sa-make[open] summary.sa-summary-btn::before { content: "−"; }
 .lg-doc details.sa-make[open] > .kp-form { margin-top: 12px; }
 #sa-class-rows td:first-child { white-space: nowrap; }
+.sa-choose { border: 0; padding: 0; margin: 0 0 12px; }
+.sa-choose td .kp-check { font-size: 16px; }
