@@ -5,7 +5,7 @@
 //   /admin/schools/:id        tabs: school (verify, pilot), data agreement, licences, apps,
 //                             staff invitations, classes, users, class membership
 //   /admin/schools/:id/classes/:cid   edit, disable or enable one class
-//   /admin/schools/:id/users/:pid     one person: name, password, login on/off, roles
+//   /admin/schools/:id/users/:pid     one person: sign-in details, name, password, login on/off, roles
 //   /admin/apps               the approved-app list
 //   /admin/people             find people (id + first name + family initial only)
 //   /admin/people/:id         one person
@@ -14,7 +14,10 @@
 // Every read and change runs through adminOp() in src/admin.js: the same
 // code, checks, redaction and audit rows as the Claude connector, with
 // via_app 'ums-admin-web'. Like the connector, these pages show people only
-// as id + "Sara A.": no full names, emails, usernames or PINs.
+// as id + "Sara A.": no full names or PINs. The one exception is the login a
+// person signs in with (email or username) and its sign-in details, which
+// show here for site admins (Leroy, Dec 11 2026) through web-only actions,
+// so the Claude connector still never receives them.
 // Changes that are hard to undo, or that send email, ask to confirm first.
 // Making logins, changing names and passwords (Users tab) use actions that only
 // these pages have; the Claude connector can't (see webOnly in src/admin.js).
@@ -32,6 +35,39 @@ import { joinUrl } from "./classes.js";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const day = (d) => (d ? (d instanceof Date ? new Date(d.getTime() - d.getTimezoneOffset() * 60000) : new Date(d)).toISOString().slice(0, 10) : "");
 const when = (d) => (d ? new Date(d).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "");
+
+// Sign-in details (Leroy, Dec 11 2026). The login itself (email or username)
+// shows to site admins on these pages only; the Claude connector never gets it.
+const SIGN_IN_LABEL = { email: "Email", username: "Username", pin: "Pupil card" };
+const ACTION = { UPDATE_PASSWORD: "choose a new password", VERIFY_EMAIL: "confirm their email address", CONFIGURE_TOTP: "set up an authenticator app",
+  UPDATE_PROFILE: "fill in their name", TERMS_AND_CONDITIONS: "agree to the terms", UPDATE_EMAIL: "change their email address" };
+const STATUS_WORD = { active: "on", suspended: "switched off", pending_consent: "waiting for consent", deleted: "deleted" };
+function signInSection(l, { isPlatformAdmin = false, groups = 1 } = {}) {
+  const k = l.keycloak;
+  const rows = [
+    ["Signs in with", l.methods.length ? esc(l.methods.join("; ")) : "<strong>No way to sign in yet</strong> (no password, PIN or linked account)"],
+    l.email ? ["Email", `<code>${esc(l.email)}</code>${k ? (k.email_verified ? " · confirmed" : " · <strong>not confirmed</strong>") : ""}`] : null,
+    l.username || (k && !l.email) ? ["Username", `<code>${esc(l.username ?? k?.username ?? "")}</code>`] : null,
+    ["Login in UMS", `${esc(STATUS_WORD[l.account_status] ?? l.account_status)}${isPlatformAdmin ? " · <strong>site admin</strong>" : ""}${groups > 1 ? ` · this login has ${groups} people in different groups` : ""}`],
+    k ? ["Login in Keycloak", k.enabled ? "on" : "<strong>switched off</strong>"] : null,
+    k?.required_actions.length ? ["At their next sign-in they must", esc(k.required_actions.map((x) => ACTION[x] ?? x).join(", "))] : null,
+    ["Last sign-in to an app", l.last_login_at ? when(l.last_login_at) : "never"],
+    k ? ["Signed in now", k.sessions ? `${k.sessions} session${k.sessions > 1 ? "s" : ""}, last active ${when(k.last_seen_at)}` : "no"] : null,
+    k && (k.failed_sign_ins || k.locked_out) ? ["Wrong passwords", `${k.failed_sign_ins}${k.last_failed_at ? `, last ${when(k.last_failed_at)}` : ""}${k.locked_out ? " · <strong>locked out for now</strong>" : ""}`] : null,
+    ["Login made", day(k?.created_at ?? l.account_created_at)],
+  ].filter(Boolean);
+  return `<h2>Sign-in</h2>
+${l.keycloak_error ? `<p class="kp-alert kp-alert-warning">Couldn't read the sign-in details from Keycloak just now, so this shows only what UMS keeps.</p>`
+  : !l.has_keycloak_user ? `<p class="kp-alert kp-alert-warning">Keycloak has no user for this login, so they can't sign in.</p>` : ""}
+<div class="lg-tablewrap"><table class="sa-signin"><tbody>
+${rows.map(([k2, v]) => `<tr><th scope="row">${k2}</th><td>${v}</td></tr>`).join("\n")}
+</tbody></table></div>`;
+}
+/** Which password help fits: an email link, a new PIN (pupil card), or neither. */
+const passwordHelp = (l) => ({
+  email: Boolean(l.email),
+  pin: !l.email && (l.keycloak ? l.keycloak.credentials.some((c) => c.type === "pupil-pin") : String(l.username ?? "").includes(".")),
+});
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ROLE = { school_admin: "School admin", teacher: "Teacher", technician: "Technician", pupil: "Pupil", guardian: "Guardian" };
 const LICENCE = { active: "Active", trial: "Trial", past_due: "Payment overdue", paused: "Paused", lapsed: "Lapsed" };
@@ -337,10 +373,12 @@ ${classes.map((c) => `<tr><td><a href="${base}/classes/${c.id}">${esc(classLabel
     const role = ROLE[req.query.role] && req.query.role !== "guardian" ? req.query.role : "";
     const offset = Math.max(Number.parseInt(req.query.offset ?? "0", 10) || 0, 0);
     const { people } = await op(req, "admin.read.people", { query: { school_id: s.id, first_name: name, role, limit: 200, offset } });
+    const loginOf = new Map(people.length ? (await op(req, "admin.read.person_logins", { body: { person_ids: people.map((p) => p.person_id) } }))
+      .logins.map((x) => [x.person_id, x.email ?? x.username]) : []);
     const href = (o) => `${base}?tab=users&first_name=${encodeURIComponent(name)}&role=${role}&offset=${o}`;
     const here = (p) => p.memberships.filter((m) => m.school_id === s.id);
     return `<h2>Users</h2>
-<p>People show as their id, first name and family initial. Open someone to change their name, reset their password, or switch their login or roles.</p>
+<p>People show as their id, first name and family initial, with the email or username they sign in with. Open someone to see their sign-in details, change their name, reset their password, or switch their login or roles.</p>
 <details><summary>Make a user</summary>
 ${s.verification !== "verified" ? `<p class="kp-alert kp-alert-warning">People can be added here only in a verified school.</p>` : `<p>Makes a login and puts the person in this school at once. Someone who already has a login (at another school, say) can't be made again: send them a staff invitation instead.</p>
 <form class="kp-form" method="post" action="${base}/users" autocomplete="off">${csrf}
@@ -358,10 +396,10 @@ ${["teacher", "pupil", "technician", "school_admin"].map((k) => `<option value="
 ${["school_admin", "teacher", "technician", "pupil"].map((k) => `<option value="${k}"${k === role ? " selected" : ""}>${ROLE[k]}</option>`).join("")}</select>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Show</button></form>
 ${people.length ? `<p class="lg-small">${offset ? `${offset + 1} to ${offset + people.length}` : people.length}${people.length === 200 ? "+" : ""} shown.</p>
-<div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Id</th><th scope="col">Role here</th><th scope="col">Login</th><th scope="col">Last sign-in</th></tr></thead><tbody>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Id</th><th scope="col">Role here</th><th scope="col">Signs in with</th><th scope="col">Last sign-in</th></tr></thead><tbody>
 ${people.map((p) => `<tr><td><a href="${base}/users/${p.person_id}">${esc(p.name)}</a></td><td><code>${esc(p.person_id.slice(0, 8))}</code></td>
 <td>${esc(here(p).map((m) => `${ROLE[m.role] ?? m.role}${m.status !== "active" ? ` (${m.status})` : ""}`).join(", "))}</td>
-<td>${p.sign_in === "pin" ? "Username" : "Email"}${p.account_status !== "active" ? `, <strong>${esc(p.account_status)}</strong>` : ""}</td><td>${p.last_login_at ? day(p.last_login_at) : "Never"}</td></tr>`).join("")}
+<td>${esc(SIGN_IN_LABEL[p.sign_in] ?? p.sign_in)}${loginOf.has(p.person_id) ? `: <code>${esc(loginOf.get(p.person_id))}</code>` : ""}${p.account_status !== "active" ? `, <strong>${esc(p.account_status)}</strong>` : ""}</td><td>${p.last_login_at ? day(p.last_login_at) : "Never"}</td></tr>`).join("")}
 </tbody></table></div>${pager(href, offset, people.length)}` : `<p>Nobody found.</p>`}`;
   },
 
@@ -534,6 +572,8 @@ siteAdmin.get("/admin/schools/:id/users/:pid", handle(async (req, res) => {
   if (!UUID.test(req.params.id) || !UUID.test(req.params.pid)) return problem(res, { status: 404, text: "No such person.", back: "/admin" });
   const r = await op(req, "admin.read.person", { params: { id: req.params.pid } });
   const p = r.person;
+  const { login } = await op(req, "admin.read.person_login", { params: { id: req.params.pid } });
+  const help = passwordHelp(login);
   const sid = req.params.id;
   const here = r.memberships.filter((m) => m.school_id === sid);
   const base = schoolBase(req), csrf = csrfField(req), me = `${base}/users/${p.person_id}`;
@@ -546,7 +586,7 @@ siteAdmin.get("/admin/schools/:id/users/:pid", handle(async (req, res) => {
 <h1 class="lg-h1">${esc(p.name)}</h1>
 ${notice(DONE[req.query.done])}
 <p><code>${esc(p.person_id)}</code> · ${esc(p.status)} · added ${day(p.created_at)} · <a href="/admin/people/${p.person_id}">Everything about this person</a></p>
-<p>Login: ${p.sign_in === "pin" ? "username" : "email"}, <strong>${esc(p.account_status)}</strong>${p.last_login_at ? `, last sign-in ${when(p.last_login_at)}` : ", never signed in"}${p.groups_for_this_account > 1 ? ` · this login has ${p.groups_for_this_account} people in different groups` : ""}</p>
+${signInSection(login, { isPlatformAdmin: p.is_platform_admin, groups: p.groups_for_this_account })}
 ${!here.length ? `<p class="kp-alert kp-alert-warning">This person has no role at ${esc(schoolLabel)}.</p>` : ""}
 
 <h2>Name</h2>
@@ -558,11 +598,11 @@ ${!here.length ? `<p class="kp-alert kp-alert-warning">This person has no role a
 
 <h2>Password</h2>
 ${own ? `<p>This is your own login. Change your password from your account.</p>` : p.account_status !== "active" ? `<p>The login is ${esc(p.account_status)}. Switch it on first.</p>` : `
-${p.sign_in === "email" ? `<form method="post" action="${me}/password">${csrf}${hidden("method", "email")}
+${help.email ? `<form method="post" action="${me}/password">${csrf}${hidden("method", "email")}
 <p>Email them a link to choose a new password (works for 24 hours).</p>
-<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Email a password link</button></form>` : `<form method="post" action="${me}/password">${csrf}${hidden("method", "pin")}
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Email a password link</button></form>` : ""}${help.pin ? `<form method="post" action="${me}/password">${csrf}${hidden("method", "pin")}
 <p>Pupils who sign in with a pupil card: make a new PIN. It is shown to you once.</p>
-<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Make a new PIN</button></form>`}
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Make a new PIN</button></form>` : ""}
 <form class="kp-form" method="post" action="${me}/password" autocomplete="off">${csrf}${hidden("method", "set")}
 <div class="kp-field"><label class="kp-label" for="p_new">Or set a new password (at least 8 characters)</label><input class="kp-input" id="p_new" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="temporary" value="yes" checked><span>They choose their own password at their next sign-in</span></label>
@@ -847,7 +887,7 @@ ${!searched ? `<p class="lg-small">Pick a school, or type at least 2 letters of 
   : people.length ? `<p class="lg-small">${people.length}${people.length === 200 ? "+" : ""} found.</p><div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Id</th><th scope="col">Roles</th><th scope="col">Status</th><th scope="col">Sign-in</th></tr></thead><tbody>
 ${people.map((p) => `<tr><td><a href="/admin/people/${p.person_id}">${esc(p.name)}</a></td><td><code>${esc(p.person_id)}</code></td>
 <td>${esc(p.memberships.map((m) => `${ROLE[m.role] ?? m.role}${m.status !== "active" ? ` (${m.status})` : ""}${schoolId ? "" : `, ${schoolOf.get(m.school_id) ?? "personal"}`}`).join("; "))}${p.children ? `${p.memberships.length ? "; " : ""}Guardian of ${p.children}` : ""}</td>
-<td>${esc(p.status)}${p.account_status !== "active" ? `, login ${esc(p.account_status)}` : ""}</td><td>${p.sign_in === "pin" ? "Username and PIN" : "Email"}</td></tr>`).join("")}
+<td>${esc(p.status)}${p.account_status !== "active" ? `, login ${esc(p.account_status)}` : ""}</td><td>${esc(SIGN_IN_LABEL[p.sign_in] ?? p.sign_in)}</td></tr>`).join("")}
 </tbody></table></div>` : `<p>Nobody found.</p>`}` });
 }));
 
@@ -855,10 +895,11 @@ siteAdmin.get("/admin/people/:id", handle(async (req, res) => {
   if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
   const r = await op(req, "admin.read.person", { params: { id: req.params.id } });
   const p = r.person;
+  const { login } = await op(req, "admin.read.person_login", { params: { id: req.params.id } });
   page(res, { title: p.name, body: `<p class="lg-small"><a href="/admin/people">Find people</a></p>
 <h1 class="lg-h1">${esc(p.name)}</h1>
 <p><code>${esc(p.person_id)}</code> · ${esc(p.status)}${p.left_at ? ` (left ${day(p.left_at)})` : ""} · added ${day(p.created_at)}</p>
-<p>Login: ${p.sign_in === "pin" ? "username and PIN" : "email"}, ${esc(p.account_status)}${p.last_login_at ? `, last sign-in ${when(p.last_login_at)}` : ", never signed in"}${p.is_platform_admin ? " · <strong>site admin</strong>" : ""}${p.groups_for_this_account > 1 ? ` · this login has ${p.groups_for_this_account} people in different groups` : ""}</p>
+${signInSection(login, { isPlatformAdmin: p.is_platform_admin, groups: p.groups_for_this_account })}
 ${r.group_roles.length ? `<p>Group roles: ${esc(r.group_roles.join(", "))}</p>` : ""}
 <h2>Schools</h2>
 ${r.memberships.length ? `<ul>${r.memberships.map((m) => `<li>${m.school_id ? `<a href="/admin/schools/${m.school_id}">${esc(m.school)}</a>` : esc(m.school)}: ${esc(ROLE[m.role] ?? m.role)}, ${esc(m.status)}${m.year_group ? `, year ${esc(m.year_group)}` : ""}</li>`).join("")}</ul>` : "<p>None.</p>"}

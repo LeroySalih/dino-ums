@@ -30,6 +30,16 @@ const fakeKc = {
   setPassword: async (id, value, o) => kc.calls.push(["password", id, value, o.temporary]),
   sendPasswordEmail: async (id) => kc.calls.push(["email", id]),
   setPin: async (id, pin) => kc.calls.push(["pin", id, pin]),
+  // Sign-in details: what the real loginDetails() returns, from the stored user.
+  loginDetails: async (id) => {
+    const u = kc.users.get(id);
+    if (!u) return null;
+    return { username: u.username, email: u.email ?? null, enabled: u.enabled !== false, email_verified: Boolean(u.emailVerified),
+      required_actions: u.requiredActions ?? (u.password?.temporary ? ["UPDATE_PASSWORD"] : []), created_at: "2026-12-01T08:00:00.000Z",
+      credentials: u.credentials ?? (u.password ? [{ type: "password", created_at: "2026-12-01T08:00:00.000Z" }] : []),
+      identity_providers: u.identityProviders ?? [], sessions: u.sessions ?? 0, last_seen_at: u.lastSeen ?? null,
+      locked_out: Boolean(u.lockedOut), failed_sign_ins: u.failures ?? 0, last_failed_at: u.lastFailure ?? null };
+  },
 };
 
 before(async () => {
@@ -156,11 +166,15 @@ test("users: make a login, then change the name and password; names stay hidden 
   const userPage = await (await get(`${page}/users/${pid}`, me)).text();
   assert.match(userPage, /Quinn S\./);
   assert.doesNotMatch(userPage, /Secretfamily/);
-  assert.ok(!userPage.includes(login));
+  // The login itself shows on the person page and in the users list (Leroy, Dec 11 2026).
+  assert.ok(userPage.includes(`<code>${login}</code>`));
+  assert.match(userPage, /Signs in with<\/th><td>Email and password/);
+  assert.match(userPage, /At their next sign-in they must<\/th><td>choose a new password/);
   const users = await (await get(`${page}?tab=users`, me)).text();
   assert.match(users, /Quinn S\./);
   assert.match(users, /Tess H\./);
   assert.doesNotMatch(users, /Hiddenname|Secretfamily/);
+  assert.ok(users.includes(`Email: <code>${login}</code>`));
 
   // The same login can't be made twice.
   const again = await post(`${page}/users`, me, { given_name: "Q", family_name: "S", role: "teacher", login, password: "first-pass-1" });
@@ -195,6 +209,63 @@ test("users: make a login, then change the name and password; names stay hidden 
   assert.match(await (await post(`${page}/users/${pid}/login`, me, { account_id: p.account_id, status: "suspended" })).text(), /Switch the login off\?/);
 });
 
+test("sign-in details: method, login, Keycloak state; the right password help; reads audited without the login", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  const mk = async (fields, kcUser) => {
+    const sub = randomUUID();
+    if (kcUser) kc.users.set(sub, { id: sub, ...kcUser });
+    const acc = await one(`insert into account (keycloak_sub, email, username) values ($1,$2,$3) returning *`, [sub, fields.email ?? null, fields.username ?? null]);
+    const id = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Sig','Hiddenname') returning id`, [acc.id, t.groupId])).id;
+    await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'pupil','active')`, [id, t.school.id]);
+    return id;
+  };
+  // An email login with Google linked, an unconfirmed email, an open session and wrong passwords.
+  const email = `sig${n}@tab.example.sa`;
+  const a1 = await mk({ email }, { username: email, email, emailVerified: false, password: { value: "x" }, identityProviders: ["google"],
+    sessions: 2, lastSeen: "2026-12-10T09:30:00.000Z", failures: 3, lastFailure: "2026-12-10T09:00:00.000Z", lockedOut: true });
+  const h1 = await (await get(`${page}/users/${a1}`, me)).text();
+  assert.match(h1, /Signs in with<\/th><td>Email and password; Google/);
+  assert.match(h1, new RegExp(`<code>${email}</code> · <strong>not confirmed</strong>`));
+  assert.match(h1, /2 sessions, last active 2026-12-10 09:30 UTC/);
+  assert.match(h1, /3, last 2026-12-10 09:00 UTC · <strong>locked out for now<\/strong>/);
+  assert.match(h1, /Email a password link/);
+  assert.doesNotMatch(h1, /Make a new PIN/);
+
+  // A pupil who joined by class link: username and password, so no PIN button.
+  const a2 = await mk({ username: `joiner${n}` }, { username: `joiner${n}`, password: { value: "x" } });
+  const h2 = await (await get(`${page}/users/${a2}`, me)).text();
+  assert.match(h2, /Signs in with<\/th><td>Username and password/);
+  assert.ok(h2.includes(`<code>joiner${n}</code>`));
+  assert.doesNotMatch(h2, /Make a new PIN|Email a password link/);
+
+  // A pupil-card pupil: PIN credential, PIN button.
+  const card = `${t.school.short_code}.c${n}`;
+  const a3 = await mk({ username: card }, { username: card, credentials: [{ type: "pupil-pin", created_at: null }] });
+  const h3 = await (await get(`${page}/users/${a3}`, me)).text();
+  assert.match(h3, /Signs in with<\/th><td>Pupil card \(username and PIN\)/);
+  assert.match(h3, /Make a new PIN/);
+
+  // No Keycloak user at all, and a login with no way to sign in.
+  const a4 = await mk({ username: `ghost${n}` }, null);
+  assert.match(await (await get(`${page}/users/${a4}`, me)).text(), /Keycloak has no user for this login/);
+  const a5 = await mk({ username: `nopass${n}` }, { username: `nopass${n}` });
+  assert.match(await (await get(`${page}/users/${a5}`, me)).text(), /No way to sign in yet/);
+
+  // The users list says how each signs in, with the login.
+  const list = await (await get(`${page}?tab=users`, me)).text();
+  assert.ok(list.includes(`Username: <code>joiner${n}</code>`));
+  assert.ok(list.includes(`Pupil card: <code>${card}</code>`));
+
+  // Each read is audited, and the audit row holds no login.
+  const row = await one(`select * from audit_log where action = 'admin.read.person_login' and target_id = $1 order by id desc limit 1`, [a1]);
+  assert.equal(row.via_app, "ums-admin-web");
+  assert.ok(!JSON.stringify(row).includes(email));
+  const rows = await one(`select * from audit_log where action = 'admin.read.person_logins' order by id desc limit 1`);
+  assert.doesNotMatch(JSON.stringify(rows), /joiner|@/);
+});
+
 test("class membership: add ticked pupils, see who is in the class, take one out after a check", async () => {
   const t = await school();
   const me = await session(await account({ admin: true }));
@@ -220,9 +291,9 @@ test("class membership: add ticked pupils, see who is in the class, take one out
   assert.equal((await one(`select status from class_member where class_id = $1 and person_id = $2`, [c.id, t.pupil])).status, "left");
 });
 
-test("making logins and passwords has no /v1/admin route, so the Claude connector can't reach it", () => {
+test("making logins, passwords and sign-in details have no /v1/admin route, so the Claude connector can't reach it", () => {
   const routes = admin.stack.filter((l) => l.route).map((l) => `${Object.keys(l.route.methods)[0]} ${l.route.path}`);
   assert.ok(routes.includes("get /classes/:id"));
   assert.ok(!routes.includes("post /people"));
-  assert.ok(!routes.some((r) => /password|names/.test(r)));
+  assert.ok(!routes.some((r) => /password|names|login/.test(r)));
 });

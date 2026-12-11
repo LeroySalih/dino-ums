@@ -13,7 +13,7 @@ const { pool } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
 const { web } = await import("../src/web.js");
 const { siteAdmin } = await import("../src/siteadmin.js");
-const { adminOp } = await import("../src/admin.js");
+const { adminOp, _setAdminKeycloak } = await import("../src/admin.js");
 const { createWebSession } = await import("../src/websession.js");
 const ag = await import("../src/agreements.js");
 
@@ -22,13 +22,15 @@ const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
 
 before(async () => {
   await migrate({ log: () => {} });
+  // No Keycloak here: the person pages fall back to what UMS keeps.
+  _setAdminKeycloak({ loginDetails: async () => { throw new Error("no keycloak in this test"); } });
   const app = express();
   app.use(web);
   app.use(siteAdmin);
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
-after(async () => { server?.close(); await pool.end(); });
+after(async () => { _setAdminKeycloak(null); server?.close(); await pool.end(); });
 
 async function account({ admin = false } = {}) {
   return one(`insert into account (keycloak_sub, email, is_platform_admin) values ($1,$2,$3) returning *`,
@@ -92,7 +94,7 @@ test("schools list shows each school's pilot, verification and agreement state; 
   assert.equal(row.capacity, "platform_admin");
 });
 
-test("school page shows people as first name + initial only, never emails or family names", async () => {
+test("school page shows people as first name + initial only, never family names; the login shows only on the person page", async () => {
   const t = await school();
   const me = await session(await account({ admin: true }));
   const html = await (await get(`/admin/schools/${t.school.id}?tab=staff`, me)).text();
@@ -106,7 +108,10 @@ test("school page shows people as first name + initial only, never emails or fam
   const person = await (await get(`/admin/people/${t.adminPerson}`, me)).text();
   assert.match(person, /Ada S\./);
   assert.doesNotMatch(person, /Secretname/);
-  assert.ok(!person.includes(t.adminEmail));
+  // The login a person signs in with is the one thing these pages show in full (Leroy, Dec 11 2026).
+  assert.match(person, /<h2>Sign-in<\/h2>/);
+  assert.ok(person.includes(t.adminEmail));
+  assert.match(person, /Couldn&#39;t read the sign-in details from Keycloak|Couldn't read the sign-in details from Keycloak/);
   // A person id typed in the search box opens that person.
   assert.equal((await get(`/admin/people?id=${t.adminPerson}`, me)).headers.get("location"), `/admin/people/${t.adminPerson}`);
 });
