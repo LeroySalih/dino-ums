@@ -104,3 +104,43 @@ export async function sendPasswordEmail(userId) {
   const res = await call("PUT", `${admin}/users/${userId}/execute-actions-email?lifespan=86400`, ["UPDATE_PASSWORD"]);
   if (res.status !== 204) throw new Error(`keycloak password email: ${res.status}`);
 }
+
+/**
+ * What Keycloak knows about one login, for the site admin person page: whether
+ * it is switched on, the email check, what it still has to do at its next
+ * sign-in, its credential types (password, pupil-pin, otp), linked Google or
+ * Microsoft sign-ins, open sessions and failed-password lock-outs. No secrets
+ * leave Keycloak: credentials come back as types and dates only.
+ * Returns null when Keycloak has no such user.
+ */
+export async function loginDetails(userId) {
+  const id = encodeURIComponent(userId);
+  const json = async (path) => {
+    const res = await call("GET", `${admin}${path}`);
+    return res.status === 404 ? null : res.json();
+  };
+  const user = await json(`/users/${id}`);
+  if (!user) return null;
+  const [credentials, identities, sessions, lockout] = await Promise.all([
+    json(`/users/${id}/credentials`),
+    json(`/users/${id}/federated-identity`),
+    json(`/users/${id}/sessions`),
+    json(`/attack-detection/brute-force/users/${id}`).catch(() => null),
+  ]);
+  const ms = (t) => (t ? new Date(t).toISOString() : null);
+  return {
+    username: user.username ?? null,
+    email: user.email ?? null,
+    enabled: user.enabled !== false,
+    email_verified: Boolean(user.emailVerified),
+    required_actions: user.requiredActions ?? [],
+    created_at: ms(user.createdTimestamp),
+    credentials: (credentials ?? []).map((c) => ({ type: c.type, created_at: ms(c.createdDate) })),
+    identity_providers: (identities ?? []).map((f) => f.identityProvider),
+    sessions: (sessions ?? []).length,
+    last_seen_at: ms(Math.max(0, ...(sessions ?? []).map((s) => s.lastAccess ?? 0)) || null),
+    locked_out: Boolean(lockout?.disabled),
+    failed_sign_ins: lockout?.numFailures ?? 0,
+    last_failed_at: ms(lockout?.lastFailure || null),
+  };
+}

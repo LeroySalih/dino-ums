@@ -198,6 +198,14 @@ const GROUP_LABEL = `case when g.kind in ('solo_teacher','personal')
 // Same for a solo teacher's hidden personal school.
 const SCHOOL_LABEL = `case when s.is_personal then 'Personal school' else s.name end`;
 
+// How a login signs in, from the login alone (no Keycloak call): email and
+// password; a username and password (pupils who joined by class link); or a
+// pupil card, whose username is "<school code>.<pupil id>" (the dot never
+// appears in a chosen username) and which signs in with a PIN. The site admin
+// person page asks Keycloak for the exact methods.
+const SIGN_IN = `case when acc.email is not null then 'email'
+  when acc.username like '%.%' then 'pin' else 'username' end`;
+
 const inviteView = (i) => ({ id: i.id, role: i.role, email: maskEmail(i.email), sent: Boolean(i.sent_at), expires_at: i.expires_at,
   status: i.accepted_at ? "accepted" : i.revoked_at ? "revoked" : new Date(i.expires_at) < new Date() ? "expired" : "open" });
 
@@ -609,7 +617,7 @@ admin.get("/people", route("admin.read.people", async (db, req, a) => {
   const role = oneOf(q.role, "role", ["school_admin", "teacher", "technician", "pupil", "guardian"]);
   const rows = (await db.query(
     `select p.id as person_id, short_name(p.given_name, p.family_name) as name, p.group_id, p.status,
-            case when acc.username is not null and acc.email is null then 'pin' else 'email' end as sign_in,
+            ${SIGN_IN} as sign_in,
             acc.status as account_status, acc.last_login_at,
             coalesce((select json_agg(json_build_object('school_id', m.school_id, 'role', m.role, 'status', m.status) order by m.role)
                         from membership m where m.person_id = p.id and m.status in ('pending','invited','active','suspended')), '[]') as memberships,
@@ -635,7 +643,7 @@ admin.get("/people/:id", route("admin.read.person", async (db, req, a) => {
   const p = await one(db,
     `select p.id as person_id, short_name(p.given_name, p.family_name) as name, p.group_id, p.status, p.left_at, p.created_at,
             p.account_id, acc.status as account_status, acc.is_platform_admin, acc.last_login_at,
-            case when acc.username is not null and acc.email is null then 'pin' else 'email' end as sign_in,
+            ${SIGN_IN} as sign_in,
             (select count(*) from person o where o.account_id = p.account_id)::int as groups_for_this_account
        from person p join account acc on acc.id = p.account_id where p.id = $1`, [id], "person");
   Object.assign(a, { targetType: "person", targetId: id, groupId: p.group_id });
@@ -735,27 +743,6 @@ const loginOf = (db, personId) => one(db,
           (select count(*) from person o where o.account_id = p.account_id)::int as people
      from person p join account acc on acc.id = p.account_id where p.id = $1 for update of p`, [personId], "person");
 
-/**
- * A staff member's login email, for the site admin's person page only (Leroy,
- * Dec 11 2026: "if we have a teacher's email, display it here"). Staff means a
- * school admin, teacher or technician role that hasn't ended, or a group role.
- * Pupils, guardians and username logins get null. Web-only, so the Claude
- * connector still never sees an email; the audit row records only whether one
- * was shown.
- */
-webOnly("admin.read.staff_email", async (db, req, a) => {
-  const id = uuid(req.params.id, "person id");
-  const p = await one(db,
-    `select p.group_id, acc.email,
-            (exists (select 1 from membership m where m.person_id = p.id and m.role in ('school_admin','teacher','technician')
-                      and m.status not in ('left','rejected'))
-             or exists (select 1 from group_role gr where gr.person_id = p.id)) as staff
-       from person p join account acc on acc.id = p.account_id where p.id = $1`, [id], "person");
-  const email = p.staff ? p.email ?? null : null;
-  Object.assign(a, { targetType: "person", targetId: id, groupId: p.group_id, after: { shown: Boolean(email) } });
-  return { email };
-});
-
 /** Changes a person's first or family name (blank = unchanged), in UMS and Keycloak. */
 webOnly("admin.person.update", async (db, req, a) => {
   const id = uuid(req.params.id, "person id");
@@ -809,6 +796,76 @@ webOnly("admin.person.password", async (db, req, a) => {
   await kcUsers.setPassword(p.keycloak_sub, pw, { temporary });
   a.after = { method, temporary };
   return { ok: true, method, temporary };
+});
+
+// --- sign-in details: web pages only ---------------------------------------------
+//
+// The login itself (email or username) and what Keycloak knows about it, for
+// UMS's own site admin pages (Leroy, Dec 11 2026: "show the login method and
+// details for each user"). Web-only like the password actions, so the Claude
+// connector never receives an email or username. Each read is audited, with
+// ids only.
+
+const PROVIDER = { google: "Google", microsoft: "Microsoft" };
+const CREDENTIAL = { "pupil-pin": "Pupil card (username and PIN)", otp: "Authenticator app code", webauthn: "Security key", "webauthn-passwordless": "Passkey" };
+
+/** The ways a login can sign in, in words. Keycloak's credentials win; without them, the login's shape. */
+export function signInMethods({ email, username, keycloak }) {
+  if (!keycloak) {
+    if (email) return ["Email and password"];
+    return [String(username ?? "").includes(".") ? CREDENTIAL["pupil-pin"] : "Username and password"];
+  }
+  const out = [];
+  for (const type of new Set(keycloak.credentials.map((c) => c.type))) {
+    out.push(type === "password" ? (email ? "Email and password" : "Username and password") : CREDENTIAL[type] ?? type);
+  }
+  for (const idp of keycloak.identity_providers) out.push(PROVIDER[idp] ?? idp);
+  return out;
+}
+
+webOnly("admin.read.person_login", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  const p = await one(db,
+    `select p.id as person_id, p.group_id, acc.id as account_id, acc.keycloak_sub, acc.email, acc.username, acc.status as account_status,
+            acc.last_login_at, acc.created_at as account_created_at,
+            (exists (select 1 from membership m where m.person_id = p.id and m.role in ('school_admin','teacher','technician')
+                      and m.status not in ('left','rejected'))
+             or exists (select 1 from group_role gr where gr.person_id = p.id)) as staff
+       from person p join account acc on acc.id = p.account_id where p.id = $1`, [id], "person");
+  // The login itself shows for staff only, never a pupil's or a guardian's (Leroy, Dec 11 2026),
+  // and not at all when the page asks without it.
+  const shown = p.staff && req.query?.login !== "no";
+  Object.assign(a, { targetType: "person", targetId: id, groupId: p.group_id, after: { shown } });
+  let keycloak = null, keycloak_error = false;
+  if (p.keycloak_sub) {
+    try {
+      keycloak = await kcUsers.loginDetails(p.keycloak_sub);
+    } catch {
+      keycloak_error = true;
+    }
+  }
+  const methods = signInMethods({ email: p.email, username: p.username, keycloak });
+  const { keycloak_sub, group_id, staff, ...login } = p;
+  if (!shown) {
+    login.login_kind = p.email ? "email" : "username";
+    login.email = null;
+    login.username = null;
+    if (keycloak) { keycloak.email = null; keycloak.username = null; }
+  }
+  return { login: { ...login, login_shown: shown, has_keycloak_user: Boolean(keycloak), keycloak_error, keycloak, methods } };
+});
+
+/** The email or username of each listed staff member (a page of the users list); none for pupils or guardians. */
+webOnly("admin.read.person_logins", async (db, req, a) => {
+  const ids = [...new Set([].concat(req.body?.person_ids ?? []))].slice(0, 200).map((v) => uuid(v, "person id"));
+  a.after = { people: ids.length };
+  if (!ids.length) return { logins: [] };
+  const rows = (await db.query(
+    `select p.id as person_id, acc.email, acc.username from person p join account acc on acc.id = p.account_id where p.id = any($1::uuid[])
+        and (exists (select 1 from membership m where m.person_id = p.id and m.role in ('school_admin','teacher','technician')
+                      and m.status not in ('left','rejected'))
+             or exists (select 1 from group_role gr where gr.person_id = p.id))`, [ids])).rows;
+  return { logins: rows };
 });
 
 // --- memberships ---------------------------------------------------------------
