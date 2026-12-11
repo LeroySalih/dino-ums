@@ -29,6 +29,13 @@ Version 1 is the basic roster that apps share, and safe access to pupil informat
 - Full names are for staff screens of the same school only. Apps never store or log them.
 - Logs carry ids and error codes only.
 
+**A test school for development and testing**
+
+- A test school with made-up classes, staff and pupils, that apps' dev and test
+  environments can connect to and sign in with. Today each app builds its own fake UMS
+  ([integration/07-testing.md](integration/07-testing.md)) and must not test against
+  live UMS, which holds real schools. Not built yet.
+
 The rules for apps are in [integration/06-rules.md](integration/06-rules.md).
 
 ## Later versions (ideas)
