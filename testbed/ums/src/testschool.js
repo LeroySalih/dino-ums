@@ -337,3 +337,156 @@ export async function compareTestSchool(db, code) {
   if (a.licences !== b.licences) differences.push("licensed classes differ");
   return { school: { id: test.id, name: test.name, short_code: test.short_code }, classes: Object.keys(b.classes).length, roles: b.roles, differences };
 }
+
+/**
+ * Empties a test school and fills it with a few named logins (Leroy, Dec 11 2026):
+ * every class and every person in it goes, then the people given here are added
+ * with their roles and put in one new class. The school itself, its apps, plan,
+ * agreement and pilot dates stay.
+ *
+ *   people: [{ email, role: 'school_admin'|'teacher'|'technician'|'pupil' }]
+ *   className: the one class to make (name and code); teachers and pupils go in it.
+ *
+ * Only a school marked is_test is touched. A login (account + Keycloak user) is
+ * deleted only when the account has no person outside the test school and is not
+ * a platform admin, so a real person's own login (e.g. a member of staff who is
+ * also in the real school) is never lost. For an email that already has a UMS
+ * account or a Keycloak user, that login is used as it is (no new password);
+ * otherwise a new Keycloak user is made with that email and a random password,
+ * returned once in `logins`.
+ *
+ * db must be a client inside a transaction. Returns the Keycloak ids to delete
+ * (`deleteLogins`): delete them after the transaction commits.
+ */
+export async function resetTestSchool(db, { code, people, className, kc, onKeycloakUser = () => {} }) {
+  const test = (await db.query(`select * from school where short_code = $1`, [code])).rows[0];
+  if (!test) throw fail(`no school ${code}`);
+  if (!test.is_test) throw fail(`school ${code} is a real school (not is_test); refusing to touch it`);
+  const roles = ["school_admin", "teacher", "technician", "pupil"];
+  for (const p of people) {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email ?? "")) throw fail(`not an email address: ${p.email}`);
+    if (!roles.includes(p.role)) throw fail(`unknown role ${p.role}`);
+  }
+  if (new Set(people.map((p) => p.email.toLowerCase())).size !== people.length) throw fail("each email may be given once");
+  if (!className?.trim()) throw fail("the class needs a name");
+  const counts = {};
+  const q = (sql, params) => db.query(sql, params);
+
+  // 1. Everything in the school's group except the school itself, its apps, plans and agreement.
+  const G = test.group_id;
+  const P = (await q(`select id from person where group_id = $1`, [G])).rows.map((r) => r.id);
+  const A = (await q(
+    `select a.id, a.keycloak_sub from account a
+      where a.id in (select account_id from person where id = any($1::uuid[]))
+        and not a.is_platform_admin
+        and not exists (select 1 from person o where o.account_id = a.id and o.group_id <> $2)`, [P, G])).rows;
+  counts.classes_deleted = (await q(`select count(*)::int n from class where school_id = $1 or group_id = $2`, [test.id, G])).rows[0].n;
+  counts.people_deleted = P.length;
+  counts.logins_deleted = A.length;
+
+  const pq = (sql) => q(sql, [P]);
+  await pq(`update membership set decided_by = null where decided_by = any($1::uuid[])`);
+  await pq(`update class_member set added_by = null where added_by = any($1::uuid[])`);
+  await pq(`update guardianship set confirmed_by = null where confirmed_by = any($1::uuid[])`);
+  await pq(`update class set created_by = null where created_by = any($1::uuid[])`);
+  await pq(`update invitation set invited_by = null where invited_by = any($1::uuid[])`);
+  await pq(`update invitation set accepted_person_id = null where accepted_person_id = any($1::uuid[])`);
+  await pq(`update person set previous_person_id = null where previous_person_id = any($1::uuid[])`);
+  await pq(`update school_agreement set signer_person_id = null where signer_person_id = any($1::uuid[])`);
+  await pq(`update account_notice set actor_person_id = null where actor_person_id = any($1::uuid[])`);
+  await pq(`delete from account_notice where person_id = any($1::uuid[])`);
+  await pq(`delete from guardianship where guardian_person_id = any($1::uuid[]) or pupil_person_id = any($1::uuid[])`);
+  await q(`delete from class_member where class_id in (select id from class where group_id = $1)`, [G]);
+  await pq(`delete from class_member where person_id = any($1::uuid[])`);
+  await q(`delete from signup_session where invitation_id in (select id from invitation where group_id = $1 or pupil_person_id = any($2::uuid[]))`, [G, P]);
+  await q(`delete from invitation where group_id = $1 or pupil_person_id = any($2::uuid[])`, [G, P]);
+  await q(`delete from class where group_id = $1`, [G]);              // class_app_licence goes with it (cascade)
+  await q(`delete from membership where school_id = $1`, [test.id]);
+  await pq(`delete from membership where person_id = any($1::uuid[])`);
+  await pq(`delete from group_role where person_id = any($1::uuid[])`);
+  await q(`delete from activity_event where group_id = $1`, [G]);
+  await pq(`delete from activity_event where person_id = any($1::uuid[])`);
+  await q(`delete from data_export where group_id = $1`, [G]);
+  await pq(`delete from data_export where person_id = any($1::uuid[])`);
+  await pq(`delete from person where id = any($1::uuid[])`);
+
+  const AI = A.map((a) => a.id);
+  const aq = (sql) => q(sql, [AI]);
+  await aq(`delete from licence_pause where account_id = any($1::uuid[])`);
+  await aq(`update "group" set created_by_account = null where created_by_account = any($1::uuid[])`);
+  await aq(`update school set verified_by = null where verified_by = any($1::uuid[])`);
+  await aq(`update subscription set created_by = null where created_by = any($1::uuid[])`);
+  await aq(`update country_consent_rule set updated_by = null where updated_by = any($1::uuid[])`);
+  await aq(`update consent_record set guardian_account_id = null where guardian_account_id = any($1::uuid[])`);
+  await aq(`delete from consent_record where subject_account_id = any($1::uuid[])`);
+  await aq(`delete from app_access where account_id = any($1::uuid[])`);
+  for (const col of ["signer_account_id", "ended_by", "recorded_by"]) await aq(`update school_agreement set ${col} = null where ${col} = any($1::uuid[])`);
+  await aq(`update school_app set changed_by_account = null where changed_by_account = any($1::uuid[])`);
+  await aq(`update school_email_check set created_by = null where created_by = any($1::uuid[])`);
+  await aq(`update school set archived_by = null where archived_by = any($1::uuid[])`);
+  await aq(`delete from web_session where account_id = any($1::uuid[])`);
+  await aq(`delete from account_notice where account_id = any($1::uuid[])`);
+  await aq(`delete from data_export where account_id = any($1::uuid[])`);
+  await aq(`delete from legal_acceptance where account_id = any($1::uuid[])`);
+  await aq(`delete from account where id = any($1::uuid[])`);
+  const deleteLogins = A.map((a) => a.keycloak_sub).filter(Boolean);
+
+  // 2. The one class, covered by every app that chooses its classes.
+  let cls;
+  for (let i = 0; !cls; i++) {
+    await q("savepoint test_class");
+    try {
+      cls = (await q(`insert into class (school_id, group_id, name, code, academic_year, status, join_policy, join_code)
+                      values ($1,$2,$3,$3,$4,'active',$5,$6) returning *`,
+        [test.id, G, className.trim(), new Date().getFullYear(), test.join_policy ?? "approval", newJoinCode()])).rows[0];
+    } catch (e) {
+      await q("rollback to savepoint test_class");
+      if (!(e.code === "23505" && /join_code/.test(e.constraint ?? e.detail ?? "") && i < 5)) throw e;
+    }
+  }
+  const choices = (await q(`select app_code from school_app_class_choice where school_id = $1`, [test.id])).rows.map((r) => r.app_code);
+  for (const app of choices) await q(`insert into class_app_licence (class_id, app_code) values ($1,$2) on conflict do nothing`, [cls.id, app]);
+  counts.class_licensed_apps = choices.length;
+
+  // 3. The people.
+  const logins = [];
+  const added = [];
+  for (const p of people) {
+    const email = p.email.trim().toLowerCase();
+    let account = (await q(`select * from account where lower(email::text) = $1 or lower(username::text) = $1`, [email])).rows[0];
+    let given, family, password = null;
+    const other = account && (await q(`select given_name, family_name from person where account_id = $1 and given_name is not null
+                                        order by created_at limit 1`, [account.id])).rows[0];
+    if (other) ({ given_name: given, family_name: family } = other);
+    else ({ given, family } = await fakeName(db, `${test.id}:${email}`, G));
+    if (!account) {
+      const existing = await kc.findUserByEmail(email);
+      let sub = existing?.id;
+      if (!sub) {
+        password = newTestPassword();
+        sub = await kc.createUser({ username: email, email, firstName: given, lastName: family, password: { value: password } });
+        onKeycloakUser(sub);
+      }
+      account = (await q(`insert into account (keycloak_sub, email, display_name, country_code) values ($1,$2,$3,$4) returning *`,
+        [sub, email, `${given} ${family}`, test.country_code])).rows[0];
+    }
+    const person = (await q(`insert into person (account_id, group_id, given_name, family_name, external_ref)
+                             values ($1,$2,$3,$4,'test-school') returning id`, [account.id, G, given, family])).rows[0];
+    await q(`insert into membership (person_id, school_id, role, status, pupil_code, started_at, decided_at)
+             values ($1,$2,$3,'active',$4,now(),now())`,
+      [person.id, test.id, p.role, p.role === "pupil" ? email.split("@")[0] : null]);
+    if (p.role === "school_admin") await q(`insert into group_role (person_id, role) values ($1,'admin') on conflict do nothing`, [person.id]);
+    if (p.role === "teacher" || p.role === "pupil") {
+      await q(`insert into class_member (class_id, person_id, role, status) values ($1,$2,$3,'active')`, [cls.id, person.id, p.role]);
+    }
+    added.push({ person_id: person.id, role: p.role, login: password ? "new" : "existing" });
+    logins.push({ role: p.role, name: `${given} ${family}`, email, password: password ?? "(existing login, unchanged)",
+      classes: p.role === "teacher" || p.role === "pupil" ? [cls.code] : [] });
+  }
+  counts.people_added = added.length;
+
+  await audit(db, { via: "test-school", groupId: G, action: "test_school.reset", targetType: "school", targetId: test.id,
+    after: { counts, class_id: cls.id, added } });
+  return { school: test, class: cls, counts, added, logins, deleteLogins };
+}
+
