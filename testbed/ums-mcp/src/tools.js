@@ -183,6 +183,15 @@ export function registerTools(server, ums) {
     { class_id: id("Class"), person_id: id("Person"), role: z.enum(["teacher", "pupil"]) },
     WRITE, (a) => ums("POST", `/classes/${a.class_id}/members`, { body: { person_id: a.person_id, role: a.role } }));
 
+  tool("import_class_members", "Import pupils from another class",
+    "Copies the pupils (and, if asked, teachers) of one class into another class of the same school. With preview true (the default) it only shows who would be added and how many are skipped; confirm with the user, then call again with preview false. Skips people already in the class and people no longer at the school in that role.",
+    { class_id: id("Class to import into"), from_class_id: id("Class to import from"),
+      roles: z.array(z.enum(["pupil", "teacher"])).optional().describe("Default [\"pupil\"]"),
+      preview: z.boolean().optional().describe("Default true: show who would be added, change nothing") },
+    WRITE, (a) => a.preview === false
+      ? ums("POST", `/classes/${a.class_id}/import`, { body: { from_class_id: a.from_class_id, roles: a.roles ?? ["pupil"] } })
+      : ums("GET", `/classes/${a.class_id}/import`, { query: { from_class_id: a.from_class_id, roles: (a.roles ?? ["pupil"]).join(",") } }));
+
   tool("remove_class_member", "Remove a person from a class", "Marks a person as having left a class. Their history is kept.",
     { class_id: id("Class"), person_id: id("Person"), role: z.enum(["teacher", "pupil"]) },
     DESTRUCTIVE, (a) => ums("DELETE", `/classes/${a.class_id}/members/${a.person_id}`, { query: { role: a.role } }));

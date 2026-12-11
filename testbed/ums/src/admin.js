@@ -412,6 +412,9 @@ admin.post("/schools/:id/verification", route("admin.school.verify", async (db, 
 
 // --- classes -------------------------------------------------------------------
 
+/** Text to look for with ilike (wildcards typed by people are matched as text), or null. */
+const likeText = (v) => (String(v ?? "").trim() ? String(v).trim().slice(0, 100).replace(/[\\%_]/g, (c) => `\\${c}`) : null);
+
 admin.get("/classes", route("admin.read.classes", async (db, req, a) => {
   const q = req.query;
   const schoolId = uuid(q.school_id, "school_id");
@@ -426,8 +429,9 @@ admin.get("/classes", route("admin.read.classes", async (db, req, a) => {
        from class c
       where ($1::uuid is null or c.school_id = $1) and ($2::uuid is null or c.group_id = $2)
         and ($3::text is null or c.status = $3)
+        and ($6::text is null or concat_ws(' ', c.code, c.name, c.subject) ilike '%' || $6 || '%' escape '\\')
       order by c.code limit $4 offset $5`,
-    [schoolId, groupId, oneOf(q.status, "status", ["active", "archived"]), limit(q), offset(q)])).rows;
+    [schoolId, groupId, oneOf(q.status, "status", ["active", "archived"]), limit(q), offset(q), likeText(q.q)])).rows;
   return { classes: rows };
 }));
 
@@ -510,6 +514,63 @@ admin.post("/classes/:id/members", route("admin.class.add_member", async (db, re
      on conflict (class_id, person_id, role) do update set status = 'active', left_at = null`, [classId, personId, role]);
   Object.assign(a, { targetType: "person", targetId: personId, groupId: cls.group_id, after: { class_id: classId, role } });
   return { ok: true, class_id: classId, person_id: personId, role };
+}));
+
+// --- import pupils (and optionally teachers) from another class (Leroy, Dec 11 2026) ---
+// Copies who is in one class into another class of the same school: a new
+// class for next year, say, starts with last year's pupils. Only people
+// still active at the school in that role are copied; people already in the
+// class are skipped. Nobody is taken out of either class.
+
+const IMPORT_ROLES = ["pupil", "teacher"];
+function importRoles(v) {
+  const list = [v ?? "pupil"].flat().flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean);
+  for (const r of list) oneOf(r, "roles", IMPORT_ROLES);
+  return list.length ? [...new Set(list)] : ["pupil"];
+}
+
+/** Who would be copied from `fromId` into `toId`, and who is skipped and why. */
+async function importPlan(db, toId, fromId, roles) {
+  const to = await one(db, `select ${CLASS_COLS} from class where id = $1`, [toId], "class");
+  const from = await one(db, `select ${CLASS_COLS} from class where id = $1`, [uuid(need(fromId, "from_class_id"), "from_class_id")], "class to import from");
+  if (from.id === to.id) throw fail(400, "bad_request", "Choose a different class to import from");
+  if (from.school_id !== to.school_id) throw fail(409, "other_school", "Both classes must be at the same school");
+  const rows = (await db.query(
+    `select cm.person_id, cm.role, short_name(p.given_name, p.family_name) as name,
+            exists (select 1 from membership m where m.person_id = cm.person_id and m.school_id = $3 and m.role = cm.role and m.status = 'active') as at_school,
+            exists (select 1 from class_member t where t.class_id = $1 and t.person_id = cm.person_id and t.role = cm.role and t.status = 'active') as already_in
+       from class_member cm join person p on p.id = cm.person_id
+      where cm.class_id = $2 and cm.status = 'active' and cm.role = any($4::text[])
+      order by cm.role desc, p.given_name, p.family_name, p.id`, [to.id, from.id, to.school_id, roles])).rows;
+  const add = rows.filter((r) => r.at_school && !r.already_in).map(({ person_id, role, name }) => ({ person_id, role, name }));
+  return { class: to, from_class: from, roles, to_add: add,
+    already_in: rows.filter((r) => r.already_in).length, not_at_school: rows.filter((r) => !r.at_school && !r.already_in).length };
+}
+
+/** A look before importing: who would be added, how many skipped. Changes nothing. */
+admin.get("/classes/:id/import", route("admin.read.class_import", async (db, req, a) => {
+  const plan = await importPlan(db, uuid(req.params.id, "class id"), req.query.from_class_id, importRoles(req.query.roles));
+  Object.assign(a, { targetType: "class", targetId: plan.class.id, groupId: plan.class.group_id });
+  return plan;
+}));
+
+admin.post("/classes/:id/import", route("admin.class.import_members", async (db, req, a) => {
+  const id = uuid(req.params.id, "class id");
+  await db.query(`select 1 from class where id = $1 for update`, [id]);
+  const plan = await importPlan(db, id, req.body?.from_class_id, importRoles(req.body?.roles));
+  Object.assign(a, { targetType: "class", targetId: id, groupId: plan.class.group_id });
+  if (plan.class.status !== "active") throw fail(409, "class_disabled", "The class is disabled. Enable it before importing people into it");
+  await refuseIfArchived(db, plan.class.school_id, "add people to its classes");
+  for (const p of plan.to_add) {
+    await db.query(
+      `insert into class_member (class_id, person_id, role, status, added_by) values ($1,$2,$3,'active',null)
+       on conflict (class_id, person_id, role) do update set status = 'active', left_at = null`, [id, p.person_id, p.role]);
+  }
+  a.after = { from_class_id: plan.from_class.id, roles: plan.roles, added: plan.to_add.length,
+    added_people: plan.to_add.map((p) => ({ person_id: p.person_id, role: p.role })),
+    skipped_already_in: plan.already_in, skipped_not_at_school: plan.not_at_school };
+  return { ok: true, class_id: id, from_class_id: plan.from_class.id, roles: plan.roles, added: plan.to_add.length,
+    already_in: plan.already_in, not_at_school: plan.not_at_school };
 }));
 
 /** Says yes or no to a pupil waiting to join a class by its link or code. */

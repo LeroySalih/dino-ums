@@ -98,7 +98,8 @@ test("classes: make one (with a join code), edit it, disable it after a check, e
   const made = await post(`${page}/classes`, me, { name: "Design 10A", code: "26-10A-DT", subject: "DT", year_group: "10", academic_year: "2026", join_policy: "approval" });
   assert.equal(made.status, 303);
   const c = await one(`select * from class where school_id = $1 and code = '26-10A-DT'`, [t.school.id]);
-  assert.match(made.headers.get("location"), new RegExp(`tab=members&done=class_new&class=${c.id}`));
+  // A new class goes straight on to "import pupils from another class" (Leroy, Dec 11).
+  assert.equal(made.headers.get("location"), `${page}/classes/${c.id}/import?done=class_new`);
   assert.match(c.join_code, /^[A-Z0-9]{6}$/);
   assert.equal(c.year_group, 10);
   const list = await (await get(`${page}?tab=classes`, me)).text();
@@ -225,4 +226,107 @@ test("making logins and passwords has no /v1/admin route, so the Claude connecto
   assert.ok(routes.includes("get /classes/:id"));
   assert.ok(!routes.includes("post /people"));
   assert.ok(!routes.some((r) => /password|names/.test(r)));
+});
+
+test("classes tab: a text filter over name, code and subject, not a Show dropdown; disabled classes behind a tick", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  const mk = (code, name, subject, status = "active") => pool.query(
+    `insert into class (school_id, group_id, code, name, subject, status) values ($1,$2,$3,$4,$5,$6)`, [t.school.id, t.groupId, code, name, subject, status]);
+  await mk("26-10-DT", "Design 10", "Design Technology");
+  await mk("26-11-CS", "Computing 11", "Computer Science");
+  await mk("25-10-DT", "Old Design 10", "Design Technology", "archived");
+  const all = await (await get(`${page}?tab=classes`, me)).text();
+  assert.doesNotMatch(all, /id="cl_status"|Active classes<\/option>/);
+  assert.match(all, /<input[^>]*name="q"[^>]*data-filter-rows="sa-class-rows"/);
+  assert.match(all, /<script src="\/signup\/assets\/js\/table-filter\.js\?v=/);
+  assert.match(all, /data-label="26-10-DT Design 10 Design Technology"/);
+  assert.match(all, /26-11-CS/);
+  assert.doesNotMatch(all, /25-10-DT/);
+  assert.match(all, /Make a class/);
+  // Without scripts the form filters on the server: by subject, code or name, any case.
+  const dt = await (await get(`${page}?tab=classes&q=design+tech`, me)).text();
+  assert.match(dt, /26-10-DT/);
+  assert.doesNotMatch(dt, /26-11-CS/);
+  assert.match(await (await get(`${page}?tab=classes&q=11-cs`, me)).text(), /26-11-CS/);
+  assert.match(await (await get(`${page}?tab=classes&q=%25`, me)).text(), /No classes match/);
+  // Disabled classes come back with the tick, marked Disabled, with no Import button.
+  const withOff = await (await get(`${page}?tab=classes&q=DT&disabled=yes`, me)).text();
+  assert.match(withOff, /25-10-DT[^]*Disabled/);
+  assert.match(withOff, /26-10-DT/);
+  assert.match(withOff, /name="disabled" value="yes" checked/);
+});
+
+test("import pupils from another class: preview who comes over, confirm, skip people already in it or gone, one audit row", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  const person = async (given, role, status = "active") => {
+    const acc = await account();
+    const id = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,'Hiddenname') returning id`, [acc.id, t.groupId, given])).id;
+    await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,$3,$4)`, [id, t.school.id, role, status]);
+    return id;
+  };
+  const [ana, ben, gone] = [await person("Ana", "pupil"), await person("Ben", "pupil"), await person("Gil", "pupil", "left")];
+  const cls = async (code, status = "active") => (await one(
+    `insert into class (school_id, group_id, code, name, status) values ($1,$2,$3,$3,$4) returning id`, [t.school.id, t.groupId, code, status])).id;
+  const old = await cls("25-10-DT", "archived");
+  const put = (c, p, role, status = "active") => pool.query(`insert into class_member (class_id, person_id, role, status) values ($1,$2,$3,$4)`, [c, p, role, status]);
+  for (const p of [t.pupil, ana, ben, gone]) await put(old, p, "pupil");
+  await put(old, t.teacher, "teacher");
+
+  // Make the new class: on to the import page, which offers last year's (disabled) class.
+  const made = await post(`${page}/classes`, me, { name: "Design 11", code: "26-11-DT" });
+  const target = made.headers.get("location").match(/classes\/([0-9a-f-]{36})\/import/)[1];
+  await put(target, ana, "pupil");
+  const form = await (await get(made.headers.get("location"), me)).text();
+  assert.match(form, /Class made\./);
+  assert.match(form, new RegExp(`<option value="${old}">25-10-DT \\(disabled\\): 4 pupils, 1 teacher</option>`));
+  assert.match(form, /Skip this/);
+  assert.match(await (await get(`${page}?tab=classes`, me)).text(), new RegExp(`href="${page}/classes/${target}/import">Import pupils`));
+
+  // The check page lists who comes over (short names only) and what is skipped; nothing changes yet.
+  const ask = await post(`${page}/classes/${target}/import`, me, { from_class_id: old });
+  assert.equal(ask.status, 200);
+  const html = await ask.text();
+  assert.match(html, /Import into 26-11-DT · Design 11\?/);
+  assert.match(html, /2 pupils\./);
+  assert.match(html, /Pupils: Ben H\., Pia H\.</);
+  assert.match(html, /Skipped: 1 person already in 26-11-DT · Design 11; 1 person no longer at the school/);
+  assert.doesNotMatch(html, /Hiddenname|Gil|Tess/);
+  assert.equal((await one(`select count(*)::int as n from class_member where class_id = $1`, [target])).n, 1);
+
+  const done = await post(`${page}/classes/${target}/import`, me, { from_class_id: old, confirm: "yes" });
+  assert.equal(done.status, 303);
+  assert.equal(done.headers.get("location"), `${page}?tab=members&done=imported&added=2&class=${target}`);
+  assert.match(await (await get(done.headers.get("location"), me)).text(), /Imported: 2 people added to the class\./);
+  const rows = (await pool.query(`select person_id, role from class_member where class_id = $1 and status = 'active' order by person_id`, [target])).rows;
+  assert.deepEqual(rows.map((r) => r.person_id).sort(), [t.pupil, ana, ben].sort());
+  assert.ok(rows.every((r) => r.role === "pupil"));
+  // Still in the old class too.
+  assert.equal((await one(`select count(*)::int as n from class_member where class_id = $1 and status = 'active'`, [old])).n, 5);
+  const a = await one(`select * from audit_log where action = 'admin.class.import_members' order by id desc limit 1`);
+  assert.equal(a.via_app, "ums-admin-web");
+  assert.equal(a.target_id, target);
+  assert.equal(a.after.added, 2);
+  assert.equal(a.after.from_class_id, old);
+  assert.equal(a.after.skipped_already_in, 1);
+  assert.equal(a.after.skipped_not_at_school, 1);
+  assert.doesNotMatch(JSON.stringify(a), /Hiddenname|Ben|Pia/);
+
+  // Again: nobody new. With teachers ticked: just the teacher.
+  assert.match(await (await post(`${page}/classes/${target}/import`, me, { from_class_id: old })).text(), /Nobody to import/);
+  await post(`${page}/classes/${target}/import`, me, { from_class_id: old, teachers: "yes", confirm: "yes" });
+  assert.equal((await one(`select role from class_member where class_id = $1 and person_id = $2`, [target, t.teacher])).role, "teacher");
+
+  // Not from itself, not from another school's class, not into a disabled class.
+  assert.equal((await post(`${page}/classes/${target}/import`, me, { from_class_id: target, confirm: "yes" })).status, 400);
+  const other = await school();
+  const theirs = (await one(`insert into class (school_id, group_id, code, name) values ($1,$2,'X','X') returning id`, [other.school.id, other.groupId])).id;
+  assert.equal((await post(`${page}/classes/${target}/import`, me, { from_class_id: theirs, confirm: "yes" })).status, 409);
+  assert.equal((await post(`${page}/classes/${old}/import`, me, { from_class_id: target, confirm: "yes" })).status, 409);
+  // A non-admin can't.
+  const nobody = await session(await account());
+  assert.equal((await post(`${page}/classes/${target}/import`, nobody, { from_class_id: old, confirm: "yes" })).status, 403);
 });
