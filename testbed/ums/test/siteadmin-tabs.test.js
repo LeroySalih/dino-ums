@@ -294,6 +294,12 @@ test("class membership: add ticked pupils, see who is in the class, take one out
   assert.doesNotMatch(full, new RegExp(`name="person" value="${t.pupil}"`));   // not offered again
   const overview = await (await get(`${page}?tab=members`, me)).text();
   assert.match(overview, /Members class/);
+  // Choosing a class is a text filter over the table, not a dropdown; without scripts it filters on the server.
+  assert.match(overview, /id="m_q" name="q" type="search"[^>]*data-filter-rows="sa-member-classes"/);
+  assert.doesNotMatch(overview, /<select[^>]*name="class"/);
+  assert.match(await (await get(`${page}?tab=members&q=mc${n}`, me)).text(), /Members class/);
+  assert.match(await (await get(`${page}?tab=members&q=nothing-like-it`, me)).text(), /No classes match "nothing-like-it"/);
+  assert.match(full, new RegExp(`<a href="${page}\\?tab=members">Choose another class</a>`));
 
   const ask = await post(`${page}/members/remove`, me, { class_id: c.id, person_id: t.pupil, role: "pupil" });
   assert.match(await ask.text(), /Take them out of the class\?/);
@@ -405,9 +411,18 @@ test("import pupils from another class: preview who comes over, confirm, skip pe
   await put(target, ana, "pupil");
   const form = await (await get(made.headers.get("location"), me)).text();
   assert.match(form, /Class made\./);
-  assert.match(form, new RegExp(`<option value="${old}">25-10-DT \\(disabled\\): 4 pupils, 1 teacher</option>`));
+  // The class is chosen from a table with a find-as-you-type box, never a dropdown.
+  assert.match(form, /<input class="kp-input" id="imp_q" type="search"[^>]*data-filter-rows="sa-import-from"/);
+  assert.doesNotMatch(form, /<select[^>]*name="from_class_id"/);
+  assert.match(form, new RegExp(`<tr data-label="25-10-DT 25-10-DT"><td><label class="kp-check"><input class="kp-checkbox" type="radio" name="from_class_id" value="${old}" required><span>25-10-DT \\(disabled\\)</span></label></td><td>4</td><td>1</td></tr>`));
   assert.match(form, /Skip this/);
-  assert.match(await (await get(`${page}?tab=classes`, me)).text(), new RegExp(`href="${page}/classes/${target}/import">Import pupils`));
+  // Row actions are 32x32 icon buttons; the words stay as tooltip and screen reader name.
+  const classesTab = await (await get(`${page}?tab=classes`, me)).text();
+  assert.match(classesTab, new RegExp(`<a class="kp-btn kp-secondary sa-icon-btn" href="${page}/classes/${target}/import" aria-label="Import pupils into [^"]+" title="Import pupils"><svg class="sa-icon"[^>]*aria-hidden="true"`));
+  assert.match(classesTab, new RegExp(`href="${page}/classes/${target}" aria-label="Edit [^"]+" title="Edit"><svg`));
+  assert.match(classesTab, /aria-label="Members of [^"]+" title="Members"><svg/);
+  assert.match(classesTab, /data-copy="[^"]+"[^>]*aria-label="Copy link" title="Copy link" hidden><svg/);
+  assert.doesNotMatch(classesTab, /sa-small-btn[^>]*>(Edit|Members|Import pupils|Copy link)</);
 
   // The check page lists who comes over (short names only) and what is skipped; nothing changes yet.
   const ask = await post(`${page}/classes/${target}/import`, me, { from_class_id: old });
@@ -452,4 +467,73 @@ test("import pupils from another class: preview who comes over, confirm, skip pe
   // A non-admin can't.
   const nobody = await session(await account());
   assert.equal((await post(`${page}/classes/${target}/import`, nobody, { from_class_id: old, confirm: "yes" })).status, 403);
+});
+
+test("users: filter by part of an email or username, here and on Find people; the audit keeps no email", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  const email = (await one(`select acc.email from person p join account acc on acc.id = p.account_id where p.id = $1`, [t.teacher])).email;
+  const part = email.split("@")[0].toUpperCase();   // any case, any part
+
+  const tab = await (await get(`${page}?tab=users&email=${encodeURIComponent(part)}`, me)).text();
+  assert.match(tab, /id="u_email" name="email" type="search"/);
+  assert.match(tab, /Tess H\./);
+  assert.doesNotMatch(tab, /Pia H\./);
+  assert.match(await (await get(`${page}?tab=users&email=zz-nobody-has-this`, me)).text(), /Nobody found/);
+  assert.match(await (await get(`${page}?tab=users&email=ab`, me)).text(), /at least 3 characters/);
+
+  const all = await (await get(`/admin/people?email=${encodeURIComponent(part)}`, me)).text();
+  assert.match(all, /Tess H\./);
+  assert.doesNotMatch(all, /Pia H\./);
+
+  const rows = (await pool.query(`select after from audit_log where actor_account_id = $1 and action = 'admin.read.people_by_login'`, [me.account.id])).rows;
+  assert.ok(rows.length >= 3);
+  for (const r of rows) {
+    assert.equal(r.after.login_filter, true);
+    assert.doesNotMatch(JSON.stringify(r.after), new RegExp(part, "i"));
+  }
+});
+
+test("class membership: one box finds people to add by first name, family name or email; the audit keeps no text", async () => {
+  const t = await school();
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  await post(`${page}/classes`, me, { name: "Find class", code: `FC${n}` });
+  const c = await one(`select id from class where school_id = $1 and code = $2`, [t.school.id, `FC${n}`]);
+  // A second pupil with another family name and an email with an underscore.
+  const acc = await one(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `odd_one${n}@example.test`]);
+  const other = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Omar','Zedwick') returning id`, [acc.id, t.groupId])).id;
+  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'pupil','active')`, [other, t.school.id]);
+  const find = async (text) => (await get(`${page}?tab=members&class=${c.id}&role=pupil&find=${encodeURIComponent(text)}`, me)).text();
+
+  const form = await find("");
+  assert.match(form, /First name, family name or email<\/label><input class="kp-input" id="m_first" name="find"/);
+  assert.match(form, new RegExp(`value="${t.pupil}"`));
+  assert.match(form, new RegExp(`value="${other}"`));
+  for (const [text, who, not] of [["pi", t.pupil, other], ["ZED", other, t.pupil], ["hiddenname", t.pupil, other], [`odd_one${n}`, other, t.pupil]]) {
+    const html = await find(text);
+    assert.match(html, new RegExp(`name="person" value="${who}"`), text);
+    assert.doesNotMatch(html, new RegExp(`name="person" value="${not}"`), text);
+  }
+  assert.doesNotMatch(await find("o_d"), new RegExp(`value="${other}"`));   // _ is not a wildcard in names
+  const byFamily = await find("Zedwick");   // family names still never shown, only typed back into the box
+  assert.match(byFamily, /Omar Z\./);
+  assert.equal((byFamily.match(/Zedwick/g) ?? []).length, 1);
+  assert.match(byFamily, /value="Zedwick"/);
+
+  // Staff show their email; pupils show the short id, never their email.
+  const teachers = await (await get(`${page}?tab=members&class=${c.id}&role=teacher`, me)).text();
+  const tEmail = (await one(`select acc.email from person p join account acc on acc.id = p.account_id where p.id = $1`, [t.teacher])).email;
+  assert.match(teachers, new RegExp(`Email or id</th>[^]*Tess H\\.</td><td><span class="sa-link">${tEmail.replace(/[.]/g, "\\.")}</span>`));
+  assert.doesNotMatch(form, /odd_one/);
+  assert.match(form, new RegExp(`Omar Z\\.</td><td><code>${other.slice(0, 8)}</code></td><td>None</td>`));
+  // Pupils are told apart by the classes they are in now.
+  const elsewhere = await one(`insert into class (school_id, group_id, code, name) values ($1,$2,$3,'Elsewhere') returning id`, [t.school.id, t.groupId, `EW${n}`]);
+  await pool.query(`insert into class_member (class_id, person_id, role, status) values ($1,$2,'pupil','active')`, [elsewhere.id, other]);
+  assert.match(await find("omar"), new RegExp(`Omar Z\\.</td><td><code>${other.slice(0, 8)}</code></td><td>EW${n} · Elsewhere</td>`));
+
+  const rows = (await pool.query(`select after from audit_log where actor_account_id = $1 and action = 'admin.read.people_search'`, [me.account.id])).rows;
+  assert.ok(rows.length >= 5);
+  for (const r of rows) assert.doesNotMatch(JSON.stringify(r.after), /zed|odd_one|hiddenname/i);
 });

@@ -35,6 +35,30 @@ import { isSchoolOpen } from "./pilot.js";
 import { joinUrl } from "./classes.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// Row action buttons are small 32x32 icons (Leroy, Dec 11 2026). Line icons in the style of
+// Lucide (ISC). Each button keeps its words as aria-label (for screen readers) and title (tooltip).
+const ICONS = {
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  edit: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  people: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  import: '<path d="M14 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="8" cy="7" r="4"/><path d="M23 11h-7"/><path d="m19 7-4 4 4 4"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  cross: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  remove: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 11h-6"/>',
+  archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+  unarchive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/>',
+  pause: '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
+  reinstate: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+  leave: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+};
+const svg = (name) => `<svg class="sa-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name]}</svg>`;
+/** Attributes and inner HTML for an icon button: `label` is the tooltip, `spoken` (defaults to it) the screen reader name. */
+const iconParts = (icon, label, spoken = label) => ({ attrs: `aria-label="${esc(spoken)}" title="${esc(label)}"`, body: svg(icon) });
+/** A link that looks like a small icon button. */
+const iconLink = (href, icon, label, spoken) => { const i = iconParts(icon, label, spoken); return `<a class="kp-btn kp-secondary sa-icon-btn" href="${href}" ${i.attrs}>${i.body}</a>`; };
+/** A submit button that is a small icon. */
+const iconSubmit = (icon, label, spoken, kind = "kp-secondary") => { const i = iconParts(icon, label, spoken); return `<button class="kp-btn ${kind} sa-icon-btn" type="submit" ${i.attrs}>${i.body}</button>`; };
 const day = (d) => (d ? (d instanceof Date ? new Date(d.getTime() - d.getTimezoneOffset() * 60000) : new Date(d)).toISOString().slice(0, 10) : "");
 const when = (d) => (d ? new Date(d).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "");
 
@@ -160,7 +184,7 @@ const statusOf = (s) => schoolStatus({ ...s, data: { state: s.data_agreement?.st
 
 /** The Archive (or Unarchive) button for one school; it asks to confirm first. */
 const archiveButton = (req, s, back) => `<form method="post" action="/admin/schools/${s.id}/${s.status === "archived" ? "unarchive" : "archive"}">${csrfField(req)}${hidden("back", back)}
-<button class="kp-btn kp-secondary sa-small-btn" type="submit" aria-label="${s.status === "archived" ? "Unarchive" : "Archive"} ${esc(s.name)}">${s.status === "archived" ? "Unarchive" : "Archive"}</button></form>`;
+${s.status === "archived" ? iconSubmit("unarchive", "Unarchive", `Unarchive ${s.name}`) : iconSubmit("archive", "Archive", `Archive ${s.name}`)}</form>`;
 
 siteAdmin.get("/admin", handle(async (req, res) => {
   const q = String(req.query.q ?? "").trim().slice(0, 100);
@@ -220,7 +244,7 @@ const DONE = {
 const JOIN = { open: "Open (teacher still approves)", approval: "Teacher approves each pupil", closed: "Closed: no new pupils" };
 const tabNav = (base, active) => `<nav class="sa-tabs" aria-label="School sections">${TABS.map(([k, label]) =>
   `<a href="${base}?tab=${k}"${k === active ? ` aria-current="page" class="is-active"` : ""}>${esc(label)}</a>`).join("")}</nav>`;
-const copyBtn = (text, label = "Copy link") => `<button class="kp-btn kp-secondary sa-small-btn" type="button" data-copy="${esc(text)}" hidden>${esc(label)}</button>`;
+const copyBtn = (text, label = "Copy link") => `<button class="kp-btn kp-secondary sa-icon-btn" type="button" data-copy="${esc(text)}" data-copied-icon="${esc(svg("check"))}" aria-label="${esc(label)}" title="${esc(label)}" hidden>${svg("copy")}</button>`;
 /** The class's join link for pupils, with a copy button, and why it may not work. */
 function joinLinkBox(c) {
   if (!c.join_code) return `<p class="sa-joinlink">This class has no join link.</p>`;
@@ -366,7 +390,7 @@ ${!isSchoolOpen(s) ? `<p class="kp-alert kp-alert-warning">Verify the school, or
 <button class="kp-btn kp-primary" type="submit">Send the invitation</button></form>`}
 ${r.invitations.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Expires</th><th scope="col"></th></tr></thead><tbody>
 ${r.invitations.map((i) => `<tr><td>${esc(i.email)}</td><td>${esc(ROLE[i.role] ?? i.role)}</td><td>${esc(i.status)}${i.status === "open" && !i.sent ? " (not emailed)" : ""}</td><td>${day(i.expires_at)}</td>
-<td>${i.status === "open" ? `<form method="post" action="${base}/invitations/${esc(i.id)}/revoke">${csrf}<button class="kp-btn kp-secondary sa-small-btn" type="submit">Withdraw</button></form>` : ""}</td></tr>`).join("")}
+<td>${i.status === "open" ? `<form method="post" action="${base}/invitations/${esc(i.id)}/revoke">${csrf}${iconSubmit("cross", "Withdraw the invitation", `Withdraw the invitation to ${i.email}`)}</form>` : ""}</td></tr>`).join("")}
 </tbody></table></div>` : ""}`,
 
   classes: async ({ req, s, base, csrf }) => {
@@ -392,8 +416,8 @@ ${classFields({})}
 ${classes.length ? `<p class="lg-small" data-filter-count="sa-class-rows" data-noun="classes">${classes.length}${classes.length === 200 ? "+" : ""} classes${disabled ? `, ${disabled} disabled` : ""}.</p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Subject</th><th scope="col">Year</th><th scope="col">Teachers</th><th scope="col">Pupils</th><th scope="col">Join code and link</th><th scope="col">Status</th><th scope="col"></th></tr></thead><tbody id="sa-class-rows">
 ${classes.map((c) => `<tr data-label="${esc([c.code, c.name, c.subject].filter(Boolean).join(" "))}"${c.status === "active" ? "" : ` class="sa-archived"`}><td><a href="${base}/classes/${c.id}">${esc(classLabel(c))}</a></td><td>${esc(c.subject ?? "")}</td><td>${esc(c.year_group ?? "")}</td>
-<td>${c.teachers}</td><td>${c.pupils}</td><td>${c.join_code ? `<code>${esc(c.join_code)}</code> ${copyBtn(joinUrl(c.join_code))}` : ""}</td><td>${c.status === "active" ? "Active" : "Disabled"}</td>
-<td><span class="sa-actions"><a class="kp-btn kp-secondary sa-small-btn" href="${base}/classes/${c.id}">Edit</a><a class="kp-btn kp-secondary sa-small-btn" href="${base}?tab=members&amp;class=${c.id}">Members</a>${c.status === "active" ? `<a class="kp-btn kp-secondary sa-small-btn" href="${base}/classes/${c.id}/import">Import pupils</a>` : ""}</span></td></tr>`).join("")}
+<td>${c.teachers}</td><td>${c.pupils}</td><td class="sa-nowrap">${c.join_code ? `<code>${esc(c.join_code)}</code> ${copyBtn(joinUrl(c.join_code))}` : ""}</td><td>${c.status === "active" ? "Active" : "Disabled"}</td>
+<td><span class="sa-actions">${iconLink(`${base}/classes/${c.id}`, "edit", "Edit", `Edit ${classLabel(c)}`)}${iconLink(`${base}?tab=members&amp;class=${c.id}`, "people", "Members", `Members of ${classLabel(c)}`)}${c.status === "active" ? iconLink(`${base}/classes/${c.id}/import`, "import", "Import pupils", `Import pupils into ${classLabel(c)}`) : ""}</span></td></tr>`).join("")}
 </tbody></table></div>
 <p class="lg-small" data-filter-none="sa-class-rows" hidden>No classes match.</p>` : `<p>No classes${q ? ` match "${esc(q)}"` : ""}${!withDisabled ? ". Disabled classes are hidden: tick Include disabled classes to see them" : ""}.</p>`}`;
   },
@@ -402,10 +426,13 @@ ${classes.map((c) => `<tr data-label="${esc([c.code, c.name, c.subject].filter(B
     const name = String(req.query.first_name ?? "").trim().slice(0, 60);
     const role = ROLE[req.query.role] && req.query.role !== "guardian" ? req.query.role : "";
     const offset = Math.max(Number.parseInt(req.query.offset ?? "0", 10) || 0, 0);
-    const { people } = await op(req, "admin.read.people", { query: { school_id: s.id, first_name: name, role, limit: 200, offset } });
+    const email = String(req.query.email ?? "").trim().slice(0, 254);
+    const emailShort = email.length > 0 && email.length < 3;
+    const { people } = await op(req, email && !emailShort ? "admin.read.people_by_login" : "admin.read.people",
+      { query: { school_id: s.id, first_name: name, role, limit: 200, offset, ...(email && !emailShort ? { login: email } : {}) } });
     const loginOf = new Map(people.length ? (await op(req, "admin.read.person_logins", { body: { person_ids: people.map((p) => p.person_id) } }))
       .logins.map((x) => [x.person_id, x.email ?? x.username]) : []);
-    const href = (o) => `${base}?tab=users&first_name=${encodeURIComponent(name)}&role=${role}&offset=${o}`;
+    const href = (o) => `${base}?tab=users&first_name=${encodeURIComponent(name)}&email=${encodeURIComponent(email)}&role=${role}&offset=${o}`;
     const here = (p) => p.memberships.filter((m) => m.school_id === s.id);
     return `<h2>Users</h2>
 <p>People show as their id, first name and family initial, and how they sign in (with the email or username for staff). Open someone to see their sign-in details, change their name, reset their password, or switch their login or roles.</p>
@@ -422,9 +449,11 @@ ${["teacher", "pupil", "technician", "school_admin"].map((k) => `<option value="
 <button class="kp-btn kp-primary" type="submit">Make the user</button></form>`}</details>
 <form class="sa-filter" method="get" action="${base}">${hidden("tab", "users")}
 <label class="kp-label" for="u_first">First name starts with</label><input class="kp-input" id="u_first" name="first_name" value="${esc(name)}" maxlength="60">
+<label class="kp-label" for="u_email">Email or username contains</label><input class="kp-input" id="u_email" name="email" type="search" value="${esc(email)}" maxlength="254" autocapitalize="none" spellcheck="false">
 <label class="kp-label" for="u_rolef">Role</label><select class="kp-input" id="u_rolef" name="role"><option value="">Any</option>
 ${["school_admin", "teacher", "technician", "pupil"].map((k) => `<option value="${k}"${k === role ? " selected" : ""}>${ROLE[k]}</option>`).join("")}</select>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Show</button></form>
+${emailShort ? `<p class="kp-alert kp-alert-warning">Type at least 3 characters of the email or username.</p>` : ""}
 ${people.length ? `<p class="lg-small">${offset ? `${offset + 1} to ${offset + people.length}` : people.length}${people.length === 200 ? "+" : ""} shown.</p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Id</th><th scope="col">Role here</th><th scope="col">Signs in with</th><th scope="col">Last sign-in</th></tr></thead><tbody>
 ${people.map((p) => `<tr><td><a href="${base}/users/${p.person_id}">${esc(p.name)}</a></td><td><code>${esc(p.person_id.slice(0, 8))}</code></td>
@@ -436,35 +465,48 @@ ${people.map((p) => `<tr><td><a href="${base}/users/${p.person_id}">${esc(p.name
   members: async ({ req, s, base, csrf }) => {
     const { classes } = await op(req, "admin.read.classes", { query: { school_id: s.id, status: "active", limit: 200 } });
     const classId = UUID.test(req.query.class ?? "") ? req.query.class : "";
-    const picker = `<form class="sa-filter" method="get" action="${base}">${hidden("tab", "members")}
-<label class="kp-label" for="m_class">Class</label><select class="kp-input" id="m_class" name="class"><option value="">Choose a class</option>
-${classes.map((c) => `<option value="${c.id}"${c.id === classId ? " selected" : ""}>${esc(classLabel(c))}</option>`).join("")}</select>
-<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Open</button></form>`;
+    // Classes are chosen with a text filter, never a dropdown (Leroy's standing rule, Dec 11 2026).
+    const picker = `<p><a href="${base}?tab=members">Choose another class</a></p>`;
     if (!classId) {
+      const q = String(req.query.q ?? "").trim().slice(0, 100);
+      const label = (c) => [c.code, c.name, c.subject].filter(Boolean).join(" ");
+      const shown = q ? classes.filter((c) => label(c).toLowerCase().includes(q.toLowerCase())) : classes;
       return `<h2>Class membership</h2>
-<p>Who teaches and who is in each class. Open a class to add or take out people.</p>${picker}
-${classes.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Teachers</th><th scope="col">Pupils</th><th scope="col">Waiting to join</th><th scope="col"></th></tr></thead><tbody>
-${classes.map((c) => `<tr><td>${esc(classLabel(c))}</td><td>${c.teachers}</td><td>${c.pupils}</td><td>${c.waiting ? `<strong>${c.waiting}</strong>` : "0"}</td><td><a class="kp-btn kp-secondary sa-small-btn" href="${base}?tab=members&amp;class=${c.id}">Open</a></td></tr>`).join("")}
-</tbody></table></div>` : `<p>No active classes. Make one in the Classes tab.</p>`}`;
+<p>Who teaches and who is in each class. Open a class to add or take out people.</p>
+<form class="sa-filter" method="get" action="${base}" role="search">${hidden("tab", "members")}
+<label class="kp-label" for="m_q">Find a class (name, code or subject)</label><input class="kp-input" id="m_q" name="q" type="search" value="${esc(q)}" maxlength="100" data-filter-rows="sa-member-classes" autocomplete="off">
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Find</button></form>
+${shown.length ? `<p class="lg-small" data-filter-count="sa-member-classes" data-noun="classes">${shown.length} classes.</p>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Teachers</th><th scope="col">Pupils</th><th scope="col">Waiting to join</th><th scope="col"></th></tr></thead><tbody id="sa-member-classes">
+${shown.map((c) => `<tr data-label="${esc(label(c))}"><td><a href="${base}?tab=members&amp;class=${c.id}">${esc(classLabel(c))}</a></td><td>${c.teachers}</td><td>${c.pupils}</td><td>${c.waiting ? `<strong>${c.waiting}</strong>` : "0"}</td><td>${iconLink(`${base}?tab=members&amp;class=${c.id}`, "people", "Members", `Members of ${classLabel(c)}`)}</td></tr>`).join("")}
+</tbody></table></div>
+<p class="lg-small" data-filter-none="sa-member-classes" hidden>No classes match.</p>` : classes.length ? `<p>No classes match "${esc(q)}".</p>` : `<p>No active classes. Make one in the Classes tab.</p>`}`;
     }
     const { class: c, members: list } = await op(req, "admin.read.class", { params: { id: classId } });
     if (c.school_id !== s.id) return `${picker}<p>That class is not at this school.</p>`;
     const role = req.query.role === "teacher" ? "teacher" : "pupil";
-    const name = String(req.query.first_name ?? "").trim().slice(0, 60);
+    // One box: start of a first or family name, or part of an email or username (Leroy, Dec 11 2026).
+    const name = String(req.query.find ?? req.query.first_name ?? "").trim().slice(0, 254);
     const offset = Math.max(Number.parseInt(req.query.offset ?? "0", 10) || 0, 0);
-    const { people } = await op(req, "admin.read.people", { query: { school_id: s.id, role, first_name: name, status: "active", limit: 200, offset } });
+    const { people } = await op(req, name ? "admin.read.people_search" : "admin.read.people",
+      { query: { school_id: s.id, role, status: "active", limit: 200, offset, ...(name ? { text: name } : {}) } });
     const inClass = new Set(list.filter((m) => m.role === role).map((m) => m.person_id));
     const can = people.filter((p) => !inClass.has(p.person_id) && p.memberships.some((m) => m.school_id === s.id && m.role === role && m.status === "active"));
-    const href = (o) => `${base}?tab=members&class=${classId}&role=${role}&first_name=${encodeURIComponent(name)}&offset=${o}`;
+    // Email (or username) where it may show: staff only, never a pupil's or guardian's; otherwise the short id.
+    const shownIds = [...new Set([...can.map((p) => p.person_id), ...list.map((m) => m.person_id)])];
+    const loginOf = new Map(shownIds.length ? (await op(req, "admin.read.person_logins", { body: { person_ids: shownIds } }))
+      .logins.map((x) => [x.person_id, x.email ?? x.username]) : []);
+    const loginCell = (id) => loginOf.get(id) ? `<span class="sa-link">${esc(loginOf.get(id))}</span>` : `<code>${esc(id.slice(0, 8))}</code>`;
+    const href = (o) => `${base}?tab=members&class=${classId}&role=${role}&find=${encodeURIComponent(name)}&offset=${o}`;
     const STATUS = { active: "In the class", pending: "Waiting for the teacher", left: "Left" };
     const table = (who) => {
       const rows = list.filter((m) => m.role === who);
-      return rows.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Id</th><th scope="col">Status</th><th scope="col"></th></tr></thead><tbody>
-${rows.map((m) => `<tr><td><a href="${base}/users/${m.person_id}">${esc(m.name)}</a></td><td><code>${esc(m.person_id.slice(0, 8))}</code></td><td>${esc(STATUS[m.status] ?? m.status)}</td>
+      return rows.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Email or id</th><th scope="col">Status</th><th scope="col"></th></tr></thead><tbody>
+${rows.map((m) => `<tr><td><a href="${base}/users/${m.person_id}">${esc(m.name)}</a></td><td>${loginCell(m.person_id)}</td><td>${esc(STATUS[m.status] ?? m.status)}</td>
 <td><span class="sa-actions">${m.status === "pending" ? ["approve", "reject"].map((v) => `<form method="post" action="${base}/members/decide">${csrf}${hidden("class_id", classId)}${hidden("person_id", m.person_id)}${hidden("decision", v)}
-<button class="kp-btn ${v === "approve" ? "kp-primary" : "kp-secondary"} sa-small-btn" type="submit">${v === "approve" ? "Let in" : "Turn down"}</button></form>`).join("")
+${v === "approve" ? iconSubmit("check", "Let in", `Let ${m.name} in`, "kp-primary") : iconSubmit("cross", "Turn down", `Turn down ${m.name}`)}</form>`).join("")
   : `<form method="post" action="${base}/members/remove">${csrf}${hidden("class_id", classId)}${hidden("person_id", m.person_id)}${hidden("role", m.role)}
-<button class="kp-btn kp-secondary sa-small-btn" type="submit">Take out</button></form>`}</span></td></tr>`).join("")}
+${iconSubmit("remove", "Take out of the class", `Take ${m.name} out of the class`)}</form>`}</span></td></tr>`).join("")}
 </tbody></table></div>` : `<p>None.</p>`;
     };
     return `<h2>Class membership</h2>${picker}
@@ -478,11 +520,11 @@ ${joinLinkBox(c)}
 <form class="sa-filter" method="get" action="${base}">${hidden("tab", "members")}${hidden("class", classId)}
 <label class="kp-label" for="m_role">Add as</label><select class="kp-input" id="m_role" name="role">
 <option value="pupil"${role === "pupil" ? " selected" : ""}>Pupils</option><option value="teacher"${role === "teacher" ? " selected" : ""}>Teachers</option></select>
-<label class="kp-label" for="m_first">First name starts with</label><input class="kp-input" id="m_first" name="first_name" value="${esc(name)}" maxlength="60">
+<label class="kp-label" for="m_first">First name, family name or email</label><input class="kp-input" id="m_first" name="find" type="search" value="${esc(name)}" maxlength="254" autocapitalize="none" spellcheck="false">
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Find</button></form>
 ${can.length ? `<form method="post" action="${base}/members/add">${csrf}${hidden("class_id", classId)}${hidden("role", role)}
-<div class="lg-tablewrap"><table><thead><tr><th scope="col">Add</th><th scope="col">Person</th><th scope="col">Id</th></tr></thead><tbody>
-${can.map((p) => `<tr><td><input type="checkbox" name="person" value="${p.person_id}" aria-label="${esc(p.name)}"></td><td>${esc(p.name)}</td><td><code>${esc(p.person_id.slice(0, 8))}</code></td></tr>`).join("")}
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Add</th><th scope="col">Person</th><th scope="col">Email or id</th><th scope="col">Classes now</th></tr></thead><tbody>
+${can.map((p) => `<tr><td><input type="checkbox" name="person" value="${p.person_id}" aria-label="${esc(p.name)}"></td><td>${esc(p.name)}</td><td>${loginCell(p.person_id)}</td><td>${esc((p.classes ?? []).map(classLabel).join(", ")) || "None"}</td></tr>`).join("")}
 </tbody></table></div>
 <button class="kp-btn kp-primary" type="submit">Add the ticked ${role === "teacher" ? "teachers" : "pupils"}</button></form>${pager(href, offset, people.length)}`
   : `<p>Nobody else to add${name ? " with that name" : ""}.</p>${pager(href, offset, people.length)}`}`;
@@ -573,9 +615,12 @@ ${notice(done)}
 Pupils already in this class, and pupils who have left the school, are skipped. Nobody is taken out of either class.</p>
 ${cls.status !== "active" ? `<p class="kp-alert kp-alert-warning">This class is disabled. Enable it before importing people into it.</p>`
   : others.length ? `<form class="kp-form" method="post" action="${here}">${csrfField(req)}
-<div class="kp-field"><label class="kp-label" for="imp_from">Import from</label><select class="kp-input" id="imp_from" name="from_class_id" required>
-<option value="">Choose a class</option>
-${others.map((x) => `<option value="${x.id}"${x.id === req.query.from ? " selected" : ""}>${esc(importLabel(x))}: ${plural(x.pupils, "pupil")}${x.teachers ? `, ${plural(x.teachers, "teacher")}` : ""}</option>`).join("")}</select></div>
+<fieldset class="sa-choose"><legend class="kp-label">Import from</legend>
+<div class="kp-field"><label class="kp-label" for="imp_q">Find a class (name, code or subject)</label><input class="kp-input" id="imp_q" type="search" maxlength="100" data-filter-rows="sa-import-from" autocomplete="off"></div>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Pupils</th><th scope="col">Teachers</th></tr></thead><tbody id="sa-import-from">
+${others.map((x) => `<tr data-label="${esc([x.code, x.name, x.subject].filter(Boolean).join(" "))}"><td><label class="kp-check"><input class="kp-checkbox" type="radio" name="from_class_id" value="${x.id}" required${x.id === req.query.from ? " checked" : ""}><span>${esc(importLabel(x))}</span></label></td><td>${x.pupils}</td><td>${x.teachers}</td></tr>`).join("")}
+</tbody></table></div>
+<p class="lg-small" data-filter-none="sa-import-from" hidden>No classes match.</p></fieldset>
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="teachers" value="yes"><span>Import its teachers too</span></label>
 <button class="kp-btn kp-primary" type="submit">See who would be imported</button></form>`
   : `<p>There is no other class at this school to import from.</p>`}
@@ -670,6 +715,7 @@ siteAdmin.get("/admin/schools/:id/users/:pid", handle(async (req, res) => {
   const own = p.account_id === req.web.account.id;
   const MOVES = { pending: ["approve", "reject"], invited: ["reject"], active: ["suspend", "end"], suspended: ["reinstate", "end"] };
   const MOVE = { approve: "Approve", reject: "Reject", suspend: "Suspend", reinstate: "Reinstate", end: "End (leaves the school)" };
+  const MOVE_ICON = { approve: "check", reject: "cross", suspend: "pause", reinstate: "reinstate", end: "leave" };
   const schoolLabel = await schoolName(req);
   const rolesHere = new Set(here.filter((m) => !["left", "rejected"].includes(m.status)).map((m) => m.role));
   page(res, { title: p.name, body: `<p class="lg-small"><a href="${base}?tab=users">${esc(schoolLabel)}: users</a></p>
@@ -707,7 +753,7 @@ ${own ? `<p>This is your own login.</p>` : ["active", "suspended"].includes(p.ac
 ${here.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Since</th><th scope="col"></th></tr></thead><tbody>
 ${here.map((m) => `<tr><td>${esc(ROLE[m.role] ?? m.role)}</td><td>${esc(m.status)}</td><td>${day(m.started_at ?? m.requested_at)}</td>
 <td><span class="sa-actions">${(MOVES[m.status] ?? []).map((a) => `<form method="post" action="${me}/membership">${csrf}${hidden("membership_id", m.membership_id)}${hidden("action", a)}
-<button class="kp-btn kp-secondary sa-small-btn" type="submit">${esc(MOVE[a])}</button></form>`).join("")}</span></td></tr>`).join("")}
+${iconSubmit(MOVE_ICON[a], MOVE[a], `${MOVE[a]}: ${ROLE[m.role] ?? m.role}`)}</form>`).join("")}</span></td></tr>`).join("")}
 </tbody></table></div>` : "<p>None.</p>"}
 ${["school_admin", "teacher", "technician", "pupil"].filter((k) => !rolesHere.has(k)).length ? `<form class="sa-filter" method="post" action="${me}/roles">${csrf}
 <label class="kp-label" for="r_role">Add a role</label><select class="kp-input" id="r_role" name="role">
@@ -998,13 +1044,17 @@ siteAdmin.get("/admin/people", handle(async (req, res) => {
   const id = String(req.query.id ?? "").trim();
   if (UUID.test(id)) return res.redirect(303, `/admin/people/${id}`);
   const { schools } = await op(req, "admin.read.schools", { query: { limit: 200 } });
-  const searched = Boolean(name || schoolId);
-  const people = searched ? (await op(req, "admin.read.people", { query: { first_name: name, school_id: schoolId, role, limit: 200 } })).people : [];
+  const email = String(req.query.email ?? "").trim().slice(0, 254);
+  const byEmail = email.length >= 3;
+  const searched = Boolean(name || schoolId || byEmail);
+  const people = searched ? (await op(req, byEmail ? "admin.read.people_by_login" : "admin.read.people",
+    { query: { first_name: name, school_id: schoolId, role, limit: 200, ...(byEmail ? { login: email } : {}) } })).people : [];
   const schoolOf = new Map(schools.map((s) => [s.id, s.name]));
   page(res, { title: "People", body: `<h1 class="lg-h1">Find people</h1>
 <p>People show as their id, first name and family initial only. Emails, usernames, PINs and full names stay in UMS.</p>
 <form class="sa-filter" method="get" action="/admin/people">
 <label class="kp-label" for="first_name">First name starts with</label><input class="kp-input" id="first_name" name="first_name" value="${esc(name)}" maxlength="60">
+<label class="kp-label" for="email">Email or username contains</label><input class="kp-input" id="email" name="email" type="search" value="${esc(email)}" maxlength="254" autocapitalize="none" spellcheck="false">
 <label class="kp-label" for="school_id">School</label><select class="kp-input" id="school_id" name="school_id"><option value="">Any</option>
 ${schools.map((s) => `<option value="${s.id}"${s.id === schoolId ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
 <label class="kp-label" for="role">Role</label><select class="kp-input" id="role" name="role"><option value="">Any</option>
@@ -1012,7 +1062,7 @@ ${Object.entries(ROLE).map(([k, v]) => `<option value="${k}"${k === role ? " sel
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Find</button></form>
 <form class="sa-filter" method="get" action="/admin/people"><label class="kp-label" for="id">Or a person id</label><input class="kp-input" id="id" name="id" maxlength="36">
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Open</button></form>
-${!searched ? `<p class="lg-small">Pick a school, or type at least 2 letters of a first name.</p>`
+${!searched ? `<p class="lg-small">Pick a school, type at least 2 letters of a first name, or at least 3 characters of an email or username.</p>`
   : people.length ? `<p class="lg-small">${people.length}${people.length === 200 ? "+" : ""} found.</p><div class="lg-tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Id</th><th scope="col">Roles</th><th scope="col">Status</th><th scope="col">Sign-in</th></tr></thead><tbody>
 ${people.map((p) => `<tr><td><a href="/admin/people/${p.person_id}">${esc(p.name)}</a></td><td><code>${esc(p.person_id)}</code></td>
 <td>${esc(p.memberships.map((m) => `${ROLE[m.role] ?? m.role}${m.status !== "active" ? ` (${m.status})` : ""}${schoolId ? "" : `, ${schoolOf.get(m.school_id) ?? "personal"}`}`).join("; "))}${p.children ? `${p.memberships.length ? "; " : ""}Guardian of ${p.children}` : ""}</td>
