@@ -56,6 +56,15 @@ to see the real sign-in pages and the real answers. The stand-in app is a test h
 it has a "Join your class" link and a sign-up link that real apps must **not** copy (rule 2
 in [06-rules.md](06-rules.md)).
 
+## The test school on live UMS
+
+For a manual check against the real sign-in pages, live UMS has a test school,
+**BISAK (Test)** (code `bisak-test`). It has the same classes, class sizes, roles, apps and
+licensed classes as a real school, but every person in it is made up (no email, a
+`bisak-test.<id>` username and password). Ask Leroy for a few of its logins; never put them in
+a repository. Its classes and people can change when it is re-synced, so don't build
+automated tests on its ids. How it is made: [runbooks/test-school.md](../runbooks/test-school.md).
+
 ## Going live
 
 1. Leroy finishes checklist section A for your app.

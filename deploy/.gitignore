@@ -3,3 +3,4 @@ backups/
 backup/ssh/*
 !backup/ssh/README.md
 import-out/
+test-school-out/
