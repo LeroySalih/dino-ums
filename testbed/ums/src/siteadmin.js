@@ -174,7 +174,7 @@ function tabForPath(rest) {
 }
 const DONE = {
   details: "Saved.", verification: "Verification saved.", rollout: "Pilot setting saved.", agreement: "Agreement recorded.", agreement_end: "Agreement ended.",
-  app: "App saved.", revoke: "Invitation withdrawn.", classes: "Classes saved.", class_new: "Class made.", class_saved: "Class saved.",
+  app: "App saved.", revoke: "Invitation withdrawn.", classes: "Classes saved.", class_new: "Class made.", imported: "Imported.", class_saved: "Class saved.",
   class_off: "Class disabled.", class_on: "Class enabled again.", user_new: "User made. Give them their login and password.", user_saved: "Saved.",
   password_set: "New password set.", password_email: "Password email sent.", login_on: "Login switched on.", login_off: "Login switched off.",
   membership: "Membership changed.", role_added: "Role added.", member_added: "Added to the class.", join_approved: "Let into the class.", join_rejected: "Request turned down.", member_removed: "Taken out of the class.",
@@ -206,7 +206,8 @@ siteAdmin.get("/admin/schools/:id", handle(async (req, res) => {
   const base = `/admin/schools/${s.id}`;
   const csrf = csrfField(req) + hidden("tab", tab);
   const done = req.query.done === "email_check" ? `Email check sent${req.query.to ? ` to ${req.query.to}` : ""}.`
-    : req.query.done === "invite" ? `Invitation sent${req.query.to ? ` to ${req.query.to}` : ""}.` : DONE[req.query.done];
+    : req.query.done === "invite" ? `Invitation sent${req.query.to ? ` to ${req.query.to}` : ""}.`
+    : req.query.done === "imported" ? `Imported: ${plural(Number.parseInt(req.query.added, 10) || 0, "person", "people")} added to the class.` : DONE[req.query.done];
   const members = Object.entries(s.members_by_role ?? {}).map(([k, n]) => `${n} ${(ROLE[k] ?? k).toLowerCase()}${n === 1 ? "" : "s"}`).join(", ") || "no members yet";
   const ctx = { req, s, r, ag, base, csrf };
   const body = await TAB_BODY[tab](ctx);
@@ -331,26 +332,32 @@ ${r.invitations.map((i) => `<tr><td>${esc(i.email)}</td><td>${esc(ROLE[i.role] ?
 </tbody></table></div>` : ""}`,
 
   classes: async ({ req, s, base, csrf }) => {
-    const status = ["active", "archived", "all"].includes(req.query.status) ? req.query.status : "active";
-    const { classes } = await op(req, "admin.read.classes", { query: { school_id: s.id, status: status === "all" ? "" : status, limit: 200 } });
-    const canMake = s.verification === "verified";
+    // A text filter over the table (Leroy, Dec 11 2026), not a Show dropdown.
+    // It works without scripts (the form reloads the page); with scripts the
+    // rows filter as you type (public/js/table-filter.js).
+    const q = String(req.query.q ?? "").trim().slice(0, 100);
+    const withDisabled = req.query.disabled === "yes" || req.query.status === "all" || req.query.status === "archived";
+    const { classes } = await op(req, "admin.read.classes", { query: { school_id: s.id, status: withDisabled ? "" : "active", q, limit: 200 } });
+    const canMake = s.verification === "verified" && s.status !== "archived";
+    const disabled = classes.filter((c) => c.status !== "active").length;
     return `<h2>Classes</h2>
-<details${classes.length ? "" : " open"}><summary>Make a class</summary>
+<details class="sa-make"${classes.length && req.query.make !== "yes" ? "" : " open"}><summary class="kp-btn kp-primary sa-summary-btn">Make a class</summary>
 ${canMake ? `<form class="kp-form" method="post" action="${base}/classes">${csrf}
 ${classFields({})}
 <button class="kp-btn kp-primary" type="submit">Make the class</button></form>
-<p class="lg-small">Add its teachers and pupils in the Class membership tab, or give pupils its join code.</p>`
-  : `<p class="kp-alert kp-alert-warning">Classes can be made here only in a verified school.</p>`}</details>
-<form class="sa-filter" method="get" action="${base}">${hidden("tab", "classes")}
-<label class="kp-label" for="cl_status">Show</label><select class="kp-input" id="cl_status" name="status">
-${[["active", "Active classes"], ["archived", "Disabled classes"], ["all", "All classes"]].map(([v, l]) => `<option value="${v}"${v === status ? " selected" : ""}>${l}</option>`).join("")}</select>
-<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Show</button></form>
-${classes.length ? `<p class="lg-small">${classes.length}${classes.length === 200 ? "+" : ""} classes.</p>
-<div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Subject</th><th scope="col">Year</th><th scope="col">Teachers</th><th scope="col">Pupils</th><th scope="col">Join code and link</th><th scope="col">Status</th><th scope="col"></th></tr></thead><tbody>
-${classes.map((c) => `<tr><td><a href="${base}/classes/${c.id}">${esc(classLabel(c))}</a></td><td>${esc(c.subject ?? "")}</td><td>${esc(c.year_group ?? "")}</td>
+<p class="lg-small">Next you can import pupils from another class, add people in the Class membership tab, or give pupils its join code.</p>`
+  : `<p class="kp-alert kp-alert-warning">Classes can be made here only in a verified school${s.status === "archived" ? " that is not archived" : ""}.</p>`}</details>
+<form class="sa-filter" method="get" action="${base}" role="search">${hidden("tab", "classes")}
+<label class="kp-label" for="cl_q">Find a class (name, code or subject)</label><input class="kp-input" id="cl_q" name="q" type="search" value="${esc(q)}" maxlength="100" data-filter-rows="sa-class-rows" autocomplete="off">
+<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="disabled" value="yes"${withDisabled ? " checked" : ""}><span>Include disabled classes</span></label>
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Find</button></form>
+${classes.length ? `<p class="lg-small" data-filter-count="sa-class-rows" data-noun="classes">${classes.length}${classes.length === 200 ? "+" : ""} classes${disabled ? `, ${disabled} disabled` : ""}.</p>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Subject</th><th scope="col">Year</th><th scope="col">Teachers</th><th scope="col">Pupils</th><th scope="col">Join code and link</th><th scope="col">Status</th><th scope="col"></th></tr></thead><tbody id="sa-class-rows">
+${classes.map((c) => `<tr data-label="${esc([c.code, c.name, c.subject].filter(Boolean).join(" "))}"${c.status === "active" ? "" : ` class="sa-archived"`}><td><a href="${base}/classes/${c.id}">${esc(classLabel(c))}</a></td><td>${esc(c.subject ?? "")}</td><td>${esc(c.year_group ?? "")}</td>
 <td>${c.teachers}</td><td>${c.pupils}</td><td>${c.join_code ? `<code>${esc(c.join_code)}</code> ${copyBtn(joinUrl(c.join_code))}` : ""}</td><td>${c.status === "active" ? "Active" : "Disabled"}</td>
-<td><span class="sa-actions"><a class="kp-btn kp-secondary sa-small-btn" href="${base}/classes/${c.id}">Edit</a><a class="kp-btn kp-secondary sa-small-btn" href="${base}?tab=members&amp;class=${c.id}">Members</a></span></td></tr>`).join("")}
-</tbody></table></div>` : `<p>No classes${status === "archived" ? " are disabled" : ""}.</p>`}`;
+<td><span class="sa-actions"><a class="kp-btn kp-secondary sa-small-btn" href="${base}/classes/${c.id}">Edit</a><a class="kp-btn kp-secondary sa-small-btn" href="${base}?tab=members&amp;class=${c.id}">Members</a>${c.status === "active" ? `<a class="kp-btn kp-secondary sa-small-btn" href="${base}/classes/${c.id}/import">Import pupils</a>` : ""}</span></td></tr>`).join("")}
+</tbody></table></div>
+<p class="lg-small" data-filter-none="sa-class-rows" hidden>No classes match.</p>` : `<p>No classes${q ? ` match "${esc(q)}"` : ""}${!withDisabled ? ". Disabled classes are hidden: tick Include disabled classes to see them" : ""}.</p>`}`;
   },
 
   users: async ({ req, s, base, csrf }) => {
@@ -423,7 +430,7 @@ ${rows.map((m) => `<tr><td><a href="${base}/users/${m.person_id}">${esc(m.name)}
     return `<h2>Class membership</h2>${picker}
 <h3>${esc(classLabel(c))}</h3>
 ${joinLinkBox(c)}
-<p class="lg-small"><a href="${base}/classes/${c.id}">Edit the class</a></p>
+<p class="lg-small"><a href="${base}/classes/${c.id}">Edit the class</a>${c.status === "active" ? ` · <a href="${base}/classes/${c.id}/import">Import pupils from another class</a>` : ""}</p>
 <h4>Teachers</h4>${table("teacher")}
 <h4>Pupils</h4>${list.some((m) => m.status === "pending") ? `<p>Pupils who used the class link or code wait here until a teacher, or you, lets them in.</p>` : ""}${table("pupil")}
 <h3>Add people</h3>
@@ -460,7 +467,8 @@ const toTab = (req, tab, done, extra = "") => `${schoolBase(req)}?tab=${tab}${do
 
 siteAdmin.post("/admin/schools/:id/classes", handle(async (req, res) => {
   const r = await op(req, "admin.class.create", { body: { school_id: req.params.id, ...classBody(req.body) } });
-  res.redirect(303, toTab(req, "members", "class_new", `&class=${r.class.id}`));
+  // Straight on to "import pupils from another class" (Leroy, Dec 11 2026); it can be skipped.
+  res.redirect(303, `${schoolBase(req)}/classes/${r.class.id}/import?done=class_new`);
 }));
 
 /** One class: edit it, disable it or enable it again. */
@@ -474,7 +482,7 @@ siteAdmin.get("/admin/schools/:id/classes/:cid", handle(async (req, res) => {
 <h1 class="lg-h1">${esc(classLabel(c))}</h1>
 ${notice(DONE[req.query.done])}
 ${joinLinkBox(c)}
-<p>${c.status === "active" ? "Active" : "<strong>Disabled</strong>"} · ${count("teacher")} teachers, ${count("pupil")} pupils · <a href="${base}?tab=members&amp;class=${c.id}">Members</a>
+<p>${c.status === "active" ? "Active" : "<strong>Disabled</strong>"} · ${count("teacher")} teachers, ${count("pupil")} pupils · <a href="${base}?tab=members&amp;class=${c.id}">Members</a>${c.status === "active" ? ` · <a href="${here}/import">Import pupils from another class</a>` : ""}
 <br><span class="lg-small">Class id ${esc(c.id)}</span></p>
 <h2>Details</h2>
 <form class="kp-form" method="post" action="${here}">${csrf}
@@ -499,6 +507,65 @@ siteAdmin.post("/admin/schools/:id/classes/:cid/status", handle(async (req, res)
     lines: [`${classLabel(c)} is disabled. Its members and their work are kept, but nobody can join it and apps stop listing it. You can enable it again.`] })) return;
   await op(req, "admin.class.update", { params: { id: c.id }, body: { status } });
   res.redirect(303, `${schoolBase(req)}/classes/${c.id}?done=${status === "active" ? "class_on" : "class_off"}`);
+}));
+
+// --- import pupils from another class (Leroy, Dec 11 2026) --------------------------
+// Pick a class of the same school, see who would come over, confirm. Pupils
+// only by default; teachers too if ticked. People already in the class, and
+// people who have left the school, are skipped. One audit row per import.
+
+const importLabel = (c) => `${classLabel(c)}${c.status === "active" ? "" : " (disabled)"}`;
+const whoLine = (list) => `${list.slice(0, 40).map((p) => p.name).join(", ")}${list.length > 40 ? ` and ${list.length - 40} more` : ""}`;
+
+siteAdmin.get("/admin/schools/:id/classes/:cid/import", handle(async (req, res) => {
+  const c = await classAtSchool(req);
+  const base = schoolBase(req), here = `${base}/classes/${c.id}/import`;
+  const { class: cls, members } = await op(req, "admin.read.class", { params: { id: c.id } });
+  const { classes } = await op(req, "admin.read.classes", { query: { school_id: req.params.id, limit: 200 } });
+  const others = classes.filter((x) => x.id !== c.id).sort((a, b) => (a.status === b.status ? 0 : a.status === "active" ? -1 : 1));
+  const pupils = members.filter((m) => m.role === "pupil" && m.status === "active").length;
+  const done = req.query.done === "imported"
+    ? `Imported: ${plural(Number(req.query.added) || 0, "person", "people")} added.` : DONE[req.query.done];
+  page(res, { title: `Import pupils into ${classLabel(c)}`, body: `<p class="lg-small"><a href="${base}?tab=classes">${esc(await schoolName(req))}: classes</a></p>
+<h1 class="lg-h1">Import pupils into ${esc(classLabel(c))}</h1>
+${notice(done)}
+<p>${esc(classLabel(c))} has ${plural(pupils, "pupil")} now. Choose a class at this school to copy its pupils from. You see who comes over before anything changes.
+Pupils already in this class, and pupils who have left the school, are skipped. Nobody is taken out of either class.</p>
+${cls.status !== "active" ? `<p class="kp-alert kp-alert-warning">This class is disabled. Enable it before importing people into it.</p>`
+  : others.length ? `<form class="kp-form" method="post" action="${here}">${csrfField(req)}
+<div class="kp-field"><label class="kp-label" for="imp_from">Import from</label><select class="kp-input" id="imp_from" name="from_class_id" required>
+<option value="">Choose a class</option>
+${others.map((x) => `<option value="${x.id}"${x.id === req.query.from ? " selected" : ""}>${esc(importLabel(x))}: ${plural(x.pupils, "pupil")}${x.teachers ? `, ${plural(x.teachers, "teacher")}` : ""}</option>`).join("")}</select></div>
+<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="teachers" value="yes"><span>Import its teachers too</span></label>
+<button class="kp-btn kp-primary" type="submit">See who would be imported</button></form>`
+  : `<p>There is no other class at this school to import from.</p>`}
+<p><a class="kp-btn kp-secondary lg-inline-btn" href="${base}?tab=members&amp;class=${c.id}">${req.query.done === "class_new" ? "Skip this: go to the class's members" : "Go to the class's members"}</a></p>` });
+}));
+
+siteAdmin.post("/admin/schools/:id/classes/:cid/import", handle(async (req, res) => {
+  const c = await classAtSchool(req);
+  const here = `${schoolBase(req)}/classes/${c.id}/import`;
+  const from = String(req.body.from_class_id ?? "");
+  if (!UUID.test(from)) return problem(res, { text: "Choose a class to import from.", back: here });
+  const roles = req.body.teachers === "yes" ? ["pupil", "teacher"] : ["pupil"];
+  const plan = await op(req, "admin.read.class_import", { params: { id: c.id }, query: { from_class_id: from, roles } });
+  const pupils = plan.to_add.filter((p) => p.role === "pupil"), teachers = plan.to_add.filter((p) => p.role === "teacher");
+  const skipped = [plan.already_in ? `${plural(plan.already_in, "person", "people")} already in ${classLabel(c)}` : "",
+    plan.not_at_school ? `${plural(plan.not_at_school, "person", "people")} no longer at the school in that role` : ""].filter(Boolean);
+  if (plan.class.status !== "active") return problem(res, { status: 409, text: "This class is disabled. Enable it before importing people into it.", back: `${schoolBase(req)}/classes/${c.id}` });
+  if (!plan.to_add.length) {
+    return problem(res, { status: 200, title: "Nobody to import", back: `${here}?from=${from}`,
+      text: `Nobody new to import from ${importLabel(plan.from_class)}${skipped.length ? `: ${skipped.join(" and ")} skipped` : roles.length > 1 ? ": it has no pupils or teachers" : ": it has no pupils"}.` });
+  }
+  if (confirmFirst(req, res, { title: `Import into ${classLabel(c)}?`, back: `${here}?from=${from}`, button: `Import ${plural(plan.to_add.length, "person", "people")}`, lines: [
+    `From ${importLabel(plan.from_class)} into ${classLabel(c)}: ${[pupils.length ? plural(pupils.length, "pupil") : "", teachers.length ? plural(teachers.length, "teacher") : ""].filter(Boolean).join(" and ")}.`,
+    ...(pupils.length ? [`Pupils: ${whoLine(pupils)}`] : []),
+    ...(teachers.length ? [`Teachers: ${whoLine(teachers)}`] : []),
+    ...(skipped.length ? [`Skipped: ${skipped.join("; ")}.`] : []),
+    `They stay in ${classLabel(plan.from_class)} too. You can take anyone out again in the Class membership tab.`,
+  ] })) return;
+  const r = await op(req, "admin.class.import_members", { params: { id: c.id }, body: { from_class_id: from, roles } });
+  res.redirect(303, `${schoolBase(req)}?tab=members&done=imported&added=${r.added}&class=${c.id}`);
 }));
 
 /** The class in the URL, if it belongs to the school in the URL (or a 404). */
