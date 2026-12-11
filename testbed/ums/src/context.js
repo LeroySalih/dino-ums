@@ -10,6 +10,7 @@
 import { schoolOpen } from "./pilot.js";
 import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
 import { audit } from "./people.js";
+import { archivedOnly, cutOffByArchive } from "./archive.js";
 
 const fail = (status, code, message, details) => Object.assign(new Error(message), { status, code }, details ? { details } : {});
 
@@ -23,7 +24,13 @@ export async function contextFor(db, { accountId, appCode, groupId }) {
   if (appRow?.data_mode === "no_personal_data") throw fail(403, "app_holds_no_personal_data", "This app does not sign people in through UMS");
   const persons = (await db.query(
     `select p.* from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP}`, [accountId])).rows;
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP} and not ${cutOffByArchive("p")}`, [accountId])).rows;
+  // Archived school (Leroy, Dec 11 2026): its people have nothing to sign in to,
+  // unless they are also in another school.
+  if (!persons.length || (groupId && !persons.some((p) => p.group_id === groupId))) {
+    const archived = await archivedOnly(db, accountId, groupId);
+    if (archived) throw fail(403, "school_archived", "This account's school has been archived, so it can't sign in to apps. Ask the school.");
+  }
   if (!groupId) {
     if (!persons.length) throw fail(403, "no_school", "This account is not in a verified school. Teachers join through their school's invitation.");
     if (persons.length !== 1) throw fail(409, "group_required", `This account is in ${persons.length} groups; send group_id`);

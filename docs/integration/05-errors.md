@@ -16,6 +16,7 @@ Replace `<app>` with your app's name.
 | 403 | `account_not_active` | Account suspended or closed | "Your account is switched off. Ask your school." |
 | 403 | `app_holds_no_personal_data` | The app is set up in UMS as a no-personal-data app | Setup fault. Tell Leroy. |
 | 403 | `no_school` | Not in any verified school | "Your account isn't in a school that uses mr-salih.org apps." |
+| 403 | `school_archived` | Their only school was archived (it left, or was a test school) | "Your school no longer uses mr-salih.org apps. Ask your school." |
 | 403 | `not_in_group` | The `group_id` you sent isn't one of theirs | Show the group picker again. |
 | 409 | `group_required` | Several groups, none chosen | Show the group picker. |
 | 403 | `school_data_expired` | Agreement ended over 12 months ago | "Your school's account has closed." |
