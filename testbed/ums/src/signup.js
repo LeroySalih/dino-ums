@@ -27,7 +27,7 @@ import { audit } from "./people.js";
 import { acceptInvitation, findInvitation } from "./invitations.js";
 import { joinClass } from "./classes.js";
 import { agreeBox, footer, parseAgree, recordAcceptance, DINO_CSS_V, SIGNUP_CSS_V } from "./legal.js";
-import { createWebSession, readWebSession, safeNext } from "./websession.js";
+import { createWebSession, landingAfterSignIn, readWebSession, safeNext } from "./websession.js";
 import { requirePupilData } from "./agreements.js";
 import { schoolOpen } from "./pilot.js";
 import { appForClient } from "./apps.js";
@@ -351,11 +351,16 @@ signup.get("/callback", async (req, res) => {
 
   // Signing in to UMS's own pages (/account, /school/...): no sign-up here.
   if (session.kind === "web") {
-    const acc = (await pool.query(`select id, status from account where keycloak_sub = $1`, [payload.sub])).rows[0];
+    const acc = (await pool.query(`select id, status, is_platform_admin from account where keycloak_sub = $1`, [payload.sub])).rows[0];
     if (!acc || acc.status !== "active") return messagePage(res, { status: 403, title: "No account here",
       text: "That sign-in has no mr-salih.org school account, or it can't be used right now." });
     await createWebSession(pool, res, { accountId: acc.id, ip: req.ip, kcSid: payload.sid ?? null });
-    return res.redirect(303, safeNext(session.next_path));
+    const adminSchoolIds = (await pool.query(
+      `select distinct s.id from person p join membership m on m.person_id = p.id and m.status = 'active' and m.role = 'school_admin'
+         join school s on s.id = m.school_id and not s.is_personal
+        where p.account_id = $1 and p.status = 'active'`, [acc.id])).rows.map((r) => r.id);
+    const hasNotices = (await pool.query(`select 1 from account_notice where account_id = $1 and seen_at is null limit 1`, [acc.id])).rowCount > 0;
+    return res.redirect(303, landingAfterSignIn(session.next_path, { isPlatformAdmin: acc.is_platform_admin === true, adminSchoolIds, hasNotices }));
   }
 
   let result;
