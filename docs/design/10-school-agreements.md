@@ -249,6 +249,7 @@ decided the school chooses those classes in UMS, not in each app:
 
 Database Practice (`db-sim`) and Kerf (`kerf-sabre`) are approved apps
 (migration 019), off at every school until its admin switches them on. UMS
-maps a Keycloak client to an app through `app.keycloak_client_id` (`UMS_APPS`
-still wins where set), so the site admin adds future apps at `/admin/apps`
+maps a Keycloak client to an app through `app.keycloak_client_id`; `UMS_APPS`
+only maps clients the table doesn't name (Dec 9 2026: the table wins, so a stale
+`.env` entry can't send a client to the wrong app), so the site admin adds future apps at `/admin/apps`
 ("Add an app") or with the connector's `add_app`, with no code change.

@@ -56,14 +56,18 @@ test("a school lists them (off until its admin switches them on)", async () => {
   }
 });
 
-test("Keycloak client -> app: UMS_APPS first, then the app table; unknown clients get null", async () => {
+test("Keycloak client -> app: the app table first, then UMS_APPS; unknown clients get null", async () => {
   assert.equal(await appForClient(pool, "db-sim"), "db-sim");
   assert.equal(await appForClient(pool, "kerf-sabre"), "kerf-sabre");
   assert.equal(await appForClient(pool, "no-such-client"), null);
   assert.equal(await appForClient(pool, "ums-backend"), null, "UMS's own client is not an app");
   const saved = { ...config.apps };
   config.apps["db-sim"] = "dino";
-  try { assert.equal(await appForClient(pool, "db-sim"), "dino"); } finally { for (const k of Object.keys(config.apps)) delete config.apps[k]; Object.assign(config.apps, saved); }
+  config.apps["env-only"] = "dino";
+  try {
+    assert.equal(await appForClient(pool, "db-sim"), "db-sim", "the table wins over UMS_APPS (Dec 9 2026)");
+    assert.equal(await appForClient(pool, "env-only"), "dino");
+  } finally { for (const k of Object.keys(config.apps)) delete config.apps[k]; Object.assign(config.apps, saved); }
 });
 
 test("return URLs: https only (http for localhost), always end with /", () => {

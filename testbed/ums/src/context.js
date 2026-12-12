@@ -1,0 +1,75 @@
+// Who gets a context token (POST /v1/context), kept apart from the HTTP route
+// so the checks can be tested without Keycloak.
+//
+// The checks, in order: the app signs people in at all, the account has an
+// active person in a verified (or pilot) school group, the school's data
+// agreement allows it, and the school has switched the app on. Which classes
+// an app's licence covers (GET /v1/me/classes `licensed`) is NOT one of the
+// checks: the app reads it after sign-in, so staff and pupils whose classes are
+// all uncovered still get a token (docs/integration).
+import { schoolOpen } from "./pilot.js";
+import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
+import { audit } from "./people.js";
+import { archivedOnly, cutOffByArchive } from "./archive.js";
+
+const fail = (status, code, message, details) => Object.assign(new Error(message), { status, code }, details ? { details } : {});
+
+export const SCHOOL_GROUP = `g.kind in ('school','organisation') and exists (select 1 from school vs where vs.group_id = g.id
+  and ${schoolOpen("vs")} and not vs.is_personal and vs.status = 'active')`;
+
+/** The person, group and data state an account signs in to `appCode` as; throws a refusal otherwise. */
+export async function contextFor(db, { accountId, appCode, groupId }) {
+  // An app that handles no personal data never gets a person from UMS.
+  const appRow = (await db.query(`select data_mode from app where code = $1`, [appCode])).rows[0];
+  if (appRow?.data_mode === "no_personal_data") throw fail(403, "app_holds_no_personal_data", "This app does not sign people in through UMS");
+  const persons = (await db.query(
+    `select p.* from person p join "group" g on g.id = p.group_id
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP} and not ${cutOffByArchive("p")}`, [accountId])).rows;
+  // Archived school (Leroy, Dec 11 2026): its people have nothing to sign in to,
+  // unless they are also in another school.
+  if (!persons.length || (groupId && !persons.some((p) => p.group_id === groupId))) {
+    const archived = await archivedOnly(db, accountId, groupId);
+    if (archived) throw fail(403, "school_archived", "This account's school has been archived, so it can't sign in to apps. Ask the school.");
+  }
+  if (!groupId) {
+    if (!persons.length) throw fail(403, "no_school", "This account is not in a verified school. Teachers join through their school's invitation.");
+    if (persons.length !== 1) throw fail(409, "group_required", `This account is in ${persons.length} groups; send group_id`);
+    groupId = persons[0].group_id;
+  }
+  const person = persons.find((p) => p.group_id === groupId);
+  if (!person) throw fail(403, "not_in_group", "This account has no active person in that group");
+
+  // The school's data agreement (docs/design/10-school-agreements.md). Staff
+  // can sign in without one (to set up and sign); pupils and parents can't.
+  // Read-only after it ends: everyone signs in, apps must not write.
+  const dataState = await agreementState(db, groupId);
+  if (dataState.state === "expired") throw Object.assign(fail(403, "school_data_expired", "This school's data agreement ended over a year ago"), { person, groupId });
+  const staff = (await db.query(
+    `select 1 from membership where person_id = $1 and status = 'active' and role <> 'pupil'
+     union all select 1 from group_role where person_id = $1 limit 1`, [person.id])).rowCount > 0;
+  if (!staff && dataState.state === "none") {
+    try { await requirePupilData(db, groupId); } catch (e) { throw Object.assign(e, { person, groupId }); }
+  }
+  // Only apps the school has switched on (Leroy, Dec 5 2026). The app code is
+  // in the message so a refusal says which app UMS took the client to be.
+  if (!(await appEnabledFor(db, person.id, appCode))) {
+    throw Object.assign(fail(403, "app_not_enabled", `Your school has not switched this app (${appCode}) on`, { app: appCode }), { person, groupId });
+  }
+  return { person, groupId, dataState };
+}
+
+/**
+ * Audits a refused POST /v1/context: ids and the error code only (no names,
+ * emails or tokens). action = context.refused.<code>, via_app = the app code
+ * UMS resolved, or the Keycloak client id when it resolved none.
+ */
+export async function auditContextRefusal(db, { err, accountId, appCode, clientId, person, groupId }) {
+  const code = String(err?.code ?? "error").replace(/[^a-z0-9_]/gi, "").slice(0, 60) || "error";
+  await audit(db, {
+    actorAccount: accountId ?? null, actorPerson: person?.id ?? null, capacity: null,
+    via: String(appCode ?? clientId ?? "").slice(0, 80) || null, groupId: groupId ?? person?.group_id ?? null,
+    action: `context.refused.${code}`, targetType: "app",
+    after: { code, status: err?.status ?? null, app: appCode ?? null, client: clientId ?? null },
+    outcome: "refused",
+  });
+}
