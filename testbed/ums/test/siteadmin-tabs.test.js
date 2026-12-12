@@ -13,7 +13,7 @@ const { pool } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
 const { web } = await import("../src/web.js");
 const { siteAdmin } = await import("../src/siteadmin.js");
-const { admin, _setAdminKeycloak } = await import("../src/admin.js");
+const { admin, adminOp, _setAdminKeycloak } = await import("../src/admin.js");
 const { createWebSession } = await import("../src/websession.js");
 
 let base, server, n = 0;
@@ -307,11 +307,48 @@ test("class membership: add ticked pupils, see who is in the class, take one out
   assert.equal((await one(`select status from class_member where class_id = $1 and person_id = $2`, [c.id, t.pupil])).status, "left");
 });
 
-test("making logins, passwords and sign-in details have no /v1/admin route, so the Claude connector can't reach it", () => {
+test("making logins, names, PINs and sign-in details have no /v1/admin route; password resets have one", () => {
   const routes = admin.stack.filter((l) => l.route).map((l) => `${Object.keys(l.route.methods)[0]} ${l.route.path}`);
   assert.ok(routes.includes("get /classes/:id"));
   assert.ok(!routes.includes("post /people"));
-  assert.ok(!routes.some((r) => /password|names|login|staff.?email/.test(r)));
+  // Leroy, Dec 12 2026: the Claude connector may reset passwords (email link or set), never PINs.
+  assert.deepEqual(routes.filter((r) => /password/.test(r)), ["post /people/:id/password"]);
+  assert.ok(!routes.some((r) => /names|login|staff.?email|pin/.test(r)));
+});
+
+test("connector password reset: email or set, never a PIN; answers id + short name only; audited without the password", async () => {
+  const t = await school();
+  const me = await account({ admin: true });
+  const run = (pid, body) => adminOp("admin.person.reset_password", { accountId: me.id, via: "ums-admin", params: { id: pid }, body });
+  const p = await one(`select a.keycloak_sub, a.email from person pe join account a on a.id = pe.account_id where pe.id = $1`, [t.teacher]);
+
+  const set = await run(t.teacher, { method: "set", password: "bisak-pass-9", temporary: false });
+  assert.deepEqual(set, { person: { person_id: t.teacher, name: "Tess H." }, ok: true, method: "set", temporary: false });
+  assert.deepEqual(kc.calls.at(-1), ["password", p.keycloak_sub, "bisak-pass-9", false]);
+  // temporary defaults to true, as on the web page.
+  assert.equal((await run(t.teacher, { method: "set", password: "bisak-pass-9" })).temporary, true);
+  const sent = await run(t.teacher, { method: "email" });
+  assert.equal(sent.method, "email");
+  assert.deepEqual(kc.calls.at(-1), ["email", p.keycloak_sub]);
+  for (const r of [set, sent]) assert.doesNotMatch(JSON.stringify(r), new RegExp(`Hiddenname|bisak-pass|${p.email}|${p.keycloak_sub}`));
+
+  const rows = (await pool.query(`select * from audit_log where action = 'admin.person.reset_password' and target_id = $1 order by id`, [t.teacher])).rows;
+  assert.equal(rows.length, 3);
+  assert.ok(rows.every((r) => r.via_app === "ums-admin" && r.outcome === "ok"));
+  assert.doesNotMatch(JSON.stringify(rows), /bisak-pass|Hiddenname/);
+
+  // No PINs, no short or too-long passwords, not your own login, not a site admin's password.
+  await assert.rejects(run(t.pupil, { method: "pin" }), (e) => e.status === 400);
+  await assert.rejects(run(t.teacher, { method: "set", password: "short" }), (e) => e.status === 400);
+  await assert.rejects(run(t.teacher, { method: "set", password: "x".repeat(129) }), (e) => e.status === 400);
+  const mine = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Me','Admin') returning id`, [me.id, t.groupId])).id;
+  await assert.rejects(run(mine, { method: "set", password: "bisak-pass-9" }), (e) => e.code === "self");
+  const other = await account({ admin: true });
+  const otherP = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Other','Admin') returning id`, [other.id, t.groupId])).id;
+  await assert.rejects(run(otherP, { method: "set", password: "bisak-pass-9" }), (e) => e.code === "platform_admin");
+  assert.equal((await run(otherP, { method: "email" })).method, "email");
+  const refused = await one(`select * from audit_log where action = 'admin.person.reset_password' and outcome = 'refused' order by id desc limit 1`);
+  assert.doesNotMatch(JSON.stringify(refused), /bisak-pass/);
 });
 
 test("user page shows a staff member's email, never a pupil's or a guardian's; the audit keeps no email", async () => {

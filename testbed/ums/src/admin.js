@@ -156,7 +156,8 @@ function route(action, handler, { status = 200 } = {}) {
 /**
  * An action for UMS's own site admin pages only, with no /v1/admin route, so
  * the Claude connector can't reach it: making logins, changing names and
- * passwords (Leroy, Dec 3: no login creation or PIN resets through Claude).
+ * passwords (Leroy, Dec 3: no login creation or PIN resets through Claude;
+ * Dec 12: password resets, but not PINs, are also POST /people/:id/password).
  */
 function webOnly(action, handler) {
   if (ops.has(action)) throw new Error(`admin action ${action} defined twice`);
@@ -811,9 +812,9 @@ webOnly("admin.person.update", async (db, req, a) => {
  *   set:   the site admin types a new password (temporary unless told otherwise),
  *   pin:   a new pupil-card PIN, returned once for the site admin to pass on.
  */
-webOnly("admin.person.password", async (db, req, a) => {
+async function passwordHelp(db, req, a, methods) {
   const id = uuid(req.params.id, "person id");
-  const method = oneOf(req.body?.method, "method", ["email", "set", "pin"], { required: true });
+  const method = oneOf(req.body?.method, "method", methods, { required: true });
   const p = await loginOf(db, id);
   Object.assign(a, { targetType: "person", targetId: id, groupId: p.group_id });
   if (p.account_id === req.adminAccountId) throw fail(409, "self", "Change your own password from your account, not here");
@@ -832,14 +833,34 @@ webOnly("admin.person.password", async (db, req, a) => {
     return { ok: true, method, username: r.username, pin: r.pin };
   }
   const pw = String(req.body?.password ?? "");
-  if (pw.length < 8) throw fail(400, "bad_request", "The new password needs at least 8 characters.");
+  if (pw.length < 8 || pw.length > 128) throw fail(400, "bad_request", "The new password needs 8 to 128 characters.");
   const login = String(p.email ?? p.username ?? "").toLowerCase();
   if (pw.toLowerCase() === login || pw.toLowerCase() === login.split("@")[0]) throw fail(400, "bad_request", "The password can't be the login.");
   const temporary = req.body?.temporary !== false;
   await kcUsers.setPassword(p.keycloak_sub, pw, { temporary });
   a.after = { method, temporary };
   return { ok: true, method, temporary };
-});
+}
+webOnly("admin.person.password", (db, req, a) => passwordHelp(db, req, a, ["email", "set", "pin"]));
+
+/**
+ * The same password help for the Claude connector (Leroy, Dec 12 2026: reset
+ * passwords from Claude). Only email and set: a new PIN would have to come
+ * back to Claude with the pupil-card username, and nothing here returns a
+ * login, a PIN or the password. A platform admin's password can't be set
+ * here (an email link is fine). The answer names the person as id + "Sara A.".
+ */
+admin.post("/people/:id/password", route("admin.person.reset_password", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  Object.assign(a, { targetType: "person", targetId: id });
+  if (req.body?.method === "set") {
+    const r = (await db.query(`select acc.id, acc.is_platform_admin from person p join account acc on acc.id = p.account_id where p.id = $1`, [id])).rows[0];
+    if (r?.is_platform_admin && r.id !== req.adminAccountId) throw fail(409, "platform_admin", "A site admin's password can't be set from Claude. Email them a link instead, or use the site admin pages.");
+  }
+  const r = await passwordHelp(db, req, a, ["email", "set"]);
+  const person = (await db.query(`select id as person_id, short_name(given_name, family_name) as name from person where id = $1`, [id])).rows[0];
+  return { person, ...r };
+}));
 
 // --- sign-in details: web pages only ---------------------------------------------
 //
