@@ -38,7 +38,7 @@ Claude ──HTTPS──> Caddy ──> ums-mcp ──(admin's own token)──>
 | Overview | `ums_overview` |
 | Groups and schools | `list_groups`, `get_group`, `list_schools`, `create_school`, `set_school_verification` |
 | Classes | `list_classes`, `create_class`, `update_class`, `add_class_member`, `import_class_members`, `remove_class_member` |
-| People | `list_people`, `get_person`, `list_memberships`, `change_membership`, `add_membership`, `set_account_status`, `remove_person` |
+| People | `list_people`, `get_person`, `list_memberships`, `change_membership`, `add_membership`, `set_account_status`, `reset_password`, `remove_person` |
 | Guardians | `list_guardianships`, `link_guardian`, `set_guardianship_status` |
 | Plans | `list_plans`, `set_group_plan` |
 | Reporting | `activity_summary`, `audit_log`, `migration_status` |
@@ -53,6 +53,15 @@ their solo or personal group if nobody else is in it. Their login is deleted
 only if it has no other person, and it refuses when the group has billing
 history or a licence, when they are the last owner of a group with other people,
 or when the login is a platform admin's or the caller's own.
+
+`reset_password` (Leroy, Dec 12 2026) runs the same checks as the site admin
+page's Password section: `method: "email"` has Keycloak email a link to choose a
+new password; `method: "set"` sets the password you give (8 to 128 characters,
+`temporary` true by default, so they choose their own at the next sign-in). It
+refuses your own login, a login that isn't active, and setting a platform
+admin's password (an email link is fine). The answer is the person's id and
+short name only, never the login or the password, and the audit row
+(`admin.person.reset_password`) keeps only the method and whether it was temporary.
 
 Not here on purpose: creating logins (it would need an email or a PIN to pass
 through Claude), resetting PINs, granting platform admin (use

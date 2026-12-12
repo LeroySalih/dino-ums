@@ -242,6 +242,17 @@ export function registerTools(server, ums) {
       ? ums("POST", `/people/${a.person_id}/remove`, { body: { confirm: true } })
       : ums("GET", `/people/${a.person_id}/removal`));
 
+  tool("reset_password", "Reset a person's password",
+    "Password help for one person's login. method email: UMS's sign-in service emails them a link to choose a new password (logins with an email only); "
+    + "their old password works until they do. method set: sets the password you give (8 to 128 characters, not the login itself); "
+    + "temporary (default true) makes them choose their own at their next sign-in. Pupil-card PINs can't be reset here (site admin pages only). "
+    + "Refuses the caller's own login, a login that is not active, and setting a site admin's password. "
+    + "The result names the person as id and short name only; it never shows the login or the password. Confirm the person with the user first.",
+    { person_id: id("Person"), method: z.enum(["email", "set"]),
+      password: z.string().min(8).max(128).optional().describe("The new password, for method set"),
+      temporary: z.boolean().optional().describe("For method set: true (default) makes them choose a new one at next sign-in") },
+    DESTRUCTIVE, ({ person_id, ...body }) => ums("POST", `/people/${person_id}/password`, { body }));
+
   // --- guardians -------------------------------------------------------------
 
   tool("list_guardianships", "List guardianships", "Guardian-pupil links in a group or for one person, as ids and short names.",
