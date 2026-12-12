@@ -156,7 +156,7 @@ invitation to the same email and school replaces the old link.
 
 | Method | Path | Who |
 |---|---|---|
-| POST | `/v1/schools/{id}/invitations` | `{ email, role? }` (teacher, school_admin, technician). Returns `invite_url` when UMS couldn't email it. |
+| POST | `/v1/schools/{id}/invitations` | `{ email, role? }` (teacher, school_admin, technician, librarian). Returns `invite_url` when UMS couldn't email it. |
 | GET | `/v1/schools/{id}/invitations` | School admin |
 | DELETE | `/v1/invitations/{id}` | School admin: withdraw |
 | POST | `/v1/invitations/{token}/accept` | Keycloak token, for apps that show the link themselves |

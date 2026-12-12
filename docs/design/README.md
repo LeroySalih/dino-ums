@@ -30,7 +30,7 @@ DINO and UMS both say "group", and they mean different things. In these docs:
 | **School** | A school inside a group. A standalone school is a group with one school. |
 | **Class** | A teaching group inside a school. **DINO calls these "groups"** (`groups.group_id`, e.g. `25-7A-DT`). |
 | **Person** | One account inside one group. Apps key all their data on `person_id`. |
-| **Membership** | A person's role at a school (teacher, pupil, school admin, technician), with a status. |
+| **Membership** | A person's role at a school (teacher, pupil, school admin, technician, librarian), with a status. |
 | **Guardianship** | A link from a parent's person to a pupil's person in the same group. |
 | **Capacity** | The single role a person is acting in for one request, e.g. "teacher of class X" or "guardian of pupil Y". |
 

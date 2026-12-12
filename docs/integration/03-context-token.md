@@ -54,6 +54,7 @@ if you log the decision, log which capacity allowed it.
 | `pupil` | `school`, `classes` | A pupil in these classes. |
 | `school_admin` | `school` | Runs this school. |
 | `technician` | `school` | Staff, no classes. |
+| `librarian` | `school` | Staff, no classes (added Dec 10 2026). What a librarian may do in your app is your app's choice: by default treat it like `technician`. |
 | `guardian` | `pupils` (person ids) | Parent of these pupils. |
 | `group_owner`, `group_admin`, `group_billing` | none | Runs (or pays for) the whole group (trust). |
 

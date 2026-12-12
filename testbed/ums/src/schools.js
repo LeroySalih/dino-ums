@@ -25,7 +25,7 @@ export async function schoolAccess(db, ctx, schoolId) {
   const admin = caps.find((c) => c.r === "school_admin" && c.school === s.id)
     ? `school_admin:school:${s.id}` : caps.find((c) => c.r === "group_owner" || c.r === "group_admin")?.r ?? null;
   if (admin) return { school: s, role: "admin", capacity: admin };
-  if (caps.some((c) => ["teacher", "technician"].includes(c.r) && c.school === s.id)) return { school: s, role: "staff", capacity: `staff:school:${s.id}` };
+  if (caps.some((c) => ["teacher", "technician", "librarian"].includes(c.r) && c.school === s.id)) return { school: s, role: "staff", capacity: `staff:school:${s.id}` };
   return { school: s, role: null, capacity: null };
 }
 

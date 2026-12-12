@@ -96,7 +96,7 @@ const passwordHelp = (l) => {
   return { email, pin: !email && (l.keycloak ? l.keycloak.credentials.some((c) => c.type === "pupil-pin") : l.methods.some((m) => m.startsWith("Pupil card"))) };
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ROLE = { school_admin: "School admin", teacher: "Teacher", technician: "Technician", pupil: "Pupil", guardian: "Guardian" };
+const ROLE = { school_admin: "School admin", teacher: "Teacher", technician: "Technician", librarian: "Librarian", pupil: "Pupil", guardian: "Guardian" };
 const LICENCE = { active: "Active", trial: "Trial", past_due: "Payment overdue", paused: "Paused", lapsed: "Lapsed" };
 const HOW = { paddle: "Paid (Paddle)", trial: "Free trial", admin: "Set by site admin", default: "Default" };
 const ENDED = { trial_ended: "trial ended", trial_converted: "trial became paid", paid: "replaced by a paid plan", paddle_canceled: "cancelled in Paddle",
@@ -386,7 +386,7 @@ ${classChoiceSection(s, lc.apps, lc.classes, csrf, `${base}/licensed-classes`)}`
 ${!isSchoolOpen(s) ? `<p class="kp-alert kp-alert-warning">Verify the school, or start its pilot, before inviting staff.</p>` : `<form class="kp-form" method="post" action="${base}/invitations">${csrf}
 <div class="kp-field"><label class="kp-label" for="inv_email">Email (on the school's domain where it has one)</label><input class="kp-input" id="inv_email" name="email" type="email" required maxlength="200"></div>
 <div class="kp-field"><label class="kp-label" for="inv_role">Role</label><select class="kp-input" id="inv_role" name="role">
-<option value="school_admin">School admin</option><option value="teacher">Teacher</option><option value="technician">Technician</option></select></div>
+<option value="school_admin">School admin</option><option value="teacher">Teacher</option><option value="technician">Technician</option><option value="librarian">Librarian</option></select></div>
 <button class="kp-btn kp-primary" type="submit">Send the invitation</button></form>`}
 ${r.invitations.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Expires</th><th scope="col"></th></tr></thead><tbody>
 ${r.invitations.map((i) => `<tr><td>${esc(i.email)}</td><td>${esc(ROLE[i.role] ?? i.role)}</td><td>${esc(i.status)}${i.status === "open" && !i.sent ? " (not emailed)" : ""}</td><td>${day(i.expires_at)}</td>
@@ -442,7 +442,7 @@ ${s.verification !== "verified" ? `<p class="kp-alert kp-alert-warning">People c
 <div class="kp-field"><label class="kp-label" for="u_given">First name</label><input class="kp-input" id="u_given" name="given_name" required maxlength="80"></div>
 <div class="kp-field"><label class="kp-label" for="u_family">Family name</label><input class="kp-input" id="u_family" name="family_name" required maxlength="80"></div>
 <div class="kp-field"><label class="kp-label" for="u_role">Role</label><select class="kp-input" id="u_role" name="role">
-${["teacher", "pupil", "technician", "school_admin"].map((k) => `<option value="${k}">${ROLE[k]}</option>`).join("")}</select></div>
+${["teacher", "pupil", "technician", "librarian", "school_admin"].map((k) => `<option value="${k}">${ROLE[k]}</option>`).join("")}</select></div>
 <div class="kp-field"><label class="kp-label" for="u_login">Login: an email address, or a username (3 to 30 letters, numbers, - or _)</label><input class="kp-input" id="u_login" name="login" required maxlength="254" autocapitalize="none" spellcheck="false"></div>
 <div class="kp-field"><label class="kp-label" for="u_pw">Password (at least 8 characters)</label><input class="kp-input" id="u_pw" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="temporary" value="yes" checked><span>They choose a new password the first time they sign in</span></label>
@@ -451,7 +451,7 @@ ${["teacher", "pupil", "technician", "school_admin"].map((k) => `<option value="
 <label class="kp-label" for="u_first">First name starts with</label><input class="kp-input" id="u_first" name="first_name" value="${esc(name)}" maxlength="60">
 <label class="kp-label" for="u_email">Email or username contains</label><input class="kp-input" id="u_email" name="email" type="search" value="${esc(email)}" maxlength="254" autocapitalize="none" spellcheck="false">
 <label class="kp-label" for="u_rolef">Role</label><select class="kp-input" id="u_rolef" name="role"><option value="">Any</option>
-${["school_admin", "teacher", "technician", "pupil"].map((k) => `<option value="${k}"${k === role ? " selected" : ""}>${ROLE[k]}</option>`).join("")}</select>
+${["school_admin", "teacher", "technician", "librarian", "pupil"].map((k) => `<option value="${k}"${k === role ? " selected" : ""}>${ROLE[k]}</option>`).join("")}</select>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Show</button></form>
 ${emailShort ? `<p class="kp-alert kp-alert-warning">Type at least 3 characters of the email or username.</p>` : ""}
 ${people.length ? `<p class="lg-small">${offset ? `${offset + 1} to ${offset + people.length}` : people.length}${people.length === 200 ? "+" : ""} shown.</p>
@@ -755,9 +755,9 @@ ${here.map((m) => `<tr><td>${esc(ROLE[m.role] ?? m.role)}</td><td>${esc(m.status
 <td><span class="sa-actions">${(MOVES[m.status] ?? []).map((a) => `<form method="post" action="${me}/membership">${csrf}${hidden("membership_id", m.membership_id)}${hidden("action", a)}
 ${iconSubmit(MOVE_ICON[a], MOVE[a], `${MOVE[a]}: ${ROLE[m.role] ?? m.role}`)}</form>`).join("")}</span></td></tr>`).join("")}
 </tbody></table></div>` : "<p>None.</p>"}
-${["school_admin", "teacher", "technician", "pupil"].filter((k) => !rolesHere.has(k)).length ? `<form class="sa-filter" method="post" action="${me}/roles">${csrf}
+${["school_admin", "teacher", "technician", "librarian", "pupil"].filter((k) => !rolesHere.has(k)).length ? `<form class="sa-filter" method="post" action="${me}/roles">${csrf}
 <label class="kp-label" for="r_role">Add a role</label><select class="kp-input" id="r_role" name="role">
-${["teacher", "school_admin", "technician", "pupil"].filter((k) => !rolesHere.has(k)).map((k) => `<option value="${k}">${ROLE[k]}</option>`).join("")}</select>
+${["teacher", "school_admin", "technician", "librarian", "pupil"].filter((k) => !rolesHere.has(k)).map((k) => `<option value="${k}">${ROLE[k]}</option>`).join("")}</select>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Add</button></form>` : ""}
 
 <h2>Classes</h2>
