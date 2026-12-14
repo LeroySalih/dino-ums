@@ -147,10 +147,23 @@ export function registerTools(server, ums) {
     { school_id: id("School"), app_code: z.string().max(50), class_ids: z.array(z.string().uuid()).max(500).nullable() },
     WRITE, ({ school_id, app_code, class_ids }) => ums("PUT", `/schools/${school_id}/licensed-classes/${encodeURIComponent(app_code)}`, { body: { class_ids } }));
 
+  // --- roles per school (Leroy, Dec 14 2026) ---------------------------------------
+
+  tool("list_school_roles", "Roles a school uses",
+    "The school roles (school_admin, teacher, technician, librarian, pupil) with whether this school uses each and how many active people have it. Only the roles a school uses can be given there: by add_membership, invite_to_school, class joins and apps. school_admin is always used.",
+    { school_id: id("School") }, READ, (a) => ums("GET", `/schools/${a.school_id}/roles`));
+
+  tool("set_school_roles", "Set the roles a school uses",
+    "Sets the full list of roles the school uses (school_admin is always kept). Taking a role off ends every membership in that role at the school (people lose that role and the classes it gave them; their login and other roles stay) and withdraws open invitations for it. Putting a role back gives it back to no one. "
+    + "Without confirm it only previews when a role would go off (roles added and removed, memberships ended per role) and changes nothing: always preview, show the user, and get their yes before sending confirm: true. Adding roles only needs no confirm.",
+    { school_id: id("School"), roles: z.array(z.enum(["school_admin", "teacher", "technician", "librarian", "pupil"])).max(5),
+      confirm: z.boolean().optional().describe("true to save a list that takes roles off; leave out to preview") },
+    DESTRUCTIVE, (a) => ums("PUT", `/schools/${a.school_id}/roles`, { body: { roles: a.roles, confirm: a.confirm === true } }));
+
   // --- staff invitations ----------------------------------------------------------
 
   tool("invite_to_school", "Invite staff to a school",
-    "Invites someone by email to join a VERIFIED school as a teacher (default), school_admin, technician or librarian. This is the only way new staff accounts are made (no public teacher sign-up). They follow the link, sign up or sign in with that email, and become active staff at the school. UMS emails the link when it has email settings; otherwise the result has invite_url for you to send. The email is shown masked in results.",
+    "Invites someone by email to join a VERIFIED school as a teacher (default), school_admin, technician or librarian: only a role the school uses (list_school_roles). This is the only way new staff accounts are made (no public teacher sign-up). They follow the link, sign up or sign in with that email, and become active staff at the school. UMS emails the link when it has email settings; otherwise the result has invite_url for you to send. The email is shown masked in results.",
     { school_id: id("School"), email: z.string().email().max(254), role: z.enum(["teacher", "school_admin", "technician", "librarian"]).optional() },
     WRITE, (a) => ums("POST", "/invitations", { body: a }));
 
@@ -222,7 +235,7 @@ export function registerTools(server, ums) {
     DESTRUCTIVE, (a) => ums("POST", `/memberships/${a.membership_id}/status`, { body: { action: a.action } }));
 
   tool("add_membership", "Add a person to a school",
-    "Gives an existing person in the school's group an active role at the school. The school must be verified.",
+    "Gives an existing person in the school's group an active role at the school. The school must be verified, and use that role (list_school_roles).",
     { person_id: id("Person"), school_id: id("School"), role: z.enum(["school_admin", "teacher", "technician", "librarian", "pupil"]) },
     WRITE, (a) => ums("POST", "/memberships", { body: a }));
 

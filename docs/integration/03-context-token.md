@@ -60,6 +60,13 @@ if you log the decision, log which capacity allowed it.
 
 Other roles may be added later: ignore any `r` you don't know.
 
+**Each school chooses its roles** (Dec 14 2026). A school uses some or all of `school_admin`,
+`teacher`, `technician`, `librarian` and `pupil` (`school_admin` always). UMS gives people only
+the roles their school uses, so don't assume every school has technicians, librarians or even
+pupils. When a school switches a role off, everyone there loses it: their next token has no cap
+for it. Nothing else changes: the caps, and "staff = any role but `pupil`", mean what they did.
+Apps never add or change roles (that is UMS's job), so there is nothing to call.
+
 Example: "may this person see class X's work?"
 
 ```js

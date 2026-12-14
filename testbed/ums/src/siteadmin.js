@@ -33,6 +33,7 @@ import { classChoiceSection, coverPlan, coverStatus, coverToggle, schoolStatus }
 import { isPlaceholderVersion } from "./agreements.js";
 import { isSchoolOpen } from "./pilot.js";
 import { joinUrl } from "./classes.js";
+import { previewLines, SCHOOL_ROLES } from "./schoolroles.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -225,18 +226,18 @@ ${schools.map((s) => `<tr${s.status === "archived" ? ` class="sa-archived"` : ""
 // own page load, so it works without scripts and each change comes back to it.
 const TABS = [
   ["school", "School"], ["agreement", "Data agreement"], ["licences", "Licences"], ["apps", "Apps"],
-  ["staff", "Staff invitations"], ["classes", "Classes"], ["users", "Users"], ["members", "Class membership"],
+  ["roles", "Roles"], ["staff", "Staff invitations"], ["classes", "Classes"], ["users", "Users"], ["members", "Class membership"],
 ];
 const TAB_KEYS = new Set(TABS.map(([k]) => k));
 const tabOf = (v) => (TAB_KEYS.has(v) ? v : "school");
 /** Which tab a change under /admin/schools/:id/... returns to. */
 function tabForPath(rest) {
   const first = String(rest ?? "").split("/").filter(Boolean)[0] ?? "";
-  return { agreement: "agreement", apps: "apps", "licensed-classes": "apps", invitations: "staff", classes: "classes", users: "users", members: "members" }[first] ?? "school";
+  return { agreement: "agreement", apps: "apps", "licensed-classes": "apps", roles: "roles", invitations: "staff", classes: "classes", users: "users", members: "members" }[first] ?? "school";
 }
 const DONE = {
   details: "Saved.", verification: "Verification saved.", rollout: "Pilot setting saved.", agreement: "Agreement recorded.", agreement_end: "Agreement ended.",
-  app: "App saved.", revoke: "Invitation withdrawn.", classes: "Classes saved.", class_new: "Class made.", imported: "Imported.", class_saved: "Class saved.",
+  app: "App saved.", roles: "Roles saved.", revoke: "Invitation withdrawn.", classes: "Classes saved.", class_new: "Class made.", imported: "Imported.", class_saved: "Class saved.",
   class_off: "Class disabled.", class_on: "Class enabled again.", user_new: "User made. Give them their login and password.", user_saved: "Saved.",
   password_set: "New password set.", password_email: "Password email sent.", login_on: "Login switched on.", login_off: "Login switched off.",
   membership: "Membership changed.", role_added: "Role added.", member_added: "Added to the class.", join_approved: "Let into the class.", join_rejected: "Request turned down.", member_removed: "Taken out of the class.",
@@ -380,13 +381,28 @@ ${r.apps.map((a) => `<tr><td>${esc(a.name)}</td><td>${a.enabled ? "<strong>On</s
 ${classChoiceSection(s, lc.apps, lc.classes, csrf, `${base}/licensed-classes`)}`;
   },
 
+  // Roles per school (Leroy, Dec 14 2026; src/schoolroles.js).
+  roles: async ({ req, s, base, csrf }) => {
+    const { roles } = await op(req, "admin.read.school_roles", { params: { id: s.id } });
+    return `<h2>Roles</h2>
+<p>The roles this school uses. Only these can be given to people here: in Add a role, Make a user, staff invitations, the Claude connector and apps. School admin is always on.</p>
+<p>Switching a role off takes it away from everyone at this school who has it, and withdraws open invitations for it. You see what will change before it is saved.</p>
+<form class="kp-form" method="post" action="${base}/roles">${csrf}
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Used here</th><th scope="col">Active people</th></tr></thead><tbody>
+${roles.map((x) => `<tr><td>${esc(ROLE[x.role] ?? x.role)}${x.role === "pupil" ? "" : ` <span class="lg-small">(staff)</span>`}</td>
+<td><label class="kp-check"><input class="kp-checkbox" type="checkbox" name="role" value="${esc(x.role)}"${x.used ? " checked" : ""}${x.always_on ? " disabled" : ""} aria-label="Use the ${esc((ROLE[x.role] ?? x.role).toLowerCase())} role at ${esc(s.name)}"><span>${x.always_on ? "Always" : "Yes"}</span></label></td>
+<td>${x.active_members}</td></tr>`).join("")}
+</tbody></table></div>
+${iconSubmit("check", "Save the roles", `Save the roles for ${s.name}`, "kp-primary")}</form>`;
+  },
+
   staff: ({ s, r, base, csrf }) => `<h2>School admins and staff invitations</h2>
 <p>School admins: ${r.school_admins.length ? r.school_admins.map((p) => `<a href="${base}/users/${esc(p.person_id)}">${esc(p.name)}</a>`).join(", ") : "none yet"}.</p>
 <p>An invitation lets someone join with a login they already have, or make one. To make a login for them yourself, use the Users tab.</p>
 ${!isSchoolOpen(s) ? `<p class="kp-alert kp-alert-warning">Verify the school, or start its pilot, before inviting staff.</p>` : `<form class="kp-form" method="post" action="${base}/invitations">${csrf}
 <div class="kp-field"><label class="kp-label" for="inv_email">Email (on the school's domain where it has one)</label><input class="kp-input" id="inv_email" name="email" type="email" required maxlength="200"></div>
 <div class="kp-field"><label class="kp-label" for="inv_role">Role</label><select class="kp-input" id="inv_role" name="role">
-<option value="school_admin">School admin</option><option value="teacher">Teacher</option><option value="technician">Technician</option><option value="librarian">Librarian</option></select></div>
+${["school_admin", "teacher", "technician", "librarian"].filter((k) => r.roles.includes(k)).map((k) => `<option value="${k}"${k === "teacher" ? " selected" : ""}>${ROLE[k]}</option>`).join("")}</select></div>
 <button class="kp-btn kp-primary" type="submit">Send the invitation</button></form>`}
 ${r.invitations.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Expires</th><th scope="col"></th></tr></thead><tbody>
 ${r.invitations.map((i) => `<tr><td>${esc(i.email)}</td><td>${esc(ROLE[i.role] ?? i.role)}</td><td>${esc(i.status)}${i.status === "open" && !i.sent ? " (not emailed)" : ""}</td><td>${day(i.expires_at)}</td>
@@ -422,7 +438,7 @@ ${classes.map((c) => `<tr data-label="${esc([c.code, c.name, c.subject].filter(B
 <p class="lg-small" data-filter-none="sa-class-rows" hidden>No classes match.</p>` : `<p>No classes${q ? ` match "${esc(q)}"` : ""}${!withDisabled ? ". Disabled classes are hidden: tick Include disabled classes to see them" : ""}.</p>`}`;
   },
 
-  users: async ({ req, s, base, csrf }) => {
+  users: async ({ req, s, r, base, csrf }) => {
     const name = String(req.query.first_name ?? "").trim().slice(0, 60);
     const role = ROLE[req.query.role] && req.query.role !== "guardian" ? req.query.role : "";
     const offset = Math.max(Number.parseInt(req.query.offset ?? "0", 10) || 0, 0);
@@ -442,7 +458,7 @@ ${s.verification !== "verified" ? `<p class="kp-alert kp-alert-warning">People c
 <div class="kp-field"><label class="kp-label" for="u_given">First name</label><input class="kp-input" id="u_given" name="given_name" required maxlength="80"></div>
 <div class="kp-field"><label class="kp-label" for="u_family">Family name</label><input class="kp-input" id="u_family" name="family_name" required maxlength="80"></div>
 <div class="kp-field"><label class="kp-label" for="u_role">Role</label><select class="kp-input" id="u_role" name="role">
-${["teacher", "pupil", "technician", "librarian", "school_admin"].map((k) => `<option value="${k}">${ROLE[k]}</option>`).join("")}</select></div>
+${["teacher", "pupil", "technician", "librarian", "school_admin"].filter((k) => r.roles.includes(k)).map((k) => `<option value="${k}">${ROLE[k]}</option>`).join("")}</select></div>
 <div class="kp-field"><label class="kp-label" for="u_login">Login: an email address, or a username (3 to 30 letters, numbers, - or _)</label><input class="kp-input" id="u_login" name="login" required maxlength="254" autocapitalize="none" spellcheck="false"></div>
 <div class="kp-field"><label class="kp-label" for="u_pw">Password (at least 8 characters)</label><input class="kp-input" id="u_pw" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="temporary" value="yes" checked><span>They choose a new password the first time they sign in</span></label>
@@ -711,6 +727,7 @@ siteAdmin.get("/admin/schools/:id/users/:pid", handle(async (req, res) => {
   const help = passwordHelp(login);
   const sid = req.params.id;
   const here = r.memberships.filter((m) => m.school_id === sid);
+  const usedHere = (await op(req, "admin.read.school_roles", { params: { id: sid } })).roles.filter((x) => x.used).map((x) => x.role);
   const base = schoolBase(req), csrf = csrfField(req), me = `${base}/users/${p.person_id}`;
   const own = p.account_id === req.web.account.id;
   const MOVES = { pending: ["approve", "reject"], invited: ["reject"], active: ["suspend", "end"], suspended: ["reinstate", "end"] };
@@ -755,9 +772,9 @@ ${here.map((m) => `<tr><td>${esc(ROLE[m.role] ?? m.role)}</td><td>${esc(m.status
 <td><span class="sa-actions">${(MOVES[m.status] ?? []).map((a) => `<form method="post" action="${me}/membership">${csrf}${hidden("membership_id", m.membership_id)}${hidden("action", a)}
 ${iconSubmit(MOVE_ICON[a], MOVE[a], `${MOVE[a]}: ${ROLE[m.role] ?? m.role}`)}</form>`).join("")}</span></td></tr>`).join("")}
 </tbody></table></div>` : "<p>None.</p>"}
-${["school_admin", "teacher", "technician", "librarian", "pupil"].filter((k) => !rolesHere.has(k)).length ? `<form class="sa-filter" method="post" action="${me}/roles">${csrf}
+${["school_admin", "teacher", "technician", "librarian", "pupil"].filter((k) => usedHere.includes(k) && !rolesHere.has(k)).length ? `<form class="sa-filter" method="post" action="${me}/roles">${csrf}
 <label class="kp-label" for="r_role">Add a role</label><select class="kp-input" id="r_role" name="role">
-${["teacher", "school_admin", "technician", "librarian", "pupil"].filter((k) => !rolesHere.has(k)).map((k) => `<option value="${k}">${ROLE[k]}</option>`).join("")}</select>
+${["teacher", "school_admin", "technician", "librarian", "pupil"].filter((k) => usedHere.includes(k) && !rolesHere.has(k)).map((k) => `<option value="${k}">${ROLE[k]}</option>`).join("")}</select>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Add</button></form>` : ""}
 
 <h2>Classes</h2>
@@ -804,6 +821,13 @@ siteAdmin.post("/admin/schools/:id/users/:pid/membership", handle(async (req, re
   if (text && confirmFirst(req, res, { title: "Change the membership?", back: userPage(req, ""), lines: [text] })) return;
   await op(req, "admin.membership.change", { params: { id: String(req.body.membership_id ?? "") }, body: { action } });
   res.redirect(303, userPage(req, "membership"));
+}));
+
+siteAdmin.post("/admin/schools/:id/roles", handle(async (req, res) => {
+  const roles = [req.body.role ?? []].flat().map(String).filter((x) => SCHOOL_ROLES.includes(x));
+  const p = await op(req, "admin.school_roles.set", { params: { id: req.params.id }, body: { roles, confirm: req.body.confirm === "yes" } });
+  if (p.needs_confirm) return confirmFirst(req, res, { title: "Switch roles off?", back: `${schoolBase(req)}?tab=roles`, button: "Switch them off", lines: previewLines(p) });
+  res.redirect(303, `${schoolBase(req)}?tab=roles&done=roles`);
 }));
 
 siteAdmin.post("/admin/schools/:id/users/:pid/roles", handle(async (req, res) => {

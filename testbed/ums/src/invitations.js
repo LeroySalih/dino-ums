@@ -14,11 +14,14 @@ import { audit, ensureMembership, ensurePerson } from "./people.js";
 import { mailConfigured, send } from "./mailer.js";
 import { requireWritable } from "./agreements.js";
 import { isSchoolOpen } from "./pilot.js";
+import { requireSchoolRole, schoolRoles } from "./schoolroles.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const hash = (token) => createHash("sha256").update(token).digest("hex");
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const ROLES = ["teacher", "school_admin", "technician", "librarian"];
+/** The staff roles this school uses, so the ones people can be invited to. */
+export const invitableRoles = async (db, schoolId) => (await schoolRoles(db, schoolId)).filter((r) => ROLES.includes(r));
 export const inviteUrl = (token) => `${config.publicUrl}/signup/invite/${token}`;
 
 /** Shows j***@bisak.org: enough to recognise, not enough to harvest. */
@@ -42,6 +45,7 @@ export async function createInvitation(db, { schoolId, email, role = "teacher", 
   if (!ROLES.includes(role)) throw fail(400, "bad_role", `role must be one of ${ROLES.join(", ")}`);
   const school = (await db.query(`select * from school where id = $1 and status = 'active' and not is_personal`, [schoolId])).rows[0];
   if (!school) throw fail(404, "not_found", "No such school");
+  await requireSchoolRole(db, school.id, role);
   // Staff accounts exist only in verified schools (Leroy, Dec 5, 2026).
   if (!isSchoolOpen(school)) throw fail(403, "school_not_verified", "Verify the school (or start its pilot) before inviting staff");
   await requireWritable(db, school.group_id);

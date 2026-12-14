@@ -183,6 +183,24 @@ create table school_sign_in_method (
 
 ## 3. Roles inside a school
 
+### school_role
+
+```sql
+create table school_role (
+  school_id uuid not null references school(id) on delete cascade,
+  role      text not null check (role in ('school_admin','teacher','technician','librarian','pupil')),
+  added_at  timestamptz not null default now(),
+  primary key (school_id, role)
+);
+```
+
+The roles each school uses (Leroy, Dec 14 2026; migration 023). A new school starts with
+every role; `school_admin` can't be taken off. A trigger refuses a live membership (or an
+invitation) in a role the school doesn't use. Taking a role off (site admin Roles tab, the
+school admin's school page, or the connector's `set_school_roles`) ends every live membership
+in that role at the school, takes those people out of the classes it gave them, and withdraws
+open invitations for it (`src/schoolroles.js`). Putting a role back gives it to no one.
+
 ### membership
 
 ```sql

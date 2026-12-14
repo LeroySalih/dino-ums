@@ -25,6 +25,7 @@ import { findExport, requestTeacherExport, schoolExport, selfExport, useExport }
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 import { decideJoin } from "./classes.js";
 import { capacityForClass } from "./caps.js";
+import { previewLines, ROLE_LABEL, SCHOOL_ROLES, schoolRolesPreview, setSchoolRoles } from "./schoolroles.js";
 
 export { sweepWebSessions };
 
@@ -300,7 +301,10 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const v = currentAgreementVersion();
   const limited = await classChoiceApps(pool, school);
   const classes = limited.length ? await schoolClasses(pool, school.id) : [];
-  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", classes: "Saved. The app picks up the change within a few minutes." }[req.query.done];
+  const roleCounts = Object.fromEntries((await pool.query(
+    `select role, count(*)::int n from membership where school_id = $1 and status = 'active' group by role`, [school.id])).rows.map((r) => [r.role, r.n]));
+  const rolesOn = new Set((await pool.query(`select role from school_role where school_id = $1`, [school.id])).rows.map((r) => r.role));
+  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", roles: "Roles saved.", classes: "Saved. The app picks up the change within a few minutes." }[req.query.done];
   page(res, { title: school.name, wide: true, body: `<article class="lg-doc">
 <h1 class="lg-h1">${esc(school.name)}</h1>
 ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
@@ -338,6 +342,14 @@ ${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)
 <a href="/school/${school.id}/apps.csv">Download the list (CSV)</a></form>
 
 ${classChoiceSection(school, limited, classes, csrf)}
+<h2 id="roles">Roles</h2>
+<p>The roles your school uses. Only these can be given to people at ${esc(school.name)}. School admin is always on. Switching a role off takes it away from everyone here who has it: you see what will change before it is saved.</p>
+<form method="post" action="/school/${school.id}/roles">${csrf}
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Used</th><th scope="col">Role</th><th scope="col">Active people</th></tr></thead><tbody>
+${SCHOOL_ROLES.map((r) => `<tr><td><input type="checkbox" name="role" value="${r}" aria-label="Use the ${esc(ROLE_LABEL[r].toLowerCase())} role"${rolesOn.has(r) ? " checked" : ""}${r === "school_admin" ? " disabled" : ""}></td><td>${esc(ROLE_LABEL[r])}</td><td>${roleCounts[r] ?? 0}</td></tr>`).join("")}
+</tbody></table></div>
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Save roles</button></form>
+
 <h2>Export</h2>
 <p><a href="/school/${school.id}/export.json">Export everything</a>: people, classes, memberships, agreements and activity, as JSON. Work kept in each app is exported from that app.</p>
 </article>` });
@@ -384,6 +396,32 @@ web.post("/school/:id/apps", signedIn, async (req, res) => {
     throw e;
   }
   res.redirect(303, `/school/${acc.school.id}?done=apps`);
+});
+
+// Roles per school (Leroy, Dec 14 2026; src/schoolroles.js). Switching a role
+// off ends everyone's membership in it here, so that is confirmed first.
+web.post("/school/:id/roles", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const roles = [req.body?.role ?? []].flat().map(String).filter((r) => SCHOOL_ROLES.includes(r));
+  const back = { href: `/school/${acc.school.id}#roles`, label: "Back" };
+  try {
+    const p = await schoolRolesPreview(pool, acc.school.id, roles);
+    if (p.removed.length && req.body?.confirm !== "yes") {
+      const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
+      return page(res, { title: "Switch roles off?", body: `<article class="lg-doc"><h1 class="lg-h1">Switch roles off?</h1>
+${previewLines(p).map((l) => `<p>${esc(l)}</p>`).join("")}
+<form method="post" action="/school/${acc.school.id}/roles">${csrf}${p.roles.map((r) => `<input type="hidden" name="role" value="${r}">`).join("")}<input type="hidden" name="confirm" value="yes">
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Switch them off</button>
+<a class="kp-btn kp-secondary lg-inline-btn" href="${back.href}">Cancel</a></form></article>` });
+    }
+    await tx((db) => setSchoolRoles(db, { schoolId: acc.school.id, roles,
+      actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } }));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: back });
+    throw e;
+  }
+  res.redirect(303, `/school/${acc.school.id}?done=roles#roles`);
 });
 
 /**
