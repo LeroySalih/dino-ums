@@ -18,7 +18,7 @@ import { isSchoolOpen } from "./pilot.js";
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const hash = (token) => createHash("sha256").update(token).digest("hex");
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-export const ROLES = ["teacher", "school_admin", "technician"];
+export const ROLES = ["teacher", "school_admin", "technician", "librarian"];
 export const inviteUrl = (token) => `${config.publicUrl}/signup/invite/${token}`;
 
 /** Shows j***@bisak.org: enough to recognise, not enough to harvest. */
@@ -67,7 +67,7 @@ export async function createInvitation(db, { schoolId, email, role = "teacher", 
 /** Emails the link if UMS can send email. Marks it sent. Returns true if sent. */
 export async function sendInvitation(db, { invitation, token, school }) {
   const link = inviteUrl(token);
-  const what = invitation.role === "teacher" ? "a teacher" : invitation.role === "school_admin" ? "a school admin" : "a technician";
+  const what = invitation.role === "teacher" ? "a teacher" : invitation.role === "school_admin" ? "a school admin" : invitation.role === "librarian" ? "a librarian" : "a technician";
   const sent = await send({
     to: invitation.email,
     subject: `You're invited to join ${school.name}`,
@@ -145,7 +145,7 @@ export function invitationRoutes({ keycloakAuth, contextAuth }) {
   r.get("/v1/schools/:id/invitations", contextAuth, async (req, res) => {
     const school = (await query(`select * from school where id = $1`, [req.params.id])).rows[0];
     if (!inviteCapacity(req.ctx, school)) throw fail(403, "forbidden", "Only the school's admins can see invitations");
-    const rows = (await query(`select * from invitation where school_id = $1 and role in ('teacher','school_admin','technician')
+    const rows = (await query(`select * from invitation where school_id = $1 and role in ('teacher','school_admin','technician','librarian')
                                 order by expires_at desc limit 200`, [school.id])).rows;
     res.json({ invitations: rows.map(publicInvitation), email_configured: mailConfigured() });
   });

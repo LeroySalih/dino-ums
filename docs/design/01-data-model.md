@@ -190,7 +190,7 @@ create table membership (
   id           uuid primary key,
   person_id    uuid not null references person(id),
   school_id    uuid not null references school(id),
-  role         text not null check (role in ('school_admin','teacher','technician','pupil')),
+  role         text not null check (role in ('school_admin','teacher','technician','librarian','pupil')),
   status       text not null default 'pending'
                check (status in ('pending','invited','active','suspended','left','rejected')),
   year_group   smallint,                       -- pupils only
@@ -283,7 +283,7 @@ create table invitation (
   school_id     uuid references school(id),
   class_id      uuid references class(id),
   pupil_person_id uuid references person(id),  -- for guardian invitations
-  role          text not null check (role in ('school_admin','teacher','technician','pupil','guardian','group_admin')),
+  role          text not null check (role in ('school_admin','teacher','technician','librarian','pupil','guardian','group_admin')),
   email         citext not null,
   token_hash    text unique not null,
   invited_by    uuid not null references person(id),
