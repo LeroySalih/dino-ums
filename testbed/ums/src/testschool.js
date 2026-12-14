@@ -351,7 +351,7 @@ export async function compareTestSchool(db, code) {
  * with their roles and put in one new class. The school itself, its apps, plan,
  * agreement and pilot dates stay.
  *
- *   people: [{ email, role: 'school_admin'|'teacher'|'technician'|'pupil' }]
+ *   people: [{ email, role: 'school_admin'|'teacher'|'technician'|'librarian'|'pupil' }]
  *   className: the one class to make (name and code); teachers and pupils go in it.
  *
  * Only a school marked is_test is touched. A login (account + Keycloak user) is
@@ -369,7 +369,7 @@ export async function resetTestSchool(db, { code, people, className, kc, onKeycl
   const test = (await db.query(`select * from school where short_code = $1`, [code])).rows[0];
   if (!test) throw fail(`no school ${code}`);
   if (!test.is_test) throw fail(`school ${code} is a real school (not is_test); refusing to touch it`);
-  const roles = ["school_admin", "teacher", "technician", "pupil"];
+  const roles = ["school_admin", "teacher", "technician", "librarian", "pupil"];
   for (const p of people) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email ?? "")) throw fail(`not an email address: ${p.email}`);
     if (!roles.includes(p.role)) throw fail(`unknown role ${p.role}`);

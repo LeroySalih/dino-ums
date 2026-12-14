@@ -28,7 +28,7 @@ const args = new Set(argv);
 const DRY = args.has("--dry-run");
 const COMPARE = args.has("--compare");
 const RESET = args.has("--reset");
-const ROLE_FLAGS = { "--admin": "school_admin", "--teacher": "teacher", "--technician": "technician", "--pupil": "pupil" };
+const ROLE_FLAGS = { "--admin": "school_admin", "--teacher": "teacher", "--technician": "technician", "--librarian": "librarian", "--pupil": "pupil" };
 function resetArgs() {
   const people = [];
   let className = null;
