@@ -892,7 +892,7 @@ webOnly("admin.read.person_login", async (db, req, a) => {
   const p = await one(db,
     `select p.id as person_id, p.group_id, acc.id as account_id, acc.keycloak_sub, acc.email, acc.username, acc.status as account_status,
             acc.last_login_at, acc.created_at as account_created_at,
-            (exists (select 1 from membership m where m.person_id = p.id and m.role in ('school_admin','teacher','technician')
+            (exists (select 1 from membership m where m.person_id = p.id and m.role in ('school_admin','teacher','technician','librarian')
                       and m.status not in ('left','rejected'))
              or exists (select 1 from group_role gr where gr.person_id = p.id)) as staff
        from person p join account acc on acc.id = p.account_id where p.id = $1`, [id], "person");
@@ -926,7 +926,7 @@ webOnly("admin.read.person_logins", async (db, req, a) => {
   if (!ids.length) return { logins: [] };
   const rows = (await db.query(
     `select p.id as person_id, acc.email, acc.username from person p join account acc on acc.id = p.account_id where p.id = any($1::uuid[])
-        and (exists (select 1 from membership m where m.person_id = p.id and m.role in ('school_admin','teacher','technician')
+        and (exists (select 1 from membership m where m.person_id = p.id and m.role in ('school_admin','teacher','technician','librarian')
                       and m.status not in ('left','rejected'))
              or exists (select 1 from group_role gr where gr.person_id = p.id))`, [ids])).rows;
   return { logins: rows };

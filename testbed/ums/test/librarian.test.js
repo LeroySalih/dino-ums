@@ -92,3 +92,14 @@ test("the /admin pages offer Librarian when inviting, making a user and adding a
   const userPage = await get(`/admin/schools/${t.school.id}/users/${pe}`);
   assert.match(userPage, /<option value="librarian">Librarian<\/option>/);
 });
+
+test("a librarian's login shows to the site admin like other staff's", async () => {
+  const t = await verifiedSchool();
+  const pe = await person(t.groupId);
+  const me = await account({ admin: true });
+  await adminOp("admin.membership.create", { accountId: me.id, body: { person_id: pe, school_id: t.school.id, role: "librarian" } });
+  const r = await adminOp("admin.read.person_login", { accountId: me.id, params: { id: pe } });
+  assert.match(JSON.stringify(r), /lib\d+-\d+@example\.test/, "the login is shown for staff");
+  const many = await adminOp("admin.read.person_logins", { accountId: me.id, body: { person_ids: [pe] } });
+  assert.equal(many.logins.length, 1);
+});
