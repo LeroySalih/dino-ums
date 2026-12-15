@@ -6,7 +6,8 @@ export async function capsFor(db, personId) {
   const caps = [];
 
   const memberships = (await db.query(
-    `select m.role, m.school_id from membership m where m.person_id = $1 and m.status = 'active' order by m.role`,
+    `select m.role, m.school_id, school_role_label(m.school_id, m.role) as label
+       from membership m where m.person_id = $1 and m.status = 'active' order by m.role`,
     [personId])).rows;
 
   for (const m of memberships) {
@@ -16,6 +17,9 @@ export async function capsFor(db, personId) {
           where cm.person_id = $1 and cm.role = $2 and cm.status = 'active' and c.school_id = $3 and c.status = 'active'
           order by c.code`, [personId, m.role, m.school_id])).rows.map((r) => r.class_id);
       caps.push({ r: m.role, school: m.school_id, classes: classes.length > config.capClassLimit ? "*" : classes });
+    } else if (m.role.startsWith("custom_")) {
+      // A role the school added (src/schoolroles.js): staff, no classes, with the school's name for it.
+      caps.push({ r: m.role, school: m.school_id, name: m.label });
     } else {
       caps.push({ r: m.role, school: m.school_id });
     }

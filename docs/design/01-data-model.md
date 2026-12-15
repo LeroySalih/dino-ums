@@ -187,19 +187,30 @@ create table school_sign_in_method (
 
 ```sql
 create table school_role (
-  school_id uuid not null references school(id) on delete cascade,
-  role      text not null check (role in ('school_admin','teacher','technician','librarian','pupil')),
-  added_at  timestamptz not null default now(),
+  school_id   uuid not null references school(id) on delete cascade,
+  role        text not null check (role in ('school_admin','teacher','technician','librarian','pupil')
+                                   or role ~ '^custom_[a-z0-9_]{1,40}$'),
+  label       text,          -- the school's own name; null = the standard name
+  archived_at timestamptz,
+  added_at    timestamptz not null default now(),
   primary key (school_id, role)
 );
 ```
 
-The roles each school uses (Leroy, Dec 14 2026; migration 023). A new school starts with
-every role; `school_admin` can't be taken off. A trigger refuses a live membership (or an
-invitation) in a role the school doesn't use. Taking a role off (site admin Roles tab, the
-school admin's school page, or the connector's `set_school_roles`) ends every live membership
-in that role at the school, takes those people out of the classes it gave them, and withdraws
-open invitations for it (`src/schoolroles.js`). Putting a role back gives it to no one.
+The roles each school has (Leroy, Dec 14-15 2026; migration 023, `src/schoolroles.js`). A new
+school starts with the five standard roles. At school level (site admin Roles tab, the school
+admin's school page, or the connector) a role can be:
+
+- **added**: a role of the school's own, key `custom_<name>`, a staff role with no classes;
+  its token cap is `{ r: key, school, name }`;
+- **renamed**: `label` changes, the key (and the token's `r`) never does;
+- **archived**: every live membership in that role at the school ends, those people leave the
+  classes it gave them, and open invitations for it are withdrawn. `school_admin` can't be
+  archived, and roles are never deleted;
+- **restored**: in use again, given back to no one.
+
+Triggers refuse a live membership or an invitation in a role the school doesn't use.
+`school_role_label(school_id, role)` gives the name to show.
 
 ### membership
 

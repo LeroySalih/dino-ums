@@ -31,6 +31,7 @@ import { createWebSession, readWebSession, safeNext } from "./websession.js";
 import { requirePupilData } from "./agreements.js";
 import { schoolOpen } from "./pilot.js";
 import { appForClient } from "./apps.js";
+import { withArticle } from "./schoolroles.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -303,7 +304,7 @@ signup.get("/invite/:token", async (req, res) => {
     return messagePage(res, { title: "Invitation can't be used", text, status: found.error === "not_found" ? 404 : 410 });
   }
   const inv = found.invitation;
-  const role = { teacher: "a teacher", school_admin: "a school admin", technician: "a technician", librarian: "a librarian" }[inv.role] ?? inv.role;
+  const role = withArticle(inv.role_name ?? inv.role);
   page({ title: `Join ${inv.school_name}`, body: `
 ${req.query.agree === "missing" ? `<p class="kp-alert kp-alert-error" role="alert">Tick the box to agree to the Terms and Conditions and the Privacy Statement.</p>` : ""}
 <p class="kp-lead">You're invited to join <strong>${esc(inv.school_name)}</strong> as ${esc(role)}. Use <strong>${esc(inv.email)}</strong>, the address the invitation went to.</p>

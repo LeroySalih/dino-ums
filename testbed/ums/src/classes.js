@@ -89,7 +89,7 @@ export async function joinClass(db, { account, joinCode, via }) {
   // Pupils only under the school's data agreement (Leroy, Dec 5 2026).
   await requirePupilData(db, c.group_id);
   // A school that doesn't use the pupil role takes no pupils (src/schoolroles.js).
-  if (!(await db.query(`select 1 from school_role where school_id = $1 and role = 'pupil'`, [c.school_id])).rowCount) {
+  if (!(await db.query(`select 1 from school_role where school_id = $1 and role = 'pupil' and archived_at is null`, [c.school_id])).rowCount) {
     throw Object.assign(new Error("This school doesn't take pupils in UMS"), { status: 409, code: "role_not_used" });
   }
   const staff = (await db.query(

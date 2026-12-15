@@ -1,6 +1,7 @@
-// Roles per school (Leroy, Dec 14 2026; src/schoolroles.js, migration 023).
-// Each school has its own list of roles. Every school starts with all of them;
-// only listed roles can be given; taking a role off ends it for everyone there.
+// Roles per school (Leroy, Dec 14-15 2026; src/schoolroles.js, migration 023).
+// Each school has its own roles: the five standard ones to start with, plus its
+// own. Roles can be added, renamed, archived and restored at school level; only
+// roles in use can be given; archiving a role ends it for everyone there.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -15,10 +16,11 @@ const { web } = await import("../src/web.js");
 const { siteAdmin } = await import("../src/siteadmin.js");
 const { adminOp } = await import("../src/admin.js");
 const { capsFor } = await import("../src/caps.js");
+const { schoolAccess } = await import("../src/schools.js");
 const { createInvitation } = await import("../src/invitations.js");
 const { joinClass } = await import("../src/classes.js");
 const { createWebSession } = await import("../src/websession.js");
-const { schoolRoles, setSchoolRoles, SCHOOL_ROLES } = await import("../src/schoolroles.js");
+const { addSchoolRole, archiveSchoolRole, copySchoolRoles, renameSchoolRole, restoreSchoolRole, schoolRoleList, schoolRoles, setSchoolRoles, SCHOOL_ROLES } = await import("../src/schoolroles.js");
 
 let base, server, n = 0;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
@@ -82,7 +84,7 @@ test("site admin op: taking a role off previews first, then ends it for everyone
   const preview = await adminOp("admin.school_roles.set", { accountId: me.id, params: { id: t.school.id }, body: { roles: keep } });
   assert.equal(preview.needs_confirm, true);
   assert.deepEqual(preview.removed, ["technician"]);
-  assert.deepEqual(preview.ends, [{ role: "technician", memberships: 1, active: 1, invitations: 1 }]);
+  assert.deepEqual(preview.ends, [{ role: "technician", label: "Technician", memberships: 1, active: 1, invitations: 1 }]);
   assert.equal(await status(t.people.technician.personId, t.school.id, "technician"), "active", "a preview changes nothing");
 
   const r = await adminOp("admin.school_roles.set", { accountId: me.id, params: { id: t.school.id }, body: { roles: keep, confirm: true } });
@@ -107,7 +109,7 @@ test("a role the school doesn't use can't be given: membership, new user, invita
     (e) => e.code === "role_not_used" && /librarian/.test(e.message));
   await assert.rejects(createInvitation(pool, { schoolId: t.school.id, email: `lib${++n}@example.test`, role: "librarian", actor: {} }), (e) => e.code === "role_not_used");
   await assert.rejects(pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'technician','active')`, [t.people.teacher.personId, t.school.id]),
-    /doesn't use the technician role/);
+    /doesn't use the Technician role/);
   // Switching it back on lets it be given again (but gives it back to no one).
   await tx((db) => setSchoolRoles(db, { schoolId: t.school.id, roles: ["school_admin", "teacher", "pupil", "librarian"] }));
   assert.equal(await status(t.people.librarian.personId, t.school.id, "librarian"), "left");
@@ -120,7 +122,8 @@ test("school admin always stays on", async () => {
   const r = await tx((db) => setSchoolRoles(db, { schoolId: t.school.id, roles: ["teacher"] }));
   assert.deepEqual(r.roles, ["school_admin", "teacher"]);
   assert.equal(await status(t.people.school_admin.personId, t.school.id, "school_admin"), "active");
-  await assert.rejects(pool.query(`delete from school_role where school_id = $1 and role = 'school_admin'`, [t.school.id]), /always used/);
+  await assert.rejects(pool.query(`update school_role set archived_at = now() where school_id = $1 and role = 'school_admin'`, [t.school.id]), /always used/);
+  await assert.rejects(pool.query(`delete from school_role where school_id = $1 and role = 'teacher'`, [t.school.id]), /archived, not deleted/);
   await assert.rejects(tx((db) => setSchoolRoles(db, { schoolId: t.school.id, roles: ["teacher", "janitor"] })), (e) => e.code === "bad_role");
 });
 
@@ -133,47 +136,117 @@ test("switching off pupil and teacher takes those people out of their classes, a
   await assert.rejects(tx((db) => joinClass(db, { account: acc, joinCode: t.cls.join_code, via: "ums" })), (e) => e.code === "role_not_used");
 });
 
-test("site admin pages: a Roles tab, and only the school's roles in Add a role, Make a user and staff invitations", async () => {
+test("site admin Roles tab: add, rename, archive (asks first) and restore; only roles in use are offered", async () => {
   const t = await school();
   const me = await session(await account({ admin: true }));
   const tab = await get(`/admin/schools/${t.school.id}?tab=roles`, me);
   assert.match(tab, /<h2>Roles<\/h2>/);
-  assert.match(tab, /name="role" value="school_admin" checked disabled/);
+  assert.match(tab, /Always in use/);
+  assert.doesNotMatch(tab, /roles\/school_admin\/archive/, "school admin has no archive button");
 
-  // Untick librarian: a check page first, then saved.
-  const keep = ["teacher", "technician", "pupil"].map((r) => ["role", r]);
-  const ask = await post(`/admin/schools/${t.school.id}/roles`, me, keep);
+  // Add, then rename.
+  assert.equal((await post(`/admin/schools/${t.school.id}/roles/add`, me, [["label", "Exams officer"]])).status, 303);
+  assert.ok((await schoolRoles(pool, t.school.id)).includes("custom_exams_officer"));
+  assert.equal((await post(`/admin/schools/${t.school.id}/roles/librarian/rename`, me, [["label", "Learning resources lead"]])).status, 303);
+  const renamed = await get(`/admin/schools/${t.school.id}?tab=roles`, me);
+  assert.match(renamed, /value="Learning resources lead"/);
+  assert.match(renamed, /Standard \(Librarian\)/);
+
+  // Archive asks first, then ends the role for its holder.
+  const ask = await post(`/admin/schools/${t.school.id}/roles/librarian/archive`, me, []);
   assert.equal(ask.status, 200);
-  assert.match(await ask.text(), /Switch off Librarian: 1 person loses it/);
+  assert.match(await ask.text(), /Archive Learning resources lead: 1 person loses it/);
   assert.equal(await status(t.people.librarian.personId, t.school.id, "librarian"), "active");
-  const done = await post(`/admin/schools/${t.school.id}/roles`, me, [...keep, ["confirm", "yes"]]);
-  assert.equal(done.status, 303);
+  assert.equal((await post(`/admin/schools/${t.school.id}/roles/librarian/archive`, me, [["confirm", "yes"]])).status, 303);
   assert.equal(await status(t.people.librarian.personId, t.school.id, "librarian"), "left");
 
   const staff = await get(`/admin/schools/${t.school.id}?tab=staff`, me);
   assert.doesNotMatch(staff, /<option value="librarian">/);
-  assert.match(staff, /<option value="technician">/);
-  const users = await get(`/admin/schools/${t.school.id}?tab=users`, me);
-  assert.doesNotMatch(users.split("u_rolef")[0], /<option value="librarian">/, "Make a user offers only the school's roles");
+  assert.match(staff, /<option value="custom_exams_officer">Exams officer<\/option>/);
   const userPage = await get(`/admin/schools/${t.school.id}/users/${t.people.teacher.personId}`, me);
   assert.doesNotMatch(userPage, /<option value="librarian">/);
-  assert.match(userPage, /<option value="technician">/);
+  assert.match(userPage, /<option value="custom_exams_officer">Exams officer<\/option>/);
+
+  // Restore: in use again, but the librarian doesn't get it back.
+  assert.equal((await post(`/admin/schools/${t.school.id}/roles/librarian/restore`, me, [])).status, 303);
+  assert.ok((await schoolRoles(pool, t.school.id)).includes("librarian"));
+  assert.equal(await status(t.people.librarian.personId, t.school.id, "librarian"), "left");
 });
 
-test("the school admin's page lists the roles and asks before switching one off", async () => {
+test("a school's own role: staff with no classes, its name in the token, renamed without changing its key", async () => {
+  const t = await school();
+  const me = await account({ admin: true });
+  const added = await adminOp("admin.school_role.add", { accountId: me.id, params: { id: t.school.id }, body: { label: "Year leader" } });
+  assert.equal(added.role, "custom_year_leader");
+  await assert.rejects(adminOp("admin.school_role.add", { accountId: me.id, params: { id: t.school.id }, body: { label: "year LEADER" } }), (e) => e.code === "role_name_taken");
+  await assert.rejects(adminOp("admin.school_role.rename", { accountId: me.id, params: { id: t.school.id, role: "teacher" }, body: { label: "Year leader" } }), (e) => e.code === "role_name_taken");
+
+  const m = await adminOp("admin.membership.create", { accountId: me.id, body: { person_id: t.people.technician.personId, school_id: t.school.id, role: added.role } });
+  assert.equal(m.membership.role, "custom_year_leader");
+  const caps = await capsFor(pool, t.people.technician.personId);
+  assert.deepEqual(caps.find((c) => c.r === "custom_year_leader"), { r: "custom_year_leader", school: t.school.id, name: "Year leader" });
+  const yl = await account();
+  const ylPerson = (await one(`insert into person (account_id, group_id, given_name) values ($1,$2,'Yan') returning id`, [yl.id, t.groupId])).id;
+  await adminOp("admin.membership.create", { accountId: me.id, body: { person_id: ylPerson, school_id: t.school.id, role: added.role } });
+  const access = await schoolAccess(pool, { grp: t.groupId, caps: await capsFor(pool, ylPerson) }, t.school.id);
+  assert.equal(access.role, "staff", "a school's own role counts as staff");
+
+  await adminOp("admin.school_role.rename", { accountId: me.id, params: { id: t.school.id, role: added.role }, body: { label: "Head of year" } });
+  const after = (await capsFor(pool, t.people.technician.personId)).find((c) => c.r === "custom_year_leader");
+  assert.equal(after.name, "Head of year", "renaming keeps the key; only the name changes");
+  // A standard role renamed keeps its key and caps; a blank name puts the standard name back.
+  await renameSchoolRole(pool, { schoolId: t.school.id, role: "teacher", label: "Tutor" });
+  assert.deepEqual((await capsFor(pool, t.people.teacher.personId))[0].r, "teacher");
+  const list = await adminOp("admin.read.school_roles", { accountId: me.id, params: { id: t.school.id } });
+  assert.equal(list.roles.find((r) => r.role === "teacher").label, "Tutor");
+  await renameSchoolRole(pool, { schoolId: t.school.id, role: "teacher", label: "" });
+  assert.equal((await schoolRoleList(pool, t.school.id)).find((r) => r.role === "teacher").label, "Teacher");
+  await assert.rejects(renameSchoolRole(pool, { schoolId: t.school.id, role: added.role, label: " " }), (e) => e.status === 400);
+
+  // Invited by its name; archived like any other role.
+  const inv = await createInvitation(pool, { schoolId: t.school.id, email: `hoy${++n}@example.test`, role: added.role, actor: {} });
+  assert.equal(inv.invitation.role, added.role);
+  const preview = await adminOp("admin.school_role.archive", { accountId: me.id, params: { id: t.school.id, role: added.role }, body: {} });
+  assert.deepEqual(preview.ends, [{ role: added.role, label: "Head of year", memberships: 2, active: 2, invitations: 1 }]);
+  await adminOp("admin.school_role.archive", { accountId: me.id, params: { id: t.school.id, role: added.role }, body: { confirm: true } });
+  assert.ok(!(await capsFor(pool, t.people.technician.personId)).some((c) => c.r === added.role));
+  await assert.rejects(adminOp("admin.school_role.archive", { accountId: me.id, params: { id: t.school.id, role: "school_admin" }, body: { confirm: true } }), (e) => e.status === 409);
+  await adminOp("admin.school_role.restore", { accountId: me.id, params: { id: t.school.id, role: added.role } });
+  assert.ok((await schoolRoles(pool, t.school.id)).includes(added.role));
+});
+
+test("a test school copies the real school's roles: its own roles, names and archived ones", async () => {
+  const real = await school(), copy = await school();
+  await tx(async (db) => {
+    await addSchoolRole(db, { schoolId: real.school.id, label: "Exams officer" });
+    await renameSchoolRole(db, { schoolId: real.school.id, role: "technician", label: "Lab technician" });
+    await archiveSchoolRole(db, { schoolId: real.school.id, role: "librarian" });
+    await copySchoolRoles(db, { from: real.school.id, to: copy.school.id });
+  });
+  const strip = (l) => l.map((r) => [r.role, r.label, r.archived]);
+  assert.deepEqual(strip(await schoolRoleList(pool, copy.school.id)), strip(await schoolRoleList(pool, real.school.id)));
+  assert.equal(await status(copy.people.librarian.personId, copy.school.id, "librarian"), "left");
+  await tx((db) => restoreSchoolRole(db, { schoolId: real.school.id, role: "librarian" }));
+});
+
+test("the school admin's page: add, rename, archive (asks first) and restore", async () => {
   const t = await school();
   const admin = await session(t.people.school_admin.account);
   const page = await get(`/school/${t.school.id}`, admin);
   assert.match(page, /<h2 id="roles">Roles<\/h2>/);
-  const keep = ["teacher", "librarian", "pupil"].map((r) => ["role", r]);
-  const ask = await post(`/school/${t.school.id}/roles`, admin, keep);
-  assert.match(await ask.text(), /Switch off Technician: 1 person loses it/);
+  assert.equal((await post(`/school/${t.school.id}/roles/add`, admin, [["label", "Exams officer"]])).status, 303);
+  assert.equal((await post(`/school/${t.school.id}/roles/technician/rename`, admin, [["label", "Lab technician"]])).status, 303);
+  assert.match(await get(`/school/${t.school.id}`, admin), /value="Lab technician"/);
+  const ask = await post(`/school/${t.school.id}/roles/technician/archive`, admin, []);
+  assert.match(await ask.text(), /Archive Lab technician: 1 person loses it/);
   assert.equal(await status(t.people.technician.personId, t.school.id, "technician"), "active");
-  const done = await post(`/school/${t.school.id}/roles`, admin, [...keep, ["confirm", "yes"]]);
-  assert.equal(done.status, 303);
+  assert.equal((await post(`/school/${t.school.id}/roles/technician/archive`, admin, [["confirm", "yes"]])).status, 303);
   assert.equal(await status(t.people.technician.personId, t.school.id, "technician"), "left");
-  assert.deepEqual(await schoolRoles(pool, t.school.id), ["school_admin", "teacher", "librarian", "pupil"]);
+  assert.deepEqual(await schoolRoles(pool, t.school.id), ["school_admin", "teacher", "librarian", "pupil", "custom_exams_officer"]);
+  assert.equal((await post(`/school/${t.school.id}/roles/technician/restore`, admin, [])).status, 303);
+  assert.ok((await schoolRoles(pool, t.school.id)).includes("technician"));
+  assert.equal((await post(`/school/${t.school.id}/roles/school_admin/archive`, admin, [["confirm", "yes"]])).status, 409);
 
   const teacher = await session(t.people.teacher.account);
-  assert.equal((await post(`/school/${t.school.id}/roles`, teacher, [["role", "teacher"], ["confirm", "yes"]])).status, 403, "teachers can't change the list");
+  assert.equal((await post(`/school/${t.school.id}/roles/add`, teacher, [["label", "Sneaky"]])).status, 403, "teachers can't change the roles");
 });

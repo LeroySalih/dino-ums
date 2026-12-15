@@ -17,7 +17,7 @@
 // (a v5-style UUID keyed on the test school), so the same pupil maps to the
 // same test pupil every run without storing a link table. Logins made on an
 // earlier run keep their passwords; new ones are returned in `logins` once.
-import { schoolRoles, setSchoolRoles } from "./schoolroles.js";
+import { copySchoolRoles, isRoleKey } from "./schoolroles.js";
 import { createHash, randomInt } from "node:crypto";
 import { audit } from "./people.js";
 import { newJoinCode } from "./classes.js";
@@ -144,9 +144,9 @@ export async function mirrorTestSchool(db, { from, name, code, domain = null, kc
   }
   // Pilot settings follow the real school.
   await db.query(`update school set rollout = $2, pilot_until = $3 where id = $1`, [test.id, source.rollout, source.pilot_until]);
-  // So do the roles it uses (Leroy, Dec 14 2026; src/schoolroles.js). Roles the
-  // real school dropped end here too, as they would there.
-  await setSchoolRoles(db, { schoolId: test.id, roles: await schoolRoles(db, source.id), actor: { via: "test-school" } });
+  // So do the roles it uses (Leroy, Dec 14 2026; src/schoolroles.js). Its own
+  // roles come across with the same keys and names; archived ones end here too.
+  await copySchoolRoles(db, { from: source.id, to: test.id, actor: { via: "test-school" } });
 
   const src = await readSource(db, source);
 
@@ -369,10 +369,9 @@ export async function resetTestSchool(db, { code, people, className, kc, onKeycl
   const test = (await db.query(`select * from school where short_code = $1`, [code])).rows[0];
   if (!test) throw fail(`no school ${code}`);
   if (!test.is_test) throw fail(`school ${code} is a real school (not is_test); refusing to touch it`);
-  const roles = ["school_admin", "teacher", "technician", "librarian", "pupil"];
   for (const p of people) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email ?? "")) throw fail(`not an email address: ${p.email}`);
-    if (!roles.includes(p.role)) throw fail(`unknown role ${p.role}`);
+    if (!isRoleKey(p.role)) throw fail(`unknown role ${p.role}`);
   }
   if (new Set(people.map((p) => p.email.toLowerCase())).size !== people.length) throw fail("each email may be given once");
   if (!className?.trim()) throw fail("the class needs a name");
