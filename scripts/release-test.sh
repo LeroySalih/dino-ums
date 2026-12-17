@@ -74,9 +74,10 @@ docker run -d --name "$project-pg" --network "$net" --network-alias pg -e POSTGR
 for _ in $(seq 60); do docker exec "$project-pg" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 1; done
 docker exec "$project-pg" psql -q -U postgres -h 127.0.0.1 -c "create database ums_test" >/dev/null
 # A copy of the code, so node_modules from the machine (or another platform) never get in.
-docker run --rm --network "$net" -v "$root/testbed/ums:/src:ro" \
+# The whole repo goes in (the tests also read docs/), without .git or any node_modules.
+docker run --rm --network "$net" -v "$root:/src:ro" \
   -e UMS_DATABASE_URL=postgres://postgres:postgres@pg:5432/ums_test "$NODE_IMAGE" \
-  sh -ec 'mkdir /work && cd /src && tar cf - --exclude=./node_modules --exclude=./out --exclude=./data . | tar xf - -C /work && cd /work && npm ci --no-audit --no-fund --loglevel=error && npm test'
+  sh -ec 'mkdir /work && cd /src && tar cf - --exclude=./.git --exclude=node_modules --exclude=./testbed/ums/out --exclude=./testbed/ums/data --exclude=./deploy/backups . | tar xf - -C /work && cd /work/testbed/ums && npm ci --no-audit --no-fund --loglevel=error && npm test'
 ok "UMS tests"
 docker rm -f "$project-pg" >/dev/null
 
