@@ -43,7 +43,7 @@ had them switched on.
 
 ## Not built yet
 
-- Checks are done inside UMS; whether to use Cerbos instead is Leroy's decision.
+- No Cerbos (Leroy, 17 Dec 2026): the checks stay inside UMS (`src/access.js`).
 - Writes (`POST /v1/classes/{id}/pupils`, PIN and password resets) still use the old checks.
 - School admin screens for rules, field groups and app approval (site admin API only for now).
 - Year leader reach, learning assistants, pupils and guardians.
