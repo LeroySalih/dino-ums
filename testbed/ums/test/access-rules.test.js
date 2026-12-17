@@ -43,7 +43,7 @@ async function school() {
       [randomUUID(), email ? `ap${++n}-${Date.now()}@example.test` : null, email ? null : `user${n}x${Date.now()}`]);
     const id = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Sam','Testpupil') returning id`, [acc.id, g])).id;
     await pool.query(`insert into membership (person_id, school_id, role, status, started_at, pupil_code) values ($1,$2,$3,'active',now(),$4)`,
-      [id, s.id, role, role === "pupil" ? `P${n}x${Date.now()}` : null]);
+      [id, s.id, role, role === "pupil" ? `P${++n}x${Date.now()}` : null]);
     if (classRow) await pool.query(`insert into class_member (class_id, person_id, role, status) values ($1,$2,$3,'active')`, [classRow.id, id, role]);
     return id;
   };
@@ -273,7 +273,7 @@ async function lspSchool() {
   const admin = await account({ admin: true });
   const call = (action, params, body) => adminOp(action, { accountId: admin.id, params, body });
   // Through a test app that asks for sensitive, approved at this school only.
-  const app = `lsp${++n}`;
+  const app = `lsp${++n}x${Date.now()}`;
   await pool.query(`insert into app (code, name, keycloak_client_id, approved) values ($1,$1,$1,true)`, [app]);
   await pool.query(`insert into school_app (school_id, app_code) values ($1,$2)`, [sc.school.id, app]);
   const all = [{ field_group: "basic", actions: ["read"] }, { field_group: "sensitive", actions: ["create", "read", "update", "delete"] }];
