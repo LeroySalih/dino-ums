@@ -1,0 +1,253 @@
+// Pupil data access rules (Leroy, Dec 17 2026; src/access.js, migration 024).
+// Field-level rules per school (role + which pupils + field group + actions),
+// deny by default, "restricted" for fields a person may not read, the overlap
+// with what the school approved for the app, and the off/shadow/on switch.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+
+process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
+if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
+
+const { pool, tx } = await import("../src/db.js");
+const { migrate } = await import("../src/migrate.js");
+const { adminOp } = await import("../src/admin.js");
+const access = await import("../src/access.js");
+
+let n = 0;
+const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
+const APP = "dino";
+
+before(async () => { await migrate({ log: () => {} }); });
+after(async () => { await pool.end(); });
+
+const account = ({ admin = false } = {}) => one(`insert into account (keycloak_sub, email, is_platform_admin) values ($1,$2,$3) returning *`,
+  [randomUUID(), `ar${++n}-${Date.now()}@example.test`, admin]);
+
+/**
+ * A school with two classes. 7A: teacher T, pupils P1 and P2 (P2 has no
+ * email). 7B: pupil P3. Plus a school admin, a technician, and the app
+ * switched on (so it has the carried-over approval: basic, read).
+ */
+async function school() {
+  const g = (await one(`insert into "group" (kind, name, country_code) values ('school',$1,'SA') returning id`, [`AR group ${++n}`])).id;
+  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, rollout)
+    values ($1,$2,$3,'SA','verified','pilot') returning *`, [g, `AR School ${n}`, `ar-${n}-${Date.now()}`]);
+  const cls = async (code) => one(`insert into class (school_id, group_id, name, code, join_code, join_policy) values ($1,$2,$3,$3,$4,'open') returning *`,
+    [s.id, g, code, `AR${String(++n).padStart(5, "0")}${Date.now() % 1000}`]);
+  const a = await cls("7A"), b = await cls("7B");
+  const person = async (role, classRow, { email = true } = {}) => {
+    const acc = await one(`insert into account (keycloak_sub, email, username) values ($1,$2,$3) returning *`,
+      [randomUUID(), email ? `ap${++n}-${Date.now()}@example.test` : null, email ? null : `user${n}x${Date.now()}`]);
+    const id = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Sam','Testpupil') returning id`, [acc.id, g])).id;
+    await pool.query(`insert into membership (person_id, school_id, role, status, started_at, pupil_code) values ($1,$2,$3,'active',now(),$4)`,
+      [id, s.id, role, role === "pupil" ? `P${n}x${Date.now()}` : null]);
+    if (classRow) await pool.query(`insert into class_member (class_id, person_id, role, status) values ($1,$2,$3,'active')`, [classRow.id, id, role]);
+    return id;
+  };
+  const people = {
+    teacher: await person("teacher", a), p1: await person("pupil", a), p2: await person("pupil", a, { email: false }),
+    p3: await person("pupil", b), admin: await person("school_admin"), tech: await person("technician"),
+  };
+  // The admin also gets a stand-in for school_app being switched on after the migration ran.
+  await pool.query(`insert into school_app (school_id, app_code) values ($1,$2) on conflict do nothing`, [s.id, APP]);
+  await pool.query(`insert into school_app_scope (school_id, app_code, group_key, actions) values ($1,$2,'basic','{read}') on conflict do nothing`, [s.id, APP]);
+  return { groupId: g, school: s, a, b, people };
+}
+
+/** The roster rows /v1/classes/:id/members builds before the rules. */
+async function roster(cls) {
+  return (await pool.query(
+    `select p.id as person_id, p.given_name, p.family_name, cm.role, a.email, a.username, m.pupil_code
+       from class_member cm join person p on p.id = cm.person_id join account a on a.id = p.account_id
+       left join membership m on m.person_id = p.id and m.school_id = $2 and m.role = 'pupil' and m.status = 'active'
+      where cm.class_id = $1 and cm.status = 'active' order by cm.role desc, p.id`, [cls.id, cls.school_id])).rows;
+}
+const ctx = (personId, aud = APP) => ({ sub: personId, aud });
+const fields = (m) => [...m.entries()].map(([k, v]) => `${k}:${[...v].sort().join("+")}`).sort();
+
+test("a new school gets the default field groups and rules, and starts off", async () => {
+  const { school: s } = await school();
+  const a = await access.schoolAccess(pool, s.id);
+  assert.equal(a.mode, "off");
+  assert.deepEqual(a.field_groups.map((g) => g.key), ["academic", "basic", "sensitive"]);
+  assert.deepEqual(a.field_groups.find((g) => g.key === "basic").fields, ["given_name", "family_name", "email", "username", "pupil_code"]);
+  assert.deepEqual(a.rules.map((r) => `${r.role}/${r.reach}/${r.field_group}/${r.actions.join("+")}`), [
+    "school_admin/school/academic/create+read+update+delete",
+    "school_admin/school/basic/create+read+update+delete",
+    "school_admin/school/sensitive/create+read+update+delete",
+    "teacher/own_classes/academic/read",
+    "teacher/own_classes/basic/read",
+  ]);
+  assert.ok(a.fields.every((f) => !f.in_no_group));
+});
+
+test("a teacher reaches only their own classes' pupils; a school admin reaches the whole school; others nobody", async () => {
+  const { school: s, people: p } = await school();
+  const ids = [p.p1, p.p2, p.p3];
+  const t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: ids });
+  assert.deepEqual([...t.keys()].sort(), [p.p1, p.p2].sort());
+  assert.deepEqual(fields(t.get(p.p1)), ["email:read", "family_name:read", "given_name:read", "pupil_code:read", "username:read"]);
+  const ad = await access.pupilAccess(pool, { personId: p.admin, schoolId: s.id, appCode: APP, pupilIds: ids });
+  assert.deepEqual([...ad.keys()].sort(), ids.sort());
+  // The app is approved for read only, so the admin's create/update/delete are cut away.
+  assert.deepEqual(fields(ad.get(p.p3)), ["email:read", "family_name:read", "given_name:read", "pupil_code:read", "username:read"]);
+  const tech = await access.pupilAccess(pool, { personId: p.tech, schoolId: s.id, appCode: APP, pupilIds: ids });
+  assert.equal(tech.size, 0, "deny by default: no rule for technicians");
+});
+
+test("the app gets only the overlap of the person's rules and what the school approved for it", async () => {
+  const { school: s, people: p } = await school();
+  const admin = await account({ admin: true });
+  // Move email into the academic group; the app is approved for basic only.
+  await adminOp("admin.access.field_group", { accountId: admin.id, params: { id: s.id, key: "basic" }, body: { fields: ["given_name", "family_name", "username", "pupil_code"] } });
+  await adminOp("admin.access.field_group", { accountId: admin.id, params: { id: s.id, key: "academic" }, body: { fields: ["email"] } });
+  let t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: [p.p1] });
+  assert.ok(!t.get(p.p1).has("email"), "the teacher may read academic, but the app is not approved for it");
+  // Approval can't go beyond what the app asked for.
+  await assert.rejects(adminOp("admin.access.app_approval", { accountId: admin.id, params: { id: s.id, code: APP }, body: { scopes: [{ field_group: "academic", actions: ["read"] }] } }),
+    (e) => e.status === 400 && /has not asked/.test(e.message));
+  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }, { field_group: "academic", actions: ["read"] }] } });
+  // Asking for more changes nothing until the school approves it.
+  t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: [p.p1] });
+  assert.ok(!t.get(p.p1).has("email"));
+  const view = await adminOp("admin.read.access", { accountId: admin.id, params: { id: s.id } });
+  assert.equal(view.apps.find((x) => x.code === APP).waiting, true);
+  await adminOp("admin.access.app_approval", { accountId: admin.id, params: { id: s.id, code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }, { field_group: "academic", actions: ["read"] }] } });
+  t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: [p.p1] });
+  assert.deepEqual([...t.get(p.p1).get("email")], ["read"]);
+  // Another app the school never approved sees nothing.
+  const other = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: "kerf-sabre", pupilIds: [p.p1] });
+  assert.equal(other.size, 0);
+  // Put the shared app's request back for the other tests.
+  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }] } });
+});
+
+test("restricted looks the same whether the value is empty or not, and the row lists it", () => {
+  const keys = ["given_name", "email", "username"];
+  const allowed = new Map([["given_name", new Set(["read"])]]);
+  const withEmail = access.restrictRow({ person_id: "x", role: "pupil", given_name: "Sam", email: "a@b.test", username: null }, keys, allowed);
+  const noEmail = access.restrictRow({ person_id: "y", role: "pupil", given_name: "Sam", email: null, username: "sam1" }, keys, allowed);
+  assert.equal(withEmail.email, "restricted");
+  assert.equal(noEmail.email, "restricted");
+  assert.equal(withEmail.username, "restricted");
+  assert.equal(noEmail.username, "restricted");
+  assert.deepEqual(withEmail.restricted, noEmail.restricted);
+  assert.equal(withEmail.given_name, "Sam");
+  // A field in no rule's reach at all (allowed = undefined) is restricted too.
+  assert.equal(access.restrictRow({ given_name: "Sam" }, keys, undefined).given_name, "restricted");
+});
+
+test("roster: off returns today's roster, shadow logs ids only and returns today's, on filters", async () => {
+  const { school: s, a, people: p } = await school();
+  const admin = await account({ admin: true });
+  const members = await roster(a);
+  // Make the teacher's rule narrower so the rules differ from today: names only.
+  await adminOp("admin.access.field_group", { accountId: admin.id, params: { id: s.id, key: "basic" }, body: { fields: ["given_name", "family_name"] } });
+
+  let r = await access.rosterThroughRules(pool, { ctx: ctx(p.teacher), schoolId: s.id, members });
+  assert.equal(r.mode, "off");
+  assert.deepEqual(r.members, members);
+
+  await adminOp("admin.access.mode", { accountId: admin.id, params: { id: s.id }, body: { mode: "shadow" } });
+  const logs = [];
+  r = await access.rosterThroughRules(pool, { ctx: ctx(p.teacher), schoolId: s.id, members, log: (l) => logs.push(l) });
+  assert.deepEqual(r.members, members, "shadow still returns today's answer");
+  assert.equal(logs.length, 2, "one line per pupil whose answer differs");
+  for (const l of logs) {
+    assert.match(l, /would_restrict=email,username,pupil_code/);
+    assert.doesNotMatch(l, /Sam|Testpupil|@example/, "ids and field names only");
+  }
+
+  await adminOp("admin.access.mode", { accountId: admin.id, params: { id: s.id }, body: { mode: "on" } });
+  r = await access.rosterThroughRules(pool, { ctx: ctx(p.teacher), schoolId: s.id, members });
+  const pupils = r.members.filter((m) => m.role === "pupil");
+  assert.equal(pupils.length, 2);
+  for (const m of pupils) {
+    assert.equal(m.given_name, "Sam");
+    assert.equal(m.email, "restricted");
+    assert.equal(m.username, "restricted");
+    assert.equal(m.pupil_code, "restricted");
+    assert.deepEqual(m.restricted, ["email", "username", "pupil_code"]);
+  }
+  assert.deepEqual(r.members.filter((m) => m.role !== "pupil"), members.filter((m) => m.role !== "pupil"), "staff rows unchanged");
+
+  // Through an app the school never approved, the pupils drop out.
+  r = await access.rosterThroughRules(pool, { ctx: ctx(p.teacher, "kerf-sabre"), schoolId: s.id, members });
+  assert.equal(r.members.filter((m) => m.role === "pupil").length, 0);
+});
+
+test("on with today's defaults returns the same roster as off", async () => {
+  const { school: s, a, people: p } = await school();
+  const admin = await account({ admin: true });
+  const members = await roster(a);
+  await adminOp("admin.access.mode", { accountId: admin.id, params: { id: s.id }, body: { mode: "on" } });
+  for (const who of [p.teacher, p.admin]) {
+    const r = await access.rosterThroughRules(pool, { ctx: ctx(who), schoolId: s.id, members });
+    assert.deepEqual(r.members.map(({ restricted, ...m }) => m), members);
+    assert.ok(r.members.filter((m) => m.role === "pupil").every((m) => m.restricted.length === 0));
+  }
+});
+
+test("fail closed: when the check breaks, on refuses and shadow returns today's", async () => {
+  const { school: s, a, people: p } = await school();
+  const admin = await account({ admin: true });
+  const members = await roster(a);
+  const broken = { query: async (sql, params) => (/access_rules from school/.test(sql) ? pool.query(sql, params) : Promise.reject(new Error("db down"))) };
+  await adminOp("admin.access.mode", { accountId: admin.id, params: { id: s.id }, body: { mode: "on" } });
+  await assert.rejects(access.rosterThroughRules(broken, { ctx: ctx(p.teacher), schoolId: s.id, members }),
+    (e) => e.status === 503 && e.code === "access_check_failed");
+  await adminOp("admin.access.mode", { accountId: admin.id, params: { id: s.id }, body: { mode: "shadow" } });
+  const logs = [];
+  const r = await access.rosterThroughRules(broken, { ctx: ctx(p.teacher), schoolId: s.id, members, log: (l) => logs.push(l) });
+  assert.deepEqual(r.members, members);
+  assert.match(logs[0], /check failed/);
+});
+
+test("rules: several roles add together; an archived role's rules stop counting", async () => {
+  const { school: s, people: p } = await school();
+  const admin = await account({ admin: true });
+  // The teacher is also the school's technician; give technicians the whole school, names only.
+  await pool.query(`insert into membership (person_id, school_id, role, status, started_at) values ($1,$2,'technician','active',now())`, [p.teacher, s.id]);
+  await adminOp("admin.access.field_group", { accountId: admin.id, params: { id: s.id, key: "names" }, body: { label: "Names", fields: ["given_name"] } });
+  const cur = (await access.schoolAccess(pool, s.id)).rules.map(({ role_label, ...r }) => r);
+  await adminOp("admin.access.rules", { accountId: admin.id, params: { id: s.id }, body: { rules: [...cur, { role: "technician", reach: "school", field_group: "names", actions: ["read"] }] } });
+  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }, { field_group: "names", actions: ["read"] }] } });
+  await adminOp("admin.access.app_approval", { accountId: admin.id, params: { id: s.id, code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }, { field_group: "names", actions: ["read"] }] } });
+  let t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: [p.p1, p.p3] });
+  assert.equal(t.get(p.p1).size, 5, "own class: basic");
+  assert.deepEqual(fields(t.get(p.p3)), ["given_name:read"], "other class: names only, through the technician rule");
+  const mine = await access.myAccess(pool, { personId: p.teacher, appCode: APP });
+  assert.deepEqual(mine[0].rules.map((r) => `${r.role}/${r.reach}/${r.field_group}`), ["teacher/own_classes/basic", "technician/school/names"]);
+  // Archive the technician role at the school: its rule no longer counts.
+  await tx((db) => db.query(`update school_role set archived_at = now() where school_id = $1 and role = 'technician'`, [s.id]));
+  t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: [p.p3] });
+  assert.equal(t.size, 0);
+  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }] } });
+});
+
+test("rule and group checks refuse bad input, and every change is audited", async () => {
+  const { school: s } = await school();
+  const admin = await account({ admin: true });
+  const call = (action, params, body) => adminOp(action, { accountId: admin.id, params: { id: s.id, ...params }, body });
+  await assert.rejects(call("admin.access.mode", {}, { mode: "maybe" }), (e) => e.status === 400);
+  await assert.rejects(call("admin.access.rules", {}, { rules: [{ role: "nobody", reach: "school", field_group: "basic", actions: ["read"] }] }), /no role nobody/);
+  await assert.rejects(call("admin.access.rules", {}, { rules: [{ role: "teacher", reach: "year", field_group: "basic", actions: ["read"] }] }), /reach must be/);
+  await assert.rejects(call("admin.access.rules", {}, { rules: [{ role: "teacher", reach: "school", field_group: "nope", actions: ["read"] }] }), /no field group/);
+  await assert.rejects(call("admin.access.rules", {}, { rules: [{ role: "teacher", reach: "school", field_group: "basic", actions: ["peek"] }] }), /actions must be/);
+  await assert.rejects(call("admin.access.field_group", { key: "basic" }, { fields: ["shoe_size"] }), /pupil field keys/);
+  await assert.rejects(call("admin.access.field_group.remove", { key: "basic" }), (e) => e.status === 409);
+  await call("admin.access.field_group", { key: "extra" }, { label: "Extra", fields: ["email"] });
+  await call("admin.access.field_group.remove", { key: "extra" });
+  await call("admin.access.rules", {}, { rules: [] });
+  assert.equal((await access.schoolAccess(pool, s.id)).rules.length, 0, "a school can clear its rules: nobody gets anything");
+  const rows = (await pool.query(`select action, outcome from audit_log where target_id = $1 and action like 'access.%' order by id`, [s.id])).rows;
+  assert.deepEqual(rows.map((r) => r.action), ["access.field_group", "access.field_group.remove", "access.rules"]);
+  const refused = (await pool.query(`select count(*)::int as c from audit_log where target_id = $1 and action like 'admin.access.%' and outcome = 'refused'`, [s.id])).rows[0].c;
+  assert.equal(refused, 7);
+});
+
+test("the migration approved existing apps for reading basic fields where the school had them switched on", async () => {
+  const rows = (await pool.query(`select app_code, group_key, actions from app_scope where app_code in ('dino','ums','ums-admin') order by app_code`)).rows;
+  assert.deepEqual(rows.map((r) => `${r.app_code}/${r.group_key}/${r.actions.join("+")}`), ["dino/basic/read"]);
+});

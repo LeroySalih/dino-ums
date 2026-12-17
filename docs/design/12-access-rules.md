@@ -1,0 +1,50 @@
+# 12. Pupil data access rules
+
+Spec (Leroy, 17 Dec 2026): https://claude.ai/artifact/PuVZhYD8MPyV2cVGMsH5G9. Code:
+`testbed/ums/src/access.js`, migration `024_access_rules.sql`, tests
+`testbed/ums/test/access-rules.test.js`.
+
+## What is built (stage 1)
+
+- **Pupil fields** (`pupil_field`): the fields UMS holds about a pupil. Today: first name,
+  family name, email, username, pupil ID.
+- **Field groups** per school (`field_group`, `field_group_field`). Every school starts with
+  basic, academic and sensitive. A school can add its own; the three standard ones can be emptied
+  but not removed. A field in no group can't be reached by any rule.
+- **Rules** per school (`access_rule`): role + reach + field group + actions (create, read,
+  update, delete). Reach is `own_classes` (pupils in classes the person is in) or `school`.
+  Deny by default; several rules for one person add together; a role the school has archived
+  stops counting.
+- **App scopes**: what an app asks for (`app_scope`) and what each school approved
+  (`school_app_scope`, never more than asked). An app gets the overlap of the person's rules
+  and its approval. Asking for more changes nothing until the school approves it.
+- **Restricted**: a field the person may not read comes back as `"restricted"`, the same
+  whether the value is empty or not, and is listed in the row's `restricted` array. Pupils out
+  of reach are left out.
+- **Switch per school** (`school.access_rules`): `off` (today's behaviour, every school starts
+  here), `shadow` (works out the new answer, logs `[access shadow]` lines with ids and field names
+  only, still answers as today), `on`. When on and the check fails, UMS answers
+  `503 access_check_failed` (fail closed).
+- Applied to `GET /v1/classes/{id}/members`. `GET /v1/me/access` shows an app what applies.
+- Site admin API and Claude connector tools: `get_access_rules`, `set_access_mode`,
+  `set_access_rules`, `set_field_group`, `remove_field_group`, `set_app_scopes`,
+  `approve_app_scopes`. Every change is in the audit log.
+
+## Defaults (placeholders until Leroy decides)
+
+| Role | Reach | Field groups | Actions |
+|---|---|---|---|
+| Teacher | own classes | basic, academic | read |
+| School admin | school | basic, academic, sensitive | all |
+
+All of today's roster fields sit in basic, so a school switched on gets the same roster as off.
+Apps already using UMS were set to ask for, and approved for, reading basic where the school
+had them switched on.
+
+## Not built yet
+
+- Checks are done inside UMS; whether to use Cerbos instead is Leroy's decision.
+- Writes (`POST /v1/classes/{id}/pupils`, PIN and password resets) still use the old checks.
+- School admin screens for rules, field groups and app approval (site admin API only for now).
+- Year leader reach, learning assistants, pupils and guardians.
+- Encrypted sensitive fields (decided; which fields are sensitive is still open).

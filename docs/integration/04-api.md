@@ -26,6 +26,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/classes` | CTX | teachers, pupils | Classes, join codes, `licensed` |
 | `GET /v1/me/licensed-classes` | CTX | staff | The school's class choice for an app |
 | `GET /v1/me/children` | CTX | guardians | Their children and classes |
+| `GET /v1/me/access` | CTX | anyone | What this person may do to pupils' fields through your app |
 | `GET /v1/me/entitlements` | CTX | anyone | Plan and features for this person |
 | `GET /v1/groups/{grp}/entitlements` | CTX | anyone in the group | Plan and features for the group |
 | `GET /v1/classes/{id}/members` | CTX | class teacher, school admin | Roster |
@@ -190,6 +191,30 @@ Every join waits for a teacher: there is no automatic entry.
 ```
 
 Drop `email` and `username` on arrival. `pupil_code` (the school's own pupil id) is for staff screens only.
+
+**Pupil data access rules** (being switched on one school at a time). The response also has
+`"access_rules": "off" | "shadow" | "on"`. Once a school is `on`, each pupil row has only what the
+school's rules allow the signed-in person, and what the school approved for your app:
+
+- A field they may not see has the value `"restricted"` and is listed in the row's `restricted`
+  array. It looks the same whether the real value is empty or not. Show it as withheld; never
+  treat the word as a real value.
+- Pupils they can't reach at all are left out.
+- If UMS can't check the rules it refuses with `503 access_check_failed` rather than send data.
+
+### `GET /v1/me/access`
+
+```json
+{ "app": "dino",
+  "schools": [ { "school_id": "…", "mode": "on",
+                 "rules": [ { "role": "teacher", "reach": "own_classes", "field_group": "basic",
+                              "fields": ["email", "family_name", "given_name", "pupil_code", "username"],
+                              "actions": ["read"] } ] } ] }
+```
+
+The rules that apply to the signed-in person through your app, already cut down to what the
+school approved for it. `reach` is `own_classes` (pupils in the person's classes) or `school`.
+For debugging and for hiding buttons; UMS checks again on every call.
 
 ### `POST /v1/classes/{id}/pupils` (PIN-card pupils)
 

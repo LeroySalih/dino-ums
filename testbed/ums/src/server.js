@@ -30,6 +30,7 @@ import { archivedOnly, cutOffByArchive } from "./archive.js";
 import { appForClient } from "./apps.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
+import { myAccess, rosterThroughRules } from "./access.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -321,6 +322,11 @@ app.get("/v1/me/licensed-classes", contextAuth, async (req, res) => {
   res.set("Cache-Control", "no-store").json({ app: appCode, schools: await licensedClassesFor(pool, req.ctx.sub, appCode) });
 });
 
+/** What the signed-in person may do to pupils' fields through the calling app, per school (access rules). */
+app.get("/v1/me/access", contextAuth, async (req, res) => {
+  res.set("Cache-Control", "no-store").json({ app: req.ctx.aud, schools: await myAccess(pool, { personId: req.ctx.sub, appCode: req.ctx.aud }) });
+});
+
 app.get("/v1/me/children", contextAuth, async (req, res) => {
   const rows = (await query(
     `select p.id as person_id, p.given_name, p.family_name, g.relationship, g.can_view_progress,
@@ -348,7 +354,9 @@ app.get("/v1/classes/:id/members", contextAuth, async (req, res) => {
        from class_member cm join person p on p.id = cm.person_id join account a on a.id = p.account_id
        left join membership m on m.person_id = p.id and m.school_id = $2 and m.role = 'pupil' and m.status = 'active'
       where cm.class_id = $1 and cm.status = 'active' order by cm.role desc, p.family_name, p.given_name`, [cls.id, cls.school_id])).rows;
-  res.json({ class: { id: cls.id, code: cls.code, name: cls.name }, capacity, members });
+  // Pupil data access rules (src/access.js): off, shadow or on per school.
+  const r = await rosterThroughRules(pool, { ctx: req.ctx, schoolId: cls.school_id, members });
+  res.json({ class: { id: cls.id, code: cls.code, name: cls.name }, capacity, access_rules: r.mode, members: r.members });
 });
 
 // --- writes with a context token ------------------------------------------

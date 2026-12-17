@@ -40,6 +40,7 @@ At **renewal**, any 403 ends the session: show the matching message, not just "s
 | 409 | `not_a_pupil` | Password reset for a staff account | "Staff reset their own password from the sign-in page." |
 | 409 | `no_school_email`, `no_classes` | Teacher export can't be sent | Show the reason in plain words. |
 | 503 | `email_not_configured` | UMS can't send email | "Try again later." |
+| 503 | `access_check_failed` | UMS couldn't check the pupil data access rules, so it sent nothing | "Pupil details can't be shown right now. Try again later." |
 | 500 | `internal` | UMS fault | "Something went wrong. Try again." Log the code and time. |
 
 ## Your app's own codes

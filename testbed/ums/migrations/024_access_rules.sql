@@ -1,0 +1,130 @@
+-- Pupil data access rules (Leroy, Dec 17 2026; spec "UMS pupil data access
+-- rules", src/access.js). UMS decides who may do what to each of a pupil's
+-- fields, per school, and an app only gets what the school approved for it.
+--
+--   pupil_field        the pupil fields UMS holds (the same for every school)
+--   field_group        named sets of fields, per school (basic, academic,
+--                      sensitive to start; a school may add its own)
+--   access_rule        role + which pupils + field group + actions, per school.
+--                      Deny by default: no rule, no access. A field in no
+--                      group can't be reached by any rule.
+--   app_scope          what an app asks for (field groups and actions)
+--   school_app_scope   what a school approved for that app; never more than
+--                      the app asked for
+--   school.access_rules  off (today's behaviour), shadow (work out the new
+--                      answer, log where it differs, return today's) or on.
+--                      Every school starts off.
+
+alter table school add column access_rules text not null default 'off'
+  check (access_rules in ('off','shadow','on'));
+
+create table pupil_field (
+  key       text primary key check (key ~ '^[a-z][a-z0-9_]{0,39}$'),
+  label     text not null,
+  position  int not null
+);
+-- The pupil fields UMS has today (what a class roster returns).
+insert into pupil_field (key, label, position) values
+  ('given_name', 'First name', 1),
+  ('family_name', 'Family name', 2),
+  ('email', 'Email', 3),
+  ('username', 'Username', 4),
+  ('pupil_code', 'Pupil ID', 5);
+
+create table field_group (
+  school_id  uuid not null references school(id) on delete cascade,
+  key        text not null check (key ~ '^[a-z][a-z0-9_]{0,39}$'),
+  label      text not null check (length(btrim(label)) between 1 and 60),
+  standard   boolean not null default false,
+  primary key (school_id, key)
+);
+
+create table field_group_field (
+  school_id  uuid not null,
+  group_key  text not null,
+  field_key  text not null references pupil_field(key),
+  primary key (school_id, group_key, field_key),
+  foreign key (school_id, group_key) references field_group(school_id, key) on delete cascade
+);
+
+create table access_rule (
+  id         uuid primary key default gen_random_uuid(),
+  school_id  uuid not null,
+  role       text not null,
+  -- Which pupils: own_classes = pupils in classes the person is in; school =
+  -- every pupil at the school.
+  reach      text not null check (reach in ('own_classes','school')),
+  group_key  text not null,
+  actions    text[] not null check (cardinality(actions) > 0 and actions <@ array['create','read','update','delete']),
+  created_at timestamptz not null default now(),
+  unique (school_id, role, reach, group_key),
+  foreign key (school_id, role) references school_role(school_id, role) on delete cascade,
+  foreign key (school_id, group_key) references field_group(school_id, key) on delete cascade
+);
+
+create table app_scope (
+  app_code     text not null references app(code) on delete cascade,
+  group_key    text not null check (group_key ~ '^[a-z][a-z0-9_]{0,39}$'),
+  actions      text[] not null check (cardinality(actions) > 0 and actions <@ array['create','read','update','delete']),
+  requested_at timestamptz not null default now(),
+  primary key (app_code, group_key)
+);
+
+create table school_app_scope (
+  school_id           uuid not null,
+  app_code            text not null references app(code) on delete cascade,
+  group_key           text not null,
+  actions             text[] not null check (cardinality(actions) > 0 and actions <@ array['create','read','update','delete']),
+  approved_by_account uuid references account(id),
+  approved_at         timestamptz not null default now(),
+  primary key (school_id, app_code, group_key),
+  foreign key (school_id, group_key) references field_group(school_id, key) on delete cascade
+);
+
+-- The defaults a school starts from. Only the shape is agreed so far; the
+-- contents are Leroy's to decide. Today's roster fields all sit in basic, so
+-- switching a school on returns the same roster as off.
+create function access_defaults(sid uuid) returns void language plpgsql as $$
+begin
+  insert into field_group (school_id, key, label, standard) values
+    (sid, 'basic', 'Basic', true), (sid, 'academic', 'Academic', true), (sid, 'sensitive', 'Sensitive', true)
+  on conflict do nothing;
+  insert into field_group_field (school_id, group_key, field_key)
+    select sid, 'basic', f.key from pupil_field f where f.key in ('given_name','family_name','email','username','pupil_code')
+  on conflict do nothing;
+  insert into access_rule (school_id, role, reach, group_key, actions)
+    select sid, r.role, r.reach, r.group_key, r.actions
+      from (values
+        ('teacher', 'own_classes', 'basic', array['read']),
+        ('teacher', 'own_classes', 'academic', array['read']),
+        ('school_admin', 'school', 'basic', array['create','read','update','delete']),
+        ('school_admin', 'school', 'academic', array['create','read','update','delete']),
+        ('school_admin', 'school', 'sensitive', array['create','read','update','delete'])
+      ) as r(role, reach, group_key, actions)
+     where exists (select 1 from school_role sr where sr.school_id = sid and sr.role = r.role)
+  on conflict do nothing;
+end $$;
+
+select access_defaults(id) from school;
+
+-- A new school gets the defaults. Named so it runs after
+-- school_role_defaults (triggers run in name order), since rules name roles.
+create function access_defaults_trigger() returns trigger language plpgsql as $$
+begin
+  perform access_defaults(new.id);
+  return new;
+end $$;
+create trigger zz_access_defaults after insert on school
+  for each row execute function access_defaults_trigger();
+
+-- Apps already using UMS ask for, and are approved for, reading basic fields
+-- where their school has switched them on: what they get today.
+insert into app_scope (app_code, group_key, actions)
+  select code, 'basic', array['read'] from app
+   where data_mode = 'school_agreement' and code not in ('ums','ums-admin')
+on conflict do nothing;
+insert into school_app_scope (school_id, app_code, group_key, actions)
+  select sa.school_id, sa.app_code, 'basic', array['read'] from school_app sa
+    join app_scope x on x.app_code = sa.app_code and x.group_key = 'basic'
+   where sa.enabled
+on conflict do nothing;
