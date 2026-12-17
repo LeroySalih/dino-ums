@@ -1,0 +1,171 @@
+# The UMS preview on coding (ums-preview.mr-salih.org): the newest pushed claude/* branch, run by
+# scripts/preview.sh. Made-up data only, and nothing shared with live UMS:
+# - its own compose project (ums-preview), image tags (:preview) and volumes;
+# - its own Keycloak, from the live realm file (deploy/keycloak/realm) with preview addresses, so
+#   live Keycloak, its users and its clients are never touched;
+# - its own PostgreSQL, filled by scripts/preview.sh with the testbed's made-up schools and logins
+#   (the fake DINO database in testbed/dino-lite/db, then seed:extra);
+# - random preview-only secrets in .env.preview (made by scripts/preview.sh, never committed);
+# - no Paddle keys, and every email lands in Mailpit (/mail) instead of going out.
+# One hostname: Caddy (container ums-preview, the only one on the dino-app network the tunnel
+# reaches) sends /auth to Keycloak, /mail to Mailpit, /mcp to the admin connector and the rest to
+# UMS. No host ports.
+name: ums-preview
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  proxy:
+    image: caddy:2.10-alpine
+    container_name: ums-preview
+    restart: unless-stopped
+    volumes:
+      - ./preview/Caddyfile:/etc/caddy/Caddyfile:ro
+    networks: [default, dino-app]
+    depends_on:
+      keycloak: { condition: service_healthy }
+      ums: { condition: service_healthy }
+      ums-mcp: { condition: service_healthy }
+      mailpit: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging: *logging
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${PREVIEW_DB_PASSWORD:?run scripts/preview.sh, which makes .env.preview}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # The testbed's init: databases keycloak, ums and dino (fake DINO data to import from).
+      - ../testbed/postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+      - ../testbed/dino-lite/db:/seed/dino:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+
+  keycloak:
+    build:
+      context: ../testbed/keycloak
+      args:
+        KEYCLOAK_IMAGE: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.2}
+    image: dino-ums/keycloak:preview
+    restart: unless-stopped
+    # Production mode like live, but not --optimized: the /auth path is a build option, so
+    # Keycloak rebuilds itself for it as it starts. --import-realm creates the realm on first
+    # start only (scripts/preview.sh --reset starts again from nothing).
+    command: ["start", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: ${PREVIEW_DB_PASSWORD}
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HTTP_MANAGEMENT_RELATIVE_PATH: /
+      KC_HOSTNAME: ${PREVIEW_URL}/auth
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"   # UMS reaches Keycloak at http://keycloak:8080/auth
+      KC_HTTP_ENABLED: "true"                   # TLS ends at Cloudflare
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${PREVIEW_KC_ADMIN_PASSWORD}
+      # Read by the live realm file on first import, with preview values.
+      UMS_BACKEND_CLIENT_SECRET: ${PREVIEW_UMS_BACKEND_SECRET}
+      DINO_CLIENT_SECRET: ${PREVIEW_DINO_SECRET}
+      DINO_URL: https://dino.preview.invalid
+      CLAUDE_MCP_CLIENT_SECRET: ${PREVIEW_MCP_SECRET}
+      MCP_PUBLIC_URL: ${PREVIEW_URL}/mcp
+      UMS_PUBLIC_URL: ${PREVIEW_URL}
+      UMS_SIGNUP_CLIENT_SECRET: ${PREVIEW_SIGNUP_SECRET}
+      UMS_SIGNUP_URL: ${PREVIEW_URL}/signup
+      JAVA_OPTS_KC_HEAP: -XX:MaxRAMPercentage=25 -XX:InitialRAMPercentage=10
+    volumes:
+      - ./keycloak/realm:/opt/keycloak/data/import:ro   # the live realm file, as on live
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      # Ready only on HTTP 200 (the not-ready 503 answer also holds "UP", inside a check).
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 5s
+      start_period: 240s
+      retries: 10
+    logging: *logging
+
+  ums:
+    build: ../testbed/ums
+    image: dino-ums/ums:preview
+    restart: unless-stopped
+    environment:
+      NODE_ENV: preview          # not production, so the made-up logins can be seeded
+      UMS_DATABASE_URL: postgres://postgres:${PREVIEW_DB_PASSWORD}@postgres:5432/ums
+      DINO_DATABASE_URL: postgres://postgres:${PREVIEW_DB_PASSWORD}@postgres:5432/dino   # fake DINO
+      UMS_PUBLIC_URL: ${PREVIEW_URL}
+      KC_PUBLIC_URL: ${PREVIEW_URL}/auth
+      KC_INTERNAL_URL: http://keycloak:8080/auth
+      KC_UMS_CLIENT_SECRET: ${PREVIEW_UMS_BACKEND_SECRET}
+      KC_SIGNUP_CLIENT_SECRET: ${PREVIEW_SIGNUP_SECRET}
+      UMS_SMTP_HOST: mailpit
+      UMS_SMTP_PORT: "1025"
+      UMS_SMTP_FROM: mr-salih.org (preview) <no-reply@mr-salih.test>
+      UMS_APPS: dino=dino
+      UMS_ADMIN_AUDIENCE: ${PREVIEW_URL}/mcp
+      PADDLE_ENV: sandbox        # no Paddle keys: billing is off on the preview
+    volumes:
+      - ums-data:/app/data       # the preview's own context-token signing key
+      - ums-out:/app/out         # PIN cards from the made-up import
+    depends_on:
+      postgres: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    logging: *logging
+
+  ums-mcp:
+    build: ../testbed/ums-mcp
+    image: dino-ums/ums-mcp:preview
+    restart: unless-stopped
+    environment:
+      MCP_PUBLIC_URL: ${PREVIEW_URL}/mcp
+      KC_PUBLIC_URL: ${PREVIEW_URL}/auth
+      KC_INTERNAL_URL: http://keycloak:8080/auth
+      UMS_INTERNAL_URL: http://ums:4000
+    depends_on:
+      ums: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4100/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    logging: *logging
+
+  # Catches every email Keycloak and UMS send; read them at <preview>/mail.
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    environment:
+      MP_WEBROOT: mail
+    logging: *logging
+
+networks:
+  dino-app:
+    external: true
+
+volumes:
+  pgdata:
+  ums-data:
+  ums-out:
