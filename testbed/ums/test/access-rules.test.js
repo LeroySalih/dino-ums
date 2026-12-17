@@ -19,6 +19,8 @@ const { schoolExport: groupExport } = await import("../src/exports.js");
 let n = 0;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
 const APP = "dino";
+// What apps already using UMS ask for and were approved for by the migration.
+const STD = [{ field_group: "basic", actions: ["read"] }, { field_group: "sign_in", actions: ["read"] }];
 
 before(async () => { await migrate({ log: () => {} }); });
 after(async () => { await pool.end(); });
@@ -29,7 +31,7 @@ const account = ({ admin = false } = {}) => one(`insert into account (keycloak_s
 /**
  * A school with two classes. 7A: teacher T, pupils P1 and P2 (P2 has no
  * email). 7B: pupil P3. Plus a school admin, a technician, and the app
- * switched on (so it has the carried-over approval: basic, read).
+ * switched on (so it has the carried-over approval: basic and sign_in, read).
  */
 async function school() {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school',$1,'SA') returning id`, [`AR group ${++n}`])).id;
@@ -53,7 +55,7 @@ async function school() {
   };
   // The admin also gets a stand-in for school_app being switched on after the migration ran.
   await pool.query(`insert into school_app (school_id, app_code) values ($1,$2) on conflict do nothing`, [s.id, APP]);
-  await pool.query(`insert into school_app_scope (school_id, app_code, group_key, actions) values ($1,$2,'basic','{read}') on conflict do nothing`, [s.id, APP]);
+  await pool.query(`insert into school_app_scope (school_id, app_code, group_key, actions) select $1, $2, k, '{read}' from unnest(array['basic','sign_in']) k on conflict do nothing`, [s.id, APP]);
   return { groupId: g, school: s, a, b, people };
 }
 
@@ -72,11 +74,13 @@ test("a new school gets the default field groups and rules, and starts off", asy
   const { school: s } = await school();
   const a = await access.schoolAccess(pool, s.id);
   assert.equal(a.mode, "off");
-  assert.deepEqual(a.field_groups.map((g) => g.key), ["academic", "basic", "identity", "sensitive"]);
+  assert.deepEqual(a.field_groups.map((g) => g.key), ["academic", "basic", "identity", "sensitive", "sign_in"]);
   // Leroy (Dec 17): by default everybody sees a class, a first name and an initial.
   assert.deepEqual(a.field_groups.find((g) => g.key === "basic").fields, ["given_name", "family_initial"]);
-  assert.deepEqual(a.field_groups.find((g) => g.key === "identity").fields, ["family_name", "email", "username", "pupil_code"]);
-  assert.ok(!a.rules.some((r) => r.field_group === "identity"), "no default rule reaches full names or sign-in details");
+  assert.deepEqual(a.field_groups.find((g) => g.key === "identity").fields, ["family_name", "email", "pupil_code"]);
+  assert.ok(!a.rules.some((r) => r.field_group === "identity"), "no default rule reaches full names or contact details");
+  // ...but teachers see usernames, to help pupils sign in (Leroy, Dec 17).
+  assert.deepEqual(a.field_groups.find((g) => g.key === "sign_in").fields, ["username"]);
   assert.deepEqual(a.field_groups.find((g) => g.key === "sensitive").fields, ["learning_support_plan"]);
   assert.equal(a.fields.find((f) => f.key === "learning_support_plan").encrypted, true);
   assert.deepEqual(a.rules.map((r) => `${r.role}/${r.reach}/${r.field_group}/${r.actions.join("+")}`), [
@@ -85,6 +89,7 @@ test("a new school gets the default field groups and rules, and starts off", asy
     "school_admin/school/sensitive/create+read+update+delete",
     "teacher/own_classes/academic/read",
     "teacher/own_classes/basic/read",
+    "teacher/own_classes/sign_in/read",
   ]);
   assert.ok(a.fields.every((f) => !f.in_no_group));
 });
@@ -94,7 +99,7 @@ test("a teacher reaches only their own classes' pupils; a school admin reaches t
   const ids = [p.p1, p.p2, p.p3];
   const t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: ids });
   assert.deepEqual([...t.keys()].sort(), [p.p1, p.p2].sort());
-  assert.deepEqual(fields(t.get(p.p1)), ["family_initial:read", "given_name:read"]);
+  assert.deepEqual(fields(t.get(p.p1)), ["family_initial:read", "given_name:read", "username:read"]);
   const ad = await access.pupilAccess(pool, { personId: p.admin, schoolId: s.id, appCode: APP, pupilIds: ids });
   assert.deepEqual([...ad.keys()].sort(), ids.sort());
   // The app is approved for read only, so the admin's create/update/delete are cut away.
@@ -113,20 +118,20 @@ test("the app gets only the overlap of the person's rules and what the school ap
   // Approval can't go beyond what the app asked for.
   await assert.rejects(adminOp("admin.access.app_approval", { accountId: admin.id, params: { id: s.id, code: APP }, body: { scopes: [{ field_group: "academic", actions: ["read"] }] } }),
     (e) => e.status === 400 && /has not asked/.test(e.message));
-  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }, { field_group: "academic", actions: ["read"] }] } });
+  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: [...STD, { field_group: "academic", actions: ["read"] }] } });
   // Asking for more changes nothing until the school approves it.
   t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: [p.p1] });
   assert.ok(!t.get(p.p1).has("email"));
   const view = await adminOp("admin.read.access", { accountId: admin.id, params: { id: s.id } });
   assert.equal(view.apps.find((x) => x.code === APP).waiting, true);
-  await adminOp("admin.access.app_approval", { accountId: admin.id, params: { id: s.id, code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }, { field_group: "academic", actions: ["read"] }] } });
+  await adminOp("admin.access.app_approval", { accountId: admin.id, params: { id: s.id, code: APP }, body: { scopes: [...STD, { field_group: "academic", actions: ["read"] }] } });
   t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: [p.p1] });
   assert.deepEqual([...t.get(p.p1).get("email")], ["read"]);
   // Another app the school never approved sees nothing.
   const other = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: "kerf-sabre", pupilIds: [p.p1] });
   assert.equal(other.size, 0);
   // Put the shared app's request back for the other tests.
-  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }] } });
+  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: STD } });
 });
 
 test("restricted looks the same whether the value is empty or not, and the row lists it", () => {
@@ -159,7 +164,7 @@ test("roster: off returns today's roster, shadow logs ids only and returns today
   assert.deepEqual(r.members, members, "shadow still returns today's answer");
   assert.equal(logs.length, 2, "one line per pupil whose answer differs");
   for (const l of logs) {
-    assert.match(l, /would_restrict=family_name,email,username,pupil_code/);
+    assert.match(l, /would_restrict=family_name,email,pupil_code$/);
     assert.doesNotMatch(l, /Sam|Testpupil|@example/, "ids and field names only");
   }
 
@@ -172,9 +177,9 @@ test("roster: off returns today's roster, shadow logs ids only and returns today
     assert.equal(m.family_initial, "T");
     assert.equal(m.family_name, "restricted");
     assert.equal(m.email, "restricted");
-    assert.equal(m.username, "restricted");
+    assert.notEqual(m.username, "restricted", "teachers see usernames");
     assert.equal(m.pupil_code, "restricted");
-    assert.deepEqual(m.restricted, ["family_name", "email", "username", "pupil_code", "learning_support_plan"]);
+    assert.deepEqual(m.restricted, ["family_name", "email", "pupil_code", "learning_support_plan"]);
   }
   assert.deepEqual(r.members.filter((m) => m.role !== "pupil"), members.filter((m) => m.role !== "pupil"), "staff rows unchanged");
 
@@ -183,7 +188,7 @@ test("roster: off returns today's roster, shadow logs ids only and returns today
   assert.equal(r.members.filter((m) => m.role === "pupil").length, 0);
 });
 
-test("on with the defaults: teachers and school admins get a first name and family initial only", async () => {
+test("on with the defaults: a first name and family initial, and usernames for teachers", async () => {
   const { school: s, a, people: p } = await school();
   const admin = await account({ admin: true });
   const members = await roster(a);
@@ -195,7 +200,8 @@ test("on with the defaults: teachers and school admins get a first name and fami
     for (const m of pupils) {
       assert.equal(m.given_name, "Sam");
       assert.equal(m.family_initial, "T");
-      assert.deepEqual(m.restricted, ["family_name", "email", "username", "pupil_code", "learning_support_plan"]);
+      assert.deepEqual(m.restricted, who === p.teacher ? ["family_name", "email", "pupil_code", "learning_support_plan"]
+        : ["family_name", "email", "username", "pupil_code", "learning_support_plan"]);
     }
     assert.deepEqual(r.members.filter((m) => m.role !== "pupil"), members.filter((m) => m.role !== "pupil"));
   }
@@ -224,18 +230,18 @@ test("rules: several roles add together; an archived role's rules stop counting"
   await adminOp("admin.access.field_group", { accountId: admin.id, params: { id: s.id, key: "names" }, body: { label: "Names", fields: ["given_name"] } });
   const cur = (await access.schoolAccess(pool, s.id)).rules.map(({ role_label, ...r }) => r);
   await adminOp("admin.access.rules", { accountId: admin.id, params: { id: s.id }, body: { rules: [...cur, { role: "technician", reach: "school", field_group: "names", actions: ["read"] }] } });
-  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }, { field_group: "names", actions: ["read"] }] } });
-  await adminOp("admin.access.app_approval", { accountId: admin.id, params: { id: s.id, code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }, { field_group: "names", actions: ["read"] }] } });
+  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: [...STD, { field_group: "names", actions: ["read"] }] } });
+  await adminOp("admin.access.app_approval", { accountId: admin.id, params: { id: s.id, code: APP }, body: { scopes: [...STD, { field_group: "names", actions: ["read"] }] } });
   let t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: [p.p1, p.p3] });
-  assert.equal(t.get(p.p1).size, 2, "own class: basic");
+  assert.equal(t.get(p.p1).size, 3, "own class: basic and sign_in");
   assert.deepEqual(fields(t.get(p.p3)), ["given_name:read"], "other class: names only, through the technician rule");
   const mine = await access.myAccess(pool, { personId: p.teacher, appCode: APP });
-  assert.deepEqual(mine[0].rules.map((r) => `${r.role}/${r.reach}/${r.field_group}`), ["teacher/own_classes/basic", "technician/school/names"]);
+  assert.deepEqual(mine[0].rules.map((r) => `${r.role}/${r.reach}/${r.field_group}`), ["teacher/own_classes/basic", "teacher/own_classes/sign_in", "technician/school/names"]);
   // Archive the technician role at the school: its rule no longer counts.
   await tx((db) => db.query(`update school_role set archived_at = now() where school_id = $1 and role = 'technician'`, [s.id]));
   t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: [p.p3] });
   assert.equal(t.size, 0);
-  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }] } });
+  await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: STD } });
 });
 
 test("rule and group checks refuse bad input, and every change is audited", async () => {
@@ -262,7 +268,7 @@ test("rule and group checks refuse bad input, and every change is audited", asyn
 
 test("the migration approved existing apps for reading basic fields where the school had them switched on", async () => {
   const rows = (await pool.query(`select app_code, group_key, actions from app_scope where app_code in ('dino','ums','ums-admin') order by app_code`)).rows;
-  assert.deepEqual(rows.map((r) => `${r.app_code}/${r.group_key}/${r.actions.join("+")}`), ["dino/basic/read"]);
+  assert.deepEqual(rows.map((r) => `${r.app_code}/${r.group_key}/${r.actions.join("+")}`), ["dino/basic/read", "dino/sign_in/read"]);
 });
 
 // --- On Learning Support Plan: the first sensitive, encrypted field (Leroy, Dec 17 2026) ------

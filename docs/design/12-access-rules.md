@@ -37,19 +37,20 @@ Leroy (17 Dec 2026): by default everybody sees only a class, a first name and an
 | Field group | Fields |
 |---|---|
 | basic | first name, family name initial (worked out from the family name) |
-| identity ("Full name and sign-in") | family name, email, username, pupil ID |
+| sign_in ("Sign-in") | username |
+| identity ("Full name and contact") | family name, email, pupil ID |
 | academic | none yet |
 | sensitive | On Learning Support Plan (encrypted) |
 
 | Role | Reach | Field groups | Actions |
 |---|---|---|---|
-| Teacher | own classes | basic, academic | read |
+| Teacher | own classes | basic, sign_in, academic | read |
 | School admin | school | basic, academic, sensitive | all |
 
-No default rule reaches identity; a school can add one. Switching a school on therefore takes
-family names, emails, usernames and pupil IDs out of apps' rosters, so shadow mode logs that for
-every pupil. Apps already using UMS were set to ask for, and approved for, reading basic where
-the school had them switched on.
+Teachers read usernames so they can help pupils sign in (Leroy, 17 Dec 2026). No default rule
+reaches identity; a school can add one. Switching a school on therefore takes family names, emails
+and pupil IDs out of apps' rosters, so shadow mode logs that for every pupil. Apps already using UMS
+were set to ask for, and approved for, reading basic and sign_in where the school had them on.
 
 ## Not built yet
 

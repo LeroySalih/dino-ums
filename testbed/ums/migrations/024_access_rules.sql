@@ -109,17 +109,22 @@ create table school_app_scope (
 -- initial only (Leroy, Dec 17 2026: "everybody should just have a class, a
 -- first name, and an initial"). Full names and sign-in details sit in
 -- identity, which no default rule gives anyone; a school can add one.
+-- Usernames are in sign_in, which teachers read for their own classes so
+-- they can help pupils sign in (Leroy, Dec 17 2026).
 create function access_defaults(sid uuid) returns void language plpgsql as $$
 begin
   insert into field_group (school_id, key, label, standard) values
-    (sid, 'basic', 'Basic', true), (sid, 'identity', 'Full name and sign-in', true),
+    (sid, 'basic', 'Basic', true), (sid, 'sign_in', 'Sign-in', true), (sid, 'identity', 'Full name and contact', true),
     (sid, 'academic', 'Academic', true), (sid, 'sensitive', 'Sensitive', true)
   on conflict do nothing;
   insert into field_group_field (school_id, group_key, field_key)
     select sid, 'basic', f.key from pupil_field f where f.key in ('given_name','family_initial')
   on conflict do nothing;
   insert into field_group_field (school_id, group_key, field_key)
-    select sid, 'identity', f.key from pupil_field f where f.key in ('family_name','email','username','pupil_code')
+    select sid, 'sign_in', f.key from pupil_field f where f.key in ('username')
+  on conflict do nothing;
+  insert into field_group_field (school_id, group_key, field_key)
+    select sid, 'identity', f.key from pupil_field f where f.key in ('family_name','email','pupil_code')
   on conflict do nothing;
   insert into field_group_field (school_id, group_key, field_key)
     select sid, 'sensitive', f.key from pupil_field f where f.key in ('learning_support_plan')
@@ -128,6 +133,7 @@ begin
     select sid, r.role, r.reach, r.group_key, r.actions
       from (values
         ('teacher', 'own_classes', 'basic', array['read']),
+        ('teacher', 'own_classes', 'sign_in', array['read']),
         ('teacher', 'own_classes', 'academic', array['read']),
         ('school_admin', 'school', 'basic', array['create','read','update','delete']),
         ('school_admin', 'school', 'academic', array['create','read','update','delete']),
@@ -149,14 +155,14 @@ end $$;
 create trigger zz_access_defaults after insert on school
   for each row execute function access_defaults_trigger();
 
--- Apps already using UMS ask for, and are approved for, reading basic fields
--- where their school has switched them on.
+-- Apps already using UMS ask for, and are approved for, reading basic and
+-- sign_in fields where their school has switched them on.
 insert into app_scope (app_code, group_key, actions)
-  select code, 'basic', array['read'] from app
-   where data_mode = 'school_agreement' and code not in ('ums','ums-admin')
+  select a.code, g.key, array['read'] from app a cross join (values ('basic'), ('sign_in')) as g(key)
+   where a.data_mode = 'school_agreement' and a.code not in ('ums','ums-admin')
 on conflict do nothing;
 insert into school_app_scope (school_id, app_code, group_key, actions)
-  select sa.school_id, sa.app_code, 'basic', array['read'] from school_app sa
-    join app_scope x on x.app_code = sa.app_code and x.group_key = 'basic'
+  select sa.school_id, sa.app_code, x.group_key, array['read'] from school_app sa
+    join app_scope x on x.app_code = sa.app_code and x.group_key in ('basic','sign_in')
    where sa.enabled
 on conflict do nothing;
