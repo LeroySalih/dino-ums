@@ -126,6 +126,19 @@ export function restrictRow(row, fieldKeys, allowed) {
   return { ...out, restricted };
 }
 
+/** "Example" -> "E"; nothing -> null. */
+export const initial = (familyName) => {
+  const c = String(familyName ?? "").trim().charAt(0);
+  return c ? c.toLocaleUpperCase("en") : null;
+};
+/** Pupil fields in display order first, then the rest (person_id, role, ...). */
+const withFieldOrder = (row, keys) => {
+  const out = {};
+  for (const k of Object.keys(row)) if (!keys.includes(k)) out[k] = row[k];
+  for (const k of keys) if (k in row) out[k] = row[k];
+  return out;
+};
+
 const fromStored = (f, v) => (f.kind === "yes_no" ? (v == null ? null : v === "true") : v);
 
 /**
@@ -218,8 +231,10 @@ export async function rosterThroughRules(db, { ctx, schoolId, members, log = con
     // Fields kept in pupil_detail (e.g. the encrypted ones) are only sent when
     // on: today's roster has none, so shadow compares today's fields only.
     const details = mode === "on" ? await readDetails(db, { fields: all.filter((f) => f.encrypted), access }) : new Map();
+    // family_initial is new with the rules, so (like the details) only on.
+    const extra = (m) => mode === "on" ? { family_initial: initial(m.family_name), ...details.get(m.person_id) } : {};
     decided = members.flatMap((m) => m.role !== "pupil" ? [m]
-      : access.has(m.person_id) ? [restrictRow({ ...m, ...details.get(m.person_id) }, keys, access.get(m.person_id))] : []);
+      : access.has(m.person_id) ? [restrictRow(withFieldOrder({ ...m, ...extra(m) }, keys), keys, access.get(m.person_id))] : []);
     if (mode === "shadow") {
       for (const m of pupils) {
         const d = decided.find((x) => x.role === "pupil" && x.person_id === m.person_id);

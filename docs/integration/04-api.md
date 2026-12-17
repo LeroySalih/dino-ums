@@ -200,6 +200,9 @@ school's rules allow the signed-in person, and what the school approved for your
 - A field they may not see has the value `"restricted"` and is listed in the row's `restricted`
   array. It looks the same whether the real value is empty or not. Show it as withheld; never
   treat the word as a real value.
+- By default everyone gets only a first name and `family_initial` (e.g. `"E"`); `family_name`,
+  `email`, `username` and `pupil_code` come back `"restricted"` unless the school adds a rule.
+  Show pupils as "Ali E." in class lists.
 - Pupils they can't reach at all are left out.
 - If UMS can't check the rules it refuses with `503 access_check_failed` rather than send data.
 
@@ -221,7 +224,7 @@ Never store or log the value.
 { "app": "dino",
   "schools": [ { "school_id": "…", "mode": "on",
                  "rules": [ { "role": "teacher", "reach": "own_classes", "field_group": "basic",
-                              "fields": ["email", "family_name", "given_name", "pupil_code", "username"],
+                              "fields": ["family_initial", "given_name"],
                               "actions": ["read"] } ] } ] }
 ```
 

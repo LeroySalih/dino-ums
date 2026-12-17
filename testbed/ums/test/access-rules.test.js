@@ -72,8 +72,11 @@ test("a new school gets the default field groups and rules, and starts off", asy
   const { school: s } = await school();
   const a = await access.schoolAccess(pool, s.id);
   assert.equal(a.mode, "off");
-  assert.deepEqual(a.field_groups.map((g) => g.key), ["academic", "basic", "sensitive"]);
-  assert.deepEqual(a.field_groups.find((g) => g.key === "basic").fields, ["given_name", "family_name", "email", "username", "pupil_code"]);
+  assert.deepEqual(a.field_groups.map((g) => g.key), ["academic", "basic", "identity", "sensitive"]);
+  // Leroy (Dec 17): by default everybody sees a class, a first name and an initial.
+  assert.deepEqual(a.field_groups.find((g) => g.key === "basic").fields, ["given_name", "family_initial"]);
+  assert.deepEqual(a.field_groups.find((g) => g.key === "identity").fields, ["family_name", "email", "username", "pupil_code"]);
+  assert.ok(!a.rules.some((r) => r.field_group === "identity"), "no default rule reaches full names or sign-in details");
   assert.deepEqual(a.field_groups.find((g) => g.key === "sensitive").fields, ["learning_support_plan"]);
   assert.equal(a.fields.find((f) => f.key === "learning_support_plan").encrypted, true);
   assert.deepEqual(a.rules.map((r) => `${r.role}/${r.reach}/${r.field_group}/${r.actions.join("+")}`), [
@@ -91,11 +94,11 @@ test("a teacher reaches only their own classes' pupils; a school admin reaches t
   const ids = [p.p1, p.p2, p.p3];
   const t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: ids });
   assert.deepEqual([...t.keys()].sort(), [p.p1, p.p2].sort());
-  assert.deepEqual(fields(t.get(p.p1)), ["email:read", "family_name:read", "given_name:read", "pupil_code:read", "username:read"]);
+  assert.deepEqual(fields(t.get(p.p1)), ["family_initial:read", "given_name:read"]);
   const ad = await access.pupilAccess(pool, { personId: p.admin, schoolId: s.id, appCode: APP, pupilIds: ids });
   assert.deepEqual([...ad.keys()].sort(), ids.sort());
   // The app is approved for read only, so the admin's create/update/delete are cut away.
-  assert.deepEqual(fields(ad.get(p.p3)), ["email:read", "family_name:read", "given_name:read", "pupil_code:read", "username:read"]);
+  assert.deepEqual(fields(ad.get(p.p3)), ["family_initial:read", "given_name:read"]);
   const tech = await access.pupilAccess(pool, { personId: p.tech, schoolId: s.id, appCode: APP, pupilIds: ids });
   assert.equal(tech.size, 0, "deny by default: no rule for technicians");
 });
@@ -103,8 +106,7 @@ test("a teacher reaches only their own classes' pupils; a school admin reaches t
 test("the app gets only the overlap of the person's rules and what the school approved for it", async () => {
   const { school: s, people: p } = await school();
   const admin = await account({ admin: true });
-  // Move email into the academic group; the app is approved for basic only.
-  await adminOp("admin.access.field_group", { accountId: admin.id, params: { id: s.id, key: "basic" }, body: { fields: ["given_name", "family_name", "username", "pupil_code"] } });
+  // Put email in the academic group (teachers may read it); the app is approved for basic only.
   await adminOp("admin.access.field_group", { accountId: admin.id, params: { id: s.id, key: "academic" }, body: { fields: ["email"] } });
   let t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: [p.p1] });
   assert.ok(!t.get(p.p1).has("email"), "the teacher may read academic, but the app is not approved for it");
@@ -146,8 +148,6 @@ test("roster: off returns today's roster, shadow logs ids only and returns today
   const { school: s, a, people: p } = await school();
   const admin = await account({ admin: true });
   const members = await roster(a);
-  // Make the teacher's rule narrower so the rules differ from today: names only.
-  await adminOp("admin.access.field_group", { accountId: admin.id, params: { id: s.id, key: "basic" }, body: { fields: ["given_name", "family_name"] } });
 
   let r = await access.rosterThroughRules(pool, { ctx: ctx(p.teacher), schoolId: s.id, members });
   assert.equal(r.mode, "off");
@@ -159,7 +159,7 @@ test("roster: off returns today's roster, shadow logs ids only and returns today
   assert.deepEqual(r.members, members, "shadow still returns today's answer");
   assert.equal(logs.length, 2, "one line per pupil whose answer differs");
   for (const l of logs) {
-    assert.match(l, /would_restrict=email,username,pupil_code/);
+    assert.match(l, /would_restrict=family_name,email,username,pupil_code/);
     assert.doesNotMatch(l, /Sam|Testpupil|@example/, "ids and field names only");
   }
 
@@ -169,10 +169,12 @@ test("roster: off returns today's roster, shadow logs ids only and returns today
   assert.equal(pupils.length, 2);
   for (const m of pupils) {
     assert.equal(m.given_name, "Sam");
+    assert.equal(m.family_initial, "T");
+    assert.equal(m.family_name, "restricted");
     assert.equal(m.email, "restricted");
     assert.equal(m.username, "restricted");
     assert.equal(m.pupil_code, "restricted");
-    assert.deepEqual(m.restricted, ["email", "username", "pupil_code", "learning_support_plan"]);
+    assert.deepEqual(m.restricted, ["family_name", "email", "username", "pupil_code", "learning_support_plan"]);
   }
   assert.deepEqual(r.members.filter((m) => m.role !== "pupil"), members.filter((m) => m.role !== "pupil"), "staff rows unchanged");
 
@@ -181,16 +183,21 @@ test("roster: off returns today's roster, shadow logs ids only and returns today
   assert.equal(r.members.filter((m) => m.role === "pupil").length, 0);
 });
 
-test("on with today's defaults returns the same roster as off, plus the new sensitive field as restricted", async () => {
+test("on with the defaults: teachers and school admins get a first name and family initial only", async () => {
   const { school: s, a, people: p } = await school();
   const admin = await account({ admin: true });
   const members = await roster(a);
   await adminOp("admin.access.mode", { accountId: admin.id, params: { id: s.id }, body: { mode: "on" } });
   for (const who of [p.teacher, p.admin]) {
     const r = await access.rosterThroughRules(pool, { ctx: ctx(who), schoolId: s.id, members });
-    // The usual apps are approved for basic only, so even a school admin sees the sensitive field restricted.
-    assert.deepEqual(r.members.map(({ restricted, learning_support_plan, ...m }) => m), members);
-    assert.ok(r.members.filter((m) => m.role === "pupil").every((m) => m.learning_support_plan === "restricted" && m.restricted.join() === "learning_support_plan"));
+    const pupils = r.members.filter((m) => m.role === "pupil");
+    assert.equal(pupils.length, 2, "7A's two pupils");
+    for (const m of pupils) {
+      assert.equal(m.given_name, "Sam");
+      assert.equal(m.family_initial, "T");
+      assert.deepEqual(m.restricted, ["family_name", "email", "username", "pupil_code", "learning_support_plan"]);
+    }
+    assert.deepEqual(r.members.filter((m) => m.role !== "pupil"), members.filter((m) => m.role !== "pupil"));
   }
 });
 
@@ -220,7 +227,7 @@ test("rules: several roles add together; an archived role's rules stop counting"
   await adminOp("admin.access.app_scopes", { accountId: admin.id, params: { code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }, { field_group: "names", actions: ["read"] }] } });
   await adminOp("admin.access.app_approval", { accountId: admin.id, params: { id: s.id, code: APP }, body: { scopes: [{ field_group: "basic", actions: ["read"] }, { field_group: "names", actions: ["read"] }] } });
   let t = await access.pupilAccess(pool, { personId: p.teacher, schoolId: s.id, appCode: APP, pupilIds: [p.p1, p.p3] });
-  assert.equal(t.get(p.p1).size, 5, "own class: basic");
+  assert.equal(t.get(p.p1).size, 2, "own class: basic");
   assert.deepEqual(fields(t.get(p.p3)), ["given_name:read"], "other class: names only, through the technician rule");
   const mine = await access.myAccess(pool, { personId: p.teacher, appCode: APP });
   assert.deepEqual(mine[0].rules.map((r) => `${r.role}/${r.reach}/${r.field_group}`), ["teacher/own_classes/basic", "technician/school/names"]);

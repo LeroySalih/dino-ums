@@ -30,16 +30,26 @@ Spec (Leroy, 17 Dec 2026): https://claude.ai/artifact/PuVZhYD8MPyV2cVGMsH5G9. Co
   `set_access_rules`, `set_field_group`, `remove_field_group`, `set_app_scopes`,
   `approve_app_scopes`. Every change is in the audit log.
 
-## Defaults (placeholders until Leroy decides)
+## Defaults
+
+Leroy (17 Dec 2026): by default everybody sees only a class, a first name and an initial.
+
+| Field group | Fields |
+|---|---|
+| basic | first name, family name initial (worked out from the family name) |
+| identity ("Full name and sign-in") | family name, email, username, pupil ID |
+| academic | none yet |
+| sensitive | On Learning Support Plan (encrypted) |
 
 | Role | Reach | Field groups | Actions |
 |---|---|---|---|
 | Teacher | own classes | basic, academic | read |
 | School admin | school | basic, academic, sensitive | all |
 
-All of today's roster fields sit in basic, so a school switched on gets the same roster as off.
-Apps already using UMS were set to ask for, and approved for, reading basic where the school
-had them switched on.
+No default rule reaches identity; a school can add one. Switching a school on therefore takes
+family names, emails, usernames and pupil IDs out of apps' rosters, so shadow mode logs that for
+every pupil. Apps already using UMS were set to ask for, and approved for, reading basic where
+the school had them switched on.
 
 ## Not built yet
 

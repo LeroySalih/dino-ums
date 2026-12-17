@@ -31,14 +31,17 @@ create table pupil_field (
   kind      text not null default 'text' check (kind in ('text','yes_no'))
 );
 -- The pupil fields UMS has today (what a class roster returns).
+-- family_initial is worked out from family_name (Leroy, Dec 17 2026: by
+-- default everybody sees only a class, a first name and an initial).
 insert into pupil_field (key, label, position) values
   ('given_name', 'First name', 1),
-  ('family_name', 'Family name', 2),
-  ('email', 'Email', 3),
-  ('username', 'Username', 4),
-  ('pupil_code', 'Pupil ID', 5);
+  ('family_initial', 'Family name initial', 2),
+  ('family_name', 'Family name', 3),
+  ('email', 'Email', 4),
+  ('username', 'Username', 5),
+  ('pupil_code', 'Pupil ID', 6);
 insert into pupil_field (key, label, position, encrypted, kind) values
-  ('learning_support_plan', 'On Learning Support Plan', 6, true, 'yes_no');
+  ('learning_support_plan', 'On Learning Support Plan', 7, true, 'yes_no');
 
 -- Values of pupil fields that have no column elsewhere (the encrypted ones),
 -- one row per pupil and field. Encrypted values are sealed by UMS
@@ -102,16 +105,21 @@ create table school_app_scope (
   foreign key (school_id, group_key) references field_group(school_id, key) on delete cascade
 );
 
--- The defaults a school starts from. Only the shape is agreed so far; the
--- contents are Leroy's to decide. Today's roster fields all sit in basic, so
--- switching a school on returns the same roster as off.
+-- The defaults a school starts from. Basic is a first name and a family
+-- initial only (Leroy, Dec 17 2026: "everybody should just have a class, a
+-- first name, and an initial"). Full names and sign-in details sit in
+-- identity, which no default rule gives anyone; a school can add one.
 create function access_defaults(sid uuid) returns void language plpgsql as $$
 begin
   insert into field_group (school_id, key, label, standard) values
-    (sid, 'basic', 'Basic', true), (sid, 'academic', 'Academic', true), (sid, 'sensitive', 'Sensitive', true)
+    (sid, 'basic', 'Basic', true), (sid, 'identity', 'Full name and sign-in', true),
+    (sid, 'academic', 'Academic', true), (sid, 'sensitive', 'Sensitive', true)
   on conflict do nothing;
   insert into field_group_field (school_id, group_key, field_key)
-    select sid, 'basic', f.key from pupil_field f where f.key in ('given_name','family_name','email','username','pupil_code')
+    select sid, 'basic', f.key from pupil_field f where f.key in ('given_name','family_initial')
+  on conflict do nothing;
+  insert into field_group_field (school_id, group_key, field_key)
+    select sid, 'identity', f.key from pupil_field f where f.key in ('family_name','email','username','pupil_code')
   on conflict do nothing;
   insert into field_group_field (school_id, group_key, field_key)
     select sid, 'sensitive', f.key from pupil_field f where f.key in ('learning_support_plan')
@@ -142,7 +150,7 @@ create trigger zz_access_defaults after insert on school
   for each row execute function access_defaults_trigger();
 
 -- Apps already using UMS ask for, and are approved for, reading basic fields
--- where their school has switched them on: what they get today.
+-- where their school has switched them on.
 insert into app_scope (app_code, group_key, actions)
   select code, 'basic', array['read'] from app
    where data_mode = 'school_agreement' and code not in ('ums','ums-admin')
