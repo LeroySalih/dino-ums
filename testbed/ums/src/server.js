@@ -31,6 +31,10 @@ import { appForClient } from "./apps.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
 import { myAccess, rosterThroughRules } from "./access.js";
+import { parseKeys } from "./fieldcrypt.js";
+
+// A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
+parseKeys(config.fieldKeys);
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;

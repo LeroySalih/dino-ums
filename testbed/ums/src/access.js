@@ -27,7 +27,7 @@ const fail = (status, code, message) => Object.assign(new Error(message), { stat
 
 /** The pupil fields UMS holds, in display order. */
 export async function pupilFields(db) {
-  return (await db.query(`select key, label from pupil_field order by position, key`)).rows;
+  return (await db.query(`select key, label, encrypted from pupil_field order by position, key`)).rows;
 }
 
 export async function accessMode(db, schoolId) {
@@ -267,6 +267,10 @@ export async function setFieldGroup(db, { schoolId, key, label, fields, actor })
   if (!s) throw fail(404, "not_found", "No such school");
   const known = new Set((await pupilFields(db)).map((f) => f.key));
   if (!Array.isArray(fields) || !fields.every((f) => known.has(f))) throw fail(400, "bad_request", "fields must be a list of pupil field keys");
+  if (key === "sensitive") {
+    const plain = (await db.query(`select key from pupil_field where key = any($1) and not encrypted`, [fields])).rows.map((r) => r.key);
+    if (plain.length) throw fail(400, "bad_request", `Only encrypted fields can be sensitive; not encrypted: ${plain.join(", ")}`);
+  }
   const old = (await db.query(`select label from field_group where school_id = $1 and key = $2`, [schoolId, key])).rows[0];
   const name = typeof label === "string" && label.trim() ? label.trim() : old?.label;
   if (!name || name.length > 60) throw fail(400, "bad_request", "label is 1 to 60 characters");

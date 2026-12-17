@@ -21,7 +21,11 @@ alter table school add column access_rules text not null default 'off'
 create table pupil_field (
   key       text primary key check (key ~ '^[a-z][a-z0-9_]{0,39}$'),
   label     text not null,
-  position  int not null
+  position  int not null,
+  -- Sealed by UMS before saving (src/fieldcrypt.js). Only encrypted fields
+  -- may go in a school's sensitive group. None yet (Leroy, Dec 17 2026: no
+  -- sensitive fields until an app needs one; encryption is ready for them).
+  encrypted boolean not null default false
 );
 -- The pupil fields UMS has today (what a class roster returns).
 insert into pupil_field (key, label, position) values

@@ -237,6 +237,7 @@ test("rule and group checks refuse bad input, and every change is audited", asyn
   await assert.rejects(call("admin.access.rules", {}, { rules: [{ role: "teacher", reach: "school", field_group: "basic", actions: ["peek"] }] }), /actions must be/);
   await assert.rejects(call("admin.access.field_group", { key: "basic" }, { fields: ["shoe_size"] }), /pupil field keys/);
   await assert.rejects(call("admin.access.field_group.remove", { key: "basic" }), (e) => e.status === 409);
+  await assert.rejects(call("admin.access.field_group", { key: "sensitive" }, { fields: ["email"] }), /Only encrypted fields can be sensitive/);
   await call("admin.access.field_group", { key: "extra" }, { label: "Extra", fields: ["email"] });
   await call("admin.access.field_group.remove", { key: "extra" });
   await call("admin.access.rules", {}, { rules: [] });
@@ -244,7 +245,7 @@ test("rule and group checks refuse bad input, and every change is audited", asyn
   const rows = (await pool.query(`select action, outcome from audit_log where target_id = $1 and action like 'access.%' order by id`, [s.id])).rows;
   assert.deepEqual(rows.map((r) => r.action), ["access.field_group", "access.field_group.remove", "access.rules"]);
   const refused = (await pool.query(`select count(*)::int as c from audit_log where target_id = $1 and action like 'admin.access.%' and outcome = 'refused'`, [s.id])).rows[0].c;
-  assert.equal(refused, 7);
+  assert.equal(refused, 8);
 });
 
 test("the migration approved existing apps for reading basic fields where the school had them switched on", async () => {

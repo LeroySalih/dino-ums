@@ -47,4 +47,7 @@ had them switched on.
 - Writes (`POST /v1/classes/{id}/pupils`, PIN and password resets) still use the old checks.
 - School admin screens for rules, field groups and app approval (site admin API only for now).
 - Year leader reach, learning assistants, pupils and guardians.
-- Encrypted sensitive fields (decided; which fields are sensitive is still open).
+- Sensitive fields: none yet (Leroy, 17 Dec 2026: add them only when an app needs one). Column
+  encryption is ready (`src/fieldcrypt.js`: AES-256-GCM, keys in `UMS_FIELD_KEYS` outside the
+  database, key id per value for rotation, pupil and field bound in). Only fields marked
+  `encrypted` may go in a school's sensitive group. Key backup and disk encryption are still open.
