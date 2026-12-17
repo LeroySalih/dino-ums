@@ -25,7 +25,10 @@ create table pupil_field (
   -- Sealed by UMS before saving (src/fieldcrypt.js). Only encrypted fields
   -- may go in a school's sensitive group. None yet (Leroy, Dec 17 2026: no
   -- sensitive fields until an app needs one; encryption is ready for them).
-  encrypted boolean not null default false
+  -- Then (Leroy, Dec 17 2026): "On Learning Support Plan" is the first.
+  encrypted boolean not null default false,
+  -- text, or yes_no (true / false / null in the API)
+  kind      text not null default 'text' check (kind in ('text','yes_no'))
 );
 -- The pupil fields UMS has today (what a class roster returns).
 insert into pupil_field (key, label, position) values
@@ -34,6 +37,20 @@ insert into pupil_field (key, label, position) values
   ('email', 'Email', 3),
   ('username', 'Username', 4),
   ('pupil_code', 'Pupil ID', 5);
+insert into pupil_field (key, label, position, encrypted, kind) values
+  ('learning_support_plan', 'On Learning Support Plan', 6, true, 'yes_no');
+
+-- Values of pupil fields that have no column elsewhere (the encrypted ones),
+-- one row per pupil and field. Encrypted values are sealed by UMS
+-- (src/fieldcrypt.js); the database never sees them in the clear.
+create table pupil_detail (
+  person_id   uuid not null references person(id) on delete cascade,
+  field_key   text not null references pupil_field(key),
+  value       text not null,
+  updated_at  timestamptz not null default now(),
+  updated_by  uuid references person(id) on delete set null,
+  primary key (person_id, field_key)
+);
 
 create table field_group (
   school_id  uuid not null references school(id) on delete cascade,
@@ -95,6 +112,9 @@ begin
   on conflict do nothing;
   insert into field_group_field (school_id, group_key, field_key)
     select sid, 'basic', f.key from pupil_field f where f.key in ('given_name','family_name','email','username','pupil_code')
+  on conflict do nothing;
+  insert into field_group_field (school_id, group_key, field_key)
+    select sid, 'sensitive', f.key from pupil_field f where f.key in ('learning_support_plan')
   on conflict do nothing;
   insert into access_rule (school_id, role, reach, group_key, actions)
     select sid, r.role, r.reach, r.group_key, r.actions

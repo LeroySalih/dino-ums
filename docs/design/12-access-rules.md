@@ -44,10 +44,14 @@ had them switched on.
 ## Not built yet
 
 - No Cerbos (Leroy, 17 Dec 2026): the checks stay inside UMS (`src/access.js`).
-- Writes (`POST /v1/classes/{id}/pupils`, PIN and password resets) still use the old checks.
+- Other writes (`POST /v1/classes/{id}/pupils`, PIN and password resets) still use the old checks.
+- Whether pupils and guardians see On Learning Support Plan in their own data export (next topic).
 - School admin screens for rules, field groups and app approval (site admin API only for now).
 - Year leader reach, learning assistants, pupils and guardians.
-- Sensitive fields: none yet (Leroy, 17 Dec 2026: add them only when an app needs one). Column
-  encryption is ready (`src/fieldcrypt.js`: AES-256-GCM, keys in `UMS_FIELD_KEYS` outside the
+- Sensitive fields: the first is **On Learning Support Plan** (`learning_support_plan`, yes/no;
+  Leroy, 17 Dec 2026), kept in `pupil_detail`, in every school's sensitive group. Shown in rosters
+  only when a school is on; set with `PUT /v1/persons/{id}/fields/{field}` through the rules
+  (create/update/delete); in the school export; the audit names the field, never the value. Column
+  encryption (`src/fieldcrypt.js`: AES-256-GCM, keys in `UMS_FIELD_KEYS` outside the
   database, key id per value for rotation, pupil and field bound in). Only fields marked
   `encrypted` may go in a school's sensitive group. No disk encryption (Leroy, 17 Dec 2026: not possible on the VPS). Key backup is still open.

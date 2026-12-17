@@ -13,6 +13,8 @@ const { pool, tx } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
 const { adminOp } = await import("../src/admin.js");
 const access = await import("../src/access.js");
+const { _setFieldKeys, newKey } = await import("../src/fieldcrypt.js");
+const { schoolExport: groupExport } = await import("../src/exports.js");
 
 let n = 0;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
@@ -72,6 +74,8 @@ test("a new school gets the default field groups and rules, and starts off", asy
   assert.equal(a.mode, "off");
   assert.deepEqual(a.field_groups.map((g) => g.key), ["academic", "basic", "sensitive"]);
   assert.deepEqual(a.field_groups.find((g) => g.key === "basic").fields, ["given_name", "family_name", "email", "username", "pupil_code"]);
+  assert.deepEqual(a.field_groups.find((g) => g.key === "sensitive").fields, ["learning_support_plan"]);
+  assert.equal(a.fields.find((f) => f.key === "learning_support_plan").encrypted, true);
   assert.deepEqual(a.rules.map((r) => `${r.role}/${r.reach}/${r.field_group}/${r.actions.join("+")}`), [
     "school_admin/school/academic/create+read+update+delete",
     "school_admin/school/basic/create+read+update+delete",
@@ -168,7 +172,7 @@ test("roster: off returns today's roster, shadow logs ids only and returns today
     assert.equal(m.email, "restricted");
     assert.equal(m.username, "restricted");
     assert.equal(m.pupil_code, "restricted");
-    assert.deepEqual(m.restricted, ["email", "username", "pupil_code"]);
+    assert.deepEqual(m.restricted, ["email", "username", "pupil_code", "learning_support_plan"]);
   }
   assert.deepEqual(r.members.filter((m) => m.role !== "pupil"), members.filter((m) => m.role !== "pupil"), "staff rows unchanged");
 
@@ -177,15 +181,16 @@ test("roster: off returns today's roster, shadow logs ids only and returns today
   assert.equal(r.members.filter((m) => m.role === "pupil").length, 0);
 });
 
-test("on with today's defaults returns the same roster as off", async () => {
+test("on with today's defaults returns the same roster as off, plus the new sensitive field as restricted", async () => {
   const { school: s, a, people: p } = await school();
   const admin = await account({ admin: true });
   const members = await roster(a);
   await adminOp("admin.access.mode", { accountId: admin.id, params: { id: s.id }, body: { mode: "on" } });
   for (const who of [p.teacher, p.admin]) {
     const r = await access.rosterThroughRules(pool, { ctx: ctx(who), schoolId: s.id, members });
-    assert.deepEqual(r.members.map(({ restricted, ...m }) => m), members);
-    assert.ok(r.members.filter((m) => m.role === "pupil").every((m) => m.restricted.length === 0));
+    // The usual apps are approved for basic only, so even a school admin sees the sensitive field restricted.
+    assert.deepEqual(r.members.map(({ restricted, learning_support_plan, ...m }) => m), members);
+    assert.ok(r.members.filter((m) => m.role === "pupil").every((m) => m.learning_support_plan === "restricted" && m.restricted.join() === "learning_support_plan"));
   }
 });
 
@@ -251,4 +256,94 @@ test("rule and group checks refuse bad input, and every change is audited", asyn
 test("the migration approved existing apps for reading basic fields where the school had them switched on", async () => {
   const rows = (await pool.query(`select app_code, group_key, actions from app_scope where app_code in ('dino','ums','ums-admin') order by app_code`)).rows;
   assert.deepEqual(rows.map((r) => `${r.app_code}/${r.group_key}/${r.actions.join("+")}`), ["dino/basic/read"]);
+});
+
+// --- On Learning Support Plan: the first sensitive, encrypted field (Leroy, Dec 17 2026) ------
+
+const LSP = "learning_support_plan";
+async function lspSchool() {
+  const sc = await school();
+  const admin = await account({ admin: true });
+  const call = (action, params, body) => adminOp(action, { accountId: admin.id, params, body });
+  // Through a test app that asks for sensitive, approved at this school only.
+  const app = `lsp${++n}`;
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved) values ($1,$1,$1,true)`, [app]);
+  await pool.query(`insert into school_app (school_id, app_code) values ($1,$2)`, [sc.school.id, app]);
+  const all = [{ field_group: "basic", actions: ["read"] }, { field_group: "sensitive", actions: ["create", "read", "update", "delete"] }];
+  await call("admin.access.app_scopes", { code: app }, { scopes: all });
+  await call("admin.access.app_approval", { id: sc.school.id, code: app }, { scopes: all });
+  await call("admin.access.mode", { id: sc.school.id }, { mode: "on" });
+  const as = (who) => ({ sub: sc.people[who], aud: app, grp: sc.groupId, acct: null });
+  return { ...sc, app, call, as };
+}
+
+test("On Learning Support Plan: a school admin sets it; it is sealed in the database; the audit keeps no value", async () => {
+  _setFieldKeys(newKey("t1"));
+  const { as, people: p } = await lspSchool();
+  let r = await tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: LSP, value: true }));
+  assert.equal(r.action, "create");
+  const stored = await one(`select value from pupil_detail where person_id = $1 and field_key = $2`, [p.p1, LSP]);
+  assert.match(stored.value, /^v1:t1:/);
+  assert.ok(!stored.value.includes("true"));
+  r = await tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: LSP, value: false }));
+  assert.equal(r.action, "update");
+  const audits = (await pool.query(`select after from audit_log where target_id = $1 and action = 'pupil.field' order by id`, [p.p1])).rows;
+  assert.deepEqual(audits.map((a) => a.after), [{ field: LSP, action: "create" }, { field: LSP, action: "update" }]);
+  r = await tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: LSP, value: null }));
+  assert.equal(r.action, "delete");
+  assert.equal((await pool.query(`select 1 from pupil_detail where person_id = $1`, [p.p1])).rowCount, 0);
+  _setFieldKeys(null);
+});
+
+test("On Learning Support Plan: teachers can't set or see it by default; refusals are audited", async () => {
+  _setFieldKeys(newKey("t1"));
+  const { as, a, school: s, people: p } = await lspSchool();
+  await tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: LSP, value: true }));
+  await assert.rejects(tx((db) => access.setPupilField(db, { ctx: as("teacher"), personId: p.p1, field: LSP, value: false, auditDb: pool })),
+    (e) => e.status === 403);
+  assert.equal((await pool.query(`select 1 from audit_log where target_id = $1 and action = 'pupil.field' and outcome = 'refused'`, [p.p1])).rowCount, 1);
+  const members = await roster(a);
+  const t = await access.rosterThroughRules(pool, { ctx: as("teacher"), schoolId: s.id, members });
+  for (const m of t.members.filter((x) => x.role === "pupil")) {
+    assert.equal(m[LSP], "restricted", "the same for P1 (true) and P2 (no value)");
+    assert.ok(m.restricted.includes(LSP));
+  }
+  const ad = await access.rosterThroughRules(pool, { ctx: as("admin"), schoolId: s.id, members });
+  assert.equal(ad.members.find((m) => m.person_id === p.p1)[LSP], true);
+  assert.equal(ad.members.find((m) => m.person_id === p.p2)[LSP], null);
+  // The site's usual apps (approved for basic only) see it restricted, even as school admin.
+  const viaDino = await access.rosterThroughRules(pool, { ctx: { ...as("admin"), aud: APP }, schoolId: s.id, members });
+  assert.equal(viaDino.members.find((m) => m.person_id === p.p1)[LSP], "restricted");
+  _setFieldKeys(null);
+});
+
+test("On Learning Support Plan: off or shadow never shows it or lets it be set; bad values refused", async () => {
+  _setFieldKeys(newKey("t1"));
+  const { as, call, a, school: s, people: p } = await lspSchool();
+  await assert.rejects(tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: LSP, value: "yes" })), (e) => e.status === 400);
+  await assert.rejects(tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: "given_name", value: "X" })), (e) => e.status === 404);
+  await tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: LSP, value: true }));
+  const members = await roster(a);
+  for (const mode of ["off", "shadow"]) {
+    await call("admin.access.mode", { id: s.id }, { mode });
+    const r = await access.rosterThroughRules(pool, { ctx: as("admin"), schoolId: s.id, members, log: () => {} });
+    assert.ok(r.members.every((m) => !(LSP in m)), `${mode}: not in the roster`);
+    await assert.rejects(tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: LSP, value: false })), (e) => e.code === "access_rules_off");
+  }
+  _setFieldKeys(null);
+});
+
+test("On Learning Support Plan: without the key, a reader gets 503 (fail closed); the school export opens it", async () => {
+  _setFieldKeys(newKey("t1"));
+  const { as, a, school: s, groupId, people: p } = await lspSchool();
+  await tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: LSP, value: true }));
+  const ex = await groupExport(pool, groupId);
+  assert.deepEqual(ex.pupil_details.map((d) => [d.person_id, d.field, d.value]), [[p.p1, LSP, true]]);
+  _setFieldKeys("");
+  const members = await roster(a);
+  await assert.rejects(access.rosterThroughRules(pool, { ctx: as("admin"), schoolId: s.id, members }), (e) => e.code === "access_check_failed");
+  // Someone who may not read it is not affected by the missing key.
+  const t = await access.rosterThroughRules(pool, { ctx: as("teacher"), schoolId: s.id, members });
+  assert.equal(t.members.find((m) => m.person_id === p.p1)[LSP], "restricted");
+  _setFieldKeys(null);
 });

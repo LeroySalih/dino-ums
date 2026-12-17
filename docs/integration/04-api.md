@@ -37,6 +37,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `POST /v1/classes/{id}/pupils` | CTX | class teacher, school admin | Make PIN-card pupils |
 | `POST /v1/persons/{id}/password` | CTX | a teacher of the pupil, school admin | Temporary password for a pupil |
 | `POST /v1/persons/{id}/pin` | CTX | a teacher of the pupil, school admin | New PIN for a PIN pupil |
+| `PUT /v1/persons/{id}/fields/{field}` | CTX | whoever the school's access rules allow | Set a pupil field UMS keeps (e.g. `learning_support_plan`) |
 | `POST /v1/me/exports` | CTX | teacher | Email the teacher a link to their classes' UMS export |
 
 Not for apps (UMS's own pages do these; link a school admin to
@@ -201,6 +202,18 @@ school's rules allow the signed-in person, and what the school approved for your
   treat the word as a real value.
 - Pupils they can't reach at all are left out.
 - If UMS can't check the rules it refuses with `503 access_check_failed` rather than send data.
+
+Once on, rows also carry the fields UMS keeps that today's roster doesn't, such as
+`learning_support_plan` (On Learning Support Plan: `true`, `false` or `null`). It is in the
+**sensitive** group, encrypted in UMS, and by default only school admins may see or set it, through an
+app the school approved for the sensitive group. Everyone else gets `"restricted"`.
+
+### `PUT /v1/persons/{id}/fields/{field}`
+
+Body `{ "value": true }` (`null` clears it). Allowed only when the pupil's school is on and the rules
+let the signed-in person, through your app, create (no value yet), update or delete it.
+`200 { "person_id": "…", "field": "learning_support_plan", "action": "create", "value": true }`.
+Never store or log the value.
 
 ### `GET /v1/me/access`
 

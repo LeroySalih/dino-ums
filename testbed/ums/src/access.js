@@ -16,6 +16,7 @@
 // differs, and still return today's; on = return the new answer. If the check
 // fails while on, UMS refuses rather than return data (fail closed).
 import { audit } from "./people.js";
+import { open, seal } from "./fieldcrypt.js";
 
 export const ACTIONS = ["create", "read", "update", "delete"];
 export const REACHES = ["own_classes", "school"];
@@ -27,7 +28,7 @@ const fail = (status, code, message) => Object.assign(new Error(message), { stat
 
 /** The pupil fields UMS holds, in display order. */
 export async function pupilFields(db) {
-  return (await db.query(`select key, label, encrypted from pupil_field order by position, key`)).rows;
+  return (await db.query(`select key, label, encrypted, kind from pupil_field order by position, key`)).rows;
 }
 
 export async function accessMode(db, schoolId) {
@@ -125,6 +126,81 @@ export function restrictRow(row, fieldKeys, allowed) {
   return { ...out, restricted };
 }
 
+const fromStored = (f, v) => (f.kind === "yes_no" ? (v == null ? null : v === "true") : v);
+
+/**
+ * Values of pupil_detail fields for the reachable pupils:
+ * Map(pupilId -> { field: value }). Only values the person may read are
+ * opened; the rest are left null (restrictRow marks them restricted).
+ */
+async function readDetails(db, { fields, access }) {
+  const out = new Map();
+  const ids = [...access.keys()];
+  if (!fields.length || !ids.length) return out;
+  const stored = (await db.query(`select person_id, field_key, value from pupil_detail where person_id = any($1::uuid[]) and field_key = any($2)`,
+    [ids, fields.map((f) => f.key)])).rows;
+  for (const id of ids) out.set(id, Object.fromEntries(fields.map((f) => [f.key, null])));
+  for (const r of stored) {
+    const f = fields.find((x) => x.key === r.field_key);
+    if (!access.get(r.person_id)?.get(f.key)?.has("read")) continue;
+    out.get(r.person_id)[f.key] = fromStored(f, f.encrypted ? open(r.value, { personId: r.person_id, field: f.key }) : r.value);
+  }
+  return out;
+}
+
+/**
+ * Sets one pupil_detail field (e.g. On Learning Support Plan) through the
+ * rules: create when there is no value yet, update when there is, delete when
+ * value is null. Only when the pupil's school is on. Encrypted fields are
+ * sealed before saving. The audit row names the field and action, never the value.
+ */
+export async function setPupilField(db, { ctx, personId, field, value, auditDb = db }) {
+  const f = (await db.query(`select key, encrypted, kind from pupil_field where key = $1`, [field])).rows[0];
+  if (!f || !f.encrypted) throw fail(404, "not_found", "No such pupil field that can be set here");
+  const m = (await db.query(
+    `select m.school_id, s.access_rules, p.group_id from membership m join school s on s.id = m.school_id join person p on p.id = m.person_id
+      where m.person_id = $1 and m.role = 'pupil' and m.status = 'active' and p.group_id = $2 limit 1`, [personId, ctx.grp])).rows[0];
+  if (!m) throw fail(404, "not_found", "No such pupil");
+  if (m.access_rules !== "on") throw fail(409, "access_rules_off", "This field can only be set once the school's access rules are on");
+  if (value !== null) {
+    if (f.kind === "yes_no" && typeof value !== "boolean") throw fail(400, "bad_request", "value must be true, false or null");
+    if (f.kind === "text" && (typeof value !== "string" || value.length > 2000)) throw fail(400, "bad_request", "value must be text (up to 2000 characters) or null");
+  }
+  const old = (await db.query(`select 1 from pupil_detail where person_id = $1 and field_key = $2 for update`, [personId, f.key])).rowCount > 0;
+  const action = value === null ? "delete" : old ? "update" : "create";
+  const access = await pupilAccess(db, { personId: ctx.sub, schoolId: m.school_id, appCode: ctx.aud, pupilIds: [personId] });
+  if (!access.get(personId)?.get(f.key)?.has(action)) {
+    // auditDb: outside the caller's transaction, so the refusal is kept when it rolls back.
+    await audit(auditDb, { actorAccount: ctx.acct, actorPerson: ctx.sub, via: ctx.aud, groupId: m.group_id, action: "pupil.field",
+      targetType: "person", targetId: personId, after: { field: f.key, action }, outcome: "refused" });
+    throw fail(403, "forbidden", `The access rules don't let you ${action} this field for this pupil through this app`);
+  }
+  if (value === null) {
+    await db.query(`delete from pupil_detail where person_id = $1 and field_key = $2`, [personId, f.key]);
+  } else {
+    const stored = String(value);
+    await db.query(
+      `insert into pupil_detail (person_id, field_key, value, updated_by) values ($1,$2,$3,$4)
+       on conflict (person_id, field_key) do update set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by`,
+      [personId, f.key, f.encrypted ? seal(stored, { personId, field: f.key }) : stored, ctx.sub]);
+  }
+  await audit(db, { actorAccount: ctx.acct, actorPerson: ctx.sub, via: ctx.aud, groupId: m.group_id, action: "pupil.field",
+    targetType: "person", targetId: personId, after: { field: f.key, action } });
+  return { person_id: personId, field: f.key, action, value };
+}
+
+/** A school's pupil_detail values, opened, for the school export. */
+export async function exportDetails(db, groupId) {
+  const fields = await pupilFields(db);
+  const rows = (await db.query(
+    `select d.person_id, d.field_key, d.value, d.updated_at from pupil_detail d join person p on p.id = d.person_id
+      where p.group_id = $1 order by d.person_id, d.field_key`, [groupId])).rows;
+  return rows.map((r) => {
+    const f = fields.find((x) => x.key === r.field_key);
+    return { person_id: r.person_id, field: r.field_key, value: fromStored(f, f.encrypted ? open(r.value, { personId: r.person_id, field: f.key }) : r.value), updated_at: r.updated_at };
+  });
+}
+
 /**
  * A class roster through the access rules. `members` are the roster rows
  * (pupils and staff); staff rows are unchanged. Returns the rows to send.
@@ -135,10 +211,15 @@ export async function rosterThroughRules(db, { ctx, schoolId, members, log = con
   if (mode === "off") return { mode, members };
   let decided;
   try {
-    const keys = (await pupilFields(db)).map((f) => f.key);
+    const all = await pupilFields(db);
+    const keys = all.map((f) => f.key);
     const pupils = members.filter((m) => m.role === "pupil");
     const access = await pupilAccess(db, { personId: ctx.sub, schoolId, appCode: ctx.aud, pupilIds: pupils.map((p) => p.person_id) });
-    decided = members.flatMap((m) => m.role !== "pupil" ? [m] : access.has(m.person_id) ? [restrictRow(m, keys, access.get(m.person_id))] : []);
+    // Fields kept in pupil_detail (e.g. the encrypted ones) are only sent when
+    // on: today's roster has none, so shadow compares today's fields only.
+    const details = mode === "on" ? await readDetails(db, { fields: all.filter((f) => f.encrypted), access }) : new Map();
+    decided = members.flatMap((m) => m.role !== "pupil" ? [m]
+      : access.has(m.person_id) ? [restrictRow({ ...m, ...details.get(m.person_id) }, keys, access.get(m.person_id))] : []);
     if (mode === "shadow") {
       for (const m of pupils) {
         const d = decided.find((x) => x.role === "pupil" && x.person_id === m.person_id);

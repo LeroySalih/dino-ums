@@ -30,7 +30,7 @@ import { archivedOnly, cutOffByArchive } from "./archive.js";
 import { appForClient } from "./apps.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
-import { myAccess, rosterThroughRules } from "./access.js";
+import { myAccess, rosterThroughRules, setPupilField } from "./access.js";
 import { parseKeys } from "./fieldcrypt.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
@@ -413,6 +413,17 @@ app.post("/v1/persons/:id/password", contextAuth, async (req, res) => {
   const r = await tx((db) => resetPupilPassword(db, { personId: req.params.id,
     actor: { accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud, groupId: req.ctx.grp } }));
   res.json(r);
+});
+
+/**
+ * Sets one of a pupil's fields kept by UMS (e.g. On Learning Support Plan),
+ * through the access rules: body { value } (null clears it). Only when the
+ * pupil's school has its access rules on.
+ */
+app.put("/v1/persons/:id/fields/:field", contextAuth, async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw fail(404, "not_found", "No such pupil");
+  if (!req.body || !("value" in req.body)) throw fail(400, "bad_request", "Send { value }, or { value: null } to clear it");
+  res.json(await tx((db) => setPupilField(db, { ctx: req.ctx, personId: req.params.id, field: req.params.field, value: req.body.value, auditDb: pool })));
 });
 
 /** Notices for the signed-in account (e.g. "your teacher reset your password"). Apps show them, then mark them seen. */
