@@ -1,0 +1,2 @@
+# The preview's random, preview-only secrets (made by scripts/preview.sh on coding).
+.env.preview

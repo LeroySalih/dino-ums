@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Everything a change to UMS must pass before it is merged. The "Tests" check
+# (.github/workflows/tests.yml) runs it on every pull request into main and on main itself, and the
+# dashboard allows Approve only once it passed on the commit going live.
+#
+# 1. The UMS tests (testbed/ums, node --test) against a throwaway PostgreSQL.
+# 2. The live compose file, the preview's and both Caddyfiles parse.
+# 3. The live images (deploy/docker-compose.yml) built from this commit and started on an empty
+#    database with made-up secrets: Keycloak imports the live realm, UMS applies every migration,
+#    then a smoke test (health, schema, Keycloak's realm and sign-in page, refusals without a token,
+#    the admin connector).
+#
+# Needs Docker with the compose plugin; no secrets and no Node on the machine itself. Runs as its
+# own compose project (ums-release-test, images tagged :release-test, no published ports), so it can
+# run beside a live or preview UMS without touching either. Everything is removed at the end
+# (KEEP_STACK=1 leaves the stack up to look at a failure). Exits non-zero on any failure.
+# Docker Hub images can be swapped for a mirror: PG_IMAGE, NODE_IMAGE, CADDY_IMAGE, KEYCLOAK_IMAGE.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+project=ums-release-test
+PG_IMAGE="${PG_IMAGE:-postgres:16-alpine}"
+NODE_IMAGE="${NODE_IMAGE:-node:22-alpine}"
+CADDY_IMAGE="${CADDY_IMAGE:-caddy:2.10-alpine}"
+
+work="$(mktemp -d)"
+net="$project-net"
+compose() { docker compose -p "$project" --env-file "$work/.env" -f deploy/docker-compose.yml -f deploy/release-test.compose.yml "$@"; }
+cleanup() {
+  local code=$?
+  if [[ $code -ne 0 ]]; then
+    echo "== Release test FAILED; last logs:"
+    compose logs --tail 60 keycloak ums ums-mcp 2>/dev/null || true
+  fi
+  if [[ "${KEEP_STACK:-}" == 1 ]]; then
+    echo "KEEP_STACK=1: left up. Remove with: docker compose -p $project down -v; docker rm -f $project-pg; docker network rm $net"
+  else
+    compose down -v --remove-orphans >/dev/null 2>&1 || true
+    docker rm -f "$project-pg" >/dev/null 2>&1 || true
+    docker network rm "$net" >/dev/null 2>&1 || true
+    rm -rf "$work"
+  fi
+  exit $code
+}
+trap cleanup EXIT
+step() { printf '\n== %s\n' "$*"; }
+ok() { echo "OK  $*"; }
+fail() { echo "FAILED  $*"; exit 1; }
+
+# Made-up settings: .invalid names that can never resolve, random passwords.
+rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32 || true; }
+cat >"$work/.env" <<EOF
+AUTH_DOMAIN=auth.release-test.invalid
+UMS_DOMAIN=ums.release-test.invalid
+ACME_EMAIL=release-test@example.invalid
+DINO_URL=https://dino.release-test.invalid
+POSTGRES_PASSWORD=$(rnd)
+KEYCLOAK_DB_PASSWORD=$(rnd)
+UMS_DB_PASSWORD=$(rnd)
+KC_BOOTSTRAP_ADMIN_PASSWORD=$(rnd)
+UMS_BACKEND_CLIENT_SECRET=$(rnd)
+DINO_CLIENT_SECRET=$(rnd)
+CLAUDE_MCP_CLIENT_SECRET=$(rnd)
+UMS_SIGNUP_CLIENT_SECRET=$(rnd)
+BACKUP_DIR=$work/backups
+${KEYCLOAK_IMAGE:+KEYCLOAK_IMAGE=$KEYCLOAK_IMAGE}
+EOF
+
+# ---------------------------------------------------------------- 1. unit tests
+step "UMS tests (testbed/ums) on a throwaway PostgreSQL"
+docker rm -f "$project-pg" >/dev/null 2>&1 || true
+docker network create "$net" >/dev/null 2>&1 || true
+docker run -d --name "$project-pg" --network "$net" --network-alias pg -e POSTGRES_PASSWORD=postgres "$PG_IMAGE" >/dev/null
+for _ in $(seq 60); do docker exec "$project-pg" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 1; done
+docker exec "$project-pg" psql -q -U postgres -h 127.0.0.1 -c "create database ums_test" >/dev/null
+# A copy of the code, so node_modules from the machine (or another platform) never get in.
+# The whole repo goes in (the tests also read docs/), without .git or any node_modules.
+docker run --rm --network "$net" -v "$root:/src:ro" \
+  -e UMS_DATABASE_URL=postgres://postgres:postgres@pg:5432/ums_test "$NODE_IMAGE" \
+  sh -ec 'mkdir /work && cd /src && tar cf - --exclude=./.git --exclude=node_modules --exclude=./testbed/ums/out --exclude=./testbed/ums/data --exclude=./deploy/backups . | tar xf - -C /work && cd /work/testbed/ums && npm ci --no-audit --no-fund --loglevel=error && npm test'
+ok "UMS tests"
+docker rm -f "$project-pg" >/dev/null
+
+# ---------------------------------------------------------------- 2. config
+step "Config: compose files and Caddyfiles"
+compose config -q && ok "deploy/docker-compose.yml (+ release-test.compose.yml)"
+cat >"$work/.env.preview" <<EOF
+PREVIEW_URL=https://ums-preview.release-test.invalid
+PREVIEW_DB_PASSWORD=x
+PREVIEW_KC_ADMIN_PASSWORD=x
+PREVIEW_UMS_BACKEND_SECRET=x
+PREVIEW_DINO_SECRET=x
+PREVIEW_MCP_SECRET=x
+PREVIEW_SIGNUP_SECRET=x
+EOF
+docker compose -p ums-preview-check --env-file "$work/.env.preview" -f deploy/preview.compose.yml config -q && ok "deploy/preview.compose.yml"
+# The preview must never be given a live address or live data.
+if grep -Eq '(ums|auth)\.mr-salih\.org' deploy/preview.compose.yml deploy/preview/Caddyfile; then fail "the preview names a live address"; fi
+if grep -Eq 'image: dino-ums/[a-z-]+:local' deploy/preview.compose.yml; then fail "the preview uses the live image tags (:local)"; fi
+ok "the preview has its own image tags and no live address"
+docker run --rm -e AUTH_DOMAIN=auth.release-test.invalid -e UMS_DOMAIN=ums.release-test.invalid \
+  -e ACME_EMAIL=release-test@example.invalid -e KC_ADMIN_ALLOW_IPS=127.0.0.1/32 \
+  -v "$root/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" "$CADDY_IMAGE" caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 \
+  && ok "deploy/Caddyfile" || fail "deploy/Caddyfile does not validate"
+docker run --rm -v "$root/deploy/preview/Caddyfile:/etc/caddy/Caddyfile:ro" "$CADDY_IMAGE" \
+  caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 && ok "deploy/preview/Caddyfile" || fail "deploy/preview/Caddyfile does not validate"
+
+# ---------------------------------------------------------------- 3. live images, empty database
+step "Building the live images from this commit (:release-test)"
+compose build keycloak ums ums-mcp backup
+
+step "Starting them on an empty database"
+compose up -d --wait --wait-timeout 600 postgres keycloak ums ums-mcp
+ok "postgres, keycloak, ums and ums-mcp are healthy"
+
+step "Smoke test"
+# HTTP from inside the ums container (no published ports): prints "<status> <location>" then the body.
+http() {
+  compose exec -T ums node -e '
+    fetch(process.argv[1], { redirect: "manual" }).then(async (r) => {
+      console.log(r.status, r.headers.get("location") ?? "-"); console.log(await r.text());
+    }, (e) => { console.log(0, "-"); console.log(String(e)); });' "$1"
+}
+expect() { # url status [text in the body or location]
+  local out status; out="$(http "$1")"; status="$(head -1 <<<"$out" | cut -d' ' -f1)"
+  [[ "$status" == "$2" ]] || fail "$1 -> $status (wanted $2)"
+  [[ -z "${3:-}" ]] || grep -qF -- "$3" <<<"$out" || fail "$1: no \"$3\" in the answer"
+  ok "$1 -> $status${3:+ ($3)}"
+}
+# The live Keycloak healthcheck greps for "UP", which its not-ready answer also holds (one check
+# inside it is UP), so "healthy" can come before the realm import ends. Wait for the realm itself.
+kc_discovery=http://keycloak:8080/realms/mrsalih/.well-known/openid-configuration
+for _ in $(seq 100); do out="$(http "$kc_discovery")"; [[ "$(head -1 <<<"$out" | cut -d' ' -f1)" == 200 ]] && break; sleep 3; done
+newest="$(ls testbed/ums/migrations | sort | tail -1)"
+expect http://127.0.0.1:4000/health 200 "\"schema\":\"$newest\""
+expect http://127.0.0.1:4000/.well-known/jwks.json 200 '"keys"'
+expect http://127.0.0.1:4000/v1/me 401
+expect http://127.0.0.1:4000/v1/admin/schools 401
+expect http://keycloak:8080/realms/mrsalih/.well-known/openid-configuration 200 '"issuer":"https://auth.release-test.invalid/realms/mrsalih"'
+out="$(http http://127.0.0.1:4000/account/sign-in)"; login="$(head -1 <<<"$out" | cut -d' ' -f2)"
+[[ "$login" == https://auth.release-test.invalid/realms/mrsalih/protocol/openid-connect/auth\?* ]] \
+  || fail "/account/sign-in does not send people to Keycloak (location: $login)"
+ok "/account/sign-in -> Keycloak"
+expect "http://keycloak:8080${login#https://auth.release-test.invalid}" 200 'kc-form-login'
+expect http://ums-mcp:4100/health 200 '"ok":true'
+expect http://ums-mcp:4100/mcp 401
+
+echo
+echo "OK: release test passed at commit $(git rev-parse --short HEAD 2>/dev/null || echo '?')"
