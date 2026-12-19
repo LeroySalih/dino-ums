@@ -18,7 +18,7 @@ x-logging: &logging
 
 services:
   proxy:
-    image: caddy:2.10-alpine
+    image: caddy:2.11-alpine   # minor tag: a pull brings its patch releases (live still on 2.10)
     container_name: ums-preview
     restart: unless-stopped
     volumes:
