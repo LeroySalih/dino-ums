@@ -1,7 +1,9 @@
-// Which UMS app a Keycloak client is (Dec 5 2026). UMS_APPS in .env still
-// wins where it names the client (e.g. "dino=dino"); otherwise the app table's
-// keycloak_client_id is used, so an app the site admin adds at /admin/apps
-// works without changing .env or the code.
+// Which UMS app a Keycloak client is (Dec 5 2026; order changed Dec 9 2026).
+// The app table's keycloak_client_id wins: an app the site admin adds at
+// /admin/apps works without changing .env or the code, and a stale or mistyped
+// UMS_APPS entry can't send its client to the wrong app. UMS_APPS in .env is
+// only for clients the table doesn't name (e.g. prod DINO's "dino=dino", since
+// the table's DINO client is the testbed's dino-lite).
 import { config } from "./config.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -9,10 +11,26 @@ const fail = (status, code, message) => Object.assign(new Error(message), { stat
 /** The app code for a Keycloak client id, or null when UMS doesn't know the client. */
 export async function appForClient(db, clientId) {
   if (!clientId || typeof clientId !== "string") return null;
-  if (config.apps[clientId]) return config.apps[clientId];
   const r = await db.query(
     `select code from app where keycloak_client_id = $1 and status = 'active' and code not in ('ums','ums-admin') order by code limit 1`, [clientId]);
-  return r.rows[0]?.code ?? null;
+  return r.rows[0]?.code ?? config.apps[clientId] ?? null;
+}
+
+/**
+ * UMS_APPS entries that can't work as written, for a warning at start-up:
+ * a client mapped to an app code UMS doesn't have, or one the app table
+ * already maps to another app (the table wins).
+ */
+export async function checkAppsConfig(db, apps = config.apps) {
+  const problems = [];
+  for (const [client, code] of Object.entries(apps)) {
+    if (!code) { problems.push(`UMS_APPS: "${client}" has no app code (write client=appcode)`); continue; }
+    const known = (await db.query(`select 1 from app where code = $1`, [code])).rowCount > 0;
+    if (!known) problems.push(`UMS_APPS: client "${client}" -> "${code}", but there is no app "${code}"`);
+    const t = (await db.query(`select code from app where keycloak_client_id = $1 and status = 'active' order by code limit 1`, [client])).rows[0];
+    if (t && t.code !== code) problems.push(`UMS_APPS: client "${client}" -> "${code}" is ignored; the app table maps it to "${t.code}"`);
+  }
+  return problems;
 }
 
 const CODE = /^[a-z][a-z0-9-]{1,39}$/;
