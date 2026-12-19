@@ -128,7 +128,9 @@ const post = (path, s, form) => fetch(base + path, { method: "POST", redirect: "
 test("school admin page: one grid of classes x apps; ticks save at once; teachers can't", async () => {
   const t = await school({ k: 3 });
   const s = await sessionFor(t.admin.account.id);
-  const html = await (await get(`/school/${t.school.id}`, s)).text();
+  const overview = await (await get(`/school/${t.school.id}`, s)).text();
+  assert.match(overview, new RegExp(`href="/school/${t.school.id}\\?section=classes"[^>]*>Classes each app covers<`), "a section in the left menu");
+  const html = await (await get(`/school/${t.school.id}?section=classes`, s)).text();
   assert.match(html, /Classes each app covers/);
   assert.match(html, /<table class="ct-grid">/);
   assert.match(html, /<th scope="col" class="ct-app" data-app="material-shop" data-limit="20">[^]*The Materials Shop[^]*up to 20, none chosen/);
@@ -158,7 +160,7 @@ test("school admin page: one grid of classes x apps; ticks save at once; teacher
   r = await post(`/school/${t.school.id}/licensed-classes`, s, form);
   assert.equal(r.status, 303);
   assert.equal((await lc.choiceFor(pool, t.school.id, APP)).class_ids.length, 2);
-  assert.match(await (await get(`/school/${t.school.id}`, s)).text(), /2 of 20 chosen/);
+  assert.match(await (await get(`/school/${t.school.id}?section=classes`, s)).text(), /2 of 20 chosen/);
   r = await post(`/school/${t.school.id}/licensed-classes`, s, new URLSearchParams([["csrf", s.csrf], ["apps", APP], ["apps", "dino"], ["reset", "dino"]]));
   assert.equal(r.status, 303);
   assert.equal((await lc.choiceFor(pool, t.school.id, "dino")).chosen, false);

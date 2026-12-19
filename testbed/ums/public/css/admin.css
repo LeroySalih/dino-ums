@@ -1,0 +1,158 @@
+/* The admin-style frame for signed-in pages (src/adminshell.js, Leroy Dec 19 2026):
+   a left menu, the page in cards on the right, smaller controls and tidy tables.
+   Loaded after dino.css and legal.css; everything here is scoped to .adm-body. */
+
+body.dino-body.adm-body { background: var(--alt); background-image: none; font-size: 16px; }
+.adm { display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100vh; }
+
+/* ---------- left menu ---------- */
+.adm-side {
+  position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
+  display: flex; flex-direction: column; background: var(--bg); border-inline-end: 1px solid var(--border);
+}
+.adm-brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.adm-brand .dino-brand { min-height: 40px; gap: 8px; }
+.adm-brand .dino-brand img { width: 36px; }
+.adm-brand .dino-word { font-size: 21px; }
+.adm-menu { flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; padding: 8px 10px 14px; }
+.adm-nav-h { margin: 16px 10px 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.adm-list, .adm-sub { list-style: none; margin: 0; padding: 0; }
+.adm-item {
+  display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 10px; border-radius: 8px;
+  color: var(--text); text-decoration: none; font-weight: 600; font-size: 15px;
+}
+.adm-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-item:hover { background: var(--alt); }
+.adm-item.is-active { background: var(--green-soft); color: var(--green); }
+.adm-ico { flex: none; width: 18px; height: 18px; }
+.adm-sub { margin: 2px 0 6px; padding-inline-start: 38px; border-inline-start: 0; }
+.adm-sub-h { margin: 6px 0 2px; padding-inline-start: 48px; font-size: 13px; font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-sub a {
+  display: block; padding: 5px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500;
+  border-inline-start: 2px solid var(--border);
+}
+.adm-sub a:hover { color: var(--text); background: var(--alt); }
+.adm-sub a.is-active { color: var(--green); border-inline-start-color: var(--green); font-weight: 700; background: transparent; }
+.adm-me { border-top: 1px solid var(--border); padding-top: 10px; }
+.adm-login { margin: 0 10px 4px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The Menu button and its checkbox only matter on narrow screens. */
+.adm-menu-toggle { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.adm-menu-btn { display: none; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1.5px solid var(--border); border-radius: 8px; font-weight: 700; font-size: 15px; cursor: pointer; }
+.adm-menu-toggle:focus-visible + .adm .adm-menu-btn { outline: 3px solid var(--green); outline-offset: 2px; }
+
+/* ---------- the page ---------- */
+.adm-main { display: flex; flex-direction: column; min-width: 0; }
+.adm-content { flex: 1; width: 100%; max-width: 1240px; padding: 28px clamp(16px, 3vw, 40px) 40px; }
+.adm-main .dino-foot-inner { max-width: 1240px; margin: 0; padding: 12px clamp(16px, 3vw, 40px); font-size: 13px; }
+.adm-main .dino-foot { background: transparent; }
+.adm-main .lg-footlinks { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.adm-main .lg-footlinks a { font-size: 13px; }
+
+/* Each page's own card (lg-doc on account and school pages, sa on site admin). */
+.adm-body .lg-doc { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: clamp(18px, 3vw, 32px); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); }
+.adm-body .lg-h1 { font-size: clamp(24px, 3vw, 30px); margin: 0 0 6px; }
+.adm-body .lg-doc h2 { font-size: 19px; margin: 32px 0 10px; padding-top: 24px; border-top: 1px solid var(--border); }
+.adm-body .lg-doc h1 + h2, .adm-body .lg-doc .kp-alert + h2, .adm-body .sa-panel > h2:first-child,
+.adm-body .sa-panel > .kp-alert:first-child + h2, .adm-body .lg-doc h2.adm-first { margin-top: 20px; padding-top: 0; border-top: 0; }
+.adm-body .lg-doc h3 { font-size: 16px; margin: 20px 0 8px; }
+.adm-body .lg-meta { font-size: 14px; margin: 0 0 16px; }
+.adm-body .lg-small { font-size: 14px; }
+.adm-body p { margin: 8px 0; }
+
+/* Breadcrumb lines ("All schools", "Westfield High: users") read as a trail. */
+.adm-body .lg-doc > p.lg-small:first-child { margin: 0 0 10px; }
+.adm-body .lg-doc > p.lg-small:first-child a { color: var(--muted); font-weight: 600; text-decoration: none; }
+.adm-body .lg-doc > p.lg-small:first-child a::before { content: "\2039\00a0"; }
+.adm-body .lg-doc > p.lg-small:first-child a:hover { color: var(--green); text-decoration: underline; }
+
+.adm-body a { color: var(--green); text-underline-offset: 3px; }
+
+/* ---------- controls: smaller than on the sign-in pages ---------- */
+.adm-body .kp-input { min-height: 40px; font-size: 15px; padding: 0 10px; border-width: 1px; border-radius: 8px; }
+.adm-body .kp-textarea { min-height: 96px; padding: 8px 10px; }
+.adm-body .kp-label, .adm-body .kp-field > label { font-size: 14px; font-weight: 600; }
+.adm-body .kp-btn { min-height: 40px; font-size: 15px; border-radius: 8px; padding: 0 16px; }
+.adm-body .kp-secondary { border-width: 1px; border-color: var(--field); background: var(--bg); }
+.adm-body .kp-secondary:hover { border-color: var(--text); }
+.adm-body .kp-form { gap: 12px; max-width: 560px; }
+.adm-body .kp-form .kp-btn { align-self: flex-start; width: auto; padding: 0 20px; }
+.adm-body .kp-check { font-size: 15px; gap: 10px; }
+.adm-body .kp-checkbox, .adm-body input[type="checkbox"], .adm-body input[type="radio"] { width: 18px; height: 18px; accent-color: var(--green); }
+.adm-body .kp-alert { font-size: 15px; padding: 10px 14px; border-radius: 8px; margin: 12px 0; }
+.adm-body .lg-inline-btn { padding: 0 16px; margin-inline-end: 10px; }
+.adm-body .sa-small-btn { min-height: 32px; padding: 0 10px; font-size: 14px; }
+.adm-body .sa-icon-btn { width: 32px !important; height: 32px; min-height: 32px; padding: 0; border-radius: 8px; }
+.adm-body details > summary { cursor: pointer; font-weight: 600; }
+.adm-body summary.sa-summary-btn { min-height: 40px; }
+
+/* Filters sit in one toolbar row above their table. */
+.adm-body .sa-filter, .adm-body .ct-tools {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin: 12px 0; padding: 12px; background: var(--alt);
+  border: 1px solid var(--border); border-radius: 10px;
+}
+.adm-body .sa-filter { align-items: center; }
+.adm-body .sa-filter .kp-label { margin: 0; }
+.adm-body .sa-filter .kp-input, .adm-body .ct-tools .kp-input { min-width: 160px; width: auto; }
+.adm-body .sa-filter .kp-btn { margin: 0; }
+
+/* ---------- tables ---------- */
+.adm-body .lg-tablewrap { border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; margin: 12px 0; background: var(--card); }
+.adm-body .lg-doc table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 14px; }
+.adm-body .lg-doc th, .adm-body .lg-doc td { border: 0; border-bottom: 1px solid var(--border); padding: 9px 12px; vertical-align: middle; }
+.adm-body .lg-doc thead th {
+  position: sticky; top: 0; z-index: 1; background: var(--alt); font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--muted); white-space: nowrap;
+}
+.adm-body .lg-doc tbody tr:last-child > * { border-bottom: 0; }
+.adm-body .lg-doc tbody tr:hover > * { background: #fafaf7; }
+.adm-body .lg-doc tbody th { background: transparent; font-weight: 600; }
+.adm-body .lg-doc td code { font-size: 13px; }
+.adm-body .sa-signin { border: 1px solid var(--border); border-radius: 10px; }
+
+/* Overview numbers as tiles. */
+.adm-body .sa-stats { padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 16px 0 8px; }
+.adm-body .sa-stats li { border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; background: var(--card); color: var(--muted); font-size: 14px; }
+.adm-body .sa-stats li strong { display: block; color: var(--text); font-size: 26px; line-height: 1.2; }
+
+/* Status words as small badges. */
+.adm-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1.6; white-space: nowrap;
+  background: var(--alt); color: var(--muted); border: 1px solid var(--border); }
+.adm-badge.is-good { background: var(--green-soft); color: var(--green); border-color: var(--green-line); }
+.adm-badge.is-warn { background: var(--amber-bg); color: #92400e; border-color: var(--amber-line); }
+.adm-badge.is-bad { background: var(--danger-soft); color: #7a1712; border-color: var(--danger-line); }
+.adm-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+
+/* A record's facts as a two-column list (school header, a person, a class). */
+.adm-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 24px; margin: 12px 0 4px; padding: 14px 16px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--alt); }
+.adm-facts div { min-width: 0; }
+.adm-facts dt { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.adm-facts dd { margin: 2px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+.adm-facts code { font-size: 12px; }
+
+/* Overview cards linking to each part of a page (school admin overview). */
+.adm-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
+.adm-card { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--card);
+  color: var(--text); text-decoration: none; }
+a.adm-card:hover { border-color: var(--green); }
+.adm-card strong { color: var(--green); font-size: 15px; }
+.adm-card span { color: var(--muted); font-size: 14px; }
+
+/* The school page's section heading above its card. */
+.sa-panel { border-top: 0; }
+
+/* ---------- narrow screens: the menu folds into a bar ---------- */
+@media (max-width: 900px) {
+  .adm { grid-template-columns: minmax(0, 1fr); }
+  .adm-side { position: sticky; top: 0; z-index: 10; height: auto; max-height: 100vh; border-inline-end: 0; border-bottom: 1px solid var(--border); }
+  .adm-brand { border-bottom: 0; padding: 8px 14px; }
+  .adm-menu-btn { display: inline-flex; }
+  .adm-menu { display: none; padding-top: 0; }
+  .adm-menu-toggle:checked + .adm .adm-menu { display: flex; }
+  .adm-content { padding: 16px 12px 32px; }
+}
+@media print {
+  .adm { display: block; }
+  .adm-side, .adm-main .dino-foot { display: none; }
+}

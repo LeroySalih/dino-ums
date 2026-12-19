@@ -80,15 +80,19 @@ const post = (path, who, fields = {}) => fetch(base + path, { method: "POST", re
   headers: { cookie: who.cookie, "content-type": "application/x-www-form-urlencoded" },
   body: new URLSearchParams([["csrf", who.csrf], ...(Array.isArray(fields) ? fields : Object.entries(fields))]) });
 
-test("the school page is in tabs; each tab shows only its own part", async () => {
+test("the school page is in tabs, listed in the left menu; each tab shows only its own part", async () => {
   const t = await school();
   const me = await session(await account({ admin: true }));
   const page = `/admin/schools/${t.school.id}`;
   const first = await (await get(page, me)).text();
-  for (const label of ["School", "Data agreement", "Licences", "Apps", "Staff invitations", "Classes", "Users", "Class membership"]) {
-    assert.match(first, new RegExp(`class="sa-tabs"[^]*>${label}</a>`));
+  const menu = first.slice(first.indexOf('<aside class="adm-side">'), first.indexOf("</aside>"));
+  for (const [key, label] of [["school", "School"], ["agreement", "Data agreement"], ["licences", "Licences"], ["apps", "Apps"], ["staff", "Staff invitations"],
+    ["classes", "Classes"], ["users", "Users"], ["members", "Class membership"]]) {
+    assert.match(menu, new RegExp(`<ul class="adm-sub"[^]*<a href="${page}\\?tab=${key}"[^>]*>${label}</a>`));
   }
-  assert.match(first, /aria-current="page" class="is-active">School</);
+  assert.match(menu, new RegExp(`<a href="${page}\\?tab=school" aria-current="page" class="is-active">School<`));
+  assert.match(menu, /<p class="adm-sub-h">Tab School \d+<\/p>/, "the school's name heads its tabs");
+  assert.match(menu, /<a class="adm-item is-active" href="\/admin">/, "under Schools");
   assert.match(first, /<h2>Verification<\/h2>/);
   assert.doesNotMatch(first, /<h2>Licences<\/h2>/);
   const lic = await (await get(`${page}?tab=licences`, me)).text();

@@ -198,7 +198,7 @@ test("pages: sign-in needed; school admins only; sign, switch apps, download, en
   assert.equal((await get(`/school/${t.school.id}`, teacher)).status, 403);
 
   const s = await sessionFor(t.admin.account.id);
-  const page = await get(`/school/${t.school.id}`, s);
+  const page = await get(`/school/${t.school.id}?section=agreement`, s);
   assert.equal(page.status, 200);
   assert.equal(page.headers.get("cache-control"), "no-store");
   const html = await page.text();
@@ -209,6 +209,7 @@ test("pages: sign-in needed; school admins only; sign, switch apps, download, en
   assert.equal((await post(`/school/${t.school.id}/agreement`, s, { name: "Ada Zed", role: "Principal", version: ag.currentAgreementVersion(), authorised: "yes" })).status, 403);
   const signed = await post(`/school/${t.school.id}/agreement`, s, { csrf: s.csrf, name: "Ada Zed", role: "Principal", version: ag.currentAgreementVersion(), authorised: "yes" });
   assert.equal(signed.status, 303);
+  assert.equal(signed.headers.get("location"), `/school/${t.school.id}?section=agreement&done=signed`, "back to the agreement section");
   assert.equal((await ag.agreementState(pool, t.groupId)).state, "active");
 
   assert.equal((await post(`/school/${t.school.id}/apps`, s, { csrf: s.csrf, app: "dino" })).status, 303);

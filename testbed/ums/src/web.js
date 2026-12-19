@@ -4,16 +4,19 @@
 //   /account/sign-in?next=/...   sign in through Keycloak, then back
 //   /account/sign-out
 //   /account/join-requests       teachers (and school admins): pupils waiting to join their classes
-//   /school/:id                  school admin: data agreement, apps, downloads
+//   /school/:id?section=...      school admin, in sections (left menu): overview, data agreement, apps,
+//                                classes each app covers, roles, export
 //   /school-check/:token         a school's contact confirms their address (public)
 //   /export/:token               a teacher's emailed export link (sign-in as the same account)
 //
+// Signed-in pages use the admin frame with the left menu (src/adminshell.js).
 // Sign-in is required for everything but /school-check. Forms carry the
 // session's csrf value; cookies are SameSite=Lax as well.
 import express from "express";
 import { pool, tx } from "./db.js";
 import { capsFor } from "./caps.js";
 import { shell } from "./legal.js";
+import { adminShell, menuFor, statusBadges } from "./adminshell.js";
 import { appsCsv, confirmEmailCheck, currentAgreementVersion, endAgreement, findEmailCheck, isPlaceholderVersion, schoolApps, setSchoolApp, signAgreement } from "./agreements.js";
 import { agreementView, schoolAccess } from "./schools.js";
 import { endWebSession, readWebSession, safeNext, sweepWebSessions } from "./websession.js";
@@ -46,7 +49,8 @@ const ICON = {
   archive: icon('<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>'),
   unarchive: icon('<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/>'),
 };
-const page = (res, opts) => shell(res, { signedIn: true, ...opts });
+// Signed-in pages are in the admin frame with the left menu (src/adminshell.js, Dec 19 2026).
+const page = (res, opts) => (res.locals.menu ? adminShell(res, { menu: res.locals.menu, path: res.locals.path, ...opts }) : shell(res, { signedIn: true, ...opts }));
 const message = (res, { title, text, status = 200, link }) => page(res, { title, status, body: `<article class="lg-doc">
 <h1 class="lg-h1">${esc(title)}</h1><p>${esc(text)}</p>${link ? `<p><a class="kp-btn kp-primary lg-inline-btn" href="${esc(link.href)}">${esc(link.label)}</a></p>` : ""}</article>` });
 
@@ -56,6 +60,8 @@ async function signedIn(req, res, next) {
     const s = await readWebSession(pool, req);
     if (!s) return res.redirect(303, `/account/sign-in?next=${encodeURIComponent(req.originalUrl)}`);
     req.web = s;
+    res.locals.menu = await menuFor(pool, s.account);
+    res.locals.path = req.originalUrl;
     if (req.method === "POST" && req.body?.csrf !== s.csrf) return message(res, { status: 403, title: "Try again", text: "This form is out of date. Go back, reload the page and try again." });
     next();
   } catch (e) {
@@ -299,6 +305,14 @@ const STATE_TEXT = {
   expired: "Ended over 12 months ago. The data is due for deletion.",
 };
 
+// The school admin page is in sections (Leroy, Dec 19 2026): ?section=<key>, listed
+// in the left menu under the school. Each section is its own page load, so it
+// works without scripts, and each change comes back to its section.
+const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
+/** Which section a "done" message belongs to, for links that name only the message. */
+const DONE_SECTION = { signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles" };
+const schoolHref = (school, section, done) => `/school/${school.id}?section=${section}${done ? `&done=${done}` : ""}`;
+
 web.get("/school/:id", signedIn, async (req, res) => {
   const acc = await schoolPageAccess(req, res);
   if (!acc) return;
@@ -308,15 +322,31 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const v = currentAgreementVersion();
   const limited = await classChoiceApps(pool, school);
-  const classes = limited.length ? await schoolClasses(pool, school.id) : [];
   const roleList = await schoolRoleList(pool, school.id);
+  const sections = SCHOOL_SECTIONS.filter(([k]) => k !== "classes" || limited.length);
+  const keys = new Set(sections.map(([k]) => k));
+  const wanted = String(req.query.section ?? DONE_SECTION[req.query.done] ?? "overview");
+  const section = keys.has(wanted) ? wanted : "overview";
+  const classes = section === "classes" ? await schoolClasses(pool, school.id) : [];
   const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", role_added: "Role added.", role_renamed: "Role renamed.", role_archived: "Role archived.", role_restored: "Role restored.", classes: "Saved. The app picks up the change within a few minutes." }[req.query.done];
-  page(res, { title: school.name, wide: true, body: `<article class="lg-doc">
-<h1 class="lg-h1">${esc(school.name)}</h1>
-${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
-<p class="lg-meta">Status: ${esc(schoolStatus({ ...school, data: await agreementState(pool, school.group_id) }))}${school.verification !== "verified" ? ". mr-salih.org checks the school's website and an email on its own domain." : ""}</p>
+  const status = schoolStatus({ ...school, data: await agreementState(pool, school.group_id) });
+  const on = apps.filter((a) => a.enabled);
+  const href = (k) => schoolHref(school, k);
 
-<h2>Data agreement</h2>
+  const BODY = {
+    overview: () => `<p>Everything ${esc(school.name)}'s school admins look after. Open a part to see it in full and change it.</p>
+${school.verification !== "verified" ? `<p class="lg-small">mr-salih.org checks the school's website and an email on its own domain.</p>` : ""}
+${school.rollout === "pilot" ? `<h2>Pilot</h2>
+<p>${esc(school.name)} is running a pilot${school.pilot_until ? ` until ${esc(longDay(school.pilot_until))}` : ""}. All classes can use the apps as normal during the pilot. After the pilot, the school needs to be verified and to sign the data agreement, and then it carries on as before.</p>` : ""}
+<div class="adm-cards">
+<a class="adm-card" href="${href("agreement")}"><strong>Data agreement</strong><span>${esc(STATE_TEXT[ag.state])}</span>${ag.needs_new_version ? `<span><strong>A new version is ready to sign.</strong></span>` : ""}</a>
+<a class="adm-card" href="${href("apps")}"><strong>Apps</strong><span>${on.length ? `${on.length} switched on: ${esc(on.map((a) => a.name).join(", "))}` : "No apps switched on yet."}</span></a>
+${keys.has("classes") ? `<a class="adm-card" href="${href("classes")}"><strong>Classes each app covers</strong><span>Choose which classes ${esc(limited.map((a) => a.name).join(", "))} cover${limited.length === 1 ? "s" : ""}.</span></a>` : ""}
+<a class="adm-card" href="${href("roles")}"><strong>Roles</strong><span>${roleList.filter((x) => !x.archived).length} roles in use: ${esc(roleList.filter((x) => !x.archived).map((x) => x.label).join(", "))}.</span></a>
+<a class="adm-card" href="${href("export")}"><strong>Export</strong><span>Download everything UMS keeps about the school.</span></a>
+</div>`,
+
+    agreement: () => `<h2>Data agreement</h2>
 <p><strong>${esc(STATE_TEXT[ag.state])}</strong>${ag.read_only_until ? ` Read-only until ${day(ag.read_only_until)}.` : ""}</p>
 ${ag.current ? `<p>Version ${esc(ag.current.version)}${ag.current.is_interim ? " (interim)" : ""}, signed ${day(ag.current.signed_at)} by the ${esc(ag.current.signer_role)}.</p>` : ""}
 ${ag.needs_new_version ? `<p class="kp-alert kp-alert-warning">A new version of the agreement is ready. Please read and sign it.</p>` : ""}
@@ -333,22 +363,20 @@ ${ag.state !== "active" || ag.needs_new_version ? `
 <div class="kp-field"><label class="kp-label" for="confirm">Type the school's name to confirm</label><input class="kp-input" id="confirm" name="confirm" required></div>
 <div class="kp-field"><label class="kp-label" for="reason">Why (optional)</label><input class="kp-input" id="reason" name="reason" maxlength="300"></div>
 <button class="kp-btn kp-secondary" type="submit">End the agreement</button></form></details>`}
-${ag.history.length > 1 ? `<h3>Earlier agreements</h3><ul>${ag.history.slice(ag.current ? 1 : 0).map((h) => `<li>Version ${esc(h.version)}, signed ${day(h.signed_at)}${h.ended_at ? `, ended ${day(h.ended_at)}` : ""}</li>`).join("")}</ul>` : ""}
+${ag.history.length > 1 ? `<h3>Earlier agreements</h3><ul>${ag.history.slice(ag.current ? 1 : 0).map((h) => `<li>Version ${esc(h.version)}, signed ${day(h.signed_at)}${h.ended_at ? `, ended ${day(h.ended_at)}` : ""}</li>`).join("")}</ul>` : ""}`,
 
-${school.rollout === "pilot" ? `<h2>Pilot</h2>
-<p>${esc(school.name)} is running a pilot${school.pilot_until ? ` until ${esc(longDay(school.pilot_until))}` : ""}. All classes can use the apps as normal during the pilot. After the pilot, the school needs to be verified and to sign the data agreement, and then it carries on as before.</p>` : ""}
-
-<h2>Apps</h2>
+    apps: () => `<h2>Apps</h2>
 <p>Teachers and pupils see only the apps you switch on. Each app is on mr-salih.org's approved list.</p>
 <form method="post" action="/school/${school.id}/apps">${csrf}
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">On</th><th scope="col">App</th><th scope="col">Purpose</th><th scope="col">Data used</th></tr></thead><tbody>
 ${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)}" aria-label="${esc(a.name)}"${a.enabled ? " checked" : ""}></td><td>${esc(a.name)}</td><td>${esc(a.purpose ?? "[not written yet]")}</td><td>${esc(a.data_used ?? "[not written yet]")}</td></tr>`).join("")}
 </tbody></table></div>
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Save apps</button>
-<a href="/school/${school.id}/apps.csv">Download the list (CSV)</a></form>
+<a href="/school/${school.id}/apps.csv">Download the list (CSV)</a></form>`,
 
-${classChoiceSection(school, limited, classes, csrf)}
-<h2 id="roles">Roles</h2>
+    classes: () => classChoiceSection(school, limited, classes, csrf),
+
+    roles: () => `<h2 id="roles">Roles</h2>
 <p>The roles people can have at ${esc(school.name)}. Rename a role to your school's own name (apps still see the same role). Archive a role to take it away from everyone here who has it: you see what will change first. Restoring a role gives it back to no one. School admin is always in use.</p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Active people</th><th scope="col"><span class="sa-sr">Archive or restore</span></th></tr></thead><tbody>
 ${roleList.map((x) => `<tr><td><form class="sa-rename" method="post" action="/school/${school.id}/roles/${esc(x.role)}/rename">${csrf}
@@ -360,36 +388,45 @@ ${roleList.map((x) => `<tr><td><form class="sa-rename" method="post" action="/sc
 </tbody></table></div>
 <form class="sa-filter" method="post" action="/school/${school.id}/roles/add">${csrf}
 <label class="kp-label" for="role_new">Add a role (staff, no classes)</label><input class="kp-input" id="role_new" name="label" required maxlength="60" placeholder="Exams officer">
-<button class="kp-btn kp-primary sa-icon-btn" type="submit" aria-label="Add the role" title="Add the role">${ICON.plus}</button></form>
+<button class="kp-btn kp-primary sa-icon-btn" type="submit" aria-label="Add the role" title="Add the role">${ICON.plus}</button></form>`,
 
-<h2>Export</h2>
-<p><a href="/school/${school.id}/export.json">Export everything</a>: people, classes, memberships, agreements and activity, as JSON. Work kept in each app is exported from that app.</p>
+    export: () => `<h2>Export</h2>
+<p><a href="/school/${school.id}/export.json">Export everything</a>: people, classes, memberships, agreements and activity, as JSON. Work kept in each app is exported from that app.</p>`,
+  };
+
+  page(res, { title: school.name, wide: true, sub: sections.map(([k, label]) => ({ href: href(k), label, current: k === section })), subLabel: `${school.name}: sections`,
+    body: `<article class="lg-doc">
+<h1 class="lg-h1">${esc(school.name)}</h1>
+${statusBadges(status)}
+<p class="sa-sr">Status: ${esc(status)}</p>
+${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
+${BODY[section]()}
 </article>` });
 });
 
 web.post("/school/:id/agreement", signedIn, async (req, res) => {
   const acc = await schoolPageAccess(req, res);
   if (!acc) return;
-  if (req.body?.authorised !== "yes") return message(res, { status: 400, title: "Not signed", text: "Tick the box to confirm you can sign for the school.", link: { href: `/school/${acc.school.id}`, label: "Back" } });
+  if (req.body?.authorised !== "yes") return message(res, { status: 400, title: "Not signed", text: "Tick the box to confirm you can sign for the school.", link: { href: schoolHref(acc.school, "agreement"), label: "Back" } });
   try {
     await tx((db) => signAgreement(db, { groupId: acc.school.group_id, accountId: req.web.account.id, personId: acc.ctx.sub,
       name: req.body.name, role: req.body.role, version: req.body.version, capacity: acc.capacity, via: "ums", ip: req.ip }));
   } catch (e) {
-    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not signed", text: e.message, link: { href: `/school/${acc.school.id}`, label: "Back" } });
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not signed", text: e.message, link: { href: schoolHref(acc.school, "agreement"), label: "Back" } });
     throw e;
   }
-  res.redirect(303, `/school/${acc.school.id}?done=signed`);
+  res.redirect(303, schoolHref(acc.school, "agreement", "signed"));
 });
 
 web.post("/school/:id/agreement/end", signedIn, async (req, res) => {
   const acc = await schoolPageAccess(req, res);
   if (!acc) return;
   if (String(req.body?.confirm ?? "").trim().toLowerCase() !== acc.school.name.trim().toLowerCase()) {
-    return message(res, { status: 400, title: "Not ended", text: "The name you typed is not the school's name.", link: { href: `/school/${acc.school.id}`, label: "Back" } });
+    return message(res, { status: 400, title: "Not ended", text: "The name you typed is not the school's name.", link: { href: schoolHref(acc.school, "agreement"), label: "Back" } });
   }
   await tx((db) => endAgreement(db, { groupId: acc.school.group_id, reason: req.body.reason,
     actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } }));
-  res.redirect(303, `/school/${acc.school.id}?done=ended`);
+  res.redirect(303, schoolHref(acc.school, "agreement", "ended"));
 });
 
 web.post("/school/:id/apps", signedIn, async (req, res) => {
@@ -404,10 +441,10 @@ web.post("/school/:id/apps", signedIn, async (req, res) => {
       }
     });
   } catch (e) {
-    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: { href: `/school/${acc.school.id}`, label: "Back" } });
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: { href: schoolHref(acc.school, "apps"), label: "Back" } });
     throw e;
   }
-  res.redirect(303, `/school/${acc.school.id}?done=apps`);
+  res.redirect(303, schoolHref(acc.school, "apps", "apps"));
 });
 
 // Roles per school (Leroy, Dec 14-15 2026; src/schoolroles.js): the school
@@ -415,7 +452,7 @@ web.post("/school/:id/apps", signedIn, async (req, res) => {
 async function roleChange(req, res, run, done) {
   const acc = await schoolPageAccess(req, res);
   if (!acc) return;
-  const back = { href: `/school/${acc.school.id}#roles`, label: "Back" };
+  const back = { href: schoolHref(acc.school, "roles"), label: "Back" };
   const actor = { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" };
   try {
     if ((await tx((db) => run(db, acc.school, actor))) === "asked") return;
@@ -423,7 +460,7 @@ async function roleChange(req, res, run, done) {
     if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: back });
     throw e;
   }
-  res.redirect(303, `/school/${acc.school.id}?done=${done}#roles`);
+  res.redirect(303, schoolHref(acc.school, "roles", done));
 }
 const roleOf = (req) => (isRoleKey(req.params.role) ? req.params.role : "");
 
@@ -445,7 +482,7 @@ web.post("/school/:id/roles/:role/archive", signedIn, (req, res) => roleChange(r
 ${previewLines(p).map((l) => `<p>${esc(l)}</p>`).join("")}
 <form method="post" action="/school/${school.id}/roles/${esc(roleOf(req))}/archive">${csrf}<input type="hidden" name="confirm" value="yes">
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Archive it</button>
-<a class="kp-btn kp-secondary lg-inline-btn" href="/school/${school.id}#roles">Cancel</a></form></article>` });
+<a class="kp-btn kp-secondary lg-inline-btn" href="${schoolHref(school, "roles")}">Cancel</a></form></article>` });
     return "asked";
   }
   return setSchoolRoles(db, { schoolId: school.id, roles, actor });
@@ -491,7 +528,7 @@ web.post("/school/:id/licensed-classes/tick", signedIn, async (req, res) => {
 web.post("/school/:id/licensed-classes", signedIn, async (req, res) => {
   const acc = await schoolPageAccess(req, res);
   if (!acc) return;
-  const back = { href: `/school/${acc.school.id}#classes`, label: "Back" };
+  const back = { href: schoolHref(acc.school, "classes"), label: "Back" };
   // The older one-app form (app=<code>, class=<id>...) still works.
   const actor = { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" };
   try {
@@ -510,7 +547,7 @@ web.post("/school/:id/licensed-classes", signedIn, async (req, res) => {
     if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: back });
     throw e;
   }
-  res.redirect(303, `/school/${acc.school.id}?done=classes#classes`);
+  res.redirect(303, schoolHref(acc.school, "classes", "classes"));
 });
 
 web.get("/school/:id/apps.csv", signedIn, async (req, res) => {
