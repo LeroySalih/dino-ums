@@ -155,7 +155,7 @@ services:
 
   # Catches every email Keycloak and UMS send; read them at <preview>/mail.
   mailpit:
-    image: axllent/mailpit:v1.27
+    image: axllent/mailpit:v1.35   # minor tag: a pull brings its patch releases
     restart: unless-stopped
     environment:
       MP_WEBROOT: mail
