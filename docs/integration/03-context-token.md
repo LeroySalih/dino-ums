@@ -60,6 +60,21 @@ if you log the decision, log which capacity allowed it.
 
 Other roles may be added later: ignore any `r` you don't know.
 
+**Each school has its own roles** (Dec 14-15 2026). A school's admin (or the site admin) can:
+
+- **archive** a standard role (`teacher`, `technician`, `librarian`, `pupil`; never
+  `school_admin`). Everyone there loses it, so their next token has no cap for it. Don't assume
+  every school has technicians, librarians or even pupils.
+- **rename** a role to the school's own name. The key, and so `r`, never changes: a "Tutor" is
+  still `r: "teacher"`. Key your logic on `r`, never on a name.
+- **add** a role of its own. Its key starts with `custom_` (e.g. `custom_exams_officer`), and its
+  cap is `{ "r": "custom_exams_officer", "school": "<id>", "name": "Exams officer" }`. It is a
+  staff role with no classes. `name` is the school's name for it and can change; `r` can't.
+  Ignore it unless your app has a reason to use it, and then treat it like `technician`.
+
+Nothing else changes: the standard caps, and "staff = any school role but `pupil`", mean what
+they did. Apps never add or change roles (that is UMS's job), so there is nothing to call.
+
 Example: "may this person see class X's work?"
 
 ```js

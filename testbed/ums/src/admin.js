@@ -29,6 +29,7 @@ import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedcl
 import { cleanReturnUrl, createApp } from "./apps.js";
 import { newJoinCode, settleJoin } from "./classes.js";
 import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
+import { addSchoolRole, isRoleKey, renameSchoolRole, requireSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles, SCHOOL_ROLES } from "./schoolroles.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
 
 const kc = config.keycloak;
@@ -55,6 +56,12 @@ const need = (v, name) => {
 function oneOf(v, name, allowed, { required = false } = {}) {
   if (v == null || v === "") { if (required) throw fail(400, "bad_request", `${name} is required`); return null; }
   if (!allowed.includes(v)) throw fail(400, "bad_request", `${name} must be one of ${allowed.join(", ")}`);
+  return v;
+}
+/** A standard role key or a school's own (custom_...), plus any `extra` keys allowed here. */
+function roleKey(v, name, { required = false, extra = [] } = {}) {
+  if (v == null || v === "") { if (required) throw fail(400, "bad_request", `${name} is required`); return null; }
+  if (!isRoleKey(v) && !extra.includes(v)) throw fail(400, "bad_request", `${name} must be one of ${[...SCHOOL_ROLES, ...extra].join(", ")}, or a school's own role (custom_...)`);
   return v;
 }
 function num(v, name) {
@@ -362,9 +369,9 @@ admin.get("/schools/:id", route("admin.read.school", async (db, req, a) => {
       where m.school_id = $1 and m.role = 'school_admin' and m.status = 'active' and p.status = 'active' order by 2`, [id])).rows;
   const invitations = (await db.query(
     `select id, role, email, sent_at, expires_at, accepted_at, revoked_at from invitation
-      where school_id = $1 and role in ('teacher','school_admin','technician','librarian') order by expires_at desc limit 50`, [id])).rows;
+      where school_id = $1 and role not in ('pupil','guardian','group_admin') order by expires_at desc limit 50`, [id])).rows;
   const licences = (await groupLicences(db, [s.group_id])).get(s.group_id);
-  return { school: s, school_admins, apps: await schoolApps(db, id), licences,
+  return { school: s, roles: await schoolRoles(db, id), role_list: await schoolRoleList(db, id), school_admins, apps: await schoolApps(db, id), licences,
     data_agreement: { state: st.state, read_only_until: st.read_only_until, needs_new_version: st.needs_new_version,
       current: st.agreement && st.state === "active" ? publicAgreement(st.agreement) : null, current_version: currentAgreementVersion(),
       history: agreements.map((r) => ({ ...publicAgreement(r), signer: r.signer ?? null, signer_person_id: r.signer_person_id, recorded: r.method === "recorded" })) },
@@ -620,12 +627,12 @@ async function findPeople(db, q, a, { login = null, text = null } = {}) {
   // Across all of UMS by the start of a first name (2+ letters), or within a group, school or class.
   if (!groupId && !schoolId && !classId && !login && !text && String(q.first_name ?? "").trim().length < 2) throw fail(400, "bad_request", "send group_id, school_id, class_id or 2+ letters of a first_name");
   if (groupId || schoolId || classId) Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : "group", targetId: classId ?? schoolId ?? groupId });
-  const role = oneOf(q.role, "role", ["school_admin", "teacher", "technician", "librarian", "pupil", "guardian"]);
+  const role = roleKey(q.role, "role", { extra: ["guardian"] });
   const rows = (await db.query(
     `select p.id as person_id, short_name(p.given_name, p.family_name) as name, p.group_id, p.status,
             ${SIGN_IN} as sign_in,
             acc.status as account_status, acc.last_login_at,
-            coalesce((select json_agg(json_build_object('school_id', m.school_id, 'role', m.role, 'status', m.status) order by m.role)
+            coalesce((select json_agg(json_build_object('school_id', m.school_id, 'role', m.role, 'role_name', school_role_label(m.school_id, m.role), 'status', m.status) order by m.role)
                         from membership m where m.person_id = p.id and m.status in ('pending','invited','active','suspended')), '[]') as memberships,
             coalesce((select json_agg(json_build_object('class_id', c.id, 'code', c.code, 'name', c.name) order by c.code, c.name)
                         from class_member cm join class c on c.id = cm.class_id
@@ -692,7 +699,7 @@ admin.get("/people/:id", route("admin.read.person", async (db, req, a) => {
        from person p join account acc on acc.id = p.account_id where p.id = $1`, [id], "person");
   Object.assign(a, { targetType: "person", targetId: id, groupId: p.group_id });
   const memberships = (await db.query(
-    `select m.id as membership_id, m.school_id, ${SCHOOL_LABEL} as school, m.role, m.status, m.year_group, m.requested_at, m.started_at, m.ended_at
+    `select m.id as membership_id, m.school_id, ${SCHOOL_LABEL} as school, m.role, school_role_label(m.school_id, m.role) as role_name, m.status, m.year_group, m.requested_at, m.started_at, m.ended_at
        from membership m join school s on s.id = m.school_id where m.person_id = $1 order by m.status, m.role`, [id])).rows;
   const classes = (await db.query(
     `select c.id as class_id, c.code, c.name, cm.role, cm.status from class_member cm join class c on c.id = cm.class_id
@@ -740,7 +747,6 @@ admin.post("/people/:id/remove", route("admin.person.remove", async (db, req, a)
 // --- users: web pages only (see webOnly) -----------------------------------------
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const STAFF_AND_PUPILS = ["school_admin", "teacher", "technician", "librarian", "pupil"];
 
 /**
  * Makes a login and a person at a school, active at once: a Keycloak user
@@ -751,11 +757,12 @@ const STAFF_AND_PUPILS = ["school_admin", "teacher", "technician", "librarian", 
 webOnly("admin.person.create", async (db, req, a) => {
   const b = req.body ?? {};
   const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
-  const role = oneOf(b.role, "role", STAFF_AND_PUPILS, { required: true });
+  const role = roleKey(b.role, "role", { required: true });
   // People are added only to verified schools (Leroy, Dec 5, 2026).
   const s = await one(db, `select id, group_id, country_code from school where id = $1 and status = 'active' and verification = 'verified' and not is_personal`,
     [schoolId], "active verified school");
   Object.assign(a, { targetType: "school", targetId: schoolId, groupId: s.group_id });
+  await requireSchoolRole(db, schoolId, role);
   const given = String(b.given_name ?? "").trim().slice(0, 80);
   const family = String(b.family_name ?? "").trim().slice(0, 80);
   const login = normaliseLogin(b.login);
@@ -892,7 +899,7 @@ webOnly("admin.read.person_login", async (db, req, a) => {
   const p = await one(db,
     `select p.id as person_id, p.group_id, acc.id as account_id, acc.keycloak_sub, acc.email, acc.username, acc.status as account_status,
             acc.last_login_at, acc.created_at as account_created_at,
-            (exists (select 1 from membership m where m.person_id = p.id and m.role in ('school_admin','teacher','technician','librarian')
+            (exists (select 1 from membership m where m.person_id = p.id and m.role <> 'pupil'
                       and m.status not in ('left','rejected'))
              or exists (select 1 from group_role gr where gr.person_id = p.id)) as staff
        from person p join account acc on acc.id = p.account_id where p.id = $1`, [id], "person");
@@ -926,7 +933,7 @@ webOnly("admin.read.person_logins", async (db, req, a) => {
   if (!ids.length) return { logins: [] };
   const rows = (await db.query(
     `select p.id as person_id, acc.email, acc.username from person p join account acc on acc.id = p.account_id where p.id = any($1::uuid[])
-        and (exists (select 1 from membership m where m.person_id = p.id and m.role in ('school_admin','teacher','technician','librarian')
+        and (exists (select 1 from membership m where m.person_id = p.id and m.role <> 'pupil'
                       and m.status not in ('left','rejected'))
              or exists (select 1 from group_role gr where gr.person_id = p.id))`, [ids])).rows;
   return { logins: rows };
@@ -938,12 +945,12 @@ admin.get("/memberships", route("admin.read.memberships", async (db, req) => {
   const q = req.query;
   const rows = (await db.query(
     `select m.id as membership_id, m.person_id, short_name(p.given_name, p.family_name) as name, m.school_id, ${SCHOOL_LABEL} as school,
-            m.role, m.status, m.requested_at, m.started_at
+            m.role, school_role_label(m.school_id, m.role) as role_name, m.status, m.requested_at, m.started_at
        from membership m join person p on p.id = m.person_id join school s on s.id = m.school_id
       where m.status = coalesce($1, m.status) and ($2::uuid is null or m.school_id = $2) and ($3::text is null or m.role = $3)
       order by m.requested_at nulls last, m.id limit $4 offset $5`,
     [oneOf(req.query.status, "status", ["pending", "invited", "active", "suspended", "left", "rejected"]) ?? "pending",
-     uuid(q.school_id, "school_id"), oneOf(q.role, "role", ["school_admin", "teacher", "technician", "librarian", "pupil"]), limit(q), offset(q)])).rows;
+     uuid(q.school_id, "school_id"), roleKey(q.role, "role"), limit(q), offset(q)])).rows;
   return { memberships: rows };
 }));
 
@@ -985,10 +992,11 @@ admin.post("/memberships", route("admin.membership.create", async (db, req, a) =
   const b = req.body ?? {};
   const personId = uuid(need(b.person_id, "person_id"), "person_id");
   const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
-  const role = oneOf(b.role, "role", ["school_admin", "teacher", "technician", "librarian", "pupil"], { required: true });
+  const role = roleKey(b.role, "role", { required: true });
   // People are added only to verified schools (Leroy, Dec 5, 2026).
   const s = await one(db, `select id, group_id from school where id = $1 and status = 'active' and verification = 'verified' and not is_personal`, [schoolId], "active verified school");
   Object.assign(a, { targetType: "person", targetId: personId, groupId: s.group_id });
+  await requireSchoolRole(db, schoolId, role);
   const r = (await db.query(
     `insert into membership (person_id, school_id, role, status, started_at, decided_at) values ($1,$2,$3,'active',now(),now())
      returning id as membership_id, person_id, school_id, role, status`, [personId, schoolId, role])).rows[0];
@@ -1198,7 +1206,7 @@ admin.get("/migrations", route("admin.read.migrations", async (db) => {
 admin.post("/invitations", route("admin.invitation.create", async (db, req, a) => {
   const b = req.body ?? {};
   const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
-  const role = oneOf(b.role, "role", ROLES) ?? "teacher";
+  const role = roleKey(b.role, "role") ?? "teacher";
   const made = await createInvitation(db, { schoolId, email: need(b.email, "email"), role,
     actor: { acct: req.adminAccountId, capacity: CAPACITY, via: req.via } });
   const emailed = await sendInvitation(db, made);
@@ -1213,7 +1221,7 @@ admin.get("/invitations", route("admin.read.invitations", async (db, req) => {
   const schoolId = uuid(need(req.query.school_id, "school_id"), "school_id");
   const rows = (await db.query(
     `select id, role, email, sent_at, expires_at, accepted_at, revoked_at from invitation
-      where school_id = $1 and role in ('teacher','school_admin','technician','librarian') order by expires_at desc limit 200`, [schoolId])).rows;
+      where school_id = $1 and role not in ('pupil','guardian','group_admin') order by expires_at desc limit 200`, [schoolId])).rows;
   return { invitations: rows.map(inviteView) };
 }));
 
@@ -1368,6 +1376,88 @@ admin.put("/schools/:id/licensed-classes/:code", route("admin.licensed_classes.s
   if (ids !== null && !(Array.isArray(ids) && ids.every((x) => typeof x === "string"))) throw fail(400, "bad_request", "class_ids must be a list of class ids, or null to clear the choice");
   Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
   return await setLicensedClasses(db, { schoolId: id, appCode: req.params.code, classIds: ids, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
+}));
+
+// --- roles per school (Leroy, Dec 14 2026; src/schoolroles.js) -----------------------------
+
+admin.get("/schools/:id/roles", route("admin.read.school_roles", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  return { school_id: id, roles: (await schoolRoleList(db, id)).map(({ archived_at, ...r }) => ({ ...r, used: !r.archived })) };
+}));
+
+/** Adds a role of the school's own (staff, no classes). */
+admin.post("/schools/:id/roles", route("admin.school_role.add", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  const r = await addSchoolRole(db, { schoolId: id, label: need(req.body?.label, "label"), actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
+  a.after = { role: r.role, label: r.label };
+  return r;
+}));
+
+/** Renames a role at the school (blank = a standard role's standard name). The key never changes. */
+admin.patch("/schools/:id/roles/:role", route("admin.school_role.rename", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  const r = await renameSchoolRole(db, { schoolId: id, role: roleKey(req.params.role, "role", { required: true }), label: req.body?.label ?? "",
+    actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
+  a.after = { role: r.role, label: r.label };
+  return r;
+}));
+
+/**
+ * Sets which of the school's roles are in use: roles left out are archived,
+ * roles put back are restored. Archiving ends everyone's membership in that
+ * role there, so without confirm: true it only previews (changes nothing).
+ */
+admin.put("/schools/:id/roles", route("admin.school_roles.set", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  const roles = req.body?.roles;
+  const p = await schoolRolesPreview(db, id, roles);
+  if (p.removed.length && req.body?.confirm !== true) {
+    const { school, ...preview } = p;
+    a.after = { preview: true, roles: p.roles, removed: p.removed };
+    return { preview: true, needs_confirm: true, ...preview, note: "Nothing changed. Send the same roles with confirm: true to save; the memberships listed end." };
+  }
+  const r = await setSchoolRoles(db, { schoolId: id, roles, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
+  a.before = { roles: p.before };
+  a.after = { roles: r.roles, memberships_ended: r.memberships_ended, invitations_withdrawn: r.invitations_withdrawn };
+  return r;
+}));
+
+/** Archives one role: everyone at the school loses it. Without confirm: true it only previews. */
+admin.post("/schools/:id/roles/:role/archive", route("admin.school_role.archive", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  const role = roleKey(req.params.role, "role", { required: true });
+  const roles = (await schoolRoles(db, id)).filter((r) => r !== role);
+  const p = await schoolRolesPreview(db, id, roles);
+  if (!p.removed.length) throw fail(409, "bad_state", p.roles.includes(role) ? "The school admin role can't be archived" : "That role is already archived, or the school has no such role");
+  if (req.body?.confirm !== true) {
+    const { school, ...preview } = p;
+    a.after = { preview: true, role };
+    return { preview: true, needs_confirm: true, ...preview, note: "Nothing changed. Send confirm: true to archive; the memberships listed end." };
+  }
+  const r = await setSchoolRoles(db, { schoolId: id, roles, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
+  a.after = { archived: role, memberships_ended: r.memberships_ended, invitations_withdrawn: r.invitations_withdrawn };
+  return r;
+}));
+
+/** Restores an archived role. It comes back with no one in it. */
+admin.post("/schools/:id/roles/:role/restore", route("admin.school_role.restore", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  const role = roleKey(req.params.role, "role", { required: true });
+  const r = await setSchoolRoles(db, { schoolId: id, roles: [...await schoolRoles(db, id), role], actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
+  a.after = { restored: role };
+  return r;
 }));
 
 // --- pilot schools --------------------------------------------------------------------------

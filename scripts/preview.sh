@@ -6,7 +6,8 @@
 #                                and fill them again with the made-up data
 # Its own compose project (deploy/preview.compose.yml, project ums-preview), so it never touches
 # live UMS, live Keycloak or their data. Made-up data only: the testbed's fake DINO school
-# (import:dino --activate-guardians) and seed:extra, with the testbed's test logins (testbed/README.md).
+# (import:dino --activate-guardians) and seed:extra, with the testbed's test logins (testbed/README.md),
+# plus the preview's own logins (testbed/ums/scripts/preview-logins.js, below).
 # Secrets are random and preview-only, kept in .env.preview here (never committed).
 # Exits non-zero if the preview does not come up.
 set -euo pipefail
@@ -53,13 +54,22 @@ echo "OK  Keycloak emails go to Mailpit"
 
 # The made-up data, once, into an empty database.
 accounts() { compose exec -T postgres psql -U postgres -d ums -tAc "select count(*) from account" | tr -d '[:space:]'; }
+# The preview's own logins (Leroy, 17-12-2026 and 19-12-2026; testbed/ums/src/previewlogins.js): site
+# admin leroy@mr-salih-test.org (the only one), and leroy@bisak-test.org, school admin of the
+# made-up school BISAK. Password Ums-test-1. Both scripts are re-runnable, so they run on every start
+# and an existing preview database picks up a change here without a reset.
+site_admin=leroy@mr-salih-test.org
 if [[ "$(accounts)" == 0 ]]; then
   echo "== Empty database: adding the made-up schools and logins"
-  compose exec -T ums npm run --silent import:dino -- --activate-guardians
-  compose exec -T ums npm run --silent seed:extra
+  compose exec -T -e IMPORT_PLATFORM_ADMIN_EMAILS="$site_admin" ums npm run --silent import:dino -- --activate-guardians
 fi
+compose exec -T ums node scripts/preview-logins.js
+compose exec -T ums npm run --silent seed:extra
 n="$(accounts)"
 [[ "$n" -gt 0 ]] && echo "OK  made-up data ($n accounts)" || { echo "FAILED  no accounts in the preview database"; exit 1; }
+admins="$(compose exec -T postgres psql -U postgres -d ums -tAc "select coalesce(string_agg(email, ','), '') from account where is_platform_admin" | tr -d '[:space:]')"
+if [[ "$admins" == "$site_admin" ]]; then echo "OK  site admin login $site_admin (and leroy@bisak-test.org for BISAK)"
+else echo "FAILED  the site admin login is '$admins', not $site_admin"; exit 1; fi
 
 # Smoke test through the proxy, as the tunnel sees it (the preview has no host port).
 get() { compose exec -T proxy wget -qO- "http://127.0.0.1:8080$1"; }
