@@ -65,4 +65,14 @@ were set to ask for, and approved for, reading basic and sign_in where the schoo
   (create/update/delete); in the school export; the audit names the field, never the value. Column
   encryption (`src/fieldcrypt.js`: AES-256-GCM, keys in `UMS_FIELD_KEYS` outside the
   database, key id per value for rotation, pupil and field bound in). Only fields marked
-  `encrypted` may go in a school's sensitive group. No disk encryption (Leroy, 17 Dec 2026: not possible on the VPS). Key backup is still open.
+  `encrypted` may go in a school's sensitive group. No disk encryption (Leroy, 17 Dec 2026: not possible on the VPS).
+
+## Review later
+
+Decisions Leroy made for now and asked to come back to:
+
+- **Where the field keys live** (Leroy, 19 Dec 2026): for now `UMS_FIELD_KEYS` stays in the
+  server's `deploy/.env`. Review this later, for example a secrets file readable only by the UMS
+  container, and a copy backed up apart from the data backups.
+- **Which fields are sensitive** (Leroy, 19 Dec 2026): for now only On Learning Support Plan. Review
+  this later as UMS holds more about pupils.
