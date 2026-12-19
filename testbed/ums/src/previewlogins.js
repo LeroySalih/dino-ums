@@ -1,13 +1,15 @@
 // The UMS preview's own logins (Leroy, 17-12-2026 and 19-12-2026), on top of the testbed's made-up data:
 //  - leroy@mr-salih-test.org: the preview's only site (platform) admin, in no school;
-//  - leroysalih@bisak-test.org: school admin of a made-up school "BISAK" (short code bisak).
+//  - leroy@bisak-test.org: school admin of a made-up school "BISAK" (short code bisak).
 // Used by scripts/preview-logins.js, which scripts/preview.sh runs on every start. Re-runnable: it
 // also takes site admin away from every other preview login (e.g. the earlier test@mr-salih.org
-// and the made-up DINO Leroy), so an existing preview database needs no reset.
+// and the made-up DINO Leroy), and ends the earlier BISAK school admin leroysalih@bisak-test.org's
+// place there, so an existing preview database needs no reset.
 import { ensureEmailAccount, ensurePerson, ensureMembership } from "./people.js";
 
 export const SITE_ADMIN = "leroy@mr-salih-test.org";
-export const SCHOOL_ADMIN = "leroysalih@bisak-test.org";
+export const SCHOOL_ADMIN = "leroy@bisak-test.org";
+const OLD_SCHOOL_ADMINS = ["leroysalih@bisak-test.org"];
 
 export async function setPreviewLogins(db, { password, ensureAccount = ensureEmailAccount }) {
   const site = (await ensureAccount(db, { email: SITE_ADMIN, firstName: "Leroy", lastName: "Salih", password: { value: password } })).account;
@@ -26,5 +28,9 @@ export async function setPreviewLogins(db, { password, ensureAccount = ensureEma
   const person = await ensurePerson(db, { accountId: acc.id, groupId: school.group_id, given: "Leroy", family: "Salih" });
   await ensureMembership(db, { personId: person.id, schoolId: school.id, role: "school_admin" });
   await db.query(`insert into group_role (person_id, role) values ($1, 'admin') on conflict do nothing`, [person.id]);
+  await db.query(
+    `update membership m set status = 'left', ended_at = now()
+       from person p join account a on a.id = p.account_id
+      where p.id = m.person_id and m.school_id = $1 and m.status = 'active' and a.email = any($2)`, [school.id, OLD_SCHOOL_ADMINS]);
   return { siteAdminId: site.id, schoolId: school.id };
 }

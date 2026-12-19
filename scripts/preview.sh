@@ -55,7 +55,7 @@ echo "OK  Keycloak emails go to Mailpit"
 # The made-up data, once, into an empty database.
 accounts() { compose exec -T postgres psql -U postgres -d ums -tAc "select count(*) from account" | tr -d '[:space:]'; }
 # The preview's own logins (Leroy, 17-12-2026 and 19-12-2026; testbed/ums/src/previewlogins.js): site
-# admin leroy@mr-salih-test.org (the only one), and leroysalih@bisak-test.org, school admin of the
+# admin leroy@mr-salih-test.org (the only one), and leroy@bisak-test.org, school admin of the
 # made-up school BISAK. Password Ums-test-1. Both scripts are re-runnable, so they run on every start
 # and an existing preview database picks up a change here without a reset.
 site_admin=leroy@mr-salih-test.org
@@ -68,7 +68,7 @@ compose exec -T ums npm run --silent seed:extra
 n="$(accounts)"
 [[ "$n" -gt 0 ]] && echo "OK  made-up data ($n accounts)" || { echo "FAILED  no accounts in the preview database"; exit 1; }
 admins="$(compose exec -T postgres psql -U postgres -d ums -tAc "select coalesce(string_agg(email, ','), '') from account where is_platform_admin" | tr -d '[:space:]')"
-if [[ "$admins" == "$site_admin" ]]; then echo "OK  site admin login $site_admin (and leroysalih@bisak-test.org for BISAK)"
+if [[ "$admins" == "$site_admin" ]]; then echo "OK  site admin login $site_admin (and leroy@bisak-test.org for BISAK)"
 else echo "FAILED  the site admin login is '$admins', not $site_admin"; exit 1; fi
 
 # Smoke test through the proxy, as the tunnel sees it (the preview has no host port).

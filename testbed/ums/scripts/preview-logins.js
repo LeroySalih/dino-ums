@@ -1,5 +1,5 @@
 // The UMS preview's own logins (src/previewlogins.js): site admin leroy@mr-salih-test.org, and
-// leroysalih@bisak-test.org, school admin of the made-up school BISAK. Both use password
+// leroy@bisak-test.org, school admin of the made-up school BISAK. Both use password
 // UMS_TEST_PASSWORD (default Ums-test-1). Run by scripts/preview.sh on every start, after the DINO
 // import and before seed:extra (which switches apps on and records an interim data agreement for
 // every verified school, BISAK included). Re-runnable. Refused when NODE_ENV=production.

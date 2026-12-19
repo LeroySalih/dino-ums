@@ -41,3 +41,18 @@ test("the site admin is leroy@mr-salih-test.org and nobody else, also on a previ
       where a.email = $1 and m.school_id = $2 and m.status = 'active'`, [SCHOOL_ADMIN, schoolId]);
   assert.deepEqual(m.rows.map((r) => r.role), ["school_admin"]);
 });
+
+test("the BISAK school admin is leroy@bisak-test.org, and the earlier leroysalih@bisak-test.org leaves BISAK", async () => {
+  assert.equal(SCHOOL_ADMIN, "leroy@bisak-test.org");
+  const { schoolId } = await run();
+  const school = (await pool.query(`select group_id from school where id = $1`, [schoolId])).rows[0];
+  const old = (await ensureAccount(pool, { email: "leroysalih@bisak-test.org", firstName: "Leroy", lastName: "Salih" })).account;
+  const p = (await pool.query(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Leroy','Salih') returning id`, [old.id, school.group_id])).rows[0];
+  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'school_admin','active')`, [p.id, schoolId]);
+
+  await run();
+  const active = await pool.query(
+    `select a.email from membership m join person p on p.id = m.person_id join account a on a.id = p.account_id
+      where m.school_id = $1 and m.status = 'active' and m.role = 'school_admin' order by a.email`, [schoolId]);
+  assert.deepEqual(active.rows.map((r) => r.email), [SCHOOL_ADMIN]);
+});
