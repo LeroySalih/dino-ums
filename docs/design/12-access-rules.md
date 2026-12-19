@@ -26,6 +26,11 @@ Spec (Leroy, 17 Dec 2026): https://claude.ai/artifact/PuVZhYD8MPyV2cVGMsH5G9. Co
   only, still answers as today), `on`. When on and the check fails, UMS answers
   `503 access_check_failed` (fail closed).
 - Applied to `GET /v1/classes/{id}/members`. `GET /v1/me/access` shows an app what applies.
+- School admin page (`/school/<id>`, "Pupil data"): the off/shadow/on switch, what each app asked
+  for with a tick per field group and action to approve (never more than asked), and the rules
+  (read only).
+- On the preview, DINO-lite (app `dino`) runs at `/dino` and asks for the sensitive group, so a
+  school admin can approve it and see On Learning Support Plan in its class rosters.
 - Site admin API and Claude connector tools: `get_access_rules`, `set_access_mode`,
   `set_access_rules`, `set_field_group`, `remove_field_group`, `set_app_scopes`,
   `approve_app_scopes`. Every change is in the audit log.
@@ -57,7 +62,7 @@ were set to ask for, and approved for, reading basic and sign_in where the schoo
 - No Cerbos (Leroy, 17 Dec 2026): the checks stay inside UMS (`src/access.js`).
 - Other writes (`POST /v1/classes/{id}/pupils`, PIN and password resets) still use the old checks.
 - Whether pupils and guardians see On Learning Support Plan in their own data export (next topic).
-- School admin screens for rules, field groups and app approval (site admin API only for now).
+- Screens to edit rules and field groups (site admin API and connector only for now).
 - Year leader reach, learning assistants, pupils and guardians.
 - Sensitive fields: the first is **On Learning Support Plan** (`learning_support_plan`, yes/no;
   Leroy, 17 Dec 2026), kept in `pupil_detail`, in every school's sensitive group. Shown in rosters

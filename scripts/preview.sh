@@ -29,6 +29,10 @@ PREVIEW_SIGNUP_SECRET=$(rnd)
 EOF
   )
 fi
+# Added after the first previews: a preview-only key for encrypted pupil fields.
+if ! grep -q '^PREVIEW_FIELD_KEYS=' "$envf"; then
+  ( umask 077; echo "PREVIEW_FIELD_KEYS=p1:$(head -c 32 /dev/urandom | base64 | tr -d '\n')" >>"$envf" )
+fi
 set -a; . "./$envf"; set +a
 case "$PREVIEW_URL" in
   https://ums.mr-salih.org*|https://auth.mr-salih.org*) echo "ERROR: PREVIEW_URL in $envf is the live address" >&2; exit 1 ;;
@@ -51,6 +55,11 @@ kcadm config credentials --server http://localhost:8080/auth --realm master --us
 kcadm update realms/mrsalih -s smtpServer.host=mailpit -s smtpServer.port=1025 \
   -s smtpServer.from=no-reply@mr-salih.test -s 'smtpServer.fromDisplayName=mr-salih.org (preview)'
 echo "OK  Keycloak emails go to Mailpit"
+# The dino client signs in DINO-lite at /dino (an existing realm was imported with another address).
+dino_client="$(kcadm get clients -r mrsalih -q clientId=dino --fields id --format csv --noquotes | tail -1)"
+kcadm update "clients/$dino_client" -r mrsalih -s "redirectUris=[\"$PREVIEW_URL/dino/*\"]" -s "webOrigins=[\"$PREVIEW_URL\"]" \
+  -s "attributes.\"post.logout.redirect.uris\"=$PREVIEW_URL/dino/*"
+echo "OK  DINO-lite signs in at $PREVIEW_URL/dino"
 
 # The made-up data, once, into an empty database.
 accounts() { compose exec -T postgres psql -U postgres -d ums -tAc "select count(*) from account" | tr -d '[:space:]'; }
@@ -78,6 +87,7 @@ check /health '"ok":true'
 check /auth/realms/mrsalih/.well-known/openid-configuration "\"issuer\":\"$PREVIEW_URL/auth/realms/mrsalih\""
 check /.well-known/oauth-protected-resource/mcp "$PREVIEW_URL/mcp"
 check /mail/ 'Mailpit'
+check /dino/ 'DINO-lite'
 
 # Old preview images pile up with every push: drop the ones no container uses (never volumes).
 docker image prune -f >/dev/null 2>&1 || true
