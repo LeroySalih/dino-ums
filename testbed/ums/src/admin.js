@@ -30,6 +30,7 @@ import { cleanReturnUrl, createApp } from "./apps.js";
 import { newJoinCode, settleJoin } from "./classes.js";
 import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { addSchoolRole, isRoleKey, renameSchoolRole, requireSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles, SCHOOL_ROLES } from "./schoolroles.js";
+import { approveAppScopes, removeFieldGroup, schoolAccess, setAccessMode, setAccessRules, setAppScopes, setFieldGroup } from "./access.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
 
 const kc = config.keycloak;
@@ -1458,6 +1459,56 @@ admin.post("/schools/:id/roles/:role/restore", route("admin.school_role.restore"
   const r = await setSchoolRoles(db, { schoolId: id, roles: [...await schoolRoles(db, id), role], actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
   a.after = { restored: role };
   return r;
+}));
+
+// --- pupil data access rules (Leroy, Dec 17 2026; src/access.js) ----------------------------
+
+const schoolFor = (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  return one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school").then((s) => {
+    Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+    return s;
+  });
+};
+const adminActor = (req) => ({ accountId: req.adminAccountId, capacity: CAPACITY, via: req.via });
+
+admin.get("/schools/:id/access", route("admin.read.access", async (db, req, a) => {
+  const s = await schoolFor(db, req, a);
+  return await schoolAccess(db, s.id);
+}));
+
+/** off (today's behaviour), shadow (log differences only) or on. */
+admin.put("/schools/:id/access/mode", route("admin.access.mode", async (db, req, a) => {
+  const s = await schoolFor(db, req, a);
+  return await setAccessMode(db, { schoolId: s.id, mode: req.body?.mode, actor: adminActor(req) });
+}));
+
+/** Replaces all the school's rules: [{ role, reach, field_group, actions }]. */
+admin.put("/schools/:id/access/rules", route("admin.access.rules", async (db, req, a) => {
+  const s = await schoolFor(db, req, a);
+  return await setAccessRules(db, { schoolId: s.id, rules: req.body?.rules, actor: adminActor(req) });
+}));
+
+admin.put("/schools/:id/access/field-groups/:key", route("admin.access.field_group", async (db, req, a) => {
+  const s = await schoolFor(db, req, a);
+  return await setFieldGroup(db, { schoolId: s.id, key: req.params.key, label: req.body?.label, fields: req.body?.fields, actor: adminActor(req) });
+}));
+
+admin.delete("/schools/:id/access/field-groups/:key", route("admin.access.field_group.remove", async (db, req, a) => {
+  const s = await schoolFor(db, req, a);
+  return await removeFieldGroup(db, { schoolId: s.id, key: req.params.key, actor: adminActor(req) });
+}));
+
+/** The school approves what an app asked for: [{ field_group, actions }], never more than asked. */
+admin.put("/schools/:id/access/apps/:code", route("admin.access.app_approval", async (db, req, a) => {
+  const s = await schoolFor(db, req, a);
+  return await approveAppScopes(db, { schoolId: s.id, appCode: req.params.code, scopes: req.body?.scopes, actor: adminActor(req) });
+}));
+
+/** What an app asks for: [{ field_group, actions }]. Schools must approve anything new. */
+admin.put("/apps/:code/scopes", route("admin.access.app_scopes", async (db, req, a) => {
+  a.targetType = "app";
+  return await setAppScopes(db, { appCode: req.params.code, scopes: req.body?.scopes, actor: adminActor(req) });
 }));
 
 // --- pilot schools --------------------------------------------------------------------------

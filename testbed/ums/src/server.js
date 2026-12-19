@@ -30,6 +30,11 @@ import { archivedOnly, cutOffByArchive } from "./archive.js";
 import { appForClient } from "./apps.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
+import { myAccess, rosterThroughRules, setPupilField } from "./access.js";
+import { parseKeys } from "./fieldcrypt.js";
+
+// A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
+parseKeys(config.fieldKeys);
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -321,6 +326,11 @@ app.get("/v1/me/licensed-classes", contextAuth, async (req, res) => {
   res.set("Cache-Control", "no-store").json({ app: appCode, schools: await licensedClassesFor(pool, req.ctx.sub, appCode) });
 });
 
+/** What the signed-in person may do to pupils' fields through the calling app, per school (access rules). */
+app.get("/v1/me/access", contextAuth, async (req, res) => {
+  res.set("Cache-Control", "no-store").json({ app: req.ctx.aud, schools: await myAccess(pool, { personId: req.ctx.sub, appCode: req.ctx.aud }) });
+});
+
 app.get("/v1/me/children", contextAuth, async (req, res) => {
   const rows = (await query(
     `select p.id as person_id, p.given_name, p.family_name, g.relationship, g.can_view_progress,
@@ -348,7 +358,9 @@ app.get("/v1/classes/:id/members", contextAuth, async (req, res) => {
        from class_member cm join person p on p.id = cm.person_id join account a on a.id = p.account_id
        left join membership m on m.person_id = p.id and m.school_id = $2 and m.role = 'pupil' and m.status = 'active'
       where cm.class_id = $1 and cm.status = 'active' order by cm.role desc, p.family_name, p.given_name`, [cls.id, cls.school_id])).rows;
-  res.json({ class: { id: cls.id, code: cls.code, name: cls.name }, capacity, members });
+  // Pupil data access rules (src/access.js): off, shadow or on per school.
+  const r = await rosterThroughRules(pool, { ctx: req.ctx, schoolId: cls.school_id, members });
+  res.json({ class: { id: cls.id, code: cls.code, name: cls.name }, capacity, access_rules: r.mode, members: r.members });
 });
 
 // --- writes with a context token ------------------------------------------
@@ -401,6 +413,17 @@ app.post("/v1/persons/:id/password", contextAuth, async (req, res) => {
   const r = await tx((db) => resetPupilPassword(db, { personId: req.params.id,
     actor: { accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud, groupId: req.ctx.grp } }));
   res.json(r);
+});
+
+/**
+ * Sets one of a pupil's fields kept by UMS (e.g. On Learning Support Plan),
+ * through the access rules: body { value } (null clears it). Only when the
+ * pupil's school has its access rules on.
+ */
+app.put("/v1/persons/:id/fields/:field", contextAuth, async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw fail(404, "not_found", "No such pupil");
+  if (!req.body || !("value" in req.body)) throw fail(400, "bad_request", "Send { value }, or { value: null } to clear it");
+  res.json(await tx((db) => setPupilField(db, { ctx: req.ctx, personId: req.params.id, field: req.params.field, value: req.body.value, auditDb: pool })));
 });
 
 /** Notices for the signed-in account (e.g. "your teacher reset your password"). Apps show them, then mark them seen. */

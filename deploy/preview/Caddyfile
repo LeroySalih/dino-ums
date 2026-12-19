@@ -30,6 +30,12 @@
 		reverse_proxy ums-mcp:4100
 	}
 
+	# DINO-lite, the stand-in app, under /dino (it adds the prefix to its own links).
+	handle_path /dino/* {
+		reverse_proxy dino-lite:3000
+	}
+	redir /dino /dino/
+
 	handle {
 		reverse_proxy ums:4000
 	}

@@ -18,6 +18,7 @@ checked against the current code, and wins where these design notes are older.
 | [09-legal.md](09-legal.md) | Home page, Terms and Conditions, Privacy Statement (ASD-STE100), and the record of who agreed to which version (draft text) |
 | [10-school-agreements.md](10-school-agreements.md) | School data agreements (placeholder text), data states (none, active, read-only, expired), the school verification email check, approved apps per school, school admin pages |
 | [11-archive-school.md](11-archive-school.md) | Archiving a school from the site admin Schools list: what stops, who keeps access, unarchive, and how it sits with memberships and the data agreement's retention |
+| [12-access-rules.md](12-access-rules.md) | Pupil data access rules: field groups, rules per school, app scopes, `restricted`, the off/shadow/on switch (stage 1 built) |
 
 ## Vocabulary
 
