@@ -1,0 +1,43 @@
+// The preview's own logins (src/previewlogins.js), against a throwaway *_test database.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+
+process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
+if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
+
+const { pool, tx } = await import("../src/db.js");
+const { migrate } = await import("../src/migrate.js");
+const { setPreviewLogins, SITE_ADMIN, SCHOOL_ADMIN } = await import("../src/previewlogins.js");
+
+// Stands in for Keycloak: an account row with a made-up subject.
+async function ensureAccount(db, { email, firstName, lastName }) {
+  const found = (await db.query(`select * from account where email = $1`, [email])).rows[0];
+  if (found) return { account: found, created: false };
+  const account = (await db.query(`insert into account (keycloak_sub, email, display_name) values ($1,$2,$3) returning *`,
+    [randomUUID(), email, `${firstName} ${lastName}`])).rows[0];
+  return { account, created: true };
+}
+const run = () => tx((db) => setPreviewLogins(db, { password: "x", ensureAccount }));
+const admins = async () => (await pool.query(`select email from account where is_platform_admin order by email`)).rows.map((r) => r.email);
+
+before(async () => { await migrate({ reset: true, log: () => {} }); });
+after(async () => { await pool.end(); });
+
+test("the site admin is leroy@mr-salih-test.org and nobody else, also on a preview that had another", async () => {
+  assert.equal(SITE_ADMIN, "leroy@mr-salih-test.org");
+  // An existing preview: the earlier site admin and the made-up DINO Leroy.
+  for (const email of ["test@mr-salih.org", "leroy@westfield.test"])
+    await pool.query(`insert into account (keycloak_sub, email, is_platform_admin) values ($1,$2,true)`, [randomUUID(), email]);
+
+  await run();
+  assert.deepEqual(await admins(), [SITE_ADMIN]);
+
+  const { schoolId } = await run(); // again: no duplicates
+  assert.deepEqual(await admins(), [SITE_ADMIN]);
+  assert.equal((await pool.query(`select count(*)::int n from school where short_code = 'bisak'`)).rows[0].n, 1);
+  const m = await pool.query(
+    `select m.role from membership m join person p on p.id = m.person_id join account a on a.id = p.account_id
+      where a.email = $1 and m.school_id = $2 and m.status = 'active'`, [SCHOOL_ADMIN, schoolId]);
+  assert.deepEqual(m.rows.map((r) => r.role), ["school_admin"]);
+});

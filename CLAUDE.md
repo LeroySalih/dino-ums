@@ -25,7 +25,7 @@ that way (the release test checks it names no live address).
 1. **Work on a branch.** Commit to your `claude/<topic>` branch (or the one your thread was given),
    started from a fresh `origin/main`, and push. **Every push to a `claude/*` branch shows on the
    preview, ums-preview.mr-salih.org, within a few minutes** (the most recently pushed `claude/*`
-   branch; its own Keycloak under `/auth`, emails in Mailpit at `/mail`; site admin `test@mr-salih.org`, school
+   branch; its own Keycloak under `/auth`, emails in Mailpit at `/mail`; site admin `leroy@mr-salih-test.org`, school
    admin of the made-up school BISAK `leroysalih@bisak-test.org`, both password `Ums-test-1`
    (`testbed/ums/scripts/preview-logins.js`); the other test logins in `testbed/README.md`). Tell Leroy: "On the preview: `<branch>` at `<short sha>`".
 2. **Open a pull request into `main`.** The "Tests" check (`.github/workflows/tests.yml`) runs
