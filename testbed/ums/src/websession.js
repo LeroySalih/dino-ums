@@ -14,6 +14,23 @@ export function safeNext(p) {
   return /^\/(?!\/)[\w\-./?=&%]*$/.test(s) && !s.startsWith("/signup") ? s : "/account";
 }
 
+/**
+ * Where to land after signing in to UMS's own pages (Leroy, Dec 11 2026). An
+ * explicit target (a join link, a school page, /admin...) is kept. With none,
+ * which includes the plain "Sign in" buttons that go via /account:
+ *   - unseen notices (a reset password or PIN) are shown on /account first;
+ *   - site admins land on the Site admin page, /admin;
+ *   - the admin of exactly one school lands on that school's page;
+ *   - everyone else (and admins of several schools) on /account, which lists them.
+ */
+export function landingAfterSignIn(nextPath, { isPlatformAdmin = false, adminSchoolIds = [], hasNotices = false } = {}) {
+  const next = safeNext(nextPath);
+  if (next !== "/account" || hasNotices) return next;
+  if (isPlatformAdmin) return "/admin";
+  if (adminSchoolIds.length === 1) return `/school/${adminSchoolIds[0]}`;
+  return next;
+}
+
 export async function createWebSession(db, res, { accountId, ip = null, kcSid = null }) {
   const token = randomBytes(32).toString("base64url");
   const csrf = randomBytes(18).toString("base64url");
