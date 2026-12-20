@@ -56,6 +56,10 @@ APP_BASE_URL=https://<app>.mr-salih.org
 - [ ] **C6.** Verify the context token: RS256, header `typ: at+jwt`, `iss` = UMS URL,
   `aud` = your app code, `exp`, `nbf`, keys from UMS's JWKS.
 - [ ] **C7.** Show `notices` once (a dialog), then `POST /v1/me/notices/seen` with their ids.
+- [ ] **C7a.** Pupils: when `pupil_notice.needs_showing`, show the pupil privacy notice first
+  (send them to `/account/pupil-notice?app=&return_to=`, or show it and post
+  `/v1/me/pupil-notice/seen`), and link "How we look after your data" to `/legal/pupils`
+  ([02-sign-in.md](02-sign-in.md#the-pupil-privacy-notice)).
 - [ ] **C8.** Before the context token expires (15 min): refresh the Keycloak token, then
   `POST /v1/context` again. A 401 from Keycloak = signed out. A 403 from UMS = signed out
   **with the matching message** from [05-errors.md](05-errors.md).

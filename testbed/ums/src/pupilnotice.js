@@ -1,0 +1,244 @@
+// The pupil privacy notice (GDPR design rules 1 and 20, Leroy, Dec 20 2026).
+//
+// Two versions in simple words: Key Stage 2 (legal/pupils-ks2.md) and Key
+// Stages 3 to 5 (legal/pupils-ks3-5.md). One notice covers every app, with a
+// short box per app (legal/pupils-apps.md). Each comes as a page in the app
+// (/legal/pupils/<ks>) and as a one-page illustrated sheet to print
+// (/legal/pupils/<ks>/sheet), with the same text.
+//
+// A pupil sees the notice at their first sign-in, and again when the notice
+// changes or when a parent or carer starts (or stops) being able to see their
+// progress. Apps get it as pupil_notice in POST /v1/context and GET /v1/me and
+// post /v1/me/pupil-notice/seen; or they send the pupil to
+// /account/pupil-notice?app=<code>&return_to=<url>, which does both.
+//
+// The text has two small additions to the legal Markdown:
+//   {{region}}, {{regulator}}       filled in from this installation (src/installation.js)
+//   ## Heading {icon=name}          the picture beside a section
+//   <!-- if schoolPickList --> ... <!-- end -->   a part shown only when that switch is on
+import express from "express";
+import { readFileSync } from "node:fs";
+import { config } from "./config.js";
+import { installation } from "./installation.js";
+import { parseFrontMatter, renderMarkdown, shell, LEGAL_CSS, DINO_CSS_V, pageHeaders } from "./legal.js";
+import { audit } from "./people.js";
+
+const dir = new URL("../legal/", import.meta.url);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+export const KEY_STAGES = {
+  ks2: { file: "pupils-ks2", label: "Key Stage 2", who: "Years 3 to 6 (and younger)" },
+  "ks3-5": { file: "pupils-ks3-5", label: "Key Stages 3 to 5", who: "Years 7 to 13" },
+};
+
+const REGIONS = { SA: "Saudi Arabia", GB: "the United Kingdom" };
+const REGULATORS = {
+  SA: "the Saudi Data and AI Authority (SDAIA)",
+  GB: "the Information Commissioner's Office (ICO), at ico.org.uk",
+};
+
+// Line pictures, one per section (24px grid, drawn in the page's colours).
+const ICONS = {
+  hello: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
+  box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>',
+  why: '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z"/>',
+  eyes: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  hand: '<path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15"/>',
+  help: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v4"/><path d="M12 14h.01"/>',
+  school: '<path d="m4 6 8-4 8 4"/><path d="M18 10v12"/><path d="M6 10v12"/><path d="M2 22h20"/><path d="M10 22v-5h4v5"/><path d="M2 10h20"/>',
+  apps: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+};
+export const iconSvg = (name) => `<svg class="pn-icon" viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name] ?? ICONS.hello}</svg>`;
+
+/** Fills in {{region}} and {{regulator}}, and keeps or drops the switch-dependent parts. */
+export function applyInstallation(md, inst = installation()) {
+  const kept = md.replace(/<!-- if (\w+) -->\n?([\s\S]*?)<!-- end -->\n?/g, (_m, flag, part) => (inst[flag] ? part : ""));
+  return kept
+    .replace(/\{\{region\}\}/g, REGIONS[inst.dataRegion] ?? inst.dataRegion)
+    .replace(/\{\{regulator\}\}/g, REGULATORS[inst.dataRegion] ?? "the data protection authority in your country");
+}
+
+/** "## Heading {icon=x}\n body" parts as [{ heading, icon, id, html }]. */
+export function sections(md) {
+  const parts = md.split(/^## /m).slice(1);
+  return parts.map((p) => {
+    const nl = p.indexOf("\n");
+    const head = (nl < 0 ? p : p.slice(0, nl)).trim();
+    const m = /^(.*?)\s*\{icon=(\w+)\}$/.exec(head);
+    const heading = m ? m[1] : head;
+    return { heading, icon: m ? m[2] : null, id: heading.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""), html: renderMarkdown(nl < 0 ? "" : p.slice(nl + 1)) };
+  });
+}
+
+function load(file) {
+  const raw = readFileSync(new URL(`${file}.md`, dir), "utf8");
+  const { meta, body } = parseFrontMatter(raw);
+  if (!meta.title || !meta.version) throw new Error(`legal/${file}.md needs a title and a version`);
+  return { meta, body, raw };
+}
+
+/** The per-app boxes: [{ code, name, html }]. */
+export function appBoxes() {
+  const { body } = load("pupils-apps");
+  return body.split(/^## /m).slice(1).map((p) => {
+    const nl = p.indexOf("\n");
+    const [code, name] = p.slice(0, nl).split("|").map((s) => s.trim());
+    return { code, name, html: renderMarkdown(p.slice(nl + 1)) };
+  });
+}
+
+/** A key stage's notice for this installation. */
+export function notice(ks, inst = installation()) {
+  const k = KEY_STAGES[ks];
+  if (!k) return null;
+  const { meta, body, raw } = load(k.file);
+  const apps = load("pupils-apps").meta;
+  return {
+    key_stage: ks, title: meta.title, audience: meta.audience ?? k.who, effective: meta.effective ?? null,
+    // One version for the notice and its app boxes together: a change to either shows it again.
+    version: `${meta.version}+apps.${apps.version}`,
+    sections: sections(applyInstallation(body, inst)), apps: appBoxes(), source: applyInstallation(raw, inst),
+  };
+}
+
+export const noticeUrl = (ks) => `${config.publicUrl}/legal/pupils/${ks}`;
+
+/** Year 6 and below (or no year known) get the KS2 notice; Year 7 and above the KS3 to KS5 one. */
+export function keyStageFor(yearGroup) {
+  return Number.isInteger(yearGroup) && yearGroup >= 7 ? "ks3-5" : "ks2";
+}
+
+const PARENT_TEXT = {
+  ks2: { yes: "Your parent or carer can see how you are getting on in the apps.", no: "No parent or carer can see your work yet. If your school links one, we will tell you." },
+  "ks3-5": { yes: "A parent or carer is linked to your account. They can see your progress and activity in the apps.",
+    no: "No parent or carer can see your progress now. If your school links one, we will tell you here first." },
+};
+
+/**
+ * The notice a signed-in account should see, or { applies: false } for anyone
+ * who is not a pupil. needs_showing is true until the pupil has seen this
+ * version with the same parent situation.
+ */
+export async function pupilNoticeStatus(db, accountId) {
+  const r = (await db.query(
+    `select max(m.year_group)::int as year_group,
+            max(c.year_group)::int as class_year,
+            bool_or(g.id is not null) as parent
+       from person p
+       join membership m on m.person_id = p.id and m.role = 'pupil' and m.status in ('active','pending')
+       left join class_member cm on cm.person_id = p.id and cm.role = 'pupil' and cm.status = 'active'
+       left join class c on c.id = cm.class_id
+       left join guardianship g on g.pupil_person_id = p.id and g.status = 'active' and g.can_view_progress
+      where p.account_id = $1 and p.status = 'active'`, [accountId])).rows[0];
+  const isPupil = (await db.query(
+    `select 1 from person p join membership m on m.person_id = p.id
+      where p.account_id = $1 and p.status = 'active' and m.role = 'pupil' and m.status in ('active','pending') limit 1`, [accountId])).rowCount > 0;
+  if (!isPupil) return { applies: false };
+  const ks = keyStageFor(r.year_group ?? r.class_year ?? null);
+  const n = notice(ks);
+  const parentCanSee = Boolean(r.parent);
+  const seen = (await db.query(
+    `select seen_at from pupil_notice_seen where account_id = $1 and key_stage = $2 and version = $3 and parent_can_see = $4`,
+    [accountId, ks, n.version, parentCanSee])).rows[0];
+  return {
+    applies: true, key_stage: ks, version: n.version, title: n.title,
+    url: noticeUrl(ks), sheet_url: `${noticeUrl(ks)}/sheet`,
+    parent_can_see: parentCanSee, parent_text: PARENT_TEXT[ks][parentCanSee ? "yes" : "no"],
+    needs_showing: !seen, seen_at: seen?.seen_at ?? null,
+  };
+}
+
+/** Records that the pupil saw the notice they were shown. Returns the status after. */
+export async function markPupilNoticeSeen(db, accountId, { key_stage, version, parent_can_see } = {}, { via = "ums" } = {}) {
+  const now = await pupilNoticeStatus(db, accountId);
+  if (!now.applies) throw Object.assign(new Error("Only pupils see the pupil notice"), { status: 409, code: "not_a_pupil" });
+  if (key_stage !== now.key_stage || version !== now.version || Boolean(parent_can_see) !== now.parent_can_see) {
+    throw Object.assign(new Error(`Show the current notice: key_stage ${now.key_stage}, version ${now.version}, parent_can_see ${now.parent_can_see}`),
+      { status: 409, code: "not_current_version" });
+  }
+  const r = await db.query(
+    `insert into pupil_notice_seen (account_id, key_stage, version, parent_can_see, via) values ($1,$2,$3,$4,$5)
+     on conflict (account_id, key_stage, version, parent_can_see) do nothing returning id`,
+    [accountId, now.key_stage, now.version, now.parent_can_see, via]);
+  if (r.rowCount) {
+    await audit(db, { actorAccount: accountId, capacity: "self", via, action: "pupil_notice.seen", targetType: "account", targetId: accountId,
+      after: { key_stage: now.key_stage, version: now.version, parent_can_see: now.parent_can_see } });
+  }
+  return pupilNoticeStatus(db, accountId);
+}
+
+// --- pages ------------------------------------------------------------------
+
+/** The notice's sections and app boxes as HTML (the same text for the page, the sheet and the first sign-in screen). */
+export function noticeHtml(n, { parentText = null, headingTag = "h2" } = {}) {
+  const sec = n.sections.map((s) => `<section class="pn-section" id="${esc(s.id)}">
+<${headingTag} class="pn-h">${iconSvg(s.icon)}<span>${esc(s.heading)}</span></${headingTag}>
+${s.html}${parentText && s.icon === "eyes" ? `\n<p class="pn-parent" role="status"><strong>${esc(parentText)}</strong></p>` : ""}
+</section>`).join("\n");
+  const apps = `<section class="pn-section pn-apps" id="apps">
+<${headingTag} class="pn-h">${iconSvg("apps")}<span>What each app keeps</span></${headingTag}>
+<div class="pn-boxes">${n.apps.map((a) => `<div class="pn-box" id="app-${esc(a.code)}"><strong>${esc(a.name)}</strong>${a.html}</div>`).join("")}</div>
+</section>`;
+  return `${sec}\n${apps}`;
+}
+
+function otherLink(ks) {
+  const other = ks === "ks2" ? "ks3-5" : "ks2";
+  return `<a href="/legal/pupils/${other}">${esc(KEY_STAGES[other].label)} version</a>`;
+}
+
+function noticePage(res, ks) {
+  const n = notice(ks);
+  shell(res, { title: `${n.title} (${KEY_STAGES[ks].label})`, body: `<article class="lg-doc pn-doc">
+<p class="dino-eyebrow">For pupils · ${esc(KEY_STAGES[ks].label)}</p>
+<h1 class="lg-h1">${esc(n.title)}</h1>
+<p class="lg-meta">Version ${esc(n.version)} · Effective ${esc(n.effective ?? "[date to be set]")} · ${otherLink(ks)} · <a href="/legal/pupils/${ks}/sheet">Print the one-page sheet</a></p>
+${noticeHtml(n)}
+<p class="lg-small">Adults: our full <a href="/legal/privacy">Privacy Statement</a> has the details.</p>
+</article>` });
+}
+
+/** The one-page illustrated sheet: the same text, two columns, sized for A4 when printed. */
+function sheetPage(res, ks) {
+  const n = notice(ks);
+  pageHeaders(res).send(`<!doctype html>
+<html class="dino" lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(n.title)} (${esc(KEY_STAGES[ks].label)}) · mr-salih.org</title>
+<link rel="icon" href="/signup/assets/img/favicon.ico">
+<link rel="stylesheet" href="/signup/assets/css/dino.css?v=${DINO_CSS_V}">
+<link rel="stylesheet" href="${LEGAL_CSS}"></head>
+<body class="pn-sheet pn-${esc(ks)}"><main class="pn-page">
+<header class="pn-top"><img src="/signup/assets/img/dino-mark.png" alt="" width="55" height="44">
+<div><h1>${esc(n.title)}</h1><p>For pupils · ${esc(KEY_STAGES[ks].label)} · mr-salih.org</p></div></header>
+<div class="pn-grid">${noticeHtml(n, { headingTag: "h2" })}</div>
+<footer class="pn-foot">Read it online: ${esc(noticeUrl(ks))} · Version ${esc(n.version)}</footer>
+</main></body></html>`);
+}
+
+function choosePage(res) {
+  shell(res, { title: "Privacy notice for pupils", wide: true, body: `
+<section class="lg-home">
+<p class="dino-eyebrow">For pupils</p>
+<h1 class="lg-h1">How we look after your data</h1>
+<p class="lg-lead">One notice covers every mr-salih.org app. Pick the one for your year.</p>
+</section>
+<section class="lg-cards" aria-label="Versions">
+${Object.entries(KEY_STAGES).map(([ks, k]) => `<a class="lg-card" href="/legal/pupils/${ks}"><strong>${esc(k.label)}</strong><span>${esc(k.who)}. Also as a one-page sheet to print.</span></a>`).join("\n")}
+</section>` });
+}
+
+export const pupilNoticeRoutes = express.Router();
+pupilNoticeRoutes.get("/legal/pupils", (_req, res) => choosePage(res));
+for (const ks of Object.keys(KEY_STAGES)) {
+  pupilNoticeRoutes.get(`/legal/pupils/${ks}`, (_req, res) => noticePage(res, ks));
+  pupilNoticeRoutes.get(`/legal/pupils/${ks}/sheet`, (_req, res) => sheetPage(res, ks));
+  pupilNoticeRoutes.get(`/legal/pupils/${ks}.md`, (_req, res) => res.type("text/markdown").send(notice(ks).source));
+}
+pupilNoticeRoutes.get("/legal/pupils-apps.md", (_req, res) => res.type("text/markdown").send(readFileSync(new URL("pupils-apps.md", dir), "utf8")));
+
+/** For GET /v1/legal. */
+export const pupilNoticeVersions = () => Object.fromEntries(Object.keys(KEY_STAGES).map((ks) => {
+  const n = notice(ks);
+  return [ks, { title: n.title, audience: n.audience, version: n.version, effective: n.effective, url: noticeUrl(ks), sheet_url: `${noticeUrl(ks)}/sheet` }];
+}));

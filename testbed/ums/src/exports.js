@@ -81,6 +81,7 @@ export async function selfExport(db, accountId) {
                                 from activity_event where person_id in (${mine}) order by occurred_at`, [accountId]),
     apps: await rows(db, `select app_code, status, granted_at from app_access where account_id = $1`, [accountId]),
     legal_acceptances: await rows(db, `select document, version, accepted_at from legal_acceptance where account_id = $1 order by accepted_at`, [accountId]),
+    pupil_notices_seen: await rows(db, `select key_stage, version, parent_can_see, seen_at from pupil_notice_seen where account_id = $1 order by seen_at`, [accountId]),
   };
 }
 
