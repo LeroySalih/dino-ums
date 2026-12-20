@@ -26,6 +26,8 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/classes` | CTX | teachers, pupils | Classes, join codes, `licensed` |
 | `GET /v1/me/licensed-classes` | CTX | staff | The school's class choice for an app |
 | `GET /v1/me/children` | CTX | guardians | Their children and classes |
+| `POST /v1/persons/{id}/parent-code` | CTX | school admin, the pupil's teacher | A single-use code for the pupil's parent (shown once) |
+| `POST /v1/me/parent-links` | KC | adults | A parent uses the school's code (UMS's own page `/account/link-child` does the same) |
 | `GET /v1/me/access` | CTX | anyone | What this person may do to pupils' fields through your app |
 | `GET /v1/me/entitlements` | CTX | anyone | Plan and features for this person |
 | `GET /v1/groups/{grp}/entitlements` | CTX | anyone in the group | Plan and features for the group |

@@ -1046,6 +1046,11 @@ siteAdmin.post("/admin/schools/:id/invitations/:inv/revoke", handle(async (req, 
 
 // --- approved apps --------------------------------------------------------------
 
+/** Rule 7: free or paid pupil sign-up for an app (paid = bought by a parent or the school). */
+const pupilSignupField = (key, value) => `<fieldset class="kp-field"><legend class="kp-label">Pupil sign-up</legend>
+${[["free", "Free for pupils"], ["paid", "Paid: bought by a parent or the school, never by a pupil"]].map(([v, t]) => `<label class="kp-check"><input type="radio" name="pupil_signup" value="${v}" id="ps-${esc(key)}-${v}"${value === v ? " checked" : ""}><span>${t}</span></label>`).join("")}
+</fieldset>`;
+
 siteAdmin.get("/admin/apps", handle(async (req, res) => {
   const { apps } = await op(req, "admin.read.apps");
   const csrf = csrfField(req);
@@ -1059,6 +1064,7 @@ ${a.data_mode === "school_agreement" ? `<form class="kp-form" method="post" acti
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"${a.approved ? " checked" : ""}><span>Approved for schools</span></label>
 <div class="kp-field"><label class="kp-label" for="purpose-${esc(a.code)}">Purpose</label><textarea class="kp-input" id="purpose-${esc(a.code)}" name="purpose" maxlength="500" rows="2">${esc(a.purpose ?? "")}</textarea></div>
 <div class="kp-field"><label class="kp-label" for="data-${esc(a.code)}">Data used</label><textarea class="kp-input" id="data-${esc(a.code)}" name="data_used" maxlength="1000" rows="3">${esc(a.data_used ?? "")}</textarea></div>
+${pupilSignupField(a.code, a.pupil_signup)}
 <details><summary>Sign-in settings</summary>
 <div class="kp-field"><label class="kp-label" for="client-${esc(a.code)}">Keycloak client id</label><input class="kp-input" id="client-${esc(a.code)}" name="keycloak_client_id" maxlength="80" value="${esc(a.keycloak_client_id ?? "")}"></div>
 <div class="kp-field"><label class="kp-label" for="urls-${esc(a.code)}">Addresses UMS may send people back to after sign-up (one per line)</label><textarea class="kp-input" id="urls-${esc(a.code)}" name="return_urls" rows="2">${esc((a.return_urls ?? []).join("\n"))}</textarea></div>
@@ -1074,6 +1080,7 @@ ${a.data_mode === "school_agreement" ? `<form class="kp-form" method="post" acti
 <div class="kp-field"><label class="kp-label" for="new-url">The app's address (UMS sends people back here after sign-up)</label><input class="kp-input" id="new-url" name="return_url" type="url" maxlength="200" placeholder="https://app.mr-salih.org/"></div>
 <div class="kp-field"><label class="kp-label" for="new-purpose">Purpose</label><textarea class="kp-input" id="new-purpose" name="purpose" maxlength="500" rows="2"></textarea></div>
 <div class="kp-field"><label class="kp-label" for="new-data">Data used</label><textarea class="kp-input" id="new-data" name="data_used" maxlength="1000" rows="3"></textarea></div>
+${pupilSignupField("new", "free")}
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"><span>Approved for schools (needs purpose and data used)</span></label>
 <button class="kp-btn kp-primary" type="submit">Add the app</button></form></section>` });
 }));
@@ -1082,7 +1089,7 @@ siteAdmin.post("/admin/apps", handle(async (req, res) => {
   const b = req.body ?? {};
   try {
     await op(req, "admin.app.create", { body: { code: b.code, name: b.name, keycloak_client_id: b.keycloak_client_id, return_url: b.return_url,
-      purpose: b.purpose, data_used: b.data_used, approved: b.approved === "yes" } });
+      purpose: b.purpose, data_used: b.data_used, approved: b.approved === "yes", pupil_signup: b.pupil_signup } });
   } catch (e) {
     if (e.status && e.status < 500) return problem(res, { status: e.status, text: e.message, back: "/admin/apps#add" });
     throw e;
@@ -1096,6 +1103,7 @@ siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
   if (cur?.approved && !approved && confirmFirst(req, res, { title: "Take the app off the approved list?", back: "/admin/apps", button: "Take it off",
     lines: [`Schools can no longer switch on ${cur.name}.`] })) return;
   const body = { approved, purpose: req.body.purpose ?? "", data_used: req.body.data_used ?? "" };
+  if (typeof req.body.pupil_signup === "string") body.pupil_signup = req.body.pupil_signup;
   if (typeof req.body.keycloak_client_id === "string") body.keycloak_client_id = req.body.keycloak_client_id;
   if (typeof req.body.return_urls === "string") body.return_urls = req.body.return_urls.split(/\s+/).filter(Boolean);
   try {

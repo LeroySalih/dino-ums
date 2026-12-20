@@ -122,13 +122,15 @@ export function registerTools(server, ums) {
   tool("set_app_approval", "Approve an app for schools",
     "Puts an app on (or takes it off) the approved list schools choose from, with its purpose and the data it uses (shown on the school's downloadable list). Can also change its name, Keycloak client id and return URL prefixes.",
     { app_code: z.string().max(50), approved: z.boolean().optional(), purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(),
-      name: z.string().max(80).optional(), keycloak_client_id: z.string().max(80).optional(), return_urls: z.array(z.string().url().max(200)).max(10).optional() },
+      name: z.string().max(80).optional(), keycloak_client_id: z.string().max(80).optional(), return_urls: z.array(z.string().url().max(200)).max(10).optional(),
+      pupil_signup: z.enum(["free", "paid"]).optional().describe("Whether pupils sign up free, or it is paid for by a parent or the school (never by a pupil)") },
     WRITE, ({ app_code, ...body }) => ums("PUT", `/apps/${encodeURIComponent(app_code)}`, { body }));
 
   tool("add_app", "Add an app",
     "Adds an app that signs people in through UMS with its own Keycloak client (made first in the mrsalih realm). keycloak_client_id defaults to the app code; return_url is the app's address that UMS may send people back to after sign-up. Not approved unless approved is true (then purpose and data_used are needed). Schools then switch it on.",
     { code: z.string().min(2).max(40), name: z.string().max(80), keycloak_client_id: z.string().max(80).optional(), return_url: z.string().url().max(200).optional(),
-      purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(), approved: z.boolean().optional() },
+      purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(), approved: z.boolean().optional(),
+      pupil_signup: z.enum(["free", "paid"]).optional().describe("free (default) or paid: paid is bought by a parent or the school, never by a pupil") },
     WRITE, (body) => ums("POST", "/apps", { body }));
 
   tool("list_school_apps", "A school's apps", "The approved apps and whether each is switched on at this school.",

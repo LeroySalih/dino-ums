@@ -18,9 +18,10 @@ import { entVersion, personEntitlements } from "./licences.js";
 import { grantAppAccess, signup, sweepSignupSessions } from "./signup.js";
 import { classRoutes } from "./classes.js";
 import { invitationRoutes } from "./invitations.js";
+import { isPupilAccount, parentRoutes } from "./parents.js";
 import { acceptanceStatus, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
 import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
-import { schoolRoutes } from "./schools.js";
+import { schoolAccess, schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
 import { siteAdmin } from "./siteadmin.js";
 import { startRetentionSweep } from "./retention.js";
@@ -473,8 +474,16 @@ app.get("/v1/groups/:id/subscription", contextAuth, async (req, res) => {
     trial: { used: trialUsed, days: config.billing.trialDays, plan_code: config.billing.trialPlan } });
 });
 
+/** Rule 7 (Leroy, Dec 20 2026): payments and trials only from adult accounts (school staff, parents). */
+async function refusePupils(req) {
+  if ((req.ctx.caps ?? []).some((c) => c.r === "pupil" || c.r === "home_pupil") || await isPupilAccount(pool, req.ctx.acct)) {
+    throw fail(403, "adult_account_required", "Only an adult (a parent or the school) can buy. Pupil accounts can't start a payment");
+  }
+}
+
 app.post("/v1/groups/:id/trial", contextAuth, async (req, res) => {
   const groupId = ownGroup(req);
+  await refusePupils(req);
   const capacity = await billingCapacity(pool, req.ctx);
   if (!capacity) throw fail(403, "forbidden", "Only the group's owner, billing contact or school admin can start a trial");
   let row;
@@ -492,6 +501,7 @@ app.post("/v1/groups/:id/trial", contextAuth, async (req, res) => {
 
 app.post("/v1/groups/:id/checkout", contextAuth, async (req, res) => {
   const groupId = ownGroup(req);
+  await refusePupils(req);
   const capacity = await billingCapacity(pool, req.ctx);
   if (!capacity) throw fail(403, "forbidden", "Only the group's owner, billing contact or school admin can buy a plan");
   const r = await createCheckout(pool, { groupId, priceId: req.body?.price_id ?? null, planCode: req.body?.plan_code ?? null });
@@ -534,6 +544,7 @@ if (!new URLSearchParams(location.search).get("_ptxn")) document.getElementById(
 
 app.use(classRoutes({ keycloakAuth, contextAuth, fail }));
 app.use(invitationRoutes({ keycloakAuth, contextAuth }));
+app.use(parentRoutes({ keycloakAuth, contextAuth, schoolAccess }));
 app.use(schoolRoutes({ contextAuth }));
 
 // --- platform admin (used by the MCP server, ../ums-mcp) --------------------

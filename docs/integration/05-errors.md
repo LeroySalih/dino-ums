@@ -37,6 +37,10 @@ At **renewal**, any 403 ends the session: show the matching message, not just "s
 | 403 | `school_read_only` | Agreement ended: no writes | Show the read-only banner ([03-context-token.md](03-context-token.md)). |
 | 403 | `school_agreement_required` | Pupil features before the agreement | "Your school needs to sign its data agreement in UMS first." |
 | 403 | `school_not_verified` | Making a class in a school that isn't verified | "Your school isn't verified yet." |
+| 403 | `adult_account_required` | A pupil's account tried to pay, start a trial or link as a parent | Hide the action for pupils. "Ask a parent or your school." |
+| 403 | `parent_access_off` | The school switched parent access off | "Your school doesn't use parent accounts." |
+| 404 | `bad_code` | Parent code wrong, used, cancelled or out of date | "That code doesn't work. Check it, or ask the school for a new one." |
+| 429 | `too_many_tries` | 10 wrong parent codes in an hour | "Too many tries. Try again in an hour." |
 | 409 | `not_a_pupil` | Password reset for a staff account | "Staff reset their own password from the sign-in page." |
 | 409 | `no_school_email`, `no_classes` | Teacher export can't be sent | Show the reason in plain words. |
 | 503 | `email_not_configured` | UMS can't send email | "Try again later." |

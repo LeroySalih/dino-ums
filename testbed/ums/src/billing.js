@@ -9,6 +9,7 @@
 // - Paddle webhooks are applied once each (paddle_event), and an older event
 //   for a subscription never overwrites a newer one (paddle_updated_at).
 import { config } from "./config.js";
+import { isPupilAccount } from "./parents.js";
 import { audit } from "./people.js";
 import { paddleApi, paddleConfigured } from "./paddle.js";
 
@@ -164,6 +165,9 @@ export function startSweep(pool, seconds = config.billing.sweepSeconds) {
 /** The capacity under which this caller may start a trial or buy a plan for their group, or null. */
 export async function billingCapacity(db, ctx) {
   const caps = ctx.caps ?? [];
+  // Rule 7 (Leroy, Dec 20 2026): only adults pay. A pupil's account never can.
+  if (caps.some((c) => c.r === "pupil" || c.r === "home_pupil")) return null;
+  if (ctx.acct && await isPupilAccount(db, ctx.acct)) return null;
   for (const r of ["group_owner", "group_billing", "group_admin"]) if (caps.some((c) => c.r === r)) return `${r}:group:${ctx.grp}`;
   const g = (await db.query(`select kind from "group" where id = $1`, [ctx.grp])).rows[0];
   if (!g) return null;

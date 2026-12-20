@@ -398,7 +398,6 @@ export async function resetTestSchool(db, { code, people, className, kc, onKeycl
   await pq(`update invitation set invited_by = null where invited_by = any($1::uuid[])`);
   await pq(`update invitation set accepted_person_id = null where accepted_person_id = any($1::uuid[])`);
   await pq(`update person set previous_person_id = null where previous_person_id = any($1::uuid[])`);
-  await pq(`update school_agreement set signer_person_id = null where signer_person_id = any($1::uuid[])`);
   await pq(`update account_notice set actor_person_id = null where actor_person_id = any($1::uuid[])`);
   await pq(`delete from account_notice where person_id = any($1::uuid[])`);
   await pq(`delete from guardianship where guardian_person_id = any($1::uuid[]) or pupil_person_id = any($1::uuid[])`);
@@ -426,14 +425,13 @@ export async function resetTestSchool(db, { code, people, className, kc, onKeycl
   await aq(`update consent_record set guardian_account_id = null where guardian_account_id = any($1::uuid[])`);
   await aq(`delete from consent_record where subject_account_id = any($1::uuid[])`);
   await aq(`delete from app_access where account_id = any($1::uuid[])`);
-  for (const col of ["signer_account_id", "ended_by", "recorded_by"]) await aq(`update school_agreement set ${col} = null where ${col} = any($1::uuid[])`);
   await aq(`update school_app set changed_by_account = null where changed_by_account = any($1::uuid[])`);
   await aq(`update school_email_check set created_by = null where created_by = any($1::uuid[])`);
   await aq(`update school set archived_by = null where archived_by = any($1::uuid[])`);
   await aq(`delete from web_session where account_id = any($1::uuid[])`);
   await aq(`delete from account_notice where account_id = any($1::uuid[])`);
   await aq(`delete from data_export where account_id = any($1::uuid[])`);
-  await aq(`delete from legal_acceptance where account_id = any($1::uuid[])`);
+  // Accepted terms stay (rule 25): deleting the account ends them (migration 032).
   await aq(`delete from account where id = any($1::uuid[])`);
   // Keycloak users are deleted after the transaction commits, so one of them can still be
   // found by email below: a login being re-added (e.g. made in /admin before the reset) is kept.
