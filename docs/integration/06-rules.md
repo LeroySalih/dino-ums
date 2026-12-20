@@ -82,7 +82,16 @@ UMS exports only what UMS holds. Each app exports its own work.
   keyed on UMS ids. They must work in `read_only`.
 - DO record each export in your audit log (who, what, ids only).
 - DO provide admin commands that delete everything for a `person_id` and for a `group_id`,
-  printing counts. UMS sends no webhooks yet: Leroy tells you when UMS deleted something.
+  printing counts.
+- DO poll UMS's changes feed (`GET /v1/apps/changes`, [04-api.md](04-api.md)) at least once a
+  day: archive people it says are `archived`, un-archive `restored`, and delete everything for
+  `removed` (GDPR rule 13). Keep pupil work no longer than 90 days after they leave, unless
+  their school exported it.
+- DO keep no longer than UMS does: activity 2 years, logs 6 years (ids only). A shorter period
+  is fine if your app's GDPR supplement says so.
+- DO show a **Report a concern** link on every page's footer or menu, to
+  `https://ums.mr-salih.org/concern` (GDPR rule 21). It tells pupils to ask their school and
+  everyone else to write to privacy@mr-salih.org.
 
 ## 9. Hosting
 

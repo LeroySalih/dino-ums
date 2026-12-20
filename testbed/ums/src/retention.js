@@ -54,6 +54,7 @@ export async function runRetention({ tx, now = new Date(), deleteLogin = null, l
       // Re-check under a lock: a new agreement may have arrived.
       await db.query(`select id from "group" where id = $1 for update`, [g.group_id]);
       if ((await agreementState(db, g.group_id, now)).state !== "expired") return null;
+      await db.query(`select set_config('ums.removal_reason', 'school_data_deleted', true)`);
       const s = await deleteGroupsAndAccounts(db, [g.group_id], g.logins_deleted);
       await audit(db, { capacity: "system", via: "retention", groupId: g.group_id, action: "retention.delete", targetType: "group", targetId: g.group_id,
         after: { ended_at: g.ended_at, read_only_until: g.read_only_until, people: g.people, schools: g.schools, classes: g.classes,

@@ -1,0 +1,82 @@
+// The archived and removed feed for apps (GDPR rule 13, Leroy, Dec 20 2026;
+// docs/integration/04-api.md). When UMS archives or removes a person, every
+// app must do the same to its own copy, so each app polls:
+//
+//   GET /v1/apps/changes?after=<last id>&limit=500
+//
+// with an app token: a Keycloak client-credentials token for the app's own
+// client (service account on). The rows come from triggers (migration 027) and
+// hold ids only: person_id, group_id, school_id, role, change and reason.
+//
+//   archived  the person can no longer use the app at that school (left it, the
+//             school was archived, or their login was switched off): archive
+//             your copy; keep their work only as long as the school asks.
+//   restored  back again: un-archive.
+//   removed   the person is deleted from UMS: delete everything you hold about them.
+//
+// An app sees only rows for people whose school had the app switched on, or
+// whose login used the app.
+import { Router } from "express";
+import { appForClient } from "./apps.js";
+import { audit } from "./people.js";
+
+const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
+const MAX = 1000;
+
+/** The feed for one app, oldest first, after a row id (and from a time, if given). */
+export async function appChanges(db, appCode, { after = 0, since = null, limit = 500 } = {}) {
+  const lim = Math.min(Math.max(Number.parseInt(limit, 10) || 500, 1), MAX);
+  const a = Number.parseInt(after ?? 0, 10);
+  if (!Number.isSafeInteger(a) || a < 0) throw fail(400, "bad_request", "after must be the id of the last change you read (0 to start)");
+  let from = null;
+  if (since != null && since !== "") {
+    from = new Date(String(since));
+    if (Number.isNaN(from.getTime())) throw fail(400, "bad_request", "since must be a date and time, e.g. 2026-12-20T00:00:00Z");
+  }
+  const rows = (await db.query(
+    `select id, occurred_at, person_id, group_id, school_id, role, change, reason from account_change
+      where $1 = any(apps) and id > $2 and ($3::timestamptz is null or occurred_at >= $3)
+      order by id limit $4`, [appCode, a, from, lim + 1])).rows;
+  const more = rows.length > lim;
+  const changes = rows.slice(0, lim).map((r) => ({ ...r, id: Number(r.id) }));
+  return { changes, next_after: changes.length ? changes.at(-1).id : a, more };
+}
+
+/**
+ * Checks an app token. verify(token) returns the Keycloak token's claims (or
+ * throws). The token must be a service account's (client credentials), for a
+ * client UMS knows as an app.
+ */
+export function appTokenAuth({ db, verify }) {
+  return async (req, _res, next) => {
+    try {
+      const h = req.headers.authorization ?? "";
+      if (!h.startsWith("Bearer ")) throw fail(401, "no_token", "Bearer token required");
+      let claims;
+      try { claims = await verify(h.slice(7)); } catch (e) { throw fail(401, "bad_token", e.message); }
+      const serviceAccount = String(claims.preferred_username ?? "").startsWith("service-account-") || (claims.client_id && !claims.email);
+      if (!serviceAccount) throw fail(403, "app_token_required", "Use your app's own client-credentials token, not a person's");
+      const appCode = await appForClient(db, claims.azp ?? claims.client_id);
+      if (!appCode) throw fail(403, "unknown_client", `client ${claims.azp ?? claims.client_id} may not use UMS`);
+      req.app_code = appCode;
+      next();
+    } catch (e) {
+      next(e);
+    }
+  };
+}
+
+export function changesRoutes({ db, verify }) {
+  const r = Router();
+  r.get("/v1/apps/changes", appTokenAuth({ db, verify }), async (req, res, next) => {
+    try {
+      const out = await appChanges(db, req.app_code, req.query);
+      await audit(db, { capacity: "app", via: req.app_code, action: "app.read.changes", outcome: "ok",
+        after: { after: Number(req.query.after ?? 0) || 0, returned: out.changes.length } });
+      res.json(out);
+    } catch (e) {
+      next(e);
+    }
+  });
+  return r;
+}

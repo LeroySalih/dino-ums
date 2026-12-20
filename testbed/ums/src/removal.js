@@ -101,13 +101,15 @@ export async function planRemoval(db, personId, { adminAccountId } = {}) {
  * Removes the person as planned. deleteLogin(keycloakSub) is called last, inside
  * the transaction, so a Keycloak failure undoes the database changes too.
  */
-export async function removePerson(db, personId, { adminAccountId, deleteLogin }) {
+export async function removePerson(db, personId, { adminAccountId, deleteLogin, reason = "removed_by_admin" }) {
   const plan = await planRemoval(db, personId, { adminAccountId });
   if (!plan.can_remove) throw fail(409, "cannot_remove", `Not removed: ${plan.blockers.join(" ")}`, { plan });
   const pid = plan.person.person_id;
   const gid = plan.group.id;
   const aid = plan.account.id;
   const q = (sql, params) => db.query(sql, params);
+  // Why, for the apps' feed of removed people (migration 027's trigger reads it).
+  await q(`select set_config('ums.removal_reason', $1, true)`, [reason]);
 
   // Links to this person from rows that stay.
   await q(`update membership set decided_by = null where decided_by = $1`, [pid]);
@@ -139,7 +141,8 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin }
     await q(`delete from school_sign_in_method where school_id in (select id from school where group_id = $1)`, [gid]);
     await q(`delete from school_app where school_id in (select id from school where group_id = $1)`, [gid]);
     await q(`delete from school_email_check where school_id in (select id from school where group_id = $1)`, [gid]);
-    await q(`delete from school_agreement where group_id = $1`, [gid]);
+    await q(`update school_agreement set group_id = null, ended_at = coalesce(ended_at, now()),
+               ended_reason = coalesce(ended_reason, 'school deleted') where group_id = $1`, [gid]);
     await q(`delete from data_export where group_id = $1`, [gid]);
     await q(`delete from school where group_id = $1`, [gid]);
     await q(`delete from subscription where group_id = $1`, [gid]);   // only the default free plan gets here

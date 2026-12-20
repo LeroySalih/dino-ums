@@ -132,6 +132,9 @@ services:
       UMS_DATA_REGION: ${UMS_DATA_REGION:-}
       UMS_HOSTING_REGION: ${UMS_HOSTING_REGION:-}
       UMS_BACKUP_REGION: ${UMS_BACKUP_REGION:-}
+      # Retention jobs (GDPR rule 13, testbed/ums/src/retentionjobs.js): preview until set to delete.
+      UMS_RETENTION_JOBS: ${UMS_RETENTION_JOBS:-preview}
+      UMS_PRIVACY_EMAIL: ${UMS_PRIVACY_EMAIL:-privacy@mr-salih.org}
     volumes:
       - ums-data:/app/data          # the context-token signing key; backed up nightly
     depends_on:

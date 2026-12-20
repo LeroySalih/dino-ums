@@ -24,6 +24,8 @@ import { schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
 import { siteAdmin } from "./siteadmin.js";
 import { startRetentionSweep } from "./retention.js";
+import { startRetentionJobs } from "./retentionjobs.js";
+import { changesRoutes } from "./changes.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { schoolOpen } from "./pilot.js";
 import { archivedOnly, cutOffByArchive } from "./archive.js";
@@ -532,6 +534,8 @@ if (!new URLSearchParams(location.search).get("_ptxn")) document.getElementById(
 
 // --- classes made by teachers in apps, and pupils joining with a code ---------
 
+// The archived and removed feed apps poll with their own client-credentials token (src/changes.js).
+app.use(changesRoutes({ db: pool, verify: async (t) => (await jwtVerify(t, kcJwks, { issuer: kcIssuer })).payload }));
 app.use(classRoutes({ keycloakAuth, contextAuth, fail }));
 app.use(invitationRoutes({ keycloakAuth, contextAuth }));
 app.use(schoolRoutes({ contextAuth }));
@@ -562,5 +566,6 @@ await signingKey();
 startSweep(pool);
 setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup] sweep:", e.message)), 3600_000).unref();
 startRetentionSweep({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
+startRetentionJobs({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));
