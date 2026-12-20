@@ -1,5 +1,5 @@
 // Parents link to a child with a single-use code (GDPR rule 11, Leroy Dec 20 2026;
-// docs/design/14-parents-and-records.md).
+// docs/design/16-parents-and-records.md).
 //
 // The school makes a code for one pupil and hands it to the parent through the
 // school's own channels (a letter, its own messaging). UMS never gets parent
