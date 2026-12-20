@@ -28,8 +28,9 @@ after(async () => { server?.close(); await pool.end(); });
 
 async function school() {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school',$1,'SA') returning id`, [`AP group ${++n}`])).id;
-  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, rollout)
-    values ($1,$2,$3,'SA','verified','pilot') returning *`, [g, `AP School ${n}`, `ap-${n}-${Date.now()}`]);
+  // A school from before new schools started on (migration 026): rules off.
+  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, rollout, access_rules)
+    values ($1,$2,$3,'SA','verified','pilot','off') returning *`, [g, `AP School ${n}`, `ap-${n}-${Date.now()}`]);
   const people = {};
   for (const role of ["school_admin", "teacher"]) {
     const acc = await one(`insert into account (keycloak_sub, email) values ($1,$2) returning *`, [randomUUID(), `apg${++n}-${Date.now()}@example.test`]);

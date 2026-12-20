@@ -35,8 +35,10 @@ const account = ({ admin = false } = {}) => one(`insert into account (keycloak_s
  */
 async function school() {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school',$1,'SA') returning id`, [`AR group ${++n}`])).id;
-  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, rollout)
-    values ($1,$2,$3,'SA','verified','pilot') returning *`, [g, `AR School ${n}`, `ar-${n}-${Date.now()}`]);
+  // A school from before new schools started on (migration 026): rules off,
+  // so the tests can walk it off -> shadow -> on.
+  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, rollout, access_rules)
+    values ($1,$2,$3,'SA','verified','pilot','off') returning *`, [g, `AR School ${n}`, `ar-${n}-${Date.now()}`]);
   const cls = async (code) => one(`insert into class (school_id, group_id, name, code, join_code, join_policy) values ($1,$2,$3,$3,$4,'open') returning *`,
     [s.id, g, code, `AR${String(++n).padStart(5, "0")}${Date.now() % 1000}`]);
   const a = await cls("7A"), b = await cls("7B");
@@ -70,10 +72,11 @@ async function roster(cls) {
 const ctx = (personId, aud = APP) => ({ sub: personId, aud });
 const fields = (m) => [...m.entries()].map(([k, v]) => `${k}:${[...v].sort().join("+")}`).sort();
 
-test("a new school gets the default field groups and rules, and starts off", async () => {
-  const { school: s } = await school();
+test("a new school gets the default field groups and rules, and starts with the rules on (GDPR rule 3)", async () => {
+  const g = (await one(`insert into "group" (kind, name, country_code) values ('school',$1,'SA') returning id`, [`AR group ${++n}`])).id;
+  const s = await one(`insert into school (group_id, name, short_code, country_code) values ($1,$2,$3,'SA') returning *`, [g, `AR New ${n}`, `arn-${n}-${Date.now()}`]);
   const a = await access.schoolAccess(pool, s.id);
-  assert.equal(a.mode, "off");
+  assert.equal(a.mode, "on");
   assert.deepEqual(a.field_groups.map((g) => g.key), ["academic", "basic", "identity", "sensitive", "sign_in"]);
   // Leroy (Dec 17): by default everybody sees a class, a first name and an initial.
   assert.deepEqual(a.field_groups.find((g) => g.key === "basic").fields, ["given_name", "family_initial"]);

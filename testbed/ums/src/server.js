@@ -32,6 +32,7 @@ import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } fro
 import * as keycloakAdmin from "./keycloak.js";
 import { myAccess, rosterThroughRules, setPupilField } from "./access.js";
 import { parseKeys } from "./fieldcrypt.js";
+import { describe, installation, publicView, regionProblems } from "./installation.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
 parseKeys(config.fieldKeys);
@@ -143,7 +144,13 @@ app.get("/health", async (_req, res) => {
   // schema = the newest database migration applied: a quick way to see which
   // version is live (e.g. 016_pilot_until.sql = PR 29 or later).
   const m = (await query("select max(name) as name from schema_migrations")).rows[0];
-  res.set("Cache-Control", "no-store").json({ ok: true, schema: m?.name ?? null });
+  res.set("Cache-Control", "no-store").json({ ok: true, schema: m?.name ?? null, installation: installation().name });
+});
+
+// This installation's switches (src/installation.js), so an app can tell
+// whether pupils may sign up on their own here, and from what age.
+app.get("/v1/installation", (_req, res) => {
+  res.set("Cache-Control", "no-store").json(publicView(installation()));
 });
 
 app.get("/.well-known/jwks.json", async (_req, res) => {
@@ -541,6 +548,15 @@ app.use((err, _req, res, _next) => {
   res.status(status).json({ error: err.code ?? "internal", message: err.message, ...(err.details ? { details: err.details } : {}) });
 });
 
+// GDPR rule 9: an installation with region checks on won't start unless its
+// declared hosting and backup regions are its data region.
+const regionTrouble = regionProblems(installation());
+if (regionTrouble.length) {
+  for (const p of regionTrouble) console.error(`[installation] ${p}`);
+  console.error("[installation] UMS will not start until the hosting and backup regions match (UMS_REGION_CHECKS=off turns the check off).");
+  process.exit(1);
+}
+console.log(`[installation] ${installation().name}: ${describe(installation()).map(([k, v]) => `${k}: ${v}`).join("; ")}`);
 await migrate({ log: (m) => console.log(`[migrate] ${m}`) });
 await signingKey();
 startSweep(pool);

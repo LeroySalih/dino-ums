@@ -21,10 +21,13 @@ Spec (Leroy, 17 Dec 2026): https://claude.ai/artifact/PuVZhYD8MPyV2cVGMsH5G9. Co
 - **Restricted**: a field the person may not read comes back as `"restricted"`, the same
   whether the value is empty or not, and is listed in the row's `restricted` array. Pupils out
   of reach are left out.
-- **Switch per school** (`school.access_rules`): `off` (today's behaviour, every school starts
-  here), `shadow` (works out the new answer, logs `[access shadow]` lines with ids and field names
+- **Switch per school** (`school.access_rules`): `off` (the older roster behaviour), `shadow` (works out the new answer, logs `[access shadow]` lines with ids and field names
   only, still answers as today), `on`. When on and the check fails, UMS answers
   `503 access_check_failed` (fail closed).
+  **New schools start `on`** (GDPR design rule 3, Leroy, Dec 20 2026; migration 026), so deny by
+  default applies from the first pupil. Schools made before then keep their setting until a
+  school admin or site admin switches them on (off, then shadow, then on) before real pupil data
+  goes in.
 - Applied to `GET /v1/classes/{id}/members`. `GET /v1/me/access` shows an app what applies.
 - School admin page (`/school/<id>`, "Pupil data"): the off/shadow/on switch, what each app asked
   for with a tick per field group and action to approve (never more than asked), and the rules

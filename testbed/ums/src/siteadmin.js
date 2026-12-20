@@ -25,6 +25,7 @@
 // these pages have; the Claude connector can't (see webOnly in src/admin.js).
 import express from "express";
 import { pool } from "./db.js";
+import { describe, installation } from "./installation.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
 import { adminOp, WEB_VIA } from "./admin.js";
@@ -1157,6 +1158,22 @@ ${r.memberships.length ? `<ul>${r.memberships.map((m) => `<li>${m.school_id ? `<
 ${r.classes.length ? `<ul>${r.classes.map((c) => `<li>${esc(c.code ?? "")} ${esc(c.name)}: ${esc(c.role)}${c.status !== "active" ? ` (${esc(c.status)})` : ""}</li>`).join("")}</ul>` : "<p>None.</p>"}
 ${r.guardians.length ? `<h2>Guardians</h2><ul>${r.guardians.map((g) => `<li><a href="/admin/people/${g.person_id}">${esc(g.name)}</a>, ${esc(g.relationship ?? "guardian")}, ${esc(g.status)}</li>`).join("")}</ul>` : ""}
 ${r.children.length ? `<h2>Children</h2><ul>${r.children.map((g) => `<li><a href="/admin/people/${g.person_id}">${esc(g.name)}</a>, ${esc(g.status)}</li>`).join("")}</ul>` : ""}` });
+}));
+
+// --- installation ---------------------------------------------------------------
+
+// This installation's switches (src/installation.js). Read-only: they are set
+// in the server's deploy/.env, per country, not from a page.
+siteAdmin.get("/admin/installation", handle(async (_req, res) => {
+  const inst = installation();
+  page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
+<p>UMS runs once per country. Where a company-wide GDPR rule clashes with a country's installation, it is switched on or off here for the whole installation, never per school.
+These are set in the server's settings file (<code>deploy/.env</code>), so changing one is a redeploy.</p>
+${facts([["Installation", esc(inst.name === "uk" ? "United Kingdom (uk)" : inst.name === "sa" ? "Saudi Arabia (sa)" : inst.name)], ["Data region", esc(inst.dataRegion)]])}
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Switch</th><th scope="col">Here</th><th scope="col">GDPR rule</th><th scope="col">Setting</th></tr></thead><tbody>
+${describe(inst).map(([label, value, keys, rule]) => `<tr><td>${esc(label)}</td><td>${esc(value)}</td><td>${esc(rule)}</td><td><code>${esc(keys)}</code></td></tr>`).join("")}
+</tbody></table></div>
+<p class="lg-small">Pupil self sign-up, parent home accounts and the school pick-list are switches only for now: those parts of UMS are still to be built.</p>` });
 }));
 
 // --- audit log ------------------------------------------------------------------

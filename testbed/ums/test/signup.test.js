@@ -14,7 +14,7 @@ const { capsFor } = await import("../src/caps.js");
 
 let n = 0;
 const user = (extra = {}) => ({ sub: randomUUID(), email: `su${++n}-${Date.now()}@example.test`, email_verified: true, given_name: "Sam", family_name: "Lee", ...extra });
-const session = (kind, extra = {}) => ({ kind, app_code: "material-shop", country_code: "SA", birth_year_month: null, ...extra });
+const session = (kind, extra = {}) => ({ kind, app_code: "material-shop", country_code: "SA", ...extra });
 
 before(async () => { await migrate({ log: () => {} }); });
 after(async () => { await pool.end(); });
