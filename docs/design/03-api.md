@@ -96,7 +96,7 @@ original outline.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/v1/persons/{pupil_id}/parent-code` | Staff (school admin, the pupil's teacher): a single-use code for the pupil's parent, shown once (design 14) |
+| POST | `/v1/persons/{pupil_id}/parent-code` | Staff (school admin, the pupil's teacher): a single-use code for the pupil's parent, shown once (design 16) |
 | POST | `/v1/me/parent-links` | Keycloak token, adults only: `{ code, relationship, responsibility: true, accepted: { terms, privacy } }` |
 | GET | `/v1/me/parent-links` | Keycloak token: my children, and the current Terms and Privacy versions |
 | GET | `/v1/schools/{id}/parent-links` | School admin: links and open codes |
