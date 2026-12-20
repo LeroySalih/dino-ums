@@ -24,6 +24,8 @@ import { schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
 import { siteAdmin } from "./siteadmin.js";
 import { startRetentionSweep } from "./retention.js";
+import { heartbeatStatus, startAlerts } from "./alerts.js";
+import { sweepExports } from "./exports.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { schoolOpen } from "./pilot.js";
 import { archivedOnly, cutOffByArchive } from "./archive.js";
@@ -144,7 +146,11 @@ app.get("/health", async (_req, res) => {
   // schema = the newest database migration applied: a quick way to see which
   // version is live (e.g. 016_pilot_until.sql = PR 29 or later).
   const m = (await query("select max(name) as name from schema_migrations")).rows[0];
-  res.set("Cache-Control", "no-store").json({ ok: true, schema: m?.name ?? null, installation: installation().name });
+  // audit: the newest audit row (the server writes a heartbeat row every
+  // hour), so the dashboard app can alert when it is 24 hours old (GDPR day 4).
+  const hb = await heartbeatStatus(pool);
+  res.set("Cache-Control", "no-store").json({ ok: true, schema: m?.name ?? null, installation: installation().name,
+    audit: { last_event_at: hb.last_event_at, quiet_hours: hb.quiet_hours, ok: hb.ok } });
 });
 
 // This installation's switches (src/installation.js), so an app can tell
@@ -563,4 +569,6 @@ startSweep(pool);
 setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup] sweep:", e.message)), 3600_000).unref();
 startRetentionSweep({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
+setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", e.message)), 3600_000).unref();
+startAlerts(pool);
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));

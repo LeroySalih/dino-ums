@@ -245,7 +245,18 @@ test("audit log page lists changes made here", async () => {
   const me = await session(await account({ admin: true }));
   const html = await (await get("/admin/audit?action=admin.", me)).text();
   assert.match(html, /admin\.[a-z_.]+/);
-  assert.doesNotMatch(html, /admin\.read\./, "page views are not listed");
+  assert.doesNotMatch(html.replace(/<tr>(?:(?!<\/tr>).)*Warning(?:(?!<\/tr>).)*<\/tr>/gs, ""), /admin\.read\./, "page views are not listed unless flagged");
+});
+
+test("audit log page: warning signs filter, flags shown, heartbeat status (GDPR day 4)", async () => {
+  const me = await session(await account({ admin: true }));
+  await pool.query(`insert into audit_log (action, outcome, flag, flag_reason) values ('export.download','ok','high','bulk export downloaded: test')`);
+  await pool.query(`insert into audit_log (action, outcome) values ('class.create','ok')`);
+  const html = await (await get("/admin/audit?flag=high", me)).text();
+  assert.match(html, /High: alerted<\/strong>: bulk export downloaded: test/);
+  assert.doesNotMatch(html, /<td>class\.create<\/td>/, "only flagged rows");
+  assert.match(html, /The log is writing/);
+  assert.doesNotMatch(await (await get("/admin/audit", me)).text(), /<td>system\.heartbeat<\/td>/, "heartbeats are not listed");
 });
 
 test("licences: a column on the schools list and a table on the school page, per app, with status and end date", async () => {

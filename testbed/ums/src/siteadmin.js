@@ -25,6 +25,7 @@
 // these pages have; the Claude connector can't (see webOnly in src/admin.js).
 import express from "express";
 import { pool } from "./db.js";
+import { heartbeatStatus } from "./alerts.js";
 import { describe, installation } from "./installation.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
@@ -1181,16 +1182,25 @@ ${describe(inst).map(([label, value, keys, rule]) => `<tr><td>${esc(label)}</td>
 siteAdmin.get("/admin/audit", handle(async (req, res) => {
   const action = String(req.query.action ?? "").trim().slice(0, 60);
   const outcome = ["ok", "refused", "error"].includes(req.query.outcome) ? req.query.outcome : "";
-  const { entries } = await op(req, "admin.read.audit", { query: { action, outcome, limit: 100 } });
+  const flag = ["any", "warn", "high"].includes(req.query.flag) ? req.query.flag : "";
+  const { entries } = await op(req, "admin.read.audit", { query: { action, outcome, flag, limit: 100 } });
+  const hb = await heartbeatStatus(pool);
+  const FLAG = { warn: "Warning", high: "High: alerted" };
   page(res, { title: "Audit log", body: `<h1 class="lg-h1">Audit log</h1>
-<p>The latest 100 changes (page views are logged too, but not listed here). Details stay in UMS.</p>
+<p>The latest 100 changes (page views are logged too, but not listed here unless flagged). Details stay in UMS.</p>
+<p class="kp-alert ${hb.ok ? "kp-alert-success" : "kp-alert-warning"}" role="status">${hb.ok
+    ? `The log is writing: newest entry ${when(hb.last_event_at)}. UMS adds a heartbeat entry every hour.`
+    : `The log has been silent${hb.last_event_at ? ` since ${when(hb.last_event_at)}` : ""}. A gap of 24 hours is a high alert.`}</p>
+<p>Warning signs are flagged as they are written: bulk exports, people read across schools, refused site admin sign-ins, sign-ins from a new address, mass changes and deletions. High ones are sent at once to the alert email or webhook (UMS_ALERT_EMAIL, UMS_ALERT_WEBHOOK).</p>
 <form class="sa-filter" method="get" action="/admin/audit">
 <label class="kp-label" for="action">Action starts with</label><input class="kp-input" id="action" name="action" value="${esc(action)}" maxlength="60" placeholder="admin.school">
 <label class="kp-label" for="outcome">Outcome</label><select class="kp-input" id="outcome" name="outcome">
 ${["", "ok", "refused", "error"].map((v) => `<option value="${v}"${v === outcome ? " selected" : ""}>${v || "Any"}</option>`).join("")}</select>
+<label class="kp-label" for="flag">Warning signs</label><select class="kp-input" id="flag" name="flag">
+${[["", "All entries"], ["any", "Warning signs only"], ["high", "High only"]].map(([v, l]) => `<option value="${v}"${v === flag ? " selected" : ""}>${l}</option>`).join("")}</select>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Show</button></form>
-<div class="lg-tablewrap"><table><thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Outcome</th><th scope="col">By (account)</th><th scope="col">How</th><th scope="col">Target</th></tr></thead><tbody>
-${entries.map((e) => `<tr><td>${when(e.occurred_at)}</td><td>${esc(e.action)}</td><td>${esc(e.outcome)}</td><td><code>${esc(String(e.actor_account_id ?? "").slice(0, 8))}</code></td>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Outcome</th><th scope="col">Warning sign</th><th scope="col">By (account)</th><th scope="col">How</th><th scope="col">Target</th></tr></thead><tbody>
+${entries.map((e) => `<tr><td>${when(e.occurred_at)}</td><td>${esc(e.action)}</td><td>${esc(e.outcome)}</td><td>${e.flag ? `<strong>${esc(FLAG[e.flag])}</strong>: ${esc(e.flag_reason ?? "")}` : ""}</td><td><code>${esc(String(e.actor_account_id ?? "").slice(0, 8))}</code></td>
 <td>${esc(e.via_app ?? "")}${e.capacity ? `, ${esc(e.capacity)}` : ""}</td><td>${esc(e.target_type ?? "")} ${e.target_type === "person" ? `<a href="/admin/people/${e.target_id}"><code>${esc(String(e.target_id).slice(0, 8))}</code></a>`
   : e.target_type === "school" ? `<a href="/admin/schools/${e.target_id}"><code>${esc(String(e.target_id).slice(0, 8))}</code></a>` : `<code>${esc(String(e.target_id ?? "").slice(0, 8))}</code>`}</td></tr>`).join("")}
 </tbody></table></div>` });

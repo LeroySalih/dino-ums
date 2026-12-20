@@ -1,10 +1,17 @@
 // Exports of what UMS holds (Leroy, Dec 5 2026; docs/design/10-school-agreements.md).
 //
 // - A school admin exports everything about the school group, at any time,
-//   also while it is read-only.
-// - A teacher exports only their own classes: UMS emails a single-use link,
-//   valid for at most a day, to their school address. The link needs sign-in
-//   as the same account and gives a download; the email never carries a file.
+//   also while it is read-only. A teacher exports only their own classes.
+// - Both are bulk exports (GDPR day 4, design rule 14; Leroy, Dec 20 2026):
+//   UMS emails a single-use link, valid for at most a day, to the person's
+//   school address. Opening it needs a fresh sign-in as the same account with
+//   an authenticator app code (Keycloak client ums-export; src/web.js), and
+//   gives a download; the email never carries a file. The file is made when
+//   it is downloaded and never kept, and the link's row is deleted once it
+//   has expired (sweepExports).
+// - Every bulk export download is emailed to the school's admins, and every
+//   request and download is a flagged audit row (src/alerts.js): unusual
+//   volume or an account under 7 days old is a high-risk alert.
 // - Anyone exports their own data, also after the school's agreement ended
 //   (until the data is deleted).
 //
@@ -92,19 +99,12 @@ export async function taughtClasses(db, personId, only = null) {
         and ($2::uuid[] is null or c.id = any($2::uuid[]))`, [personId, only])).rows;
 }
 
-/**
- * A teacher asks for an export link. It goes to their account email, which
- * must be on the school's own email domain when the school has one.
- * sendMail is the mailer (tests pass their own). Returns { export, emailed_to }.
- */
-export async function requestTeacherExport(db, { personId, accountId, schoolId, classIds = null, via = "ums", sendMail = send }) {
-  const who = (await db.query(
-    `select p.id, p.group_id, a.email, s.id as school_id, s.name as school_name, s.email_domain
-       from person p join account a on a.id = p.account_id join school s on s.group_id = p.group_id
-      where p.id = $1 and a.id = $2 and s.id = $3 and p.status = 'active'`, [personId, accountId, schoolId])).rows[0];
-  if (!who) throw fail(404, "not_found", "No such school for this account");
-  const classes = (await taughtClasses(db, personId, classIds)).filter((c) => c.school_id === schoolId);
-  if (!classes.length) throw fail(404, "no_classes", "You don't teach any classes at this school");
+/** How an email shows a person: first name and family initial, as the rest of UMS. */
+const shortName = (p) => `${p.given_name ?? ""}${p.family_name ? ` ${p.family_name[0]}.` : ""}`.trim() || "Someone";
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "es"}`;
+
+/** Checks the address, makes the link row and emails it. */
+async function emailLink(db, { who, kind, classIds, subject, intro, sendMail }) {
   if (!who.email) throw fail(409, "no_school_email", "Your account has no email address to send the link to");
   if (who.email_domain && !onDomain(who.email, who.email_domain)) {
     throw fail(409, "no_school_email", "Export links go only to your school email address, and your account uses another one");
@@ -112,17 +112,59 @@ export async function requestTeacherExport(db, { personId, accountId, schoolId, 
   const token = randomBytes(24).toString("base64url");
   const row = (await db.query(
     `insert into data_export (kind, group_id, school_id, person_id, account_id, class_ids, token_hash, expires_at)
-     values ('teacher_classes',$1,$2,$3,$4,$5,$6, now() + make_interval(hours => $7)) returning id, created_at, expires_at`,
-    [who.group_id, schoolId, personId, accountId, classes.map((c) => c.id), hash(token), LINK_HOURS])).rows[0];
+     values ($1,$2,$3,$4,$5,$6,$7, now() + make_interval(hours => $8)) returning id, created_at, expires_at`,
+    [kind, who.group_id, who.school_id, who.id, who.account_id, classIds, hash(token), LINK_HOURS])).rows[0];
   const url = `${config.publicUrl}/export/${token}`;
-  const sent = await sendMail({ to: who.email, subject: `Your class export from ${who.school_name}`,
-    text: `You asked for an export of your classes at ${who.school_name} (${classes.length} class${classes.length === 1 ? "" : "es"}).\n\n`
-      + `Open this link, sign in with this account, and press Download:\n${url}\n\n`
-      + `The link works once, for ${LINK_HOURS} hours. If you didn't ask for this, you can ignore it; nobody can use it without signing in as you.` });
+  const sent = await sendMail({ to: who.email, subject,
+    text: `${intro}\n\nOpen this link, sign in with this account and your authenticator app code, and press Download:\n${url}\n\n`
+      + `The link works once, for ${LINK_HOURS} hours. The school's admins are told when an export is downloaded. `
+      + `If you didn't ask for this, you can ignore it; nobody can use it without signing in as you.` });
   if (!sent) throw fail(503, "email_not_configured", "UMS can't send email yet, so it can't send the export link");
+  return row;
+}
+
+const WHO = `select p.id, p.group_id, p.given_name, p.family_name, a.id as account_id, a.email, s.id as school_id, s.name as school_name, s.email_domain
+               from person p join account a on a.id = p.account_id join school s on s.group_id = p.group_id
+              where p.id = $1 and a.id = $2 and s.id = $3 and p.status = 'active'`;
+const masked = (email) => email.replace(/^(.)[^@]*(@.*)$/, "$1***$2");
+
+/**
+ * A teacher asks for an export link. It goes to their account email, which
+ * must be on the school's own email domain when the school has one.
+ * sendMail is the mailer (tests pass their own). Returns { export, emailed_to }.
+ */
+export async function requestTeacherExport(db, { personId, accountId, schoolId, classIds = null, via = "ums", sendMail = send }) {
+  const who = (await db.query(WHO, [personId, accountId, schoolId])).rows[0];
+  if (!who) throw fail(404, "not_found", "No such school for this account");
+  const classes = (await taughtClasses(db, personId, classIds)).filter((c) => c.school_id === schoolId);
+  if (!classes.length) throw fail(404, "no_classes", "You don't teach any classes at this school");
+  const row = await emailLink(db, { who, kind: "teacher_classes", classIds: classes.map((c) => c.id), sendMail,
+    subject: `Your class export from ${who.school_name}`,
+    intro: `You asked for an export of your classes at ${who.school_name} (${plural(classes.length, "class")}).` });
   await audit(db, { actorAccount: accountId, actorPerson: personId, capacity: `teacher:school:${schoolId}`, via, groupId: who.group_id,
-    action: "export.request", targetType: "data_export", targetId: row.id, after: { classes: classes.length } });
-  return { export: { id: row.id, classes: classes.length, expires_at: row.expires_at }, emailed_to: who.email.replace(/^(.)[^@]*(@.*)$/, "$1***$2") };
+    action: "export.request", targetType: "data_export", targetId: row.id, after: { kind: "teacher_classes", classes: classes.length } });
+  return { export: { id: row.id, classes: classes.length, expires_at: row.expires_at }, emailed_to: masked(who.email) };
+}
+
+/** Whether a person is an active school admin of the school now. */
+async function isSchoolAdmin(db, personId, schoolId) {
+  return (await db.query(`select 1 from membership where person_id = $1 and school_id = $2 and role = 'school_admin' and status = 'active'`,
+    [personId, schoolId])).rowCount > 0;
+}
+
+/**
+ * A school admin asks for an export of everything UMS keeps about the
+ * school's group: an emailed link, like a teacher's. Returns { export, emailed_to }.
+ */
+export async function requestSchoolExport(db, { personId, accountId, schoolId, via = "ums", sendMail = send }) {
+  const who = (await db.query(WHO, [personId, accountId, schoolId])).rows[0];
+  if (!who || !(await isSchoolAdmin(db, personId, schoolId))) throw fail(403, "not_school_admin", "Only the school's admins can export the whole school");
+  const row = await emailLink(db, { who, kind: "school", classIds: [], sendMail,
+    subject: `Your export of ${who.school_name}`,
+    intro: `You asked for an export of everything mr-salih.org's school accounts keep about ${who.school_name}: people, classes, memberships, agreements and activity.` });
+  await audit(db, { actorAccount: accountId, actorPerson: personId, capacity: `school_admin:school:${schoolId}`, via, groupId: who.group_id,
+    action: "export.school_request", targetType: "data_export", targetId: row.id, after: { kind: "school" } });
+  return { export: { id: row.id, kind: "school", expires_at: row.expires_at }, emailed_to: masked(who.email) };
 }
 
 /** The open export for a token, or a reason it can't be used. Reads only. */
@@ -136,20 +178,65 @@ export async function findExport(db, token) {
 }
 
 /**
- * Uses the link: only the account that asked, once. Classes the person no
- * longer teaches are left out. Returns the export data.
+ * Tells every active school admin of the school (with an email address) that
+ * a bulk export was downloaded. A failed email is logged, not fatal: the
+ * download is in the audit log either way.
  */
-export async function useExport(db, { token, accountId, via = "ums" }) {
+export async function notifySchoolAdmins(db, { e, what, flag = null, sendMail = send }) {
+  const by = (await db.query(`select given_name, family_name from person where id = $1`, [e.person_id])).rows[0] ?? {};
+  const school = (await db.query(`select name from school where id = $1`, [e.school_id])).rows[0];
+  const admins = (await db.query(
+    `select distinct a.email from membership m join person p on p.id = m.person_id join account a on a.id = p.account_id
+      where m.school_id = $1 and m.role = 'school_admin' and m.status = 'active' and p.status = 'active' and a.status = 'active' and a.email is not null`,
+    [e.school_id])).rows.map((r) => r.email);
+  const role = e.kind === "school" ? "A school admin" : "A teacher";
+  const text = `${role}, ${shortName(by)}, downloaded ${what} from ${school?.name ?? "your school"} on ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC.\n\n`
+    + (flag?.flag === "high" ? `mr-salih.org flagged this as unusual (${flag.reason}) and has been alerted.\n\n` : "")
+    + `Every bulk export is sent to the school's admins. If you didn't expect this one, contact mr-salih.org and quote export ${e.id}.`;
+  let sent = 0;
+  for (const to of admins) {
+    try { if (await sendMail({ to, subject: `${school?.name ?? "School"}: a data export was downloaded`, text })) sent++; }
+    catch (err) { console.error("[exports] admin notice:", err.message); }
+  }
+  return sent;
+}
+
+/**
+ * Uses the link: only the account that asked, once. A teacher's export leaves
+ * out classes they no longer teach; a school export needs its asker to be a
+ * school admin still. Tells the school's admins. Returns { kind, data, filename }.
+ */
+export async function useExport(db, { token, accountId, via = "ums", sendMail = send }) {
   const found = await findExport(db, token);
   if (found.error) throw fail(found.error === "not_found" ? 404 : 410, `export_${found.error}`, "This export link can't be used");
   const e = (await db.query(`select * from data_export where id = $1 for update`, [found.export.id])).rows[0];
   if (e.used_at) throw fail(410, "export_used", "This export link was already used");
   if (e.account_id !== accountId) throw fail(403, "export_other_account", "Sign in with the account that asked for this export");
   await db.query(`update data_export set used_at = now() where id = $1`, [e.id]);
-  const still = (await taughtClasses(db, e.person_id, e.class_ids)).map((c) => c.id);
-  await audit(db, { actorAccount: accountId, actorPerson: e.person_id, capacity: `teacher:school:${e.school_id}`, via, groupId: e.group_id,
-    action: "export.download", targetType: "data_export", targetId: e.id, after: { classes: still.length } });
-  return classesExport(db, still);
+  let data, what, after, capacity;
+  if (e.kind === "school") {
+    if (!(await isSchoolAdmin(db, e.person_id, e.school_id))) throw fail(403, "export_not_admin", "You're no longer a school admin here, so this export can't be downloaded");
+    data = await schoolExport(db, e.group_id);
+    what = "an export of the whole school";
+    after = { kind: "school", people: data.people.length, classes: data.classes.length };
+    capacity = `school_admin:school:${e.school_id}`;
+  } else {
+    const still = (await taughtClasses(db, e.person_id, e.class_ids)).map((c) => c.id);
+    data = await classesExport(db, still);
+    what = `an export of ${plural(still.length, "class")}`;
+    after = { kind: "teacher_classes", classes: still.length };
+    capacity = `teacher:school:${e.school_id}`;
+  }
+  const flag = await audit(db, { actorAccount: accountId, actorPerson: e.person_id, capacity, via, groupId: e.group_id,
+    action: "export.download", targetType: "data_export", targetId: e.id, after });
+  await notifySchoolAdmins(db, { e, what, flag, sendMail });
+  const short = (await db.query(`select short_code from school where id = $1`, [e.school_id])).rows[0]?.short_code ?? "school";
+  return { kind: e.kind, data, filename: e.kind === "school" ? `${short}-export.json` : "class-export.json" };
+}
+
+/** Deletes export links that have expired (used or not); the audit log keeps the record. */
+export async function sweepExports(db) {
+  return (await db.query(`delete from data_export where expires_at < now()`)).rowCount;
 }
 
 export const _test = { hash };

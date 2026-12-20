@@ -7,7 +7,9 @@
 //   /school/:id?section=...      school admin, in sections (left menu): overview, data agreement, apps,
 //                                classes each app covers, roles, export
 //   /school-check/:token         a school's contact confirms their address (public)
-//   /export/:token               a teacher's emailed export link (sign-in as the same account)
+//   /export/:token               an emailed export link (school admin or teacher; sign-in as the
+//                                same account with an authenticator app code, GDPR day 4)
+//   /account/confirm?next=/...   sign in again with password + authenticator app code
 //
 // Signed-in pages use the admin frame with the left menu (src/adminshell.js).
 // Sign-in is required for everything but /school-check. Forms carry the
@@ -16,6 +18,7 @@ import express from "express";
 import { pool, tx } from "./db.js";
 import { capsFor } from "./caps.js";
 import { shell } from "./legal.js";
+import { config } from "./config.js";
 import { adminShell, menuFor, statusBadges } from "./adminshell.js";
 import { appsCsv, confirmEmailCheck, currentAgreementVersion, endAgreement, findEmailCheck, isPlaceholderVersion, schoolApps, setSchoolApp, signAgreement } from "./agreements.js";
 import { agreementView, schoolAccess } from "./schools.js";
@@ -24,7 +27,7 @@ import { startKeycloak } from "./signup.js";
 import * as keycloak from "./keycloak.js";
 import { markNoticesSeen, unseenNotices } from "./notices.js";
 import { agreementState } from "./agreements.js";
-import { findExport, requestTeacherExport, schoolExport, selfExport, useExport } from "./exports.js";
+import { findExport, requestSchoolExport, requestTeacherExport, selfExport, useExport } from "./exports.js";
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 import { decideJoin } from "./classes.js";
 import { capacityForClass } from "./caps.js";
@@ -80,6 +83,9 @@ async function ctxFor(account, schoolId) {
 }
 
 web.get("/account/sign-in", (req, res) => startKeycloak(res, { kind: "web", nextPath: safeNext(req.query.next) }));
+// Signs in again with the password and an authenticator app code (Keycloak
+// client ums-export), before an export link opens (GDPR day 4).
+web.get("/account/confirm", (req, res) => startKeycloak(res, { kind: "web_mfa", nextPath: safeNext(req.query.next) }));
 
 // Ends the Keycloak sign-in session as well as UMS's own (tests replace this).
 let endKeycloakSession = (sid) => keycloak.deleteSession(sid);
@@ -108,7 +114,7 @@ web.get("/account", signedIn, async (req, res) => {
       where p.account_id = $1 and p.status = 'active' group by s.id order by s.name`, [a.id])).rows;
   for (const s of schools) s.data = await agreementState(pool, s.group_id);
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
-  const done = { export_sent: `We emailed a link to ${req.query.to ?? "your school address"}. It works once, for 24 hours, after you sign in.` }[req.query.done];
+  const done = { export_sent: `We emailed a link to ${req.query.to ?? "your school address"}. It works once, for 24 hours, after you sign in with your authenticator app code.` }[req.query.done];
   const teaching = schools.filter((s) => s.roles.includes("teacher"));
   const staffAt = schools.filter((s) => s.roles.includes("teacher") || s.roles.includes("school_admin"));
   const waiting = staffAt.length ? (await joinRequestsFor(a)).length : 0;
@@ -311,7 +317,7 @@ const STATE_TEXT = {
 // works without scripts, and each change comes back to its section.
 const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
 /** Which section a "done" message belongs to, for links that name only the message. */
-const DONE_SECTION = { signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data" };
+const DONE_SECTION = { export_sent: "export", signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data" };
 const schoolHref = (school, section, done) => `/school/${school.id}?section=${section}${done ? `&done=${done}` : ""}`;
 
 web.get("/school/:id", signedIn, async (req, res) => {
@@ -330,7 +336,8 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const wanted = String(req.query.section ?? DONE_SECTION[req.query.done] ?? "overview");
   const section = keys.has(wanted) ? wanted : "overview";
   const classes = section === "classes" ? await schoolClasses(pool, school.id) : [];
-  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", role_added: "Role added.", role_renamed: "Role renamed.", role_archived: "Role archived.", role_restored: "Role restored.", classes: "Saved. The app picks up the change within a few minutes.",
+  const done = { export_sent: `We emailed a link to ${String(req.query.to ?? "your school address").slice(0, 80)}. It works once, for 24 hours, after you sign in with your authenticator app code.`,
+    signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", role_added: "Role added.", role_renamed: "Role renamed.", role_archived: "Role archived.", role_restored: "Role restored.", classes: "Saved. The app picks up the change within a few minutes.",
     access_mode: "Saved. Apps follow the new setting from their next call.", access_app: "Saved. The app gets only what you approved from its next call." }[req.query.done];
   const status = schoolStatus({ ...school, data: await agreementState(pool, school.group_id) });
   const on = apps.filter((a) => a.enabled);
@@ -347,7 +354,7 @@ ${school.rollout === "pilot" ? `<h2>Pilot</h2>
 <a class="adm-card" href="${href("apps")}"><strong>Apps</strong><span>${on.length ? `${on.length} switched on: ${esc(on.map((a) => a.name).join(", "))}` : "No apps switched on yet."}</span></a>
 ${keys.has("classes") ? `<a class="adm-card" href="${href("classes")}"><strong>Classes each app covers</strong><span>Choose which classes ${esc(limited.map((a) => a.name).join(", "))} cover${limited.length === 1 ? "s" : ""}.</span></a>` : ""}
 <a class="adm-card" href="${href("roles")}"><strong>Roles</strong><span>${roleList.filter((x) => !x.archived).length} roles in use: ${esc(roleList.filter((x) => !x.archived).map((x) => x.label).join(", "))}.</span></a>
-<a class="adm-card" href="${href("export")}"><strong>Export</strong><span>Download everything UMS keeps about the school.</span></a>
+<a class="adm-card" href="${href("export")}"><strong>Export</strong><span>Get a link by email to download everything UMS keeps about the school.</span></a>
 </div>`,
 
     agreement: () => `<h2>Data agreement</h2>
@@ -397,7 +404,9 @@ ${roleList.map((x) => `<tr><td><form class="sa-rename" method="post" action="/sc
 <button class="kp-btn kp-primary sa-icon-btn" type="submit" aria-label="Add the role" title="Add the role">${ICON.plus}</button></form>`,
 
     export: () => `<h2>Export</h2>
-<p><a href="/school/${school.id}/export.json">Export everything</a>: people, classes, memberships, agreements and activity, as JSON. Work kept in each app is exported from that app.</p>`,
+<p>Export everything UMS keeps about ${esc(school.name)}: people, classes, memberships, agreements and activity, as JSON. Work kept in each app is exported from that app.</p>
+<p>We email you a link that works once, for 24 hours. To open it you sign in again with your password and an authenticator app code (you can set one up then). Every export that is downloaded is emailed to all of the school's admins.</p>
+<form method="post" action="/school/${school.id}/exports">${csrf}<button class="kp-btn kp-primary lg-inline-btn" type="submit">Email me an export link</button></form>`,
   };
 
   page(res, { title: school.name, wide: true, sub: sections.map(([k, label]) => ({ href: href(k), label, current: k === section })), subLabel: `${school.name}: sections`,
@@ -682,38 +691,59 @@ web.post("/account/exports", signedIn, async (req, res) => {
   }
 });
 
+// A school export is an emailed link now (GDPR day 4): no direct download.
+web.post("/school/:id/exports", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  try {
+    const r = await tx((db) => requestSchoolExport(db, { personId: acc.ctx.sub, accountId: req.web.account.id, schoolId: acc.school.id }));
+    res.redirect(303, `/school/${acc.school.id}?done=export_sent&to=${encodeURIComponent(r.emailed_to)}`);
+  } catch (e) {
+    if (e.status && e.status < 600 && e.code) return message(res, { status: e.status, title: "Not sent", text: e.message, link: { href: schoolHref(acc.school, "export"), label: "Back" } });
+    throw e;
+  }
+});
+
 web.get("/school/:id/export.json", signedIn, async (req, res) => {
   const acc = await schoolPageAccess(req, res);
   if (!acc) return;
-  const data = await tx(async (db) => {
-    const d = await schoolExport(db, acc.school.group_id);
-    await db.query(`insert into audit_log (actor_account_id, actor_person_id, capacity, via_app, group_id, action, target_type, target_id, outcome)
-                    values ($1,$2,$3,'ums',$4,'export.school','group',$4,'ok')`, [req.web.account.id, acc.ctx.sub, acc.capacity, acc.school.group_id]);
-    return d;
-  });
-  res.set("Cache-Control", "no-store").attachment(`${acc.school.short_code}-export.json`).json(data);
+  message(res, { status: 410, title: "Exports are emailed now", text: "To keep the school's data safe, a school export is a link we email to you. It needs your authenticator app code to open.",
+    link: { href: schoolHref(acc.school, "export"), label: "Email me an export link" } });
 });
 
-const EXPORT_GONE = { used: "This link was already used. Ask for a new one from My account.", expired: "This link has expired. Ask for a new one from My account.",
+const EXPORT_GONE = { used: "This link was already used. Ask for a new one.", expired: "This link has expired. Ask for a new one.",
   not_found: "This link is not right. Check you opened all of it." };
+
+/** Whether this session signed in with an authenticator app code recently enough to open an export. */
+const recentMfa = (web) => !config.exports.requireMfa
+  || (web.mfaAt && Date.now() - new Date(web.mfaAt).getTime() < config.exports.mfaMinutes * 60_000);
+
+function confirmPage(res, token) {
+  page(res, { title: "Confirm it's you", body: `<article class="lg-doc"><h1 class="lg-h1">Confirm it's you</h1>
+<p>Exports have pupils' details, so before this one opens, sign in again with your password and a code from your authenticator app. If you haven't set one up, you can do it now: you need an authenticator app on your phone (for example Microsoft Authenticator or Google Authenticator).</p>
+<p><a class="kp-btn kp-primary lg-inline-btn" href="/account/confirm?next=${encodeURIComponent(`/export/${token}`)}">Sign in with my code</a></p></article>` });
+}
 
 web.get("/export/:token", signedIn, async (req, res) => {
   const f = await findExport(pool, req.params.token);
   if (f.error) return message(res, { status: f.error === "not_found" ? 404 : 410, title: "Link can't be used", text: EXPORT_GONE[f.error], link: { href: "/account", label: "My account" } });
   if (f.export.account_id !== req.web.account.id) return message(res, { status: 403, title: "Different account", text: "Sign out, then sign in with the account that asked for this export." });
-  page(res, { title: "Download your export", body: `<article class="lg-doc"><h1 class="lg-h1">Download your class export</h1>
-<p>${f.export.class_ids.length} class${f.export.class_ids.length === 1 ? "" : "es"}. The link works once: keep the file safe, it has pupils' details.</p>
+  if (!recentMfa(req.web)) return confirmPage(res, req.params.token);
+  const school = f.export.kind === "school";
+  page(res, { title: "Download your export", body: `<article class="lg-doc"><h1 class="lg-h1">Download your ${school ? "school" : "class"} export</h1>
+<p>${school ? "Everything UMS keeps about the school." : `${f.export.class_ids.length} class${f.export.class_ids.length === 1 ? "" : "es"}.`} The link works once: keep the file safe, it has pupils' details. The school's admins are told when it is downloaded.</p>
 <form method="post" action="/export/${esc(req.params.token)}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Download</button></form></article>` });
 });
 
 web.post("/export/:token", signedIn, async (req, res) => {
-  let data;
+  if (!recentMfa(req.web)) return confirmPage(res, req.params.token);
+  let out;
   try {
-    data = await tx((db) => useExport(db, { token: req.params.token, accountId: req.web.account.id }));
+    out = await tx((db) => useExport(db, { token: req.params.token, accountId: req.web.account.id }));
   } catch (e) {
     if (!e.code?.startsWith("export_")) throw e;
-    return message(res, { status: e.status, title: "Link can't be used", text: e.code === "export_other_account" ? e.message : EXPORT_GONE[e.code.slice(7)] ?? e.message });
+    return message(res, { status: e.status, title: "Link can't be used", text: ["export_other_account", "export_not_admin"].includes(e.code) ? e.message : EXPORT_GONE[e.code.slice(7)] ?? e.message });
   }
-  res.set("Cache-Control", "no-store").attachment("class-export.json").json(data);
+  res.set("Cache-Control", "no-store").attachment(out.filename).json(out.data);
 });

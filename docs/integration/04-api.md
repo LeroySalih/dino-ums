@@ -39,6 +39,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `POST /v1/persons/{id}/pin` | CTX | a teacher of the pupil, school admin | New PIN for a PIN pupil |
 | `PUT /v1/persons/{id}/fields/{field}` | CTX | whoever the school's access rules allow | Set a pupil field UMS keeps (e.g. `learning_support_plan`) |
 | `POST /v1/me/exports` | CTX | teacher | Email the teacher a link to their classes' UMS export |
+| `POST /v1/schools/{id}/exports` | CTX | school admin | Email the school admin a link to the whole school's UMS export |
 
 Not for apps (UMS's own pages do these; link a school admin to
 `https://ums.mr-salih.org/school/<school id>` if you want to): school agreement, switching
@@ -255,5 +256,12 @@ No body. `{ "username": "westfield.ae12", "pin": "654321", "note": "Shown once. 
 ### `POST /v1/me/exports`
 
 Body `{ "school_id"?: "…", "class_ids"?: ["…"] }`. `202 { "export": { "id", "classes", "expires_at" }, "emailed_to": "a***@school.example" }`.
-UMS emails a single-use 24-hour link to the teacher's **school** address. This is the UMS
-part only; your app exports its own work itself.
+UMS emails a single-use 24-hour link to the teacher's **school** address. Opening it needs a fresh
+sign-in with the password and an authenticator app code, and every download is emailed to the
+school's admins (GDPR rule 14). This is the UMS part only; your app exports its own work itself.
+
+### `POST /v1/schools/{id}/exports`
+
+No body. `202 { "export": { "id", "kind": "school", "expires_at" }, "emailed_to": "a***@school.example" }`.
+The same emailed link for a school admin, for everything UMS keeps about the school. Your app
+never receives the data. The old `GET /v1/schools/{id}/export` answers `410 export_link_required`.

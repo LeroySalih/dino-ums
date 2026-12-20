@@ -1179,16 +1179,19 @@ admin.get("/audit", route("admin.read.audit", async (db, req) => {
   const q = req.query;
   const rows = (await db.query(
     `select l.id, l.occurred_at, l.actor_account_id, l.actor_person_id, l.capacity, l.via_app, l.group_id, l.action,
-            l.target_type, l.target_id, l.outcome
+            l.target_type, l.target_id, l.outcome, l.flag, l.flag_reason, l.alerted_at
        from audit_log l
       where ($1::uuid is null or l.group_id = $1) and ($2::text is null or l.action like $2 || '%')
         and ($3::uuid is null or l.actor_account_id = $3) and ($4::uuid is null or l.target_id = $4)
         and ($5::timestamptz is null or l.occurred_at >= $5) and ($6::text is null or l.outcome = $6)
-        and ($7::boolean or l.action not like 'admin.read.%')
+        and ($7::boolean or l.flag is not null or l.action not like 'admin.read.%')
+        and (l.action <> 'system.heartbeat' or l.flag is not null)
+        and ($10::text is null or ($10 = 'any' and l.flag is not null) or l.flag = $10)
       order by l.id desc limit $8 offset $9`,
     [uuid(q.group_id, "group_id"), q.action || null, uuid(q.actor_account_id, "actor_account_id"), uuid(q.target_id, "target_id"),
-     date(q.since, "since"), oneOf(q.outcome, "outcome", ["ok", "refused", "error"]), q.include_reads === "true", limit(q), offset(q)])).rows;
-  return { entries: rows, note: "before/after details stay in UMS and are not returned here." };
+     date(q.since, "since"), oneOf(q.outcome, "outcome", ["ok", "refused", "error"]), q.include_reads === "true", limit(q), offset(q),
+     oneOf(q.flag, "flag", ["any", "warn", "high"])])).rows;
+  return { entries: rows, note: "before/after details stay in UMS and are not returned here. flag: warning signs (warn, or high = alerted at once; GDPR day 4)." };
 }));
 
 // --- migrations ----------------------------------------------------------------

@@ -122,6 +122,7 @@ services:
       UMS_ADMIN_AUDIENCE: ${PREVIEW_URL}/mcp
       PADDLE_ENV: sandbox        # no Paddle keys: billing is off on the preview
       UMS_FIELD_KEYS: ${PREVIEW_FIELD_KEYS:-}   # preview-only key for encrypted pupil fields (scripts/preview.sh)
+      UMS_ALERT_EMAIL: alerts@mr-salih.test       # high-risk alerts land in Mailpit (/mail)
     volumes:
       - ums-data:/app/data       # the preview's own context-token signing key
       - ums-out:/app/out         # PIN cards from the made-up import

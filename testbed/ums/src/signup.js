@@ -228,30 +228,34 @@ export async function startKeycloak(res, { kind, app, returnTo, country, via, in
     `insert into signup_session (kind, app_code, return_to, country_code, pkce_verifier, nonce, invitation_id, join_code, legal_versions, client_ip, next_path)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
     [kind, app?.code ?? null, returnTo ?? null, country ?? null, verifier, nonce, invitation?.id ?? null, joinCode ?? null,
-     legalVersions ? JSON.stringify(legalVersions) : null, ip, kind === "web" ? safeNext(nextPath) : null])).rows[0];
+     legalVersions ? JSON.stringify(legalVersions) : null, ip, kind === "web" || kind === "web_mfa" ? safeNext(nextPath) : null])).rows[0];
   // Sign-ups use Keycloak's registration page; "sign in instead" (and finishing
   // for someone already signed in) uses the normal sign-in page.
-  const endpoint = kind === "existing" || kind === "web" || via === "signin" ? "auth" : "registrations";
+  const endpoint = kind === "existing" || kind === "web" || kind === "web_mfa" || via === "signin" ? "auth" : "registrations";
   const p = new URLSearchParams({
-    client_id: kc.signupClientId, response_type: "code", scope: "openid email profile",
+    // web_mfa: before an export link opens (GDPR day 4). Keycloak's ums-export
+    // client always asks for the password and an authenticator app code.
+    client_id: kind === "web_mfa" ? kc.exportClientId : kc.signupClientId, response_type: "code", scope: "openid email profile",
     redirect_uri: callbackUrl(), state: s.id, nonce,
     code_challenge: b64url(createHash("sha256").update(verifier).digest()), code_challenge_method: "S256",
     // UMS's own pages (exports, signing the data agreement) always ask for the
     // password, even if a sign-in session is still alive in the browser
     // (Leroy, Dec 5 2026: signed out, then straight back in).
-    ...(kind === "web" ? { prompt: "login" } : {}),
+    ...(kind === "web" || kind === "web_mfa" ? { prompt: "login" } : {}),
+    ...(kind === "web_mfa" ? { max_age: "0" } : {}),
     ...(invitation ? { login_hint: invitation.email } : loginHint ? { login_hint: loginHint } : {}),
   });
   res.cookie(COOKIE, s.id, { httpOnly: true, sameSite: "lax", secure: config.publicUrl.startsWith("https:"), path: "/signup", maxAge: 3600_000 });
   res.redirect(303, `${kc.publicUrl}/realms/${kc.realm}/protocol/openid-connect/${endpoint}?${p}`);
 }
 
-async function exchangeCode(code, verifier) {
+async function exchangeCode(code, verifier, clientId = kc.signupClientId) {
   const r = await fetch(`${kc.internalUrl}/realms/${kc.realm}/protocol/openid-connect/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: callbackUrl(), code_verifier: verifier,
-      client_id: kc.signupClientId, client_secret: kc.signupClientSecret }),
+      // ums-export is a public client (PKCE only): no secret.
+      client_id: clientId, ...(clientId === kc.signupClientId ? { client_secret: kc.signupClientSecret } : {}) }),
   });
   if (!r.ok) throw fail(502, "keycloak_exchange", `Keycloak code exchange: ${r.status} ${await r.text()}`);
   return r.json();
@@ -344,18 +348,24 @@ signup.get("/callback", async (req, res) => {
   if (req.query.error) {
     return messagePage(res, { app, title: "Sign-up stopped", text: "Nothing was set up. You can start again whenever you like.", link: startAgain });
   }
-  const tokens = await exchangeCode(String(req.query.code ?? ""), session.pkce_verifier);
-  const { payload } = await jwtVerify(tokens.id_token, kcJwks, { issuer: kcIssuer, audience: kc.signupClientId });
+  const clientId = session.kind === "web_mfa" ? kc.exportClientId : kc.signupClientId;
+  const tokens = await exchangeCode(String(req.query.code ?? ""), session.pkce_verifier, clientId);
+  const { payload } = await jwtVerify(tokens.id_token, kcJwks, { issuer: kcIssuer, audience: clientId });
   if (payload.nonce !== session.nonce) throw fail(400, "bad_nonce", "Sign-up check failed");
   await pool.query(`update signup_session set completed_at = now() where id = $1`, [session.id]);
   res.clearCookie(COOKIE, { path: "/signup" });
 
   // Signing in to UMS's own pages (/account, /school/...): no sign-up here.
-  if (session.kind === "web") {
+  // web_mfa: the same, through ums-export (password + authenticator app code).
+  if (session.kind === "web" || session.kind === "web_mfa") {
     const acc = (await pool.query(`select id, status from account where keycloak_sub = $1`, [payload.sub])).rows[0];
     if (!acc || acc.status !== "active") return messagePage(res, { status: 403, title: "No account here",
       text: "That sign-in has no mr-salih.org school account, or it can't be used right now." });
-    await createWebSession(pool, res, { accountId: acc.id, ip: req.ip, kcSid: payload.sid ?? null });
+    const mfa = session.kind === "web_mfa";
+    await createWebSession(pool, res, { accountId: acc.id, ip: req.ip, kcSid: payload.sid ?? null, mfa });
+    // Logged with the address, so a sign-in from a new one is flagged (src/alerts.js).
+    await audit(pool, { actorAccount: acc.id, capacity: "self", via: "ums", action: "account.sign_in", targetType: "account", targetId: acc.id,
+      ip: req.ip ?? null, after: { second_factor: mfa } });
     return res.redirect(303, safeNext(session.next_path));
   }
 

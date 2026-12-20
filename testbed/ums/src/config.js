@@ -26,6 +26,9 @@ export const config = {
     // Keycloak's registration form and receives the result at /signup/callback.
     signupClientId: env("KC_SIGNUP_CLIENT_ID", "ums-signup"),
     signupClientSecret: env("KC_SIGNUP_CLIENT_SECRET", "ums-signup-dev-secret"),
+    // Export links (src/exports.js): a public client whose sign-in always asks
+    // for the password and an authenticator app code (GDPR day 4).
+    exportClientId: env("KC_EXPORT_CLIENT_ID", "ums-export"),
   },
   // Platform admin API (/v1/admin, src/admin.js), used by the UMS admin MCP
   // server. Tokens must come from one of these Keycloak clients and carry this
@@ -67,6 +70,22 @@ export const config = {
     user: env("UMS_SMTP_USER", ""),
     password: env("UMS_SMTP_PASSWORD", ""),
     from: env("UMS_SMTP_FROM", "mr-salih.org <no-reply@mr-salih.org>"),
+  },
+  // Warning signs in the audit log (src/alerts.js, GDPR day 4). High-risk
+  // events go at once to this email address and/or are POSTed as JSON to this
+  // URL (ids only, no names). With neither set, they go to the server log.
+  alerts: {
+    email: env("UMS_ALERT_EMAIL", ""),
+    webhook: env("UMS_ALERT_WEBHOOK", ""),
+    sendSeconds: Number(env("UMS_ALERT_SEND_SECONDS", 30)),
+  },
+  // Bulk exports (src/exports.js, GDPR day 4). Opening an export link needs a
+  // fresh sign-in with a second factor (Keycloak step-up, acr "mfa"; set up by
+  // deploy/scripts/set-export-mfa.sh). "off" only for a stand-in without it.
+  exports: {
+    requireMfa: env("UMS_EXPORT_MFA", "on") !== "off",
+    // How long after that sign-in the link can still be opened.
+    mfaMinutes: Number(env("UMS_EXPORT_MFA_MINUTES", 10)),
   },
   // School data agreements and what happens when one ends
   // (docs/design/10-school-agreements.md).
