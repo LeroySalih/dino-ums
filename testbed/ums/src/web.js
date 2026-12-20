@@ -28,6 +28,7 @@ import { findExport, requestTeacherExport, schoolExport, selfExport, useExport }
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 import { decideJoin } from "./classes.js";
 import { capacityForClass } from "./caps.js";
+import { ACTIONS, approveAppScopes, schoolAccess as accessSettings, setAccessMode } from "./access.js";
 import { addSchoolRole, isRoleKey, previewLines, renameSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles } from "./schoolroles.js";
 
 export { sweepWebSessions };
@@ -308,9 +309,9 @@ const STATE_TEXT = {
 // The school admin page is in sections (Leroy, Dec 19 2026): ?section=<key>, listed
 // in the left menu under the school. Each section is its own page load, so it
 // works without scripts, and each change comes back to its section.
-const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
+const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
 /** Which section a "done" message belongs to, for links that name only the message. */
-const DONE_SECTION = { signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles" };
+const DONE_SECTION = { signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data" };
 const schoolHref = (school, section, done) => `/school/${school.id}?section=${section}${done ? `&done=${done}` : ""}`;
 
 web.get("/school/:id", signedIn, async (req, res) => {
@@ -323,12 +324,14 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const v = currentAgreementVersion();
   const limited = await classChoiceApps(pool, school);
   const roleList = await schoolRoleList(pool, school.id);
+  const rules = await accessSettings(pool, school.id);
   const sections = SCHOOL_SECTIONS.filter(([k]) => k !== "classes" || limited.length);
   const keys = new Set(sections.map(([k]) => k));
   const wanted = String(req.query.section ?? DONE_SECTION[req.query.done] ?? "overview");
   const section = keys.has(wanted) ? wanted : "overview";
   const classes = section === "classes" ? await schoolClasses(pool, school.id) : [];
-  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", role_added: "Role added.", role_renamed: "Role renamed.", role_archived: "Role archived.", role_restored: "Role restored.", classes: "Saved. The app picks up the change within a few minutes." }[req.query.done];
+  const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", role_added: "Role added.", role_renamed: "Role renamed.", role_archived: "Role archived.", role_restored: "Role restored.", classes: "Saved. The app picks up the change within a few minutes.",
+    access_mode: "Saved. Apps follow the new setting from their next call.", access_app: "Saved. The app gets only what you approved from its next call." }[req.query.done];
   const status = schoolStatus({ ...school, data: await agreementState(pool, school.group_id) });
   const on = apps.filter((a) => a.enabled);
   const href = (k) => schoolHref(school, k);
@@ -340,6 +343,7 @@ ${school.rollout === "pilot" ? `<h2>Pilot</h2>
 <p>${esc(school.name)} is running a pilot${school.pilot_until ? ` until ${esc(longDay(school.pilot_until))}` : ""}. All classes can use the apps as normal during the pilot. After the pilot, the school needs to be verified and to sign the data agreement, and then it carries on as before.</p>` : ""}
 <div class="adm-cards">
 <a class="adm-card" href="${href("agreement")}"><strong>Data agreement</strong><span>${esc(STATE_TEXT[ag.state])}</span>${ag.needs_new_version ? `<span><strong>A new version is ready to sign.</strong></span>` : ""}</a>
+<a class="adm-card" href="${href("pupil-data")}"><strong>Pupil data</strong><span>Rules are ${esc({ off: "off", shadow: "being tried out", on: "on" }[rules.mode] ?? rules.mode)}.${rules.apps.some((x) => x.waiting) ? " <strong>An app is waiting for your approval.</strong>" : ""}</span></a>
 <a class="adm-card" href="${href("apps")}"><strong>Apps</strong><span>${on.length ? `${on.length} switched on: ${esc(on.map((a) => a.name).join(", "))}` : "No apps switched on yet."}</span></a>
 ${keys.has("classes") ? `<a class="adm-card" href="${href("classes")}"><strong>Classes each app covers</strong><span>Choose which classes ${esc(limited.map((a) => a.name).join(", "))} cover${limited.length === 1 ? "s" : ""}.</span></a>` : ""}
 <a class="adm-card" href="${href("roles")}"><strong>Roles</strong><span>${roleList.filter((x) => !x.archived).length} roles in use: ${esc(roleList.filter((x) => !x.archived).map((x) => x.label).join(", "))}.</span></a>
@@ -374,6 +378,8 @@ ${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Save apps</button>
 <a href="/school/${school.id}/apps.csv">Download the list (CSV)</a></form>`,
 
+    "pupil-data": () => pupilDataSection(school, rules, csrf),
+
     classes: () => classChoiceSection(school, limited, classes, csrf),
 
     roles: () => `<h2 id="roles">Roles</h2>
@@ -403,6 +409,77 @@ ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` :
 ${BODY[section]()}
 </article>` });
 });
+
+// --- pupil data access rules (Leroy, Dec 17-19 2026; src/access.js) -----------------------------
+
+const MODE_TEXT = {
+  off: "Off: apps get pupils' details as before the rules.",
+  shadow: "Trying out: apps get pupils' details as before, and UMS notes (ids only) where the rules would give less.",
+  on: "On: apps get only what the rules below and your approval for the app allow. Everything else shows as restricted.",
+};
+const ACTION_WORD = { create: "add", read: "see", update: "change", delete: "clear" };
+const REACH_TEXT = { own_classes: "pupils in their own classes", school: "every pupil at the school" };
+
+/** The school page's "Pupil data" section: the switch, each app's request and approval, the rules. */
+export function pupilDataSection(school, a, csrf) {
+  const groupLabel = new Map(a.field_groups.map((g) => [g.key, g.label]));
+  const fieldLabel = new Map(a.fields.map((f) => [f.key, f.label]));
+  const fieldsOf = (k) => (a.field_groups.find((g) => g.key === k)?.fields ?? []).map((f) => fieldLabel.get(f) ?? f).join(", ") || "no fields yet";
+  const acts = (list) => list.map((x) => ACTION_WORD[x]).join(", ");
+  const asking = a.apps.filter((x) => x.requested.length);
+  return `<h2 id="pupil-data">Pupil data</h2>
+<p>Which of your pupils' details each person can see or change, and what each app may use. A person gets only what the rules for their roles allow, and only through an app you have approved for it.</p>
+<form class="kp-form" method="post" action="/school/${school.id}/access/mode">${csrf}
+<fieldset class="kp-field"><legend class="kp-label">Rules</legend>
+${["off", "shadow", "on"].map((m) => `<label class="kp-check"><input type="radio" name="mode" value="${m}"${a.mode === m ? " checked" : ""}><span>${esc(MODE_TEXT[m])}</span></label>`).join("")}
+</fieldset><button class="kp-btn kp-primary lg-inline-btn" type="submit">Save</button></form>
+<h3>What apps may use</h3>
+${asking.length ? `<p>Tick what you allow each app. An app never gets more than it asked for, and anything new it asks for waits here for you.</p>
+${asking.map((x) => {
+  const ok = new Map(x.approved.map((p) => [p.field_group, new Set(p.actions)]));
+  return `<form method="post" action="/school/${school.id}/access/apps/${esc(x.code)}" data-app-approval="${esc(x.code)}">${csrf}
+<h4>${esc(x.name)}${x.waiting ? ` <strong class="lg-small">(waiting for your approval)</strong>` : ""}</h4>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Details</th><th scope="col">Fields</th><th scope="col">Allow</th></tr></thead><tbody>
+${x.requested.map((r) => `<tr><td>${esc(groupLabel.get(r.field_group) ?? r.field_group)}</td><td>${esc(fieldsOf(r.field_group))}</td><td>
+${r.actions.map((act) => `<label class="kp-check"><input type="checkbox" name="allow" value="${esc(r.field_group)}:${act}"${ok.get(r.field_group)?.has(act) ? " checked" : ""}><span>${esc(ACTION_WORD[act])}</span></label>`).join(" ")}
+</td></tr>`).join("")}
+</tbody></table></div>
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Save for ${esc(x.name)}</button></form>`;
+}).join("")}` : `<p>No app has asked for pupils' details yet.</p>`}
+<details><summary>The rules for each role</summary>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Which pupils</th><th scope="col">Details</th><th scope="col">Can</th></tr></thead><tbody>
+${a.rules.map((r) => `<tr><td>${esc(r.role_label)}</td><td>${esc(REACH_TEXT[r.reach] ?? r.reach)}</td><td>${esc(groupLabel.get(r.field_group) ?? r.field_group)} <span class="lg-small">(${esc(fieldsOf(r.field_group))})</span></td><td>${esc(acts(r.actions))}</td></tr>`).join("") || `<tr><td colspan="4">No rules: nobody gets any pupil details while the rules are on.</td></tr>`}
+</tbody></table></div>
+<p class="lg-small">Details in no rule are restricted for everyone. Ask mr-salih.org to change the rules for now.</p></details>`;
+}
+
+async function accessChange(req, res, run, done) {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const actor = { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" };
+  try {
+    await tx((db) => run(db, acc.school, actor));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: { href: schoolHref(acc.school, "pupil-data"), label: "Back" } });
+    throw e;
+  }
+  res.redirect(303, schoolHref(acc.school, "pupil-data", done));
+}
+
+web.post("/school/:id/access/mode", signedIn, (req, res) => accessChange(req, res,
+  (db, school, actor) => setAccessMode(db, { schoolId: school.id, mode: String(req.body?.mode ?? ""), actor }), "access_mode"));
+
+/** Checkbox values are "<field group>:<action>"; unticked = not allowed. */
+web.post("/school/:id/access/apps/:code", signedIn, (req, res) => accessChange(req, res, (db, school, actor) => {
+  const by = new Map();
+  for (const v of [req.body?.allow ?? []].flat().map(String)) {
+    const [g, act] = v.split(":");
+    if (!g || !ACTIONS.includes(act)) continue;
+    if (!by.has(g)) by.set(g, []);
+    by.get(g).push(act);
+  }
+  return approveAppScopes(db, { schoolId: school.id, appCode: req.params.code, scopes: [...by].map(([field_group, actions]) => ({ field_group, actions })), actor });
+}, "access_app"));
 
 web.post("/school/:id/agreement", signedIn, async (req, res) => {
   const acc = await schoolPageAccess(req, res);

@@ -104,7 +104,7 @@ test("the school admin page is in sections: overview first, each part on its own
   const page = `/school/${t.school.id}`;
   const overview = await (await get(page, me)).text();
   const menu = menuOf(overview);
-  for (const [key, label] of [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["roles", "Roles"], ["export", "Export"]]) {
+  for (const [key, label] of [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["roles", "Roles"], ["export", "Export"]]) {
     assert.match(menu, new RegExp(`<a href="${page}\\?section=${key}"[^>]*>${label}</a>`));
   }
   assert.match(menu, new RegExp(`<a href="${page}\\?section=overview" aria-current="page" class="is-active">Overview<`));

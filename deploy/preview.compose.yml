@@ -28,6 +28,7 @@ services:
       keycloak: { condition: service_healthy }
       ums: { condition: service_healthy }
       ums-mcp: { condition: service_healthy }
+      dino-lite: { condition: service_healthy }
       mailpit: { condition: service_started }
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
@@ -81,7 +82,7 @@ services:
       # Read by the live realm file on first import, with preview values.
       UMS_BACKEND_CLIENT_SECRET: ${PREVIEW_UMS_BACKEND_SECRET}
       DINO_CLIENT_SECRET: ${PREVIEW_DINO_SECRET}
-      DINO_URL: https://dino.preview.invalid
+      DINO_URL: ${PREVIEW_URL}/dino   # DINO-lite, the stand-in app (scripts/preview.sh also sets it on an existing realm)
       CLAUDE_MCP_CLIENT_SECRET: ${PREVIEW_MCP_SECRET}
       MCP_PUBLIC_URL: ${PREVIEW_URL}/mcp
       UMS_PUBLIC_URL: ${PREVIEW_URL}
@@ -120,6 +121,7 @@ services:
       UMS_APPS: dino=dino
       UMS_ADMIN_AUDIENCE: ${PREVIEW_URL}/mcp
       PADDLE_ENV: sandbox        # no Paddle keys: billing is off on the preview
+      UMS_FIELD_KEYS: ${PREVIEW_FIELD_KEYS:-}   # preview-only key for encrypted pupil fields (scripts/preview.sh)
     volumes:
       - ums-data:/app/data       # the preview's own context-token signing key
       - ums-out:/app/out         # PIN cards from the made-up import
@@ -131,6 +133,31 @@ services:
       interval: 10s
       timeout: 5s
       start_period: 30s
+      retries: 5
+    logging: *logging
+
+  # DINO-lite, the testbed's stand-in app (app code dino), at /dino: to try an app against UMS on
+  # the preview, e.g. one that asks for sensitive pupil data (scripts/preview.sh makes it ask).
+  dino-lite:
+    build: ../testbed/dino-lite
+    image: dino-ums/dino-lite:preview
+    restart: unless-stopped
+    environment:
+      DINO_LITE_URL: ${PREVIEW_URL}/dino
+      DINO_LITE_BASE_PATH: /dino
+      KC_PUBLIC_URL: ${PREVIEW_URL}/auth
+      KC_INTERNAL_URL: http://keycloak:8080/auth
+      KC_CLIENT_ID: dino
+      KC_CLIENT_SECRET: ${PREVIEW_DINO_SECRET}
+      UMS_PUBLIC_URL: ${PREVIEW_URL}
+      UMS_INTERNAL_URL: http://ums:4000
+      DINO_DATABASE_URL: postgres://postgres:${PREVIEW_DB_PASSWORD}@postgres:5432/dino   # fake DINO
+    depends_on:
+      ums: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 15s
+      timeout: 5s
       retries: 5
     logging: *logging
 
