@@ -7,7 +7,7 @@
 -- A pupil who signs up alone gets an account and one person in a 'home'
 -- group of their own: no school, no class, no membership (rule 10:
 -- self-signed-up accounts hold no school or class data). UMS keeps no age or
--- date of birth: the age check asks, checks and forgets (docs/design/14-self-sign-up.md).
+-- date of birth: the age check asks, checks and forgets (docs/design/15-self-sign-up.md).
 
 alter table "group" drop constraint group_kind_check;
 alter table "group" add constraint group_kind_check

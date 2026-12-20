@@ -1,5 +1,5 @@
 // Pupil self sign-up and the school pick-list (GDPR design rules 10 and 18,
-// GDPR day 7, Leroy Dec 20 2026; docs/design/14-self-sign-up.md).
+// GDPR day 7, Leroy Dec 20 2026; docs/design/15-self-sign-up.md).
 //
 // Only where the installation switches them on (src/installation.js):
 //   UMS_SELF_SIGNUP          /signup/self exists at all (sa: off, schools only)

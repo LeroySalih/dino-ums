@@ -39,7 +39,7 @@ before the switches.
   where its own server is.)
 - **Self sign-up on:** pupils of at least `UMS_SELF_SIGNUP_MIN_AGE` can make
   an account on their own at `/signup/self`, with no school or class
-  ([14-self-sign-up.md](14-self-sign-up.md)). Off: those pages answer 404,
+  ([15-self-sign-up.md](15-self-sign-up.md)). Off: those pages answer 404,
   the sign-up start page doesn't mention them, and any home account already
   made can't get a context token (`403 self_signup_off`).
 - **School pick-list on** (only matters with self sign-up on): a

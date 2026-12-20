@@ -20,7 +20,7 @@ checked against the current code, and wins where these design notes are older.
 | [11-archive-school.md](11-archive-school.md) | Archiving a school from the site admin Schools list: what stops, who keeps access, unarchive, and how it sits with memberships and the data agreement's retention |
 | [12-access-rules.md](12-access-rules.md) | Pupil data access rules: field groups, rules per school, app scopes, `restricted`, the off/shadow/on switch (stage 1 built; new schools start on) |
 | [13-installations.md](13-installations.md) | One UMS per country: the per-installation switches for GDPR rules that clash (self sign-up and its age, parent home accounts, school pick-list, admin connector, region checks) |
-| [14-self-sign-up.md](14-self-sign-up.md) | Pupil self sign-up with a minimum age, home accounts with no school, and the optional school pick-list (only where the installation switches them on) |
+| [15-self-sign-up.md](15-self-sign-up.md) | Pupil self sign-up with a minimum age, home accounts with no school, and the optional school pick-list (only where the installation switches them on) |
 
 ## Vocabulary
 
