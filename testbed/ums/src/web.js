@@ -29,6 +29,8 @@ import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedcl
 import { decideJoin } from "./classes.js";
 import { capacityForClass } from "./caps.js";
 import { ACTIONS, approveAppScopes, schoolAccess as accessSettings, setAccessMode } from "./access.js";
+import { isSelfSignedUp, myPick, pickSchool, removePick, searchDirectory } from "./selfsignup.js";
+import { installation } from "./installation.js";
 import { addSchoolRole, isRoleKey, previewLines, renameSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles } from "./schoolroles.js";
 
 export { sweepWebSessions };
@@ -115,6 +117,8 @@ web.get("/account", signedIn, async (req, res) => {
   // Shown once here (and in apps at sign-in), then marked seen.
   const notices = await unseenNotices(pool, a.id);
   if (notices.length) await markNoticesSeen(pool, a.id, notices.map((x) => x.id));
+  const selfMade = Boolean(a.self_signed_up_at);
+  const pick = selfMade ? await myPick(pool, a.id) : null;
   page(res, { title: "My account", body: `<article class="lg-doc">
 <h1 class="lg-h1">My account</h1>
 ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
@@ -128,6 +132,8 @@ ${schools.length ? `<ul>${schools.map((s) => `<li><strong>${esc(s.name)}</strong
 ${staffAt.length ? `<h2>Pupils waiting to join</h2>
 <p>${waiting ? `<strong>${waiting}</strong> pupil${waiting === 1 ? " is" : "s are"} waiting to join your classes. <a class="kp-btn kp-primary lg-inline-btn" href="/account/join-requests">Let them in</a>`
   : `Nobody is waiting to join your classes. <a href="/account/join-requests">Join requests</a>`}</p>` : ""}
+${selfMade && installation().schoolPickList ? `<h2>My school (optional)</h2>
+<p>${pick ? `You chose <strong>${esc(pick.name)}</strong>${pick.town ? `, ${esc(pick.town)}` : ""}. ` : "You haven't chosen a school. "}<a href="/account/school">${pick ? "Change or remove it" : "Choose a school"}</a></p>` : ""}
 <h2>My data</h2>
 <p><a href="/account/my-data.json">Download my data</a> (what mr-salih.org accounts keep about you). Work you made in an app is downloaded from that app.</p>
 ${teaching.length ? `<h2>Export my classes</h2>
@@ -135,6 +141,61 @@ ${teaching.length ? `<h2>Export my classes</h2>
 ${teaching.map((s) => `<form method="post" action="/account/exports">${csrf}<input type="hidden" name="school_id" value="${s.id}">
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Email me a link for my classes at ${esc(s.name)}</button></form>`).join("")}` : ""}
 </article>` });
+});
+
+// --- a self-signed-up pupil's school (GDPR rule 18, src/selfsignup.js) -------
+//
+// Optional, a pick-list only (the search words find schools on the list and are
+// never kept), and the pupil removes it at any time. Says why, and no more.
+
+async function schoolPickPage(req, res, { status = 200, done = "" } = {}) {
+  const a = req.web.account;
+  if (!installation().schoolPickList || !(await isSelfSignedUp(pool, a.id))) {
+    return message(res, { status: 404, title: "Not here", text: "Only pupils who made their own account can choose a school here." });
+  }
+  const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
+  const pick = await myPick(pool, a.id);
+  const q = String(req.query.q ?? "").trim().slice(0, 80);
+  const found = q ? await searchDirectory(pool, q) : [];
+  page(res, { title: "My school", status, body: `<article class="lg-doc">
+<h1 class="lg-h1">My school (optional)</h1>
+${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
+<p>You don't have to tell us. If you do, we may tell your school about the apps. We never contact you about it, and nobody else sees your choice.</p>
+${pick ? `<p>Your school: <strong>${esc(pick.name)}</strong>${pick.town ? `, ${esc(pick.town)}` : ""}</p>
+<form method="post" action="/account/school/remove">${csrf}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Remove my school</button></form>` : `<p>You haven't chosen a school.</p>`}
+<h2>${pick ? "Choose a different school" : "Find your school"}</h2>
+<form class="sa-filter" method="get" action="/account/school"><label class="kp-label" for="q">School name</label>
+<input class="kp-input" id="q" name="q" type="search" value="${esc(q)}" maxlength="80" minlength="3" required>
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Find</button></form>
+${q ? (found.length ? `<ul class="lg-picklist">${found.map((d) => `<li><form method="post" action="/account/school">${csrf}<input type="hidden" name="directory_id" value="${d.id}">
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">${esc(d.name)}${d.town ? `, ${esc(d.town)}` : ""}</button></form></li>`).join("")}</ul>`
+  : `<p>No school on the list matches "${esc(q)}". Type at least 3 letters of its name.</p>`) : ""}
+<p><a href="/account">Back to my account</a></p></article>` });
+}
+
+web.get("/account/school", signedIn, (req, res) => schoolPickPage(req, res,
+  { done: { saved: "Saved.", removed: "Removed. We no longer have a school for you." }[req.query.done] ?? "" }));
+
+web.post("/account/school", signedIn, async (req, res) => {
+  const id = String(req.body?.directory_id ?? "");
+  if (!UUID.test(id)) return schoolPickPage(req, res, { status: 400 });
+  try {
+    await tx((db) => pickSchool(db, req.web.account.id, id));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Couldn't save that", text: e.message, link: { href: "/account/school", label: "Back" } });
+    throw e;
+  }
+  res.redirect(303, "/account/school?done=saved");
+});
+
+web.post("/account/school/remove", signedIn, async (req, res) => {
+  try {
+    await tx((db) => removePick(db, req.web.account.id));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Couldn't do that", text: e.message, link: { href: "/account", label: "Back" } });
+    throw e;
+  }
+  res.redirect(303, "/account/school?done=removed");
 });
 
 /**

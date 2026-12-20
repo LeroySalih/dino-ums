@@ -57,6 +57,7 @@ if you log the decision, log which capacity allowed it.
 | `librarian` | `school` | Staff, no classes (added Dec 10 2026). What a librarian may do in your app is your app's choice: by default treat it like `technician`. |
 | `guardian` | `pupils` (person ids) | Parent of these pupils. |
 | `group_owner`, `group_admin`, `group_billing` | none | Runs (or pays for) the whole group (trust). |
+| `home_pupil` | none | A pupil who made their own account (only on an installation with self sign-up on, e.g. the UK; added Dec 20 2026). No school, no classes, no teacher, no guardian. It is the only cap in their token. Keep their settings private by default, offer no payments to them, and never link them to a school's data. Your app gets them only if the site admin ticked "Takes pupils who signed up on their own" for it. |
 
 Other roles may be added later: ignore any `r` you don't know.
 
@@ -96,6 +97,7 @@ controller, mr-salih.org the processor).
 | `pilot` | School-level pilot (e.g. until 30 June 2027) | Exactly like `active`. |
 | `none` | No agreement yet. Only staff can get here. | Staff may sign in and set up. Hide or disable pupil features with "Your school needs to sign its data agreement in UMS first." |
 | `read_only` | Agreement ended under 12 months ago | **Refuse every write server-side** (`403 school_read_only`). Reading, opening and exporting still work. Banner on every page: "Your school's agreement with mr-salih.org has ended. You can look at and download work, but not change it." |
+| `home` | A pupil who signed up on their own (`home_pupil`): no school, so no school agreement. mr-salih.org is the controller. | Normal, but no school features: no classes, teachers, rosters or school reports. |
 | missing or unknown | Older UMS | Treat as `active`. |
 
 After 12 months in `read_only`, UMS refuses sign-in (`403 school_data_expired`) and then

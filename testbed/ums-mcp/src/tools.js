@@ -120,8 +120,8 @@ export function registerTools(server, ums) {
     {}, READ, () => ums("GET", "/apps"));
 
   tool("set_app_approval", "Approve an app for schools",
-    "Puts an app on (or takes it off) the approved list schools choose from, with its purpose and the data it uses (shown on the school's downloadable list). Can also change its name, Keycloak client id and return URL prefixes.",
-    { app_code: z.string().max(50), approved: z.boolean().optional(), purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(),
+    "Puts an app on (or takes it off) the approved list schools choose from, with its purpose and the data it uses (shown on the school's downloadable list). Can also change its name, Keycloak client id and return URL prefixes, and (only where this installation has pupil self sign-up on) whether it takes pupils who signed up on their own.",
+    { app_code: z.string().max(50), approved: z.boolean().optional(), self_signup: z.boolean().optional(), purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(),
       name: z.string().max(80).optional(), keycloak_client_id: z.string().max(80).optional(), return_urls: z.array(z.string().url().max(200)).max(10).optional() },
     WRITE, ({ app_code, ...body }) => ums("PUT", `/apps/${encodeURIComponent(app_code)}`, { body }));
 

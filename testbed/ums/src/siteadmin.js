@@ -26,6 +26,7 @@
 import express from "express";
 import { pool } from "./db.js";
 import { describe, installation } from "./installation.js";
+import { pickReport } from "./selfsignup.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
 import { adminOp, WEB_VIA } from "./admin.js";
@@ -1057,6 +1058,7 @@ ${apps.map((a) => `<section class="sa-app"><h2>${esc(a.name)} <span class="lg-sm
 <p>${a.approved ? "<strong>Approved</strong>" : "Not approved"} · ${a.data_mode === "school_agreement" ? "keeps personal data under a school agreement" : "keeps no personal data"} · ${esc(a.status)} · switched on at ${a.schools_on} school${a.schools_on === 1 ? "" : "s"}</p>
 ${a.data_mode === "school_agreement" ? `<form class="kp-form" method="post" action="/admin/apps/${encodeURIComponent(a.code)}">${csrf}
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"${a.approved ? " checked" : ""}><span>Approved for schools</span></label>
+${installation().selfSignup ? `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="self_signup" value="yes"${a.self_signup ? " checked" : ""}><span>Takes pupils who signed up on their own (no school)</span></label>` : ""}
 <div class="kp-field"><label class="kp-label" for="purpose-${esc(a.code)}">Purpose</label><textarea class="kp-input" id="purpose-${esc(a.code)}" name="purpose" maxlength="500" rows="2">${esc(a.purpose ?? "")}</textarea></div>
 <div class="kp-field"><label class="kp-label" for="data-${esc(a.code)}">Data used</label><textarea class="kp-input" id="data-${esc(a.code)}" name="data_used" maxlength="1000" rows="3">${esc(a.data_used ?? "")}</textarea></div>
 <details><summary>Sign-in settings</summary>
@@ -1096,6 +1098,7 @@ siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
   if (cur?.approved && !approved && confirmFirst(req, res, { title: "Take the app off the approved list?", back: "/admin/apps", button: "Take it off",
     lines: [`Schools can no longer switch on ${cur.name}.`] })) return;
   const body = { approved, purpose: req.body.purpose ?? "", data_used: req.body.data_used ?? "" };
+  if (installation().selfSignup) body.self_signup = req.body.self_signup === "yes";
   if (typeof req.body.keycloak_client_id === "string") body.keycloak_client_id = req.body.keycloak_client_id;
   if (typeof req.body.return_urls === "string") body.return_urls = req.body.return_urls.split(/\s+/).filter(Boolean);
   try {
@@ -1166,6 +1169,7 @@ ${r.children.length ? `<h2>Children</h2><ul>${r.children.map((g) => `<li><a href
 // in the server's deploy/.env, per country, not from a page.
 siteAdmin.get("/admin/installation", handle(async (_req, res) => {
   const inst = installation();
+  const report = inst.schoolPickList ? await pickReport(pool) : null;
   page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
 <p>UMS runs once per country. Where a company-wide GDPR rule clashes with a country's installation, it is switched on or off here for the whole installation, never per school.
 These are set in the server's settings file (<code>deploy/.env</code>), so changing one is a redeploy.</p>
@@ -1173,7 +1177,12 @@ ${facts([["Installation", esc(inst.name === "uk" ? "United Kingdom (uk)" : inst.
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Switch</th><th scope="col">Here</th><th scope="col">GDPR rule</th><th scope="col">Setting</th></tr></thead><tbody>
 ${describe(inst).map(([label, value, keys, rule]) => `<tr><td>${esc(label)}</td><td>${esc(value)}</td><td>${esc(rule)}</td><td><code>${esc(keys)}</code></td></tr>`).join("")}
 </tbody></table></div>
-<p class="lg-small">Pupil self sign-up, parent home accounts and the school pick-list are switches only for now: those parts of UMS are still to be built.</p>` });
+<p class="lg-small">Parent home accounts are a switch only for now: that part of UMS is still to be built. Pupil self sign-up (<code>/signup/self</code>) and the school pick-list work where switched on; apps take self-signed-up pupils only once ticked on the <a href="/admin/apps">Apps</a> page.</p>
+${report ? `<h2 id="school-picks">Schools chosen by pupils who signed up alone</h2>
+<p>Only counts, and only for schools that ${report.min} or more pupils chose (GDPR rule 18). Nothing here says who chose them. We contact the school, never the pupils.</p>
+${report.schools.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">School</th><th scope="col">Town</th><th scope="col">List id</th><th scope="col">Pupils</th></tr></thead><tbody>
+${report.schools.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.town ?? "")}</td><td><code>${esc(r.ref)}</code></td><td>${r.pupils}</td></tr>`).join("")}
+</tbody></table></div>` : `<p>No school has ${report.min} or more yet.</p>`}` : ""}` });
 }));
 
 // --- audit log ------------------------------------------------------------------

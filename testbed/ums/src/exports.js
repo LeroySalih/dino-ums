@@ -81,6 +81,8 @@ export async function selfExport(db, accountId) {
                                 from activity_event where person_id in (${mine}) order by occurred_at`, [accountId]),
     apps: await rows(db, `select app_code, status, granted_at from app_access where account_id = $1`, [accountId]),
     legal_acceptances: await rows(db, `select document, version, accepted_at from legal_acceptance where account_id = $1 order by accepted_at`, [accountId]),
+    // A self-signed-up pupil's optional school (GDPR rule 18).
+    school_pick: (await rows(db, `select d.name, d.town, p.picked_at from school_pick p join school_directory d on d.id = p.directory_id where p.account_id = $1`, [accountId]))[0] ?? null,
   };
 }
 

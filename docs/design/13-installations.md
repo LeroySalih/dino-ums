@@ -37,9 +37,16 @@ before the switches.
   health check and rolls back, so a server or backup target in the wrong
   country can't go live by mistake. (Leroy still declares them: UMS can't see
   where its own server is.)
-- **Self sign-up, its minimum age, parent home accounts and the pick-list:**
-  switches only for now. Those parts of UMS are GDPR days 6 and 7; they will
-  read these switches and stay closed where a switch is off.
+- **Self sign-up on:** pupils of at least `UMS_SELF_SIGNUP_MIN_AGE` can make
+  an account on their own at `/signup/self`, with no school or class
+  ([14-self-sign-up.md](14-self-sign-up.md)). Off: those pages answer 404,
+  the sign-up start page doesn't mention them, and any home account already
+  made can't get a context token (`403 self_signup_off`).
+- **School pick-list on** (only matters with self sign-up on): a
+  self-signed-up pupil may choose their school from a loaded list, and
+  change or remove it, at `/account/school`; site admin sees counts for
+  schools with 10 or more. Off: no page, no question, no report.
+- **Parent home accounts:** a switch only for now (not built yet).
 
 Apps can read the switches (not the hosting details) from
 `GET /v1/installation`, with no sign-in. Site admins see them all at
