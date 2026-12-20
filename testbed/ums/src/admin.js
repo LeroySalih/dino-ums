@@ -31,6 +31,7 @@ import { newJoinCode, settleJoin } from "./classes.js";
 import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { addSchoolRole, isRoleKey, renameSchoolRole, requireSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles, SCHOOL_ROLES } from "./schoolroles.js";
 import { approveAppScopes, removeFieldGroup, schoolAccess, setAccessMode, setAccessRules, setAppScopes, setFieldGroup } from "./access.js";
+import { installation } from "./installation.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
 
 const kc = config.keycloak;
@@ -88,6 +89,12 @@ function date(v, name) {
 
 async function adminAuth(req, _res, next) {
   try {
+    // GDPR rule 24: an installation can switch the connector off for its
+    // data (the UK's live installation does). Refused before the token is
+    // even read, so nothing reaches Claude.
+    if (!installation().adminConnector) {
+      throw fail(403, "admin_connector_off", "The admin connector is switched off for this installation (UMS_ADMIN_CONNECTOR)");
+    }
     const h = req.headers.authorization ?? "";
     if (!h.startsWith("Bearer ")) throw fail(401, "no_token", "Bearer token required");
     let payload;

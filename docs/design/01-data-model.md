@@ -34,8 +34,7 @@ create table account (
   email            citext unique,            -- null for username+PIN pupils
   username         citext unique,            -- set for teacher-made pupil logins
   display_name     text,                     -- the account's own default name
-  birth_year_month date,                     -- first of month; only for self-signup age gate
-  country_code     char(2),                  -- ISO 3166-1, drives the age gate
+  country_code     char(2),                  -- ISO 3166-1
   locale           text not null default 'en',
   status           text not null default 'active'
                    check (status in ('active','pending_consent','suspended','deleted')),
@@ -47,7 +46,10 @@ create table account (
 
 - Names that schools see live on `person`, not here, so each group controls
   its own record and deleting a group's data does not touch other groups.
-- `birth_year_month` is kept only as precise as the age gate needs.
+- **No birth year, month or date of birth** (GDPR design rule 2, Leroy, Dec 20
+  2026; migration 025 dropped `birth_year_month`). Apps ask for a year group
+  instead. A self sign-up age check (where an installation allows it, see
+  13-installations.md) checks an age without storing it.
 
 ### person
 
@@ -352,6 +354,10 @@ apps get a `class.transferred` webhook with `person_map` to re-key that class's
 history. (Open question 1 asks whether that second case is worth supporting.)
 
 ## 4. Pupil self-signup and consent
+
+> Not built. Whether an installation allows self sign-up at all, and from what
+> age, is now an installation switch (13-installations.md), not a row per
+> country. The table below was made in migration 007 and is unused.
 
 ### country_consent_rule
 

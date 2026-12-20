@@ -225,9 +225,9 @@ export async function startKeycloak(res, { kind, app, returnTo, country, via, in
   const verifier = b64url(randomBytes(32));
   const nonce = b64url(randomBytes(16));
   const s = (await pool.query(
-    `insert into signup_session (kind, app_code, return_to, country_code, birth_year_month, pkce_verifier, nonce, invitation_id, join_code, legal_versions, client_ip, next_path)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id`,
-    [kind, app?.code ?? null, returnTo ?? null, country ?? null, null, verifier, nonce, invitation?.id ?? null, joinCode ?? null,
+    `insert into signup_session (kind, app_code, return_to, country_code, pkce_verifier, nonce, invitation_id, join_code, legal_versions, client_ip, next_path)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
+    [kind, app?.code ?? null, returnTo ?? null, country ?? null, verifier, nonce, invitation?.id ?? null, joinCode ?? null,
      legalVersions ? JSON.stringify(legalVersions) : null, ip, kind === "web" ? safeNext(nextPath) : null])).rows[0];
   // Sign-ups use Keycloak's registration page; "sign in instead" (and finishing
   // for someone already signed in) uses the normal sign-in page.
