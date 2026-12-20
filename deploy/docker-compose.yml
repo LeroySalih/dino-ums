@@ -120,6 +120,7 @@ services:
       PADDLE_CLIENT_TOKEN: ${PADDLE_CLIENT_TOKEN:-}
       UMS_TRIAL_PLAN: ${UMS_TRIAL_PLAN:-school}
       UMS_TRIAL_DAYS: ${UMS_TRIAL_DAYS:-7}
+      UMS_FIELD_KEYS: ${UMS_FIELD_KEYS:-}
     volumes:
       - ums-data:/app/data          # the context-token signing key; backed up nightly
     depends_on:

@@ -84,7 +84,8 @@ test("the account page shows each school once, with its status (pilot, verified,
     const html = await (await fetch(`http://127.0.0.1:${server.address().port}/account`, { headers: { cookie: `ums_web=${token}` } })).text();
     assert.match(html, /School admin, Teacher/);
     assert.match(html, /Status: Pilot · verified · data agreement in force/);
-    assert.equal(html.split(t.school.name).length - 1, 2, "school named once in the list (plus the export button)");
+    const main = html.slice(html.indexOf("<main"));
+    assert.equal(main.split(t.school.name).length - 1, 2, "school named once in the list (plus the export button)");
   } finally {
     server.close();
   }

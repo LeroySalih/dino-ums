@@ -10,6 +10,7 @@
 //
 // UMS holds rosters and activity summaries. Work kept in an app (lessons,
 // files, marks) is exported from that app.
+import { exportDetails } from "./access.js";
 import { createHash, randomBytes } from "node:crypto";
 import { config } from "./config.js";
 import { audit } from "./people.js";
@@ -39,6 +40,7 @@ export async function schoolExport(db, groupId) {
     people: await rows(db, `select p.id, p.given_name, p.family_name, p.external_ref, p.status, p.created_at, a.email, a.username
                               from person p join account a on a.id = p.account_id where p.group_id = $1 order by p.family_name, p.given_name`, [groupId]),
     memberships: await rows(db, `select person_id, school_id, role, status, year_group, pupil_code, started_at, ended_at from membership where person_id in (${people})`, [groupId]),
+    pupil_details: await exportDetails(db, groupId),
     group_roles: await rows(db, `select person_id, role from group_role where person_id in (${people})`, [groupId]),
     classes: await rows(db, `select id, school_id, name, code, subject, year_group, academic_year, status from class where group_id = $1 order by code, name`, [groupId]),
     class_members: await rows(db, `select cm.class_id, cm.person_id, cm.role, cm.status, cm.joined_at, cm.left_at

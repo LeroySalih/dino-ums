@@ -232,11 +232,13 @@ test("a test school copies the real school's roles: its own roles, names and arc
 test("the school admin's page: add, rename, archive (asks first) and restore", async () => {
   const t = await school();
   const admin = await session(t.people.school_admin.account);
-  const page = await get(`/school/${t.school.id}`, admin);
+  const page = await get(`/school/${t.school.id}?section=roles`, admin);
   assert.match(page, /<h2 id="roles">Roles<\/h2>/);
-  assert.equal((await post(`/school/${t.school.id}/roles/add`, admin, [["label", "Exams officer"]])).status, 303);
+  const added = await post(`/school/${t.school.id}/roles/add`, admin, [["label", "Exams officer"]]);
+  assert.equal(added.status, 303);
+  assert.equal(added.headers.get("location"), `/school/${t.school.id}?section=roles&done=role_added`, "back to the roles section");
   assert.equal((await post(`/school/${t.school.id}/roles/technician/rename`, admin, [["label", "Lab technician"]])).status, 303);
-  assert.match(await get(`/school/${t.school.id}`, admin), /value="Lab technician"/);
+  assert.match(await get(`/school/${t.school.id}?section=roles`, admin), /value="Lab technician"/);
   const ask = await post(`/school/${t.school.id}/roles/technician/archive`, admin, []);
   assert.match(await ask.text(), /Archive Lab technician: 1 person loses it/);
   assert.equal(await status(t.people.technician.personId, t.school.id, "technician"), "active");

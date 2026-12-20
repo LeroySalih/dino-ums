@@ -25,7 +25,7 @@
 // these pages have; the Claude connector can't (see webOnly in src/admin.js).
 import express from "express";
 import { pool } from "./db.js";
-import { shell } from "./legal.js";
+import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
 import { adminOp, WEB_VIA } from "./admin.js";
 import { audit } from "./people.js";
@@ -114,9 +114,16 @@ const DATA = { active: "In force", pilot: "None (pilot)", none: "None", read_onl
 export const siteAdmin = express.Router();
 siteAdmin.use("/admin", express.urlencoded({ extended: false, limit: "16kb" }));
 
-const nav = `<nav class="sa-nav" aria-label="Site admin"><a href="/admin">Schools</a><a href="/admin/apps">Apps</a><a href="/admin/people">People</a><a href="/admin/audit">Audit log</a></nav>`;
-const page = (res, { title, body, status = 200 }) =>
-  shell(res, { title: `${title} · Site admin`, signedIn: true, wide: true, status, body: `<article class="lg-doc sa">${nav}${body}</article>` });
+// Every page is in the admin frame: the left menu has Schools, Apps, People and
+// Audit log (src/adminshell.js, Dec 19 2026). `sub` lists a page's own parts
+// (a school's tabs) under its menu item.
+// Pages inside a school (a class, a person, a check page) show that school's
+// tabs too, with the tab they belong to marked (res.locals.school, set below).
+const page = (res, { title, body, status = 200, sub = null, subLabel, subTitle }) => {
+  const sc = res.locals.school;
+  if (!sub && sc) ({ sub, subLabel, subTitle } = { sub: schoolSub(sc.base, sc.tab), subLabel: `${sc.name}: sections`, subTitle: sc.name });
+  return adminShell(res, { title: `${title} · Site admin`, status, menu: res.locals.menu, path: res.locals.path, sub, subLabel, subTitle, body: `<article class="lg-doc sa">${body}</article>` });
+};
 const csrfField = (req) => `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
 const notice = (text, kind = "success") => (text ? `<p class="kp-alert kp-alert-${kind}" role="status">${esc(text)}</p>` : "");
 
@@ -131,9 +138,16 @@ async function siteAdminOnly(req, res, next) {
     const s = await readWebSession(pool, req);
     if (!s) return res.redirect(303, `/account/sign-in?next=${encodeURIComponent(req.originalUrl)}`);
     req.web = s;
+    res.locals.menu = await menuFor(pool, s.account);
+    res.locals.path = req.originalUrl;
+    const inSchool = /^\/admin\/schools\/([0-9a-f-]{36})\/([^?]+)/i.exec(req.originalUrl);
+    if (inSchool && UUID.test(inSchool[1]) && s.account.is_platform_admin) {
+      const name = (await pool.query(`select name from school where id = $1`, [inSchool[1]])).rows[0]?.name;
+      if (name) res.locals.school = { base: `/admin/schools/${inSchool[1]}`, name, tab: tabForPath(inSchool[2]) };
+    }
     if (!s.account.is_platform_admin) {
       await audit(pool, { actorAccount: s.account.id, via: WEB_VIA, action: "admin.auth", outcome: "refused", after: { reason: "not_platform_admin", path: req.path } });
-      return shell(res, { status: 403, signedIn: true, title: "Site admins only", body: `<article class="lg-doc"><h1 class="lg-h1">Site admins only</h1>
+      return adminShell(res, { status: 403, menu: res.locals.menu, path: req.originalUrl, title: "Site admins only", body: `<article class="lg-doc"><h1 class="lg-h1">Site admins only</h1>
 <p>This part of mr-salih.org is for its site admins.</p><p><a class="kp-btn kp-primary lg-inline-btn" href="/account">My account</a></p></article>` });
     }
     if (req.method === "POST" && req.body?.csrf !== s.csrf) return problem(res, { status: 403, title: "Try again", text: "This form is out of date. Go back, reload the page and try again." });
@@ -244,8 +258,8 @@ const DONE = {
   membership: "Membership changed.", role_given: "Role added.", member_added: "Added to the class.", join_approved: "Let into the class.", join_rejected: "Request turned down.", member_removed: "Taken out of the class.",
 };
 const JOIN = { open: "Open (teacher still approves)", approval: "Teacher approves each pupil", closed: "Closed: no new pupils" };
-const tabNav = (base, active) => `<nav class="sa-tabs" aria-label="School sections">${TABS.map(([k, label]) =>
-  `<a href="${base}?tab=${k}"${k === active ? ` aria-current="page" class="is-active"` : ""}>${esc(label)}</a>`).join("")}</nav>`;
+/** The school's tabs, for the left menu under Schools (they were a row of tabs on the page until Dec 19 2026). */
+const schoolSub = (base, active) => TABS.map(([k, label]) => ({ href: `${base}?tab=${k}`, label, current: k === active }));
 const copyBtn = (text, label = "Copy link") => `<button class="kp-btn kp-secondary sa-icon-btn" type="button" data-copy="${esc(text)}" data-copied-icon="${esc(svg("check"))}" aria-label="${esc(label)}" title="${esc(label)}" hidden>${svg("copy")}</button>`;
 /** The class's join link for pupils, with a copy button, and why it may not work. */
 function joinLinkBox(c) {
@@ -281,18 +295,18 @@ siteAdmin.get("/admin/schools/:id", handle(async (req, res) => {
   const body = await TAB_BODY[tab](ctx);
   page(res, { title: s.name, body: `<p class="lg-small"><a href="/admin">All schools</a></p>
 <h1 class="lg-h1">${esc(s.name)}</h1>
-<p class="lg-meta">${esc(statusOf({ ...s, data_agreement: { state: ag.state, is_interim: ag.current?.is_interim, read_only_until: ag.read_only_until } }))}</p>
-<p>Code <code>${esc(s.short_code)}</code> · ${esc(s.city ?? "")}${s.city ? ", " : ""}${esc(s.country_code)} · ${s.classes} classes · ${esc(members)}${s.pending_members ? ` · ${s.pending_members} waiting for approval` : ""}
-<br><span class="lg-small">School id ${esc(s.id)} · group ${esc(s.group_id)}${s.schools_in_group > 1 ? ` (${esc(s.group_name)}, ${s.schools_in_group} schools)` : ""}</span></p>
+${statusBadges(statusOf({ ...s, data_agreement: { state: ag.state, is_interim: ag.current?.is_interim, read_only_until: ag.read_only_until } }))}
+${facts([["Code", `<code>${esc(s.short_code)}</code>`], ["Place", `${esc(s.city ?? "")}${s.city ? ", " : ""}${esc(s.country_code)}`], ["Classes", String(s.classes)],
+  ["Members", `${esc(members)}${s.pending_members ? `, <strong>${s.pending_members} waiting for approval</strong>` : ""}`],
+  ["School id", `<code>${esc(s.id)}</code>`], ["Group", `<code>${esc(s.group_id)}</code>${s.schools_in_group > 1 ? ` (${esc(s.group_name)}, ${s.schools_in_group} schools)` : ""}`]])}
 ${s.status === "archived" ? `<div class="kp-alert kp-alert-warning sa-archived-note" role="status"><p><strong>Archived ${day(s.archived_at)}.</strong>
 Its classes are disabled and its members can't use it${s.archive_note ? `. Note: ${esc(s.archive_note)}` : ""}.
 ${plural(s.classes_archived_with_school, "class", "classes")} and ${plural(s.members_archived_with_school, "membership")} come back if you unarchive it.</p>
 ${archiveButton(req, s, base)}</div>` : ""}
-${tabNav(base, tab)}
 <section class="sa-panel" aria-label="${esc(TABS.find(([k]) => k === tab)[1])}">
 ${notice(done)}
 ${body}
-</section>` });
+</section>`, sub: schoolSub(base, tab), subLabel: `${s.name}: sections`, subTitle: s.name });
 }));
 
 const TAB_BODY = {
@@ -594,8 +608,9 @@ siteAdmin.get("/admin/schools/:id/classes/:cid", handle(async (req, res) => {
 <h1 class="lg-h1">${esc(classLabel(c))}</h1>
 ${notice(DONE[req.query.done])}
 ${joinLinkBox(c)}
-<p>${c.status === "active" ? "Active" : "<strong>Disabled</strong>"} · ${count("teacher")} teachers, ${count("pupil")} pupils · <a href="${base}?tab=members&amp;class=${c.id}">Members</a>${c.status === "active" ? ` · <a href="${here}/import">Import pupils from another class</a>` : ""}
-<br><span class="lg-small">Class id ${esc(c.id)}</span></p>
+${facts([["Status", c.status === "active" ? "Active" : "<strong>Disabled</strong>"], ["Teachers", String(count("teacher"))], ["Pupils", String(count("pupil"))],
+  ["Members", `<a href="${base}?tab=members&amp;class=${c.id}">Members</a>${c.status === "active" ? ` · <a href="${here}/import">Import pupils from another class</a>` : ""}`],
+  ["Class id", `<code>${esc(c.id)}</code>`]])}
 <h2>Details</h2>
 <form class="kp-form" method="post" action="${here}">${csrf}
 ${classFields(c)}
@@ -752,7 +767,9 @@ siteAdmin.get("/admin/schools/:id/users/:pid", handle(async (req, res) => {
   page(res, { title: p.name, body: `<p class="lg-small"><a href="${base}?tab=users">${esc(schoolLabel)}: users</a></p>
 <h1 class="lg-h1">${esc(p.name)}</h1>
 ${notice(DONE[req.query.done])}
-<p><code>${esc(p.person_id)}</code> · ${esc(p.status)} · added ${day(p.created_at)} · <a href="/admin/people/${p.person_id}">Everything about this person</a></p>
+${facts([["Person id", `<code>${esc(p.person_id)}</code>`], ["Status", esc(p.status)], ["Added", day(p.created_at)],
+  ["Roles here", esc(here.map((m) => `${m.role_name ?? ROLE[m.role] ?? m.role}${m.status !== "active" ? ` (${m.status})` : ""}`).join(", ") || "None")],
+  ["More", `<a href="/admin/people/${p.person_id}">Everything about this person</a>`]])}
 ${signInSection(login, { isPlatformAdmin: p.is_platform_admin, groups: p.groups_for_this_account })}
 ${!here.length ? `<p class="kp-alert kp-alert-warning">This person has no role at ${esc(schoolLabel)}.</p>` : ""}
 

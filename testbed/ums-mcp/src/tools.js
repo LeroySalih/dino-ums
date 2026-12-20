@@ -181,6 +181,45 @@ export function registerTools(server, ums) {
       confirm: z.boolean().optional().describe("true to save a list that archives roles; leave out to preview") },
     DESTRUCTIVE, (a) => ums("PUT", `/schools/${a.school_id}/roles`, { body: { roles: a.roles, confirm: a.confirm === true } }));
 
+  // --- pupil data access rules (Leroy, Dec 17 2026) ----------------------------------
+
+  const ACTIONS = z.array(z.enum(["create", "read", "update", "delete"])).min(1).max(4);
+  const GROUP = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).describe("A field group key, e.g. basic, academic, sensitive");
+  const SCOPES = z.array(z.object({ field_group: GROUP, actions: ACTIONS })).max(40);
+
+  tool("get_access_rules", "A school's pupil data access rules",
+    "The school's access rules switch (off = today's behaviour, shadow = UMS logs where the rules would differ but answers as today, on = rules apply), the pupil fields UMS holds, the school's field groups and their fields, its rules (role + reach own_classes/school + field group + actions; deny by default), and for each app the scopes it asked for, what the school approved, and whether a request is waiting.",
+    { school_id: id("School") }, READ, (a) => ums("GET", `/schools/${a.school_id}/access`));
+
+  tool("set_access_mode", "Switch a school's access rules off, shadow or on",
+    "off = today's behaviour; shadow = UMS works out the new answer and logs only ids and field names where it differs, still answering as today; on = apps get only what the rules and the school's approval for the app allow, other fields come back as \"restricted\". Confirm with the user first.",
+    { school_id: id("School"), mode: z.enum(["off", "shadow", "on"]) },
+    WRITE, (a) => ums("PUT", `/schools/${a.school_id}/access/mode`, { body: { mode: a.mode } }));
+
+  tool("set_access_rules", "Replace a school's access rules",
+    "Replaces ALL the school's rules with the list given (read get_access_rules first and send the whole list back with your change). Each rule: a role the school has, reach (own_classes = pupils in classes the person is in; school = every pupil there), a field group, and actions. Several rules for one person add together. An empty list means nobody gets any pupil fields once the school is on. Confirm with the user first.",
+    { school_id: id("School"), rules: z.array(z.object({ role: ROLEKEY, reach: z.enum(["own_classes", "school"]), field_group: GROUP, actions: ACTIONS })).max(200) },
+    WRITE, (a) => ums("PUT", `/schools/${a.school_id}/access/rules`, { body: { rules: a.rules } }));
+
+  tool("set_field_group", "Create or change a school's field group",
+    "Sets which pupil fields are in one of the school's field groups (creates it if new, label needed then). A field in no group can't be reached by any rule. Confirm with the user first.",
+    { school_id: id("School"), key: GROUP, label: z.string().max(60).optional(), fields: z.array(z.string()).max(100).describe("Pupil field keys from get_access_rules") },
+    WRITE, (a) => ums("PUT", `/schools/${a.school_id}/access/field-groups/${a.key}`, { body: { label: a.label, fields: a.fields } }));
+
+  tool("remove_field_group", "Remove a school's own field group",
+    "Removes a field group the school added, with the rules and app approvals that name it. The standard groups (basic, academic, sensitive) can't be removed. Confirm with the user first.",
+    { school_id: id("School"), key: GROUP }, DESTRUCTIVE, (a) => ums("DELETE", `/schools/${a.school_id}/access/field-groups/${a.key}`));
+
+  tool("set_app_scopes", "Set the scopes an app asks for",
+    "Replaces what an app asks schools for: field groups and actions. Approvals already given stay as they were; anything new waits for each school's approval (approve_app_scopes). Confirm with the user first.",
+    { app: z.string().min(1).max(60).describe("App code from list_apps"), scopes: SCOPES },
+    WRITE, (a) => ums("PUT", `/apps/${encodeURIComponent(a.app)}/scopes`, { body: { scopes: a.scopes } }));
+
+  tool("approve_app_scopes", "Approve an app's scopes for a school",
+    "Replaces what the school has approved for an app (never more than the app asked for). Once the school is on, the app gets only the overlap of the signed-in person's rules and this approval. The school admin normally decides this; confirm with the user first.",
+    { school_id: id("School"), app: z.string().min(1).max(60), scopes: SCOPES },
+    WRITE, (a) => ums("PUT", `/schools/${a.school_id}/access/apps/${encodeURIComponent(a.app)}`, { body: { scopes: a.scopes } }));
+
   // --- staff invitations ----------------------------------------------------------
 
   tool("invite_to_school", "Invite staff to a school",

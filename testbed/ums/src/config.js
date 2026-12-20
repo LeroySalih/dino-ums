@@ -10,6 +10,10 @@ export const config = {
   contextTokenSeconds: Number(env("UMS_CONTEXT_TOKEN_SECONDS", 900)),
   // Above this many classes, a teacher's cap says "classes": "*" (ask the API).
   capClassLimit: Number(env("UMS_CAP_CLASS_LIMIT", 50)),
+  // Keys for encrypted pupil fields (src/fieldcrypt.js): "kid:base64key,..."
+  // with 32-byte keys, newest first. Kept outside the database. Unset = no
+  // encrypted field can be written or read (UMS refuses).
+  fieldKeys: env("UMS_FIELD_KEYS", ""),
   keycloak: {
     // The browser-facing URL (the token issuer) and the one UMS uses to reach
     // Keycloak. They differ inside docker compose.
