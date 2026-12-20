@@ -32,6 +32,8 @@ import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { addSchoolRole, isRoleKey, renameSchoolRole, requireSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles, SCHOOL_ROLES } from "./schoolroles.js";
 import { approveAppScopes, removeFieldGroup, schoolAccess, setAccessMode, setAccessRules, setAppScopes, setFieldGroup } from "./access.js";
 import { installation } from "./installation.js";
+import { checkLogin } from "./canary.js";
+import { adminLoginProblem, usedTwoStep } from "./adminlogin.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
 
 const kc = config.keycloak;
@@ -103,6 +105,7 @@ async function adminAuth(req, _res, next) {
     } catch (e) {
       throw fail(401, "bad_token", e.message);
     }
+    await checkLogin(payload.sub, `admin ${req.method} ${req.path}`, req.ip);
     if (!config.admin.clients.includes(payload.azp)) throw fail(403, "unknown_client", `client ${payload.azp} may not use the admin API`);
     const acc = (await query(`select id, status, is_platform_admin from account where keycloak_sub = $1`, [payload.sub])).rows[0];
     if (!acc) throw fail(403, "no_account", "Signed in, but UMS has no account for this user");
@@ -110,6 +113,11 @@ async function adminAuth(req, _res, next) {
       await audit(pool, { actorAccount: acc.id, capacity: null, via: VIA, action: "admin.auth", outcome: "refused",
         after: { reason: acc.status !== "active" ? `account_${acc.status}` : "not_platform_admin", path: req.path } });
       throw fail(403, "forbidden", "Only an active platform admin can use the admin API");
+    }
+    const login = await adminLoginProblem(pool, acc, { twoStep: usedTwoStep(payload) });
+    if (login) {
+      await audit(pool, { actorAccount: acc.id, capacity: null, via: VIA, action: "admin.auth", outcome: "refused", after: { reason: login.code, path: req.path } });
+      throw fail(403, login.code, login.text);
     }
     req.adminAccountId = acc.id;
     next();

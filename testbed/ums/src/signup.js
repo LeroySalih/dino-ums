@@ -32,6 +32,8 @@ import { requirePupilData } from "./agreements.js";
 import { schoolOpen } from "./pilot.js";
 import { appForClient } from "./apps.js";
 import { withArticle } from "./schoolroles.js";
+import { checkLogin } from "./canary.js";
+import { usedTwoStep } from "./adminlogin.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -347,6 +349,7 @@ signup.get("/callback", async (req, res) => {
   const tokens = await exchangeCode(String(req.query.code ?? ""), session.pkce_verifier);
   const { payload } = await jwtVerify(tokens.id_token, kcJwks, { issuer: kcIssuer, audience: kc.signupClientId });
   if (payload.nonce !== session.nonce) throw fail(400, "bad_nonce", "Sign-up check failed");
+  await checkLogin(payload.sub, `sign-in callback (${session.kind})`, req.ip);
   await pool.query(`update signup_session set completed_at = now() where id = $1`, [session.id]);
   res.clearCookie(COOKIE, { path: "/signup" });
 
@@ -355,7 +358,7 @@ signup.get("/callback", async (req, res) => {
     const acc = (await pool.query(`select id, status from account where keycloak_sub = $1`, [payload.sub])).rows[0];
     if (!acc || acc.status !== "active") return messagePage(res, { status: 403, title: "No account here",
       text: "That sign-in has no mr-salih.org school account, or it can't be used right now." });
-    await createWebSession(pool, res, { accountId: acc.id, ip: req.ip, kcSid: payload.sid ?? null });
+    await createWebSession(pool, res, { accountId: acc.id, ip: req.ip, kcSid: payload.sid ?? null, twoStep: usedTwoStep(payload) });
     return res.redirect(303, safeNext(session.next_path));
   }
 
@@ -619,7 +622,7 @@ signup.post("/join/:code", async (req, res) => {
       given: form.given_name, family: form.family_name, appCode: c.app?.code ?? null, schoolId });
     classJoinedPage(res, { app: c.app, returnTo: c.returnTo ?? c.app?.return_urls?.[0] ?? null, joined, login: joined.login });
   } catch (e) {
-    if (e.code === "login_taken" || e.code === "no_such_class") return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: e.message, form });
+    if (e.code === "login_taken" || e.code === "no_such_class" || e.code === "password_refused") return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: e.message, form });
     if (/keycloak create user .*: 400/.test(e.message)) return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: "That password isn't allowed. Try a longer one.", form });
     throw e;
   }
