@@ -22,6 +22,7 @@ Replace `<app>` with your app's name.
 | 403 | `school_data_expired` | Agreement ended over 12 months ago | "Your school's account has closed." |
 | 403 | `school_agreement_required` | No agreement yet; pupils and parents can't sign in | "Your school hasn't finished setting up yet. Ask your teacher." |
 | 403 | `app_not_enabled` | The school hasn't switched your app on | "Your school hasn't switched on <app> yet. Ask your school admin." |
+| 403 | `parent_access_off` | A parent whose children's schools have all switched parent access off | "Your child's school has switched off parent access." |
 | 403 | `app_access_pending` | App needs approval and hasn't given it | "<app> hasn't let your account in yet." |
 | 403 | `app_access_revoked` | Access was taken away | "<app> no longer lets your account in." |
 

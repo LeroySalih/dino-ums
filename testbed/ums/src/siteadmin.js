@@ -35,6 +35,7 @@ import { isPlaceholderVersion } from "./agreements.js";
 import { isSchoolOpen } from "./pilot.js";
 import { joinUrl } from "./classes.js";
 import { isRoleKey, previewLines } from "./schoolroles.js";
+import { SETTINGS } from "./schoolsettings.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -241,7 +242,7 @@ ${schools.map((s) => `<tr${s.status === "archived" ? ` class="sa-archived"` : ""
 // The school page is in tabs (Leroy, Dec 6 2026): ?tab=<key>. Each tab is its
 // own page load, so it works without scripts and each change comes back to it.
 const TABS = [
-  ["school", "School"], ["agreement", "Data agreement"], ["licences", "Licences"], ["apps", "Apps"],
+  ["school", "School"], ["agreement", "Data agreement"], ["settings", "Settings and breach contact"], ["licences", "Licences"], ["apps", "Apps"],
   ["roles", "Roles"], ["staff", "Staff invitations"], ["classes", "Classes"], ["users", "Users"], ["members", "Class membership"],
 ];
 const TAB_KEYS = new Set(TABS.map(([k]) => k));
@@ -311,6 +312,22 @@ ${body}
 }));
 
 const TAB_BODY = {
+  // GDPR day 3 (src/schoolsettings.js): read-only here, because only the school changes these.
+  settings: async ({ req, r }) => {
+    const b = (await op(req, "admin.read.breach_contact", { params: { id: r.school.id } })).breach_contact;
+    const v = r.settings;
+    const parts = [["pupils", "Pupils"], ["parents", "Parents"], ["data_use", "Data use"]];
+    return `<h2>Settings</h2>
+<p>The school's admins set these on their school page. Site admins can't change them.</p>
+${facts(parts.map(([p, label]) => [label, SETTINGS.filter((x) => x.part === p).map((x) => `${esc(x.label)}: <strong>${v[x.key] ? "on" : "off"}</strong>`).join("<br>")]))}
+<h2>Breach contact</h2>
+<p>Who to tell within 24 hours if this school's data is in a breach.</p>
+${facts([["Contact", b.contact === "person" ? esc(b.people[0]?.name ?? "") : `School admins${b.people.length ? `: ${esc(b.people.map((p) => p.name).join(", "))}` : " (<strong>none yet</strong>)"}`],
+  ...(b.chosen_has_left ? [["Note", "<strong>The chosen person has left; the school admins are the contact.</strong>"]] : []),
+  ["Email to", b.recipients.length ? b.recipients.map((x) => `<a href="mailto:${esc(x.email)}">${esc(x.email)}</a>`).join(", ") : "<strong>no address</strong>"],
+  ["Alert by", b.method === "email_and_phone" ? `Email and a phone call to ${esc(b.phone)}` : "Email"]])}`;
+  },
+
   school: ({ s, base, csrf }) => {
     const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
     return `<h2>Verification</h2>

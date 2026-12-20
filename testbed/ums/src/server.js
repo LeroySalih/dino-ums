@@ -28,6 +28,7 @@ import { requestTeacherExport, selfExport } from "./exports.js";
 import { schoolOpen } from "./pilot.js";
 import { archivedOnly, cutOffByArchive } from "./archive.js";
 import { appForClient } from "./apps.js";
+import { parentAccessBlocked, settingsForPerson } from "./schoolsettings.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
 import { myAccess, rosterThroughRules, setPupilField } from "./access.js";
@@ -268,6 +269,9 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
     `select 1 from membership where person_id = $1 and status = 'active' and role <> 'pupil'
      union all select 1 from group_role where person_id = $1 limit 1`, [person.id])).rowCount > 0;
   if (!staff && dataState.state === "none") await requirePupilData(pool, groupId);
+  // A parent whose children's schools have all switched parent access off
+  // (GDPR rule 11, src/schoolsettings.js) has nothing to sign in to.
+  if (!staff && await parentAccessBlocked(pool, person.id)) throw fail(403, "parent_access_off", "Your child's school has switched parent access off");
   // Only apps the school has switched on (Leroy, Dec 5 2026).
   if (!(await appEnabledFor(pool, person.id, req.app_code))) throw fail(403, "app_not_enabled", "Your school has not switched this app on");
 
@@ -338,6 +342,12 @@ app.get("/v1/me/access", contextAuth, async (req, res) => {
   res.set("Cache-Control", "no-store").json({ app: req.ctx.aud, schools: await myAccess(pool, { personId: req.ctx.sub, appCode: req.ctx.aud }) });
 });
 
+// The school's privacy, parent and data-use settings (GDPR rules 5, 8, 11;
+// src/schoolsettings.js). Apps must not offer what is off. Re-read at renewal.
+app.get("/v1/me/school-settings", contextAuth, async (req, res) => {
+  res.set("Cache-Control", "no-store").json({ schools: await settingsForPerson(pool, { personId: req.ctx.sub, groupId: req.ctx.grp }) });
+});
+
 app.get("/v1/me/children", contextAuth, async (req, res) => {
   const rows = (await query(
     `select p.id as person_id, p.given_name, p.family_name, g.relationship, g.can_view_progress,
@@ -345,7 +355,8 @@ app.get("/v1/me/children", contextAuth, async (req, res) => {
                         from class_member cm join class c on c.id = cm.class_id
                        where cm.person_id = p.id and cm.role = 'pupil' and cm.status = 'active' and c.status = 'active'), '[]') as classes
        from guardianship g join person p on p.id = g.pupil_person_id
-      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' order by p.given_name`, [req.ctx.sub])).rows;
+      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and parent_access_allowed(p.id)
+      order by p.given_name`, [req.ctx.sub])).rows;
   res.json({ children: rows });
 });
 

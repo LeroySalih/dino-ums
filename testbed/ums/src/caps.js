@@ -7,7 +7,11 @@ export async function capsFor(db, personId) {
 
   const memberships = (await db.query(
     `select m.role, m.school_id, school_role_label(m.school_id, m.role) as label
-       from membership m where m.person_id = $1 and m.status = 'active' order by m.role`,
+       from membership m join school s on s.id = m.school_id
+      where m.person_id = $1 and m.status = 'active'
+        -- A school that has switched parent access off (GDPR rule 11) gives its parents nothing.
+        and (m.role <> 'guardian' or s.parent_access)
+      order by m.role`,
     [personId])).rows;
 
   for (const m of memberships) {
@@ -27,7 +31,7 @@ export async function capsFor(db, personId) {
 
   const pupils = (await db.query(
     `select g.pupil_person_id from guardianship g join person p on p.id = g.pupil_person_id
-      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active'`, [personId])).rows.map((r) => r.pupil_person_id);
+      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and parent_access_allowed(p.id)`, [personId])).rows.map((r) => r.pupil_person_id);
   if (pupils.length) caps.push({ r: "guardian", pupils });
 
   const groupRoles = (await db.query(`select role from group_role where person_id = $1`, [personId])).rows;

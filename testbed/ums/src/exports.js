@@ -31,7 +31,9 @@ export async function schoolExport(db, groupId) {
   const people = `select id from person where group_id = $1`;
   return {
     exported_at: new Date().toISOString(), kind: "school", note: APP_WORK, group,
-    schools: await rows(db, `select id, name, short_code, website, email_domain, country_code, city, verification, status from school where group_id = $1 and not is_personal order by name`, [groupId]),
+    schools: await rows(db, `select id, name, short_code, website, email_domain, country_code, city, verification, status,
+      pupil_leaderboards, pupil_rankings, pupil_sharing, parent_access, parent_averages, anonymised_use, identifiable_use,
+      breach_contact_person_id, breach_contact_email, breach_alert_method, breach_contact_phone from school where group_id = $1 and not is_personal order by name`, [groupId]),
     apps: await rows(db, `select sa.school_id, sa.app_code, a.name, a.purpose, a.data_used, sa.enabled, sa.changed_at
                             from school_app sa join app a on a.code = sa.app_code join school s on s.id = sa.school_id where s.group_id = $1`, [groupId]),
     data_agreements: (await rows(db, `select * from school_agreement where group_id = $1 order by signed_at`, [groupId]))

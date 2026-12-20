@@ -16,7 +16,7 @@ import express from "express";
 import { pool, tx } from "./db.js";
 import { capsFor } from "./caps.js";
 import { shell } from "./legal.js";
-import { adminShell, menuFor, statusBadges } from "./adminshell.js";
+import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { appsCsv, confirmEmailCheck, currentAgreementVersion, endAgreement, findEmailCheck, isPlaceholderVersion, schoolApps, setSchoolApp, signAgreement } from "./agreements.js";
 import { agreementView, schoolAccess } from "./schools.js";
 import { endWebSession, readWebSession, safeNext, sweepWebSessions } from "./websession.js";
@@ -28,6 +28,7 @@ import { findExport, requestTeacherExport, schoolExport, selfExport, useExport }
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 import { decideJoin } from "./classes.js";
 import { capacityForClass } from "./caps.js";
+import { SETTINGS, breachContact, breachContactChoices, schoolSettings, setBreachContact, setSchoolSettings } from "./schoolsettings.js";
 import { ACTIONS, approveAppScopes, schoolAccess as accessSettings, setAccessMode } from "./access.js";
 import { addSchoolRole, isRoleKey, previewLines, renameSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles } from "./schoolroles.js";
 
@@ -309,9 +310,9 @@ const STATE_TEXT = {
 // The school admin page is in sections (Leroy, Dec 19 2026): ?section=<key>, listed
 // in the left menu under the school. Each section is its own page load, so it
 // works without scripts, and each change comes back to its section.
-const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
+const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["settings", "Privacy and parents"], ["breach", "Breach contact"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
 /** Which section a "done" message belongs to, for links that name only the message. */
-const DONE_SECTION = { signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data" };
+const DONE_SECTION = { signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data", settings: "settings", breach: "breach" };
 const schoolHref = (school, section, done) => `/school/${school.id}?section=${section}${done ? `&done=${done}` : ""}`;
 
 web.get("/school/:id", signedIn, async (req, res) => {
@@ -325,13 +326,16 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const limited = await classChoiceApps(pool, school);
   const roleList = await schoolRoleList(pool, school.id);
   const rules = await accessSettings(pool, school.id);
+  const settings = await schoolSettings(pool, school.id);
+  const breach = await breachContact(pool, school.id);
   const sections = SCHOOL_SECTIONS.filter(([k]) => k !== "classes" || limited.length);
   const keys = new Set(sections.map(([k]) => k));
   const wanted = String(req.query.section ?? DONE_SECTION[req.query.done] ?? "overview");
   const section = keys.has(wanted) ? wanted : "overview";
   const classes = section === "classes" ? await schoolClasses(pool, school.id) : [];
   const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", role_added: "Role added.", role_renamed: "Role renamed.", role_archived: "Role archived.", role_restored: "Role restored.", classes: "Saved. The app picks up the change within a few minutes.",
-    access_mode: "Saved. Apps follow the new setting from their next call.", access_app: "Saved. The app gets only what you approved from its next call." }[req.query.done];
+    access_mode: "Saved. Apps follow the new setting from their next call.", access_app: "Saved. The app gets only what you approved from its next call.",
+    settings: "Saved. Apps follow the new settings from their next call.", breach: "Saved." }[req.query.done];
   const status = schoolStatus({ ...school, data: await agreementState(pool, school.group_id) });
   const on = apps.filter((a) => a.enabled);
   const href = (k) => schoolHref(school, k);
@@ -344,6 +348,8 @@ ${school.rollout === "pilot" ? `<h2>Pilot</h2>
 <div class="adm-cards">
 <a class="adm-card" href="${href("agreement")}"><strong>Data agreement</strong><span>${esc(STATE_TEXT[ag.state])}</span>${ag.needs_new_version ? `<span><strong>A new version is ready to sign.</strong></span>` : ""}</a>
 <a class="adm-card" href="${href("pupil-data")}"><strong>Pupil data</strong><span>Rules are ${esc({ off: "off", shadow: "being tried out", on: "on" }[rules.mode] ?? rules.mode)}.${rules.apps.some((x) => x.waiting) ? " <strong>An app is waiting for your approval.</strong>" : ""}</span></a>
+<a class="adm-card" href="${href("settings")}"><strong>Privacy and parents</strong><span>${esc(settingsSummary(settings.values))}</span></a>
+<a class="adm-card" href="${href("breach")}"><strong>Breach contact</strong><span>${esc(breachSummary(breach))}</span></a>
 <a class="adm-card" href="${href("apps")}"><strong>Apps</strong><span>${on.length ? `${on.length} switched on: ${esc(on.map((a) => a.name).join(", "))}` : "No apps switched on yet."}</span></a>
 ${keys.has("classes") ? `<a class="adm-card" href="${href("classes")}"><strong>Classes each app covers</strong><span>Choose which classes ${esc(limited.map((a) => a.name).join(", "))} cover${limited.length === 1 ? "s" : ""}.</span></a>` : ""}
 <a class="adm-card" href="${href("roles")}"><strong>Roles</strong><span>${roleList.filter((x) => !x.archived).length} roles in use: ${esc(roleList.filter((x) => !x.archived).map((x) => x.label).join(", "))}.</span></a>
@@ -380,6 +386,10 @@ ${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)
 
     "pupil-data": () => pupilDataSection(school, rules, csrf),
 
+    settings: () => settingsSection(school, settings.values, csrf),
+
+    breach: async () => breachSection(school, breach, await breachContactChoices(pool, school.id), csrf),
+
     classes: () => classChoiceSection(school, limited, classes, csrf),
 
     roles: () => `<h2 id="roles">Roles</h2>
@@ -406,9 +416,89 @@ ${roleList.map((x) => `<tr><td><form class="sa-rename" method="post" action="/sc
 ${statusBadges(status)}
 <p class="sa-sr">Status: ${esc(status)}</p>
 ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
-${BODY[section]()}
+${await BODY[section]()}
 </article>` });
 });
+
+// --- school settings and breach contact (GDPR rules 5, 8, 11, 16; src/schoolsettings.js) ---------
+
+const PART_TITLE = { pupils: ["Pupils", "Every pupil at the school gets these. Pupils can't change them. They start at the most private setting."],
+  parents: ["Parents", "Parents link to a pupil only with a single-use code the school gives them."],
+  data_use: ["How mr-salih.org may use the school's data", "Anonymised use is on unless you switch it off. Use that names the school needs you to switch it on."] };
+
+function settingsSummary(v) {
+  const pupils = ["leaderboards", "rankings", "sharing"].filter((k) => v[k]).length;
+  return `${pupils ? `${pupils} of 3 pupil features on` : "Leaderboards, rankings and sharing off"}. Parent access ${v.parent_access ? "on" : "off"}.`;
+}
+
+function breachSummary(b) {
+  const who = b.contact === "person" ? (b.people[0]?.name ?? "a member of staff") : b.people.length ? "The school admins" : "No school admin yet";
+  return `${who}, by ${b.method === "email_and_phone" ? "email and phone" : "email"}.`;
+}
+
+/** The school page's "Privacy and parents" section: one checkbox per setting, saved together. */
+export function settingsSection(school, v, csrf) {
+  const parts = ["pupils", "parents", "data_use"];
+  return `<h2 id="settings">Privacy and parents</h2>
+<p>How the apps treat ${esc(school.name)}'s pupils and parents, and how mr-salih.org may use the school's data. Apps follow these from their next call.</p>
+<form class="kp-form" method="post" action="/school/${school.id}/settings">${csrf}
+${parts.map((p) => `<fieldset class="kp-field" data-settings-part="${p}"><legend class="kp-label">${esc(PART_TITLE[p][0])}</legend>
+<p class="lg-small">${esc(PART_TITLE[p][1])}</p>
+${SETTINGS.filter((x) => x.part === p).map((x) => `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="on" value="${x.key}"${v[x.key] ? " checked" : ""}>
+<span><strong>${esc(x.label)}</strong>${x.default ? " (on to start with)" : ""}. ${esc(x.help)}</span></label>`).join("\n")}
+</fieldset>`).join("\n")}
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Save</button></form>`;
+}
+
+/** The school page's "Breach contact" section. */
+export function breachSection(school, b, choices, csrf) {
+  const who = b.people.map((p) => `${p.given_name ?? ""} ${p.family_name ?? ""}`.trim() || p.name);
+  return `<h2 id="breach">Breach contact</h2>
+<p>If ${esc(school.name)}'s data is ever in a data breach, mr-salih.org tells this contact within 24 hours of finding it. Until you choose someone, it is every school admin.</p>
+${facts([["Contact", b.contact === "person" ? esc(who[0]) : `The school admins${who.length ? `: ${esc(who.join(", "))}` : " (there are none yet)"}`],
+  b.chosen_has_left && ["Note", "<strong>The person you chose is no longer active staff, so the school admins are the contact. Choose again.</strong>"],
+  ["Also email", b.extra_email ? esc(b.extra_email) : "No one else"],
+  ["Alert by", b.method === "email_and_phone" ? `Email and a phone call to ${esc(b.phone)}` : "Email"]])}
+<form class="kp-form" method="post" action="/school/${school.id}/breach-contact">${csrf}
+<div class="kp-field"><label class="kp-label" for="breach_person">Contact</label><select class="kp-input" id="breach_person" name="person_id">
+<option value=""${b.contact === "school_admins" ? " selected" : ""}>The school admins</option>
+${choices.map((c) => `<option value="${esc(c.person_id)}"${b.person_id === c.person_id ? " selected" : ""}>${esc(`${c.given_name ?? ""} ${c.family_name ?? ""}`.trim() || c.name)} (${esc(c.role_label)})</option>`).join("")}
+</select></div>
+<div class="kp-field"><label class="kp-label" for="breach_email">Also email (optional, for example your data protection officer)</label>
+<input class="kp-input" id="breach_email" name="extra_email" type="email" maxlength="200" value="${esc(b.extra_email ?? "")}"${school.email_domain ? ` placeholder="dpo@${esc(school.email_domain)}"` : ""}>
+${school.email_domain ? `<p class="lg-small">It must be an address on ${esc(school.email_domain)}.</p>` : ""}</div>
+<fieldset class="kp-field"><legend class="kp-label">Alert by</legend>
+<label class="kp-check"><input type="radio" name="method" value="email"${b.method === "email" ? " checked" : ""}><span>Email</span></label>
+<label class="kp-check"><input type="radio" name="method" value="email_and_phone"${b.method === "email_and_phone" ? " checked" : ""}><span>Email and a phone call</span></label></fieldset>
+<div class="kp-field"><label class="kp-label" for="breach_phone">Phone number (needed for a phone call)</label>
+<input class="kp-input" id="breach_phone" name="phone" type="tel" maxlength="24" value="${esc(b.phone ?? "")}" autocomplete="off"></div>
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Save</button></form>`;
+}
+
+async function schoolChange(req, res, section, run, done) {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const actor = { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" };
+  try {
+    await tx((db) => run(db, acc.school, actor));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: { href: schoolHref(acc.school, section), label: "Back" } });
+    throw e;
+  }
+  res.redirect(303, schoolHref(acc.school, section, done));
+}
+
+/** Every setting is on the form; a ticked box is on, an unticked one off. */
+web.post("/school/:id/settings", signedIn, (req, res) => schoolChange(req, res, "settings", (db, school, actor) => {
+  const on = new Set([req.body?.on ?? []].flat().map(String));
+  return setSchoolSettings(db, { schoolId: school.id, values: Object.fromEntries(SETTINGS.map((x) => [x.key, on.has(x.key)])), actor });
+}, "settings"));
+
+web.post("/school/:id/breach-contact", signedIn, (req, res) => schoolChange(req, res, "breach", (db, school, actor) => {
+  const pid = String(req.body?.person_id ?? "");
+  if (pid && !UUID.test(pid)) throw Object.assign(new Error("Choose a contact from the list"), { status: 400 });
+  return setBreachContact(db, { schoolId: school.id, personId: pid || null, extraEmail: req.body?.extra_email, method: String(req.body?.method ?? "email"), phone: req.body?.phone, actor });
+}, "breach"));
 
 // --- pupil data access rules (Leroy, Dec 17-19 2026; src/access.js) -----------------------------
 
