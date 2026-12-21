@@ -2,7 +2,7 @@
 
 Leroy's company-wide GDPR design rules 14 and 15 (20 Dec 2026), built as "day 4". Code:
 `testbed/ums/src/exports.js`, `src/alerts.js`, `src/web.js` (pages), migration
-`034_export_links_and_alerts.sql`, Keycloak client `ums-export`.
+`037_export_links_and_alerts.sql`, Keycloak client `ums-export`.
 
 ## Rule 14: every bulk export is an emailed single-use link with a second factor
 
