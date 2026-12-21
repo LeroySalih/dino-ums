@@ -1,7 +1,7 @@
 # 14. Retention, the apps' archived and removed feed, and rights requests
 
 GDPR design rules 13, 21 and 25 (Leroy, Dec 20 2026; "Day 5" on the task
-dashboard). Built in `testbed/ums`: migration `034_retention_and_changes.sql`,
+dashboard). Built in `testbed/ums`: migration `036_retention_and_changes.sql`,
 `src/retentionjobs.js`, `src/changes.js`, `src/rights.js`.
 
 ## Retention periods

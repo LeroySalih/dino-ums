@@ -108,7 +108,7 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin, 
   const gid = plan.group.id;
   const aid = plan.account.id;
   const q = (sql, params) => db.query(sql, params);
-  // Why, for the apps' feed of removed people (migration 034's trigger reads it).
+  // Why, for the apps' feed of removed people (migration 036's trigger reads it).
   await q(`select set_config('ums.removal_reason', $1, true)`, [reason]);
 
   // Links to this person from rows that stay.

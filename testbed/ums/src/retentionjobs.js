@@ -18,7 +18,7 @@
 // UMS_RETENTION_JOBS=preview (the default) only works out what is due and
 // records the counts (table retention_run); nothing is deleted, flagged or
 // emailed. UMS_RETENTION_JOBS=delete does it. Each person deleted writes a
-// 'removed' row to the apps' feed (migration 034), so apps delete their copy.
+// 'removed' row to the apps' feed (migration 036), so apps delete their copy.
 // Records and logs keep ids and counts only, never names.
 import { config } from "./config.js";
 import { audit } from "./people.js";

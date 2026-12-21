@@ -1,5 +1,5 @@
 // GDPR day 5: every retention period (src/retentionjobs.js), the apps'
-// archived and removed feed (migration 034, src/changes.js) and one person's
+// archived and removed feed (migration 036, src/changes.js) and one person's
 // rights requests (src/rights.js). Against a throwaway *_test database.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";

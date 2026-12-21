@@ -160,7 +160,7 @@ export async function deleteGroupsAndAccounts(db, G, A) {
     await pq(`update account_notice set actor_person_id = null where actor_person_id = any($1::uuid[])`);
     await pq(`delete from account_notice where person_id = any($1::uuid[])`);
   }
-  // Deleting a person writes a 'removed' row to the apps' feed (migration 034), which reads the
+  // Deleting a person writes a 'removed' row to the apps' feed (migration 036), which reads the
   // school's switched-on apps: so the school's apps go only after its people.
   await pq(`delete from person where id = any($1::uuid[])`);
   if (await has("school_app")) await q(`delete from school_app where school_id in (select id from school where group_id = any($1::uuid[]))`);
