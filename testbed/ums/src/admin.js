@@ -22,6 +22,9 @@ import { pool, query } from "./db.js";
 import { audit, resetPin } from "./people.js";
 import * as keycloak from "./keycloak.js";
 import { planRemoval, removePerson } from "./removal.js";
+import { rightsSummary, sendDataLink } from "./rights.js";
+import { send as sendMail } from "./mailer.js";
+import { planJobs, publicPlan } from "./retentionjobs.js";
 import { breachContact, breachContactSummary, schoolSettings } from "./schoolsettings.js";
 import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
 import { setSchoolRollout } from "./pilot.js";
@@ -191,6 +194,9 @@ function webOnly(action, handler) {
 // Keycloak calls for the web-only actions; tests swap in a fake.
 let kcUsers = keycloak;
 export const _setAdminKeycloak = (k) => { kcUsers = k ?? keycloak; };
+// Email UMS sends for admin actions; tests swap in a fake.
+let mailer = sendMail;
+export const _setAdminMailer = (m) => { mailer = m ?? sendMail; };
 
 /**
  * Runs an admin action for UMS's site admin pages. The caller has already
@@ -766,13 +772,39 @@ admin.post("/people/:id/remove", route("admin.person.remove", async (db, req, a)
   if (req.body?.confirm !== true) throw fail(400, "confirm_required", "Send confirm: true to remove. Preview first with GET /people/:id/removal.");
   let r;
   try {
-    r = await removePerson(db, id, { adminAccountId: req.adminAccountId, deleteLogin: (sub) => keycloak.deleteUser(sub) });
+    // A rights request (GDPR rule 21) is a full erasure: the feed tells every app to delete its copy too.
+    const reason = req.body?.reason === "rights_request" ? "rights_request" : "removed_by_admin";
+    r = await removePerson(db, id, { adminAccountId: req.adminAccountId, deleteLogin: (sub) => kcUsers.deleteUser(sub), reason });
   } catch (e) {
     if (e.plan) Object.assign(a, { groupId: e.plan.person.group_id });
     throw e;
   }
-  Object.assign(a, { groupId: r.person.group_id, after: auditPlan(r) });
+  Object.assign(a, { groupId: r.person.group_id, after: { ...auditPlan(r), reason: req.body?.reason === "rights_request" ? "rights_request" : "mistake" } });
   return r;
+}));
+
+// One person's rights requests (GDPR rule 21; src/rights.js): what UMS holds as
+// counts, and a link emailed to their own address to download their data.
+admin.get("/people/:id/rights", route("admin.read.person_rights", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  const r = await rightsSummary(db, id);
+  Object.assign(a, { targetType: "person", targetId: id, groupId: r.person.group_id });
+  return r;
+}));
+
+admin.post("/people/:id/data-link", route("admin.person.data_link", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  Object.assign(a, { targetType: "person", targetId: id });
+  const r = await sendDataLink(db, id, { mail: mailer });
+  a.after = { sent: r.sent };
+  return r;
+}));
+
+// Retention (GDPR rule 13; src/retentionjobs.js): what each job would delete now, and the last runs.
+admin.get("/retention", route("admin.read.retention", async (db) => {
+  const plan = publicPlan(await planJobs(db));
+  const runs = (await db.query(`select id, ran_at, mode, results from retention_run order by id desc limit 10`)).rows;
+  return { ...plan, recent_runs: runs.map((r) => ({ ...r, id: Number(r.id) })) };
 }));
 
 // --- users: web pages only (see webOnly) -----------------------------------------

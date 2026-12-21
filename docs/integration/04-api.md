@@ -4,7 +4,8 @@ Base URL: `https://ums.mr-salih.org`. JSON in and out. Errors are always
 `{ "error": "<code>", "message": "<text>", "details"?: {...} }` (see [05-errors.md](05-errors.md)).
 
 **Auth** column: `KC` = `Authorization: Bearer <Keycloak access token>` from your app's
-client; `CTX` = `Authorization: Bearer <UMS context token>`.
+client; `CTX` = `Authorization: Bearer <UMS context token>`; `APP` = `Authorization: Bearer <Keycloak
+client-credentials token>` for your app's own client (no person signed in; see the changes feed below).
 
 Names in answers (`given_name`, `family_name`) are for **staff screens only**: show them,
 never store or log them. Drop `email` and `username` the moment they arrive.
@@ -45,6 +46,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `PUT /v1/persons/{id}/fields/{field}` | CTX | whoever the school's access rules allow | Set a pupil field UMS keeps (e.g. `learning_support_plan`) |
 | `POST /v1/me/exports` | CTX | teacher | Email the teacher a link to their classes' UMS export |
 | `POST /v1/schools/{id}/exports` | CTX | school admin | Email the school admin a link to the whole school's UMS export |
+| `GET /v1/apps/changes` | APP | your app's server | People archived, restored or removed in UMS: do the same to your copy |
 
 Not for apps (UMS's own pages do these; link a school admin to
 `https://ums.mr-salih.org/school/<school id>` if you want to): school agreement, switching
@@ -300,3 +302,46 @@ school's admins (GDPR rule 14). This is the UMS part only; your app exports its 
 No body. `202 { "export": { "id", "kind": "school", "expires_at" }, "emailed_to": "a***@school.example" }`.
 The same emailed link for a school admin, for everything UMS keeps about the school. Your app
 never receives the data. The old `GET /v1/schools/{id}/export` answers `410 export_link_required`.
+
+---
+
+## App level (client-credentials token)
+
+### `GET /v1/apps/changes?after=<id>&limit=500`
+
+GDPR rule 13 (Leroy, Dec 20 2026): when UMS archives or removes a person, your app does the
+same to its own copy. Poll this at least **once a day** (hourly is fine) from your server.
+
+Get the token from Keycloak with your app's own client (it needs **Service accounts** on; ask
+Leroy, checklist A1):
+
+```
+POST https://auth.mr-salih.org/realms/mrsalih/protocol/openid-connect/token
+grant_type=client_credentials&client_id=<app code>&client_secret=<secret>
+```
+
+A person's token is refused (`403 app_token_required`). Answer:
+
+```json
+{
+  "changes": [
+    { "id": 1041, "occurred_at": "2026-12-20T17:40:00Z", "person_id": "…", "group_id": "…",
+      "school_id": "…", "role": "pupil", "change": "archived", "reason": "left_school" },
+    { "id": 1042, "occurred_at": "2026-12-20T17:41:00Z", "person_id": "…", "group_id": "…",
+      "school_id": null, "role": null, "change": "removed", "reason": "rights_request" }
+  ],
+  "next_after": 1042,
+  "more": false
+}
+```
+
+- Keep `next_after` and send it as `after` next time (start with `after=0`). While `more` is
+  true, ask again straight away. Optional `since=<ISO time>` skips older rows. `limit` is 1 to 1000.
+- `archived`: the person can no longer use your app at that school (`school_id` set), or
+  anywhere (`school_id` null: their login was switched off). Archive them: no sign-in, hidden
+  from lists. Keep their work only while the school may still ask for it (at most 90 days).
+- `restored`: un-archive.
+- `removed`: the person is deleted from UMS. Delete **everything** you hold for that
+  `person_id` at once (your F2 command), including files and backups as they roll over.
+- You see only people whose school had your app switched on, or whose login used your app.
+  Rows hold ids only. UMS keeps them for about 400 days, so don't stop polling for longer.

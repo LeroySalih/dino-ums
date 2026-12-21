@@ -1,5 +1,5 @@
 // Warning signs in the audit log, alerts and the heartbeat (GDPR day 4,
-// company design rule 15; Leroy, Dec 20 2026; docs/design/17-exports-and-alerts.md).
+// company design rule 15; Leroy, Dec 20 2026; docs/design/20-exports-and-alerts.md).
 //
 // Every audit row goes through flagFor() as it is written (src/people.js
 // audit()). A row can be flagged:

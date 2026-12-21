@@ -1,5 +1,5 @@
 -- GDPR day 4 (Leroy, Dec 20 2026; company design rules 14 and 15,
--- docs/design/17-exports-and-alerts.md).
+-- docs/design/20-exports-and-alerts.md).
 --
 -- 1. A school admin's export is an emailed single-use link too, like a
 --    teacher's (kind 'school'; class_ids is empty for it).

@@ -10,6 +10,7 @@ Your app cannot do these. Ask Leroy and wait for them.
   - Client id: the app code (e.g. `db-sim`).
   - Client authentication: **on** (confidential client; the secret stays on your server).
   - Standard flow: on. Direct access grants: off. PKCE method: **S256**.
+  - Service accounts: **on** (your server reads UMS's changes feed with its own token).
   - Valid redirect URIs: your callback, e.g. `https://db-sim.mr-salih.org/auth/callback`.
   - Valid post-logout redirect URIs: e.g. `https://db-sim.mr-salih.org/*`.
   - Web origins: your app's origin.
@@ -96,8 +97,13 @@ APP_BASE_URL=https://<app>.mr-salih.org
 - [ ] **F1.** Exports of your app's own work: pupil (own work), teacher (own classes),
   school admin (whole school). They must work in `read_only` too. Audit each export (ids only).
 - [ ] **F2.** Deletion: an admin command that deletes everything for a UMS `person_id`, and
-  for a UMS `group_id`, printing counts. UMS sends no webhooks yet: run it when Leroy says
-  UMS deleted the person or group.
+  for a UMS `group_id`, printing counts.
+- [ ] **F2b.** Changes feed: a scheduled job (at least daily) that reads `GET /v1/apps/changes`
+  with your app's client-credentials token, archives `archived` people, restores `restored`
+  ones and runs F2 for `removed` ones. Store `next_after`. Test it against the fake UMS.
+- [ ] **F2c.** Retention: delete your own activity older than 2 years and logs older than
+  6 years, and pupil work 90 days after the feed archived them (unless their school exported it).
+- [ ] **F2d.** A **Report a concern** link on every page to `https://ums.mr-salih.org/concern`.
 - [ ] **F3.** Guests: signed-out use keeps nothing in `localStorage`, `sessionStorage`,
   IndexedDB or cookies. Open a file to start, download a file to save. Warn before leaving
   with unsaved work.

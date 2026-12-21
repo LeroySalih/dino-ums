@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Adds the "export sign-in" flow and the ums-export client to realm mrsalih (GDPR day 4,
-# docs/design/17-exports-and-alerts.md): before a bulk export link opens, UMS sends the person
+# docs/design/20-exports-and-alerts.md): before a bulk export link opens, UMS sends the person
 # through ums-export, which asks for their password AND an authenticator app code (setting
 # one up first if they have none). Other sign-ins are not changed.
 #
