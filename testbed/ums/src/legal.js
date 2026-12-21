@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { config } from "./config.js";
 import { audit } from "./people.js";
+import { pupilNoticeVersions } from "./pupilnotice.js";
 
 export const DOCS = ["terms", "privacy"];
 const dir = new URL("../legal/", import.meta.url);
@@ -197,14 +198,14 @@ export function shell(res, { title, body, wide = false, signedIn = false, status
 <link rel="stylesheet" href="/signup/assets/css/legal.css?v=${LEGAL_CSS_V}">${scripts}</head>
 <body class="dino-body"><div class="dino-page">
 <header class="dino-bar"><div class="dino-bar-inner"><a class="dino-brand lg-brand" href="/"><img src="/signup/assets/img/dino-mark.png" alt="" width="44" height="35"><span class="dino-word">mr-salih.org</span></a>
-<nav class="lg-nav" aria-label="Main"><a href="/legal/terms">Terms</a><a href="/legal/privacy">Privacy</a>${signedIn ? `<a href="/account">My account</a><a href="/account/sign-out">Sign out</a>` : `<a href="/account">Sign in</a>`}</nav></div></header>
+<nav class="lg-nav" aria-label="Main"><a href="/legal/terms">Terms</a><a href="/legal/privacy">Privacy</a><a href="/legal/pupils">Pupils</a>${signedIn ? `<a href="/account">My account</a><a href="/account/sign-out">Sign out</a>` : `<a href="/account">Sign in</a>`}</nav></div></header>
 <main class="dino-main"><div class="lg-wrap${wide ? " lg-wide" : ""}">${body}</div></main>
 ${footer()}
 </div></body></html>`);
 }
 
 export const footer = () => `<footer class="dino-foot"><div class="dino-foot-inner"><span>mr-salih.org · data kept in Saudi Arabia</span>
-<span class="lg-footlinks"><a href="/legal/terms">Terms and Conditions</a><a href="/legal/privacy">Privacy Statement</a><a href="mailto:leroy@mr-salih.org">Contact</a></span></div></footer>`;
+<span class="lg-footlinks"><a href="/legal/terms">Terms and Conditions</a><a href="/legal/privacy">Privacy Statement</a><a href="/legal/pupils">For pupils</a><a href="mailto:leroy@mr-salih.org">Contact</a></span></div></footer>`;
 
 function homePage(res) {
   shell(res, { title: "Accounts", wide: true, body: `
@@ -222,6 +223,7 @@ function homePage(res) {
 <section class="lg-cards" aria-label="Documents">
 <a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that schools and their staff accept when they join. Version ${esc(legal.terms.version)}.</span></a>
 <a class="lg-card" href="/legal/privacy"><strong>Privacy Statement</strong><span>What data we keep, why, where and for how long. Version ${esc(legal.privacy.version)}.</span></a>
+<a class="lg-card" href="/legal/pupils"><strong>For pupils</strong><span>How we look after your data, in simple words: a Key Stage 2 version and a Key Stages 3 to 5 version.</span></a>
 <a class="lg-card" href="/docs/integration"><strong>For app developers</strong><span>How an app adds sign-in with your mr-salih.org account: the integration guide.</span></a>
 <a class="lg-card" href="/sign-up-flows"><strong>Sign-up flows</strong><span>How teachers and pupils join: the routes for each app, in diagrams.</span></a>
 <a class="lg-card" href="mailto:leroy@mr-salih.org"><strong>Contact</strong><span>Questions about your account, privacy or a payment: leroy@mr-salih.org.</span></a>
@@ -278,6 +280,6 @@ for (const d of DOCS) {
 }
 legalRoutes.get("/legal/school-agreement", (_req, res) => docPage(res, schoolAgreement));
 legalRoutes.get("/legal/school-agreement.md", (_req, res) => res.type("text/markdown").send(readFileSync(new URL("school-agreement.md", dir), "utf8")));
-legalRoutes.get("/v1/legal", (_req, res) => res.json(Object.fromEntries(DOCS.map((d) => [d, {
+legalRoutes.get("/v1/legal", (_req, res) => res.json({ ...Object.fromEntries(DOCS.map((d) => [d, {
   title: legal[d].title, version: legal[d].version, effective: legal[d].effective, url: `${config.publicUrl}/legal/${d}`,
-}]))));
+}])), pupil_notice: pupilNoticeVersions() }));

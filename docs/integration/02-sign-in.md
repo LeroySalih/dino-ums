@@ -150,6 +150,40 @@ Content-Type: application/json
 
 Answer: `{ "marked": 1 }`. `GET /v1/me/notices` lists unseen ones. Never log notice text.
 
+### The pupil privacy notice
+
+For pupils, the `POST /v1/context` answer (and `GET /v1/me`) also has `pupil_notice`
+(GDPR design rules 1 and 20). It is missing for staff (`GET /v1/me` says `"applies": false`).
+
+```json
+"pupil_notice": {
+  "applies": true, "key_stage": "ks2", "version": "2026-12-20-draft+apps.2026-12-20-draft",
+  "title": "How we look after your data",
+  "url": "https://ums.mr-salih.org/legal/pupils/ks2", "sheet_url": "https://ums.mr-salih.org/legal/pupils/ks2/sheet",
+  "parent_can_see": false,
+  "parent_text": "No parent or carer can see your work yet. If your school links one, we will tell you.",
+  "needs_showing": true, "seen_at": null
+}
+```
+
+When `needs_showing` is true, show the notice before the pupil starts: the easy way is to
+send the browser to `https://ums.mr-salih.org/account/pupil-notice?app=<your app code>&return_to=<a URL under your return URLs>`.
+UMS shows the right version, says whether a parent or carer can see their progress, and
+sends the pupil back after "I've read it". Or show it yourself: `parent_text` at the top and
+a link to `url`, then
+
+```http
+POST https://ums.mr-salih.org/v1/me/pupil-notice/seen
+Authorization: Bearer <Keycloak access token>
+Content-Type: application/json
+
+{ "key_stage": "ks2", "version": "<version>", "parent_can_see": false }
+```
+
+with the values you showed (`409 not_current_version` if the notice changed; show it again).
+It comes back when the notice changes or a parent or carer starts or stops seeing the pupil's
+progress. Link "How we look after your data" to `/legal/pupils` in your app's menu or footer.
+
 ## 7. Renewal
 
 The context token lives 15 minutes. Before it expires (or on the next request after):

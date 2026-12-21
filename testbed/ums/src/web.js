@@ -3,6 +3,7 @@
 //   /account                     my account: my schools, links to school set-up
 //   /account/sign-in?next=/...   sign in through Keycloak, then back
 //   /account/sign-out
+//   /account/pupil-notice        pupils: the privacy notice at first sign-in (?app=&return_to= to go back to an app)
 //   /account/join-requests       teachers (and school admins): pupils waiting to join their classes
 //   /school/:id?section=...      school admin, in sections (left menu): overview, data agreement, apps,
 //                                classes each app covers, roles, export
@@ -24,7 +25,8 @@ import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { appsCsv, confirmEmailCheck, currentAgreementVersion, endAgreement, findEmailCheck, isPlaceholderVersion, schoolApps, setSchoolApp, signAgreement } from "./agreements.js";
 import { agreementView, schoolAccess } from "./schools.js";
 import { endWebSession, readWebSession, safeNext, sweepWebSessions } from "./websession.js";
-import { startKeycloak } from "./signup.js";
+import { findApp, safeReturnTo, startKeycloak } from "./signup.js";
+import { markPupilNoticeSeen, notice, noticeHtml, pupilNoticeStatus } from "./pupilnotice.js";
 import * as keycloak from "./keycloak.js";
 import { markNoticesSeen, unseenNotices } from "./notices.js";
 import { agreementState } from "./agreements.js";
@@ -114,8 +116,53 @@ ${ended ? `<p>You're signed out of your mr-salih.org account, here and in the ap
 <p><a class="kp-btn kp-primary lg-inline-btn" href="/">Home</a></p></article>` });
 });
 
+// The pupil privacy notice, at a pupil's first sign-in (GDPR rule 20, Dec 20 2026).
+// Apps can send a pupil here (?app=<code>&return_to=<url>) instead of showing
+// pupil_notice themselves; the pupil comes back to the app after "I've read it".
+async function pupilNoticeBack(src) {
+  const app = await findApp(pool, src.app);
+  return safeReturnTo(app, src.return_to) ?? "/account";
+}
+
+web.get("/account/pupil-notice", signedIn, async (req, res) => {
+  const st = await pupilNoticeStatus(pool, req.web.account.id);
+  const back = await pupilNoticeBack(req.query);
+  if (!st.applies) return res.redirect(303, back);
+  const n = notice(st.key_stage);
+  page(res, { title: n.title, body: `<article class="lg-doc pn-doc">
+<p class="dino-eyebrow">Before you start</p>
+<h1 class="lg-h1">${esc(n.title)}</h1>
+<p class="pn-parent" role="status"><strong>${esc(st.parent_text)}</strong></p>
+${noticeHtml(n)}
+<form method="post" action="/account/pupil-notice"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
+<input type="hidden" name="key_stage" value="${esc(st.key_stage)}"><input type="hidden" name="version" value="${esc(st.version)}">
+<input type="hidden" name="parent_can_see" value="${st.parent_can_see ? "yes" : "no"}">
+<input type="hidden" name="app" value="${esc(req.query.app ?? "")}"><input type="hidden" name="return_to" value="${esc(req.query.return_to ?? "")}">
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">I've read it</button>
+<a href="${esc(st.sheet_url)}">Print it</a></form>
+</article>` });
+});
+
+web.post("/account/pupil-notice", signedIn, async (req, res) => {
+  const b = req.body ?? {};
+  const back = await pupilNoticeBack(b);
+  const via = (await findApp(pool, b.app))?.code ?? "ums";
+  try {
+    await tx((db) => markPupilNoticeSeen(db, req.web.account.id,
+      { key_stage: b.key_stage, version: b.version, parent_can_see: b.parent_can_see === "yes" }, { via }));
+  } catch (e) {
+    // The notice changed while it was open: show the new one.
+    if (e.code === "not_current_version") return res.redirect(303, `/account/pupil-notice?${new URLSearchParams({ app: b.app ?? "", return_to: b.return_to ?? "" })}`);
+    if (e.code !== "not_a_pupil") throw e;
+  }
+  res.redirect(303, back);
+});
+
 web.get("/account", signedIn, async (req, res) => {
   const a = req.web.account;
+  // A pupil who has not seen the current privacy notice sees it first.
+  const pn = await pupilNoticeStatus(pool, a.id);
+  if (pn.applies && pn.needs_showing) return res.redirect(303, "/account/pupil-notice");
   const schools = (await pool.query(
     `select s.id, s.name, s.group_id, s.verification, s.rollout, s.pilot_until, array_agg(distinct m.role order by m.role) as roles,
             array_agg(distinct school_role_label(s.id, m.role)) as role_names
@@ -161,6 +208,7 @@ ${isPupil ? "" : `<p><a href="/account/link-child">Link to my child with a code 
 ${parentOk ? `<p><a href="/account/children/new">Set up an account for my child at home</a></p>` : ""}`}
 ${a.self_signed_up_at ? `<h2>My privacy</h2><p>Your account starts private. <a href="/account/privacy">Leaderboards, rankings and sharing</a></p>` : ""}
 <h2>My data</h2>
+${pn.applies ? `<p><a href="/account/pupil-notice">How we look after your data</a></p>` : ""}
 <p><a href="/account/my-data.json">Download my data</a> (what mr-salih.org accounts keep about you). Work you made in an app is downloaded from that app.</p>
 ${teaching.length ? `<h2>Export my classes</h2>
 <p>We email a link to your school email address. It works once, for 24 hours, and you must sign in to use it.</p>

@@ -202,6 +202,7 @@ test("school ID instead of an email: <school>.<id> login, unique in the school",
 
 const { web } = await import("../src/web.js");
 const mailer = await import("../src/mailer.js");
+const pn = await import("../src/pupilnotice.js");
 let base, server;
 before(async () => {
   const app = express();
@@ -286,6 +287,11 @@ test("pages: school export, own data, export link needs sign-in as the right acc
   const kc = { setPassword: async () => {} };
   await tx((db) => nt.resetPupilPassword(db, { personId: t.c1.pupil.personId, kc,
     actor: { accountId: t.teacher.account.id, personId: t.teacher.personId, capacity: "teacher:class:x", via: "dino", groupId: t.groupId } }));
+  // A pupil sees the privacy notice first (GDPR day 8); the reset notice is still waiting after it.
+  const first = await get(`/account`, pupil);
+  assert.equal(first.headers.get("location"), "/account/pupil-notice");
+  const st = await pn.pupilNoticeStatus(pool, t.c1.pupil.account.id);
+  await tx((db) => pn.markPupilNoticeSeen(db, t.c1.pupil.account.id, st));
   assert.match(await (await get(`/account`, pupil)).text(), /reset your password/);
   assert.doesNotMatch(await (await get(`/account`, pupil)).text(), /reset your password/);
 });
