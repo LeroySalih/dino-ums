@@ -179,6 +179,45 @@ settings: `enable-signup.sh` copies them from Keycloak into `.env` as
 after changing Keycloak's email settings). Without them, inviting returns the
 link to send yourself. `scripts/enable-signup.sh off` turns registration off again.
 
+## This installation's switches
+
+UMS runs once per country (Leroy, Dec 20 2026). `UMS_INSTALLATION` in `.env`
+picks the preset: `sa` (the default, and what this server has always done) or
+`uk`. Any single switch can be set on its own; see `.env.example` and
+`docs/design/13-installations.md`. Site admin shows them at
+`/admin/installation`.
+
+- `UMS_ADMIN_CONNECTOR=off` makes UMS refuse every connector call
+  (`403 admin_connector_off`). The UK preset has it off.
+- `UMS_REGION_CHECKS=on` (UK preset) needs `UMS_HOSTING_REGION` and
+  `UMS_BACKUP_REGION` set to the data region (`GB`), or UMS won't start and the
+  deploy rolls back.
+
+## Security basics (GDPR day 2, Dec 20 2026)
+
+Once, after the deploy that brings them (each script is safe to run again):
+
+1. **Pwned Passwords.** `scripts/set-password-policy.sh` sets the realm's password policy to
+   `length(8) and notUsername and notEmail and pwnedPasswords(1)`. Keycloak then refuses a new or
+   changed password found in Have I Been Pwned's list. Only the first 5 characters of the
+   password's SHA-1 are sent (k-anonymity: no password, account or person); if the service can't
+   be reached, the password is allowed. Keycloak needs outbound HTTPS to api.pwnedpasswords.com.
+2. **Canaries.** `docker compose exec ums node scripts/plant-canaries.js --email <unused address on
+   your domain>` plants a bait key and a bait login. Add `--decoy "where"` for a key to put in a
+   decoy file (for example `deploy/.env.old`). Any use is refused and logged as `canary.tripped`;
+   set `UMS_ALERT_EMAIL` to be emailed too. Site admin > Installation lists them.
+3. **Site admin sign-in.** `scripts/set-admin-two-step.sh` adds the one-time code step to the
+   sign-in flow (for anyone who has set one up) and the `amr` token mapper. Then:
+   - make a **separate admin login** on an address used for nothing else:
+     `docker compose exec ums node scripts/make-platform-admin.js <admin address> --create`;
+   - sign in with it at `https://UMS_DOMAIN/admin`, set up the one-time code in an authenticator
+     app, sign out and in again (the second sign-in shows "With a one-time code" on
+     Site admin > Installation);
+   - remove platform admin from the everyday account:
+     `... make-platform-admin.js <everyday address> --revoke`;
+   - set `UMS_ADMIN_TWO_STEP=on` and `UMS_ADMIN_SEPARATE_LOGIN=on` in `.env`, then
+     `docker compose up -d ums`. Reconnect the Claude connector with the admin login.
+
 ## Claude admin connector
 
 `ums-mcp` lets a platform admin run UMS from Claude (claude.ai chats and

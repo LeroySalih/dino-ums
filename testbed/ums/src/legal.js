@@ -165,17 +165,29 @@ export function parseAgree(value) {
 /** The site page frame. signedIn pages are never cached and have no indexing. */
 // Stylesheets are cached for a day; a new version of legal.css gets a new address.
 const CLASS_JS_V = createHash("sha256").update(readFileSync(new URL("../public/js/class-table.js", import.meta.url))).digest("hex").slice(0, 10);
+const FILTER_JS_V = createHash("sha256").update(readFileSync(new URL("../public/js/table-filter.js", import.meta.url))).digest("hex").slice(0, 10);
 const COPY_JS_V = createHash("sha256").update(readFileSync(new URL("../public/js/copy.js", import.meta.url))).digest("hex").slice(0, 10);
 export const DINO_CSS_V = createHash("sha256").update(readFileSync(new URL("../public/css/dino.css", import.meta.url))).digest("hex").slice(0, 10);
 export const SIGNUP_CSS_V = createHash("sha256").update(readFileSync(new URL("../public/css/signup.css", import.meta.url))).digest("hex").slice(0, 10);
 const LEGAL_CSS_V = createHash("sha256").update(readFileSync(new URL("../public/css/legal.css", import.meta.url))).digest("hex").slice(0, 10);
 
-export function shell(res, { title, body, wide = false, signedIn = false, status = 200, noStore = false }) {
-  // Pages with a class table get its filter and sort script (public/js/class-table.js).
-  const scripts = (body.includes("data-class-grid") ? `\n<script src="/signup/assets/js/class-table.js?v=${CLASS_JS_V}" defer></script>` : "")
+/** The scripts a page body needs: pages with a class table get its filter and sort script (public/js/class-table.js), and so on. */
+export function pageScripts(body) {
+  return (body.includes("data-class-grid") ? `\n<script src="/signup/assets/js/class-table.js?v=${CLASS_JS_V}" defer></script>` : "")
+    + (body.includes("data-filter-rows=") ? `\n<script src="/signup/assets/js/table-filter.js?v=${FILTER_JS_V}" defer></script>` : "")
     + (body.includes("data-copy=") ? `\n<script src="/signup/assets/js/copy.js?v=${COPY_JS_V}" defer></script>` : "");
-  res.status(status).type("html").set("Cache-Control", signedIn || noStore ? "no-store" : "public, max-age=300").set("X-Frame-Options", "DENY")
-    .set("Content-Security-Policy", `default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; form-action 'self' ${config.keycloak.publicUrl}`)
+}
+
+/** Headers every HTML page gets: caching, no framing, and the content security policy. */
+export function pageHeaders(res, { status = 200, signedIn = false, noStore = false } = {}) {
+  return res.status(status).type("html").set("Cache-Control", signedIn || noStore ? "no-store" : "public, max-age=300").set("X-Frame-Options", "DENY")
+    .set("Content-Security-Policy", `default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; form-action 'self' ${config.keycloak.publicUrl}`);
+}
+export const LEGAL_CSS = `/signup/assets/css/legal.css?v=${LEGAL_CSS_V}`;
+
+export function shell(res, { title, body, wide = false, signedIn = false, status = 200, noStore = false }) {
+  const scripts = pageScripts(body);
+  pageHeaders(res, { status, signedIn, noStore })
     .send(`<!doctype html>
 <html class="dino" lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · mr-salih.org</title>${signedIn ? `\n<meta name="robots" content="noindex, nofollow">` : ""}

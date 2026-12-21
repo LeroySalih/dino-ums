@@ -22,6 +22,10 @@ Replace `<app>` with your app's name.
 | 403 | `school_data_expired` | Agreement ended over 12 months ago | "Your school's account has closed." |
 | 403 | `school_agreement_required` | No agreement yet; pupils and parents can't sign in | "Your school hasn't finished setting up yet. Ask your teacher." |
 | 403 | `app_not_enabled` | The school hasn't switched your app on (`details.app` names the app code UMS took your client to be) | "Your school hasn't switched on <app> yet. Ask your school admin." |
+| 403 | `parent_access_off` | A parent whose children's schools have all switched parent access off | "Your child's school has switched off parent access." |
+| 403 | `app_not_for_self_signup` | A pupil who signed up on their own, and your app doesn't take them | "<app> needs a school account. Ask your teacher if your school uses it." |
+| 403 | `parent_home_accounts_off` | A child's home account on an installation where parent home accounts have been switched off | "Accounts here come from your school." |
+| 403 | `self_signup_off` | A self-signed-up pupil on an installation where self sign-up has been switched off | "Accounts here come from your school." |
 | 403 | `app_access_pending` | App needs approval and hasn't given it | "<app> hasn't let your account in yet." |
 | 403 | `app_access_revoked` | Access was taken away | "<app> no longer lets your account in." |
 
@@ -43,9 +47,16 @@ At **renewal**, any 403 ends the session: show the matching message, not just "s
 | 403 | `school_read_only` | Agreement ended: no writes | Show the read-only banner ([03-context-token.md](03-context-token.md)). |
 | 403 | `school_agreement_required` | Pupil features before the agreement | "Your school needs to sign its data agreement in UMS first." |
 | 403 | `school_not_verified` | Making a class in a school that isn't verified | "Your school isn't verified yet." |
+| 403 | `adult_account_required` | A pupil's account tried to pay, start a trial or link as a parent | Hide the action for pupils. "Ask a parent or your school." |
+| 403 | `parent_access_off` | The school switched parent access off | "Your school doesn't use parent accounts." |
+| 404 | `bad_code` | Parent code wrong, used, cancelled or out of date | "That code doesn't work. Check it, or ask the school for a new one." |
+| 429 | `too_many_tries` | 10 wrong parent codes in an hour | "Too many tries. Try again in an hour." |
 | 409 | `not_a_pupil` | Password reset for a staff account | "Staff reset their own password from the sign-in page." |
 | 409 | `no_school_email`, `no_classes` | Teacher export can't be sent | Show the reason in plain words. |
 | 503 | `email_not_configured` | UMS can't send email | "Try again later." |
+| 409 | `access_rules_off` | Setting a pupil field before the school's access rules are on | "This can't be changed yet. Ask your school admin." |
+| 403 | `forbidden` (pupil field) | The access rules don't allow this change through your app | "You can't change this for this pupil." |
+| 503 | `access_check_failed` | UMS couldn't check the pupil data access rules, so it sent nothing | "Pupil details can't be shown right now. Try again later." |
 | 500 | `internal` | UMS fault | "Something went wrong. Try again." Log the code and time. |
 
 ## Your app's own codes

@@ -57,14 +57,14 @@ test("the licensed-classes choice never blocks sign-in: staff and pupils of unco
   const t = await setup();
   await setLicensedClasses(pool, { schoolId: t.school.id, appCode: t.code, classIds: [t.classes[0], t.classes[1]], actor });
   for (const who of [t.staff, t.pupilIn, t.pupilOut]) {
-    const r = await contextFor(pool, { accountId: who.accountId, appCode: t.code });
+    const r = await contextFor(pool, { account: { id: who.accountId }, appCode: t.code });
     assert.equal(r.person.id, who.personId);
     assert.equal(r.groupId, t.groupId);
   }
   // Even a choice of no classes at all.
   await setLicensedClasses(pool, { schoolId: t.school.id, appCode: t.code, classIds: [], actor });
-  assert.equal((await contextFor(pool, { accountId: t.staff.accountId, appCode: t.code })).person.id, t.staff.personId);
-  assert.equal((await contextFor(pool, { accountId: t.pupilOut.accountId, appCode: t.code })).person.id, t.pupilOut.personId);
+  assert.equal((await contextFor(pool, { account: { id: t.staff.accountId }, appCode: t.code })).person.id, t.staff.personId);
+  assert.equal((await contextFor(pool, { account: { id: t.pupilOut.accountId }, appCode: t.code })).person.id, t.pupilOut.personId);
   // The app learns coverage per class afterwards.
   await setLicensedClasses(pool, { schoolId: t.school.id, appCode: t.code, classIds: [t.classes[0]], actor });
   const m = await licensedMap(pool, t.classes, t.code);
@@ -74,7 +74,7 @@ test("the licensed-classes choice never blocks sign-in: staff and pupils of unco
 test("app_not_enabled when the app is off, and the message names the app UMS resolved", async () => {
   const t = await setup();
   await pool.query(`update school_app set enabled = false where school_id = $1 and app_code = $2`, [t.school.id, t.code]);
-  await assert.rejects(contextFor(pool, { accountId: t.staff.accountId, appCode: t.code }),
+  await assert.rejects(contextFor(pool, { account: { id: t.staff.accountId }, appCode: t.code }),
     (e) => e.status === 403 && e.code === "app_not_enabled" && e.message.includes(`(${t.code})`) && e.details.app === t.code && e.person.id === t.staff.personId);
 });
 
@@ -86,7 +86,7 @@ test("a UMS_APPS entry can't send a client the app table knows to another app (t
     config.apps["only-in-env"] = "dino";
     assert.equal(await appForClient(pool, t.code), t.code, "the table wins");
     assert.equal(await appForClient(pool, "only-in-env"), "dino", "UMS_APPS still maps clients the table doesn't name");
-    assert.ok((await contextFor(pool, { accountId: t.staff.accountId, appCode: await appForClient(pool, t.code) })).person);
+    assert.ok((await contextFor(pool, { account: { id: t.staff.accountId }, appCode: await appForClient(pool, t.code) })).person);
   } finally {
     for (const k of Object.keys(config.apps)) delete config.apps[k];
     Object.assign(config.apps, saved);
@@ -105,7 +105,7 @@ test("start-up check flags UMS_APPS entries that can't work", async () => {
 test("refused context calls are audited with ids and the error code only", async () => {
   const t = await setup();
   await pool.query(`update school_app set enabled = false where school_id = $1 and app_code = $2`, [t.school.id, t.code]);
-  const err = await contextFor(pool, { accountId: t.staff.accountId, appCode: t.code }).catch((e) => e);
+  const err = await contextFor(pool, { account: { id: t.staff.accountId }, appCode: t.code }).catch((e) => e);
   await auditContextRefusal(pool, { err, accountId: t.staff.accountId, appCode: t.code, clientId: t.code, person: err.person, groupId: err.groupId });
   const row = await one(`select * from audit_log where actor_account_id = $1 order by id desc limit 1`, [t.staff.accountId]);
   assert.equal(row.action, "context.refused.app_not_enabled");

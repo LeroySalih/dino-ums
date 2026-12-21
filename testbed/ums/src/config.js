@@ -10,6 +10,10 @@ export const config = {
   contextTokenSeconds: Number(env("UMS_CONTEXT_TOKEN_SECONDS", 900)),
   // Above this many classes, a teacher's cap says "classes": "*" (ask the API).
   capClassLimit: Number(env("UMS_CAP_CLASS_LIMIT", 50)),
+  // Keys for encrypted pupil fields (src/fieldcrypt.js): "kid:base64key,..."
+  // with 32-byte keys, newest first. Kept outside the database. Unset = no
+  // encrypted field can be written or read (UMS refuses).
+  fieldKeys: env("UMS_FIELD_KEYS", ""),
   keycloak: {
     // The browser-facing URL (the token issuer) and the one UMS uses to reach
     // Keycloak. They differ inside docker compose.
@@ -29,6 +33,9 @@ export const config = {
   admin: {
     clients: env("UMS_ADMIN_CLIENTS", "claude-ums-mcp").split(",").map((s) => s.trim()).filter(Boolean),
     audience: env("UMS_ADMIN_AUDIENCE", "http://localhost:4100/mcp"),
+    // Platform admin sign-in rules (src/adminlogin.js, GDPR rule 24).
+    twoStep: env("UMS_ADMIN_TWO_STEP", "off") === "on",
+    separateLogin: env("UMS_ADMIN_SEPARATE_LOGIN", "off") === "on",
   },
   // Billing (docs/design/07-billing.md). Trials run in UMS; Paddle is only
   // used for checkout and paid subscriptions. Without PADDLE_API_KEY and
@@ -75,6 +82,12 @@ export const config = {
     autoDelete: env("UMS_RETENTION_AUTO_DELETE", "true") === "true",
     sweepHours: Number(env("UMS_RETENTION_SWEEP_HOURS", 6)),
   },
+  // Who gets security alerts by email (a canary was used, src/canary.js).
+  // Empty = the alert is only in the log and the audit log.
+  alertEmail: env("UMS_ALERT_EMAIL", ""),
+  // Home accounts 90 days after a paid plan lapses (src/homeaccounts.js):
+  // "preview" (default) only reports, "on" emails the parent and deletes, "off" stops it.
+  homeLapseJobs: ["off", "preview", "on"].includes(env("UMS_HOME_LAPSE_JOBS", "preview")) ? env("UMS_HOME_LAPSE_JOBS", "preview") : "preview",
   // UMS's own signed-in pages (/account, /school/...).
   web: { sessionHours: Number(env("UMS_WEB_SESSION_HOURS", 8)) },
   // Keycloak client id -> UMS app code, for clients allowed to get context tokens.

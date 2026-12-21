@@ -25,7 +25,8 @@ export async function schoolAccess(db, ctx, schoolId) {
   const admin = caps.find((c) => c.r === "school_admin" && c.school === s.id)
     ? `school_admin:school:${s.id}` : caps.find((c) => c.r === "group_owner" || c.r === "group_admin")?.r ?? null;
   if (admin) return { school: s, role: "admin", capacity: admin };
-  if (caps.some((c) => ["teacher", "technician"].includes(c.r) && c.school === s.id)) return { school: s, role: "staff", capacity: `staff:school:${s.id}` };
+  // Staff = any school role but pupil, including roles the school added.
+  if (caps.some((c) => c.school === s.id && c.r !== "pupil")) return { school: s, role: "staff", capacity: `staff:school:${s.id}` };
   return { school: s, role: null, capacity: null };
 }
 
@@ -52,7 +53,7 @@ export function schoolRoutes({ contextAuth }) {
     if (role !== "admin") throw fail(403, "forbidden", "Only a school admin can sign the data agreement");
     const b = req.body ?? {};
     const a = await tx((db) => signAgreement(db, { groupId: school.group_id, accountId: req.ctx.acct, personId: req.ctx.sub,
-      name: b.name, role: b.role, version: b.version, capacity, via: req.ctx.aud, ip: req.ip }));
+      name: b.name, role: b.role, version: b.version, authorised: b.authorised, capacity, via: req.ctx.aud, ip: req.ip }));
     res.status(201).json({ agreement: a });
   });
 

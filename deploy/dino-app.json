@@ -1,0 +1,26 @@
+{
+  "name": "ums",
+  "repo": "LeroySalih/dino-ums",
+  "description": "UMS and Keycloak (ums.mr-salih.org, auth.mr-salih.org): live from main on the UMS server, with Approve on the dashboard. Its preview runs its own Keycloak with made-up data.",
+  "approvers": ["LeroySalih"],
+  "prod": {
+    "manual": true,
+    "server": "ums",
+    "dir": "/opt/dino-ums",
+    "command": "bash scripts/deploy.sh",
+    "timeoutMinutes": 30,
+    "hostname": "ums.mr-salih.org"
+  },
+  "preview": {
+    "server": "coding",
+    "dir": "/srv/preview/dino-ums",
+    "command": "bash scripts/preview.sh",
+    "timeoutMinutes": 30,
+    "hostname": "ums-preview.mr-salih.org",
+    "service": "http://ums-preview:8080",
+    "env": {},
+    "secrets": [],
+    "withoutSecrets": {},
+    "reset": "bash scripts/preview.sh --reset"
+  }
+}

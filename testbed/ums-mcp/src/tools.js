@@ -3,6 +3,7 @@
 import { z } from "zod";
 
 const id = (what) => z.string().uuid().describe(`${what} id (uuid)`);
+const ROLEKEY = z.string().regex(/^(school_admin|teacher|technician|librarian|pupil|custom_[a-z0-9_]{1,40})$/).describe("A role key: a standard role, or a school's own (custom_...) from list_school_roles");
 const page = {
   limit: z.number().int().min(1).max(200).optional().describe("Max rows, default 50"),
   offset: z.number().int().min(0).optional().describe("Rows to skip, for paging"),
@@ -119,15 +120,17 @@ export function registerTools(server, ums) {
     {}, READ, () => ums("GET", "/apps"));
 
   tool("set_app_approval", "Approve an app for schools",
-    "Puts an app on (or takes it off) the approved list schools choose from, with its purpose and the data it uses (shown on the school's downloadable list). Can also change its name, Keycloak client id and return URL prefixes.",
-    { app_code: z.string().max(50), approved: z.boolean().optional(), purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(),
-      name: z.string().max(80).optional(), keycloak_client_id: z.string().max(80).optional(), return_urls: z.array(z.string().url().max(200)).max(10).optional() },
+    "Puts an app on (or takes it off) the approved list schools choose from, with its purpose and the data it uses (shown on the school's downloadable list). Can also change its name, Keycloak client id and return URL prefixes, whether pupil sign-up is free or paid, and (only where this installation has pupil self sign-up on) whether it takes pupils who signed up on their own.",
+    { app_code: z.string().max(50), approved: z.boolean().optional(), self_signup: z.boolean().optional(), purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(),
+      name: z.string().max(80).optional(), keycloak_client_id: z.string().max(80).optional(), return_urls: z.array(z.string().url().max(200)).max(10).optional(),
+      pupil_signup: z.enum(["free", "paid"]).optional().describe("Whether pupils sign up free, or it is paid for by a parent or the school (never by a pupil)") },
     WRITE, ({ app_code, ...body }) => ums("PUT", `/apps/${encodeURIComponent(app_code)}`, { body }));
 
   tool("add_app", "Add an app",
     "Adds an app that signs people in through UMS with its own Keycloak client (made first in the mrsalih realm). keycloak_client_id defaults to the app code; return_url is the app's address that UMS may send people back to after sign-up. Not approved unless approved is true (then purpose and data_used are needed). Schools then switch it on.",
     { code: z.string().min(2).max(40), name: z.string().max(80), keycloak_client_id: z.string().max(80).optional(), return_url: z.string().url().max(200).optional(),
-      purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(), approved: z.boolean().optional() },
+      purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(), approved: z.boolean().optional(),
+      pupil_signup: z.enum(["free", "paid"]).optional().describe("free (default) or paid: paid is bought by a parent or the school, never by a pupil") },
     WRITE, (body) => ums("POST", "/apps", { body }));
 
   tool("list_school_apps", "A school's apps", "The approved apps and whether each is switched on at this school.",
@@ -147,11 +150,83 @@ export function registerTools(server, ums) {
     { school_id: id("School"), app_code: z.string().max(50), class_ids: z.array(z.string().uuid()).max(500).nullable() },
     WRITE, ({ school_id, app_code, class_ids }) => ums("PUT", `/schools/${school_id}/licensed-classes/${encodeURIComponent(app_code)}`, { body: { class_ids } }));
 
+  // --- roles per school (Leroy, Dec 14-15 2026) ------------------------------------
+
+  tool("list_school_roles", "Roles a school has",
+    "Every role at the school: the standard ones (school_admin, teacher, technician, librarian, pupil) and any the school added (key custom_...), each with the school's name for it (label), whether it is archived, and how many active people have it. Only roles in use (not archived) can be given there: by add_membership, invite_to_school, class joins and apps. school_admin is never archived.",
+    { school_id: id("School") }, READ, (a) => ums("GET", `/schools/${a.school_id}/roles`));
+
+  tool("add_school_role", "Add a role at a school",
+    "Adds a role of the school's own, e.g. 'Exams officer'. It is a staff role with no classes (like technician) with a new key custom_<name>; apps see it in the token as { r: key, school, name } and decide what it may do. The name must not match another role's name at the school. Confirm with the user first.",
+    { school_id: id("School"), label: z.string().min(1).max(60).describe("The role's name, as people at the school will see it") },
+    WRITE, (a) => ums("POST", `/schools/${a.school_id}/roles`, { body: { label: a.label } }));
+
+  tool("rename_school_role", "Rename a role at a school",
+    "Changes the name a school shows for one of its roles. The key, and so what apps see in the token, never changes. An empty label puts a standard role back to its standard name. Confirm with the user first.",
+    { school_id: id("School"), role: ROLEKEY, label: z.string().max(60) },
+    WRITE, (a) => ums("PATCH", `/schools/${a.school_id}/roles/${encodeURIComponent(a.role)}`, { body: { label: a.label } }));
+
+  tool("archive_school_role", "Archive a role at a school",
+    "Archives one role: everyone at the school who has it loses it (membership ends, they leave the classes it gave them; login and other roles stay) and open invitations for it are withdrawn. "
+    + "Without confirm it only previews (memberships ended, invitations withdrawn) and changes nothing: always preview, show the user, and get their yes before sending confirm: true. school_admin can't be archived. Undo with restore_school_role (which gives the role back to no one).",
+    { school_id: id("School"), role: ROLEKEY, confirm: z.boolean().optional().describe("true to archive; leave out to preview") },
+    DESTRUCTIVE, (a) => ums("POST", `/schools/${a.school_id}/roles/${encodeURIComponent(a.role)}/archive`, { body: { confirm: a.confirm === true } }));
+
+  tool("restore_school_role", "Restore an archived role at a school",
+    "Puts an archived role back in use at the school. Nobody gets it back automatically. Confirm with the user first.",
+    { school_id: id("School"), role: ROLEKEY }, WRITE, (a) => ums("POST", `/schools/${a.school_id}/roles/${encodeURIComponent(a.role)}/restore`));
+
+  tool("set_school_roles", "Set which roles a school uses",
+    "Sets the full list of the school's roles in use (school_admin is always kept): roles left out are archived (as archive_school_role: everyone loses them), archived roles listed are restored. "
+    + "Without confirm it only previews when a role would be archived and changes nothing: always preview, show the user, and get their yes before sending confirm: true.",
+    { school_id: id("School"), roles: z.array(ROLEKEY).max(60),
+      confirm: z.boolean().optional().describe("true to save a list that archives roles; leave out to preview") },
+    DESTRUCTIVE, (a) => ums("PUT", `/schools/${a.school_id}/roles`, { body: { roles: a.roles, confirm: a.confirm === true } }));
+
+  // --- pupil data access rules (Leroy, Dec 17 2026) ----------------------------------
+
+  const ACTIONS = z.array(z.enum(["create", "read", "update", "delete"])).min(1).max(4);
+  const GROUP = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).describe("A field group key, e.g. basic, academic, sensitive");
+  const SCOPES = z.array(z.object({ field_group: GROUP, actions: ACTIONS })).max(40);
+
+  tool("get_access_rules", "A school's pupil data access rules",
+    "The school's access rules switch (off = today's behaviour, shadow = UMS logs where the rules would differ but answers as today, on = rules apply), the pupil fields UMS holds, the school's field groups and their fields, its rules (role + reach own_classes/school + field group + actions; deny by default), and for each app the scopes it asked for, what the school approved, and whether a request is waiting.",
+    { school_id: id("School") }, READ, (a) => ums("GET", `/schools/${a.school_id}/access`));
+
+  tool("set_access_mode", "Switch a school's access rules off, shadow or on",
+    "off = today's behaviour; shadow = UMS works out the new answer and logs only ids and field names where it differs, still answering as today; on = apps get only what the rules and the school's approval for the app allow, other fields come back as \"restricted\". Confirm with the user first.",
+    { school_id: id("School"), mode: z.enum(["off", "shadow", "on"]) },
+    WRITE, (a) => ums("PUT", `/schools/${a.school_id}/access/mode`, { body: { mode: a.mode } }));
+
+  tool("set_access_rules", "Replace a school's access rules",
+    "Replaces ALL the school's rules with the list given (read get_access_rules first and send the whole list back with your change). Each rule: a role the school has, reach (own_classes = pupils in classes the person is in; school = every pupil there), a field group, and actions. Several rules for one person add together. An empty list means nobody gets any pupil fields once the school is on. Confirm with the user first.",
+    { school_id: id("School"), rules: z.array(z.object({ role: ROLEKEY, reach: z.enum(["own_classes", "school"]), field_group: GROUP, actions: ACTIONS })).max(200) },
+    WRITE, (a) => ums("PUT", `/schools/${a.school_id}/access/rules`, { body: { rules: a.rules } }));
+
+  tool("set_field_group", "Create or change a school's field group",
+    "Sets which pupil fields are in one of the school's field groups (creates it if new, label needed then). A field in no group can't be reached by any rule. Confirm with the user first.",
+    { school_id: id("School"), key: GROUP, label: z.string().max(60).optional(), fields: z.array(z.string()).max(100).describe("Pupil field keys from get_access_rules") },
+    WRITE, (a) => ums("PUT", `/schools/${a.school_id}/access/field-groups/${a.key}`, { body: { label: a.label, fields: a.fields } }));
+
+  tool("remove_field_group", "Remove a school's own field group",
+    "Removes a field group the school added, with the rules and app approvals that name it. The standard groups (basic, academic, sensitive) can't be removed. Confirm with the user first.",
+    { school_id: id("School"), key: GROUP }, DESTRUCTIVE, (a) => ums("DELETE", `/schools/${a.school_id}/access/field-groups/${a.key}`));
+
+  tool("set_app_scopes", "Set the scopes an app asks for",
+    "Replaces what an app asks schools for: field groups and actions. Approvals already given stay as they were; anything new waits for each school's approval (approve_app_scopes). Confirm with the user first.",
+    { app: z.string().min(1).max(60).describe("App code from list_apps"), scopes: SCOPES },
+    WRITE, (a) => ums("PUT", `/apps/${encodeURIComponent(a.app)}/scopes`, { body: { scopes: a.scopes } }));
+
+  tool("approve_app_scopes", "Approve an app's scopes for a school",
+    "Replaces what the school has approved for an app (never more than the app asked for). Once the school is on, the app gets only the overlap of the signed-in person's rules and this approval. The school admin normally decides this; confirm with the user first.",
+    { school_id: id("School"), app: z.string().min(1).max(60), scopes: SCOPES },
+    WRITE, (a) => ums("PUT", `/schools/${a.school_id}/access/apps/${encodeURIComponent(a.app)}`, { body: { scopes: a.scopes } }));
+
   // --- staff invitations ----------------------------------------------------------
 
   tool("invite_to_school", "Invite staff to a school",
-    "Invites someone by email to join a VERIFIED school as a teacher (default), school_admin or technician. This is the only way new staff accounts are made (no public teacher sign-up). They follow the link, sign up or sign in with that email, and become active staff at the school. UMS emails the link when it has email settings; otherwise the result has invite_url for you to send. The email is shown masked in results.",
-    { school_id: id("School"), email: z.string().email().max(254), role: z.enum(["teacher", "school_admin", "technician"]).optional() },
+    "Invites someone by email to join a VERIFIED school as a teacher (default), school_admin, technician, librarian or one of the school's own staff roles: only a role the school uses (list_school_roles). This is the only way new staff accounts are made (no public teacher sign-up). They follow the link, sign up or sign in with that email, and become active staff at the school. UMS emails the link when it has email settings; otherwise the result has invite_url for you to send. The email is shown masked in results.",
+    { school_id: id("School"), email: z.string().email().max(254), role: ROLEKEY.optional() },
     WRITE, (a) => ums("POST", "/invitations", { body: a }));
 
   tool("list_school_invitations", "List a school's staff invitations",
@@ -183,6 +258,15 @@ export function registerTools(server, ums) {
     { class_id: id("Class"), person_id: id("Person"), role: z.enum(["teacher", "pupil"]) },
     WRITE, (a) => ums("POST", `/classes/${a.class_id}/members`, { body: { person_id: a.person_id, role: a.role } }));
 
+  tool("import_class_members", "Import pupils from another class",
+    "Copies the pupils (and, if asked, teachers) of one class into another class of the same school. With preview true (the default) it only shows who would be added and how many are skipped; confirm with the user, then call again with preview false. Skips people already in the class and people no longer at the school in that role.",
+    { class_id: id("Class to import into"), from_class_id: id("Class to import from"),
+      roles: z.array(z.enum(["pupil", "teacher"])).optional().describe("Default [\"pupil\"]"),
+      preview: z.boolean().optional().describe("Default true: show who would be added, change nothing") },
+    WRITE, (a) => a.preview === false
+      ? ums("POST", `/classes/${a.class_id}/import`, { body: { from_class_id: a.from_class_id, roles: a.roles ?? ["pupil"] } })
+      : ums("GET", `/classes/${a.class_id}/import`, { query: { from_class_id: a.from_class_id, roles: (a.roles ?? ["pupil"]).join(",") } }));
+
   tool("remove_class_member", "Remove a person from a class", "Marks a person as having left a class. Their history is kept.",
     { class_id: id("Class"), person_id: id("Person"), role: z.enum(["teacher", "pupil"]) },
     DESTRUCTIVE, (a) => ums("DELETE", `/classes/${a.class_id}/members/${a.person_id}`, { query: { role: a.role } }));
@@ -192,7 +276,7 @@ export function registerTools(server, ums) {
   tool("list_people", "List people",
     "People in a group, school or class, or across UMS by 2+ letters of a first name, as person_id + short name, with memberships, sign-in kind (email or pin) and guardian counts.",
     { group_id: id("Group").optional(), school_id: id("School").optional(), class_id: id("Class").optional(),
-      role: z.enum(["school_admin", "teacher", "technician", "pupil", "guardian"]).optional(),
+      role: z.union([ROLEKEY, z.literal("guardian")]).optional(),
       status: z.enum(["active", "left", "pending_deletion"]).optional(),
       first_name: z.string().max(60).optional().describe("Start of a first name"), ...page },
     READ, (a) => ums("GET", "/people", { query: a }));
@@ -204,7 +288,7 @@ export function registerTools(server, ums) {
   tool("list_memberships", "List memberships",
     "School memberships by status, default pending: teachers and others waiting for approval.",
     { status: z.enum(["pending", "invited", "active", "suspended", "left", "rejected"]).optional(), school_id: id("School").optional(),
-      role: z.enum(["school_admin", "teacher", "technician", "pupil"]).optional(), ...page },
+      role: ROLEKEY.optional(), ...page },
     READ, (a) => ums("GET", "/memberships", { query: a }));
 
   tool("change_membership", "Approve, reject, suspend or end a membership",
@@ -213,8 +297,8 @@ export function registerTools(server, ums) {
     DESTRUCTIVE, (a) => ums("POST", `/memberships/${a.membership_id}/status`, { body: { action: a.action } }));
 
   tool("add_membership", "Add a person to a school",
-    "Gives an existing person in the school's group an active role at the school. The school must be verified.",
-    { person_id: id("Person"), school_id: id("School"), role: z.enum(["school_admin", "teacher", "technician", "pupil"]) },
+    "Gives an existing person in the school's group an active role at the school. The school must be verified, and use that role (list_school_roles).",
+    { person_id: id("Person"), school_id: id("School"), role: ROLEKEY },
     WRITE, (a) => ums("POST", "/memberships", { body: a }));
 
   tool("set_account_status", "Suspend or reactivate a login",
@@ -232,6 +316,17 @@ export function registerTools(server, ums) {
     DESTRUCTIVE, (a) => a.confirm === true
       ? ums("POST", `/people/${a.person_id}/remove`, { body: { confirm: true } })
       : ums("GET", `/people/${a.person_id}/removal`));
+
+  tool("reset_password", "Reset a person's password",
+    "Password help for one person's login. method email: UMS's sign-in service emails them a link to choose a new password (logins with an email only); "
+    + "their old password works until they do. method set: sets the password you give (8 to 128 characters, not the login itself); "
+    + "temporary (default true) makes them choose their own at their next sign-in. Pupil-card PINs can't be reset here (site admin pages only). "
+    + "Refuses the caller's own login, a login that is not active, and setting a site admin's password. "
+    + "The result names the person as id and short name only; it never shows the login or the password. Confirm the person with the user first.",
+    { person_id: id("Person"), method: z.enum(["email", "set"]),
+      password: z.string().min(8).max(128).optional().describe("The new password, for method set"),
+      temporary: z.boolean().optional().describe("For method set: true (default) makes them choose a new one at next sign-in") },
+    DESTRUCTIVE, ({ person_id, ...body }) => ums("POST", `/people/${person_id}/password`, { body }));
 
   // --- guardians -------------------------------------------------------------
 

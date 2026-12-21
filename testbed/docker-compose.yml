@@ -77,7 +77,7 @@ services:
   # Catches every email Keycloak sends (sign-up checks, password resets):
   # read them at http://localhost:8025. Nothing leaves the testbed.
   mailpit:
-    image: axllent/mailpit:v1.27
+    image: axllent/mailpit:v1.35   # minor tag: a pull brings its patch releases
     ports: ["8025:8025"]
 
   ums-mcp:

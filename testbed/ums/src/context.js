@@ -11,49 +11,66 @@ import { schoolOpen } from "./pilot.js";
 import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
 import { audit } from "./people.js";
 import { archivedOnly, cutOffByArchive } from "./archive.js";
+import { homeAccountOff, homeAppAllowed, homeGroups } from "./selfsignup.js";
+import { parentAccessBlocked } from "./schoolsettings.js";
 
 const fail = (status, code, message, details) => Object.assign(new Error(message), { status, code }, details ? { details } : {});
 
 export const SCHOOL_GROUP = `g.kind in ('school','organisation') and exists (select 1 from school vs where vs.group_id = g.id
   and ${schoolOpen("vs")} and not vs.is_personal and vs.status = 'active')`;
 
-/** The person, group and data state an account signs in to `appCode` as; throws a refusal otherwise. */
-export async function contextFor(db, { accountId, appCode, groupId }) {
+/**
+ * The person, group and data state an account signs in to `appCode` as;
+ * throws a refusal otherwise. `account` is the UMS account row.
+ */
+export async function contextFor(db, { account, appCode, groupId }) {
   // An app that handles no personal data never gets a person from UMS.
   const appRow = (await db.query(`select data_mode from app where code = $1`, [appCode])).rows[0];
   if (appRow?.data_mode === "no_personal_data") throw fail(403, "app_holds_no_personal_data", "This app does not sign people in through UMS");
   const persons = (await db.query(
-    `select p.* from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP} and not ${cutOffByArchive("p")}`, [accountId])).rows;
+    `select p.*, g.kind as group_kind from person p join "group" g on g.id = p.group_id
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}) and not ${cutOffByArchive("p")}`,
+    [account.id])).rows;
   // Archived school (Leroy, Dec 11 2026): its people have nothing to sign in to,
   // unless they are also in another school.
   if (!persons.length || (groupId && !persons.some((p) => p.group_id === groupId))) {
-    const archived = await archivedOnly(db, accountId, groupId);
+    const archived = await archivedOnly(db, account.id, groupId);
     if (archived) throw fail(403, "school_archived", "This account's school has been archived, so it can't sign in to apps. Ask the school.");
   }
   if (!groupId) {
+    if (!persons.length && account.self_signed_up_at) throw fail(403, "self_signup_off", "Pupils who signed up on their own can't sign in here any more");
     if (!persons.length) throw fail(403, "no_school", "This account is not in a verified school. Teachers join through their school's invitation.");
     if (persons.length !== 1) throw fail(409, "group_required", `This account is in ${persons.length} groups; send group_id`);
     groupId = persons[0].group_id;
   }
   const person = persons.find((p) => p.group_id === groupId);
   if (!person) throw fail(403, "not_in_group", "This account has no active person in that group");
+  const refuse = (e) => Object.assign(e, { person, groupId });
 
   // The school's data agreement (docs/design/10-school-agreements.md). Staff
   // can sign in without one (to set up and sign); pupils and parents can't.
   // Read-only after it ends: everyone signs in, apps must not write.
-  const dataState = await agreementState(db, groupId);
-  if (dataState.state === "expired") throw Object.assign(fail(403, "school_data_expired", "This school's data agreement ended over a year ago"), { person, groupId });
+  // A self-signed-up pupil (GDPR day 7, src/selfsignup.js): no school, so no
+  // school agreement; only apps that take pupils who signed up alone.
+  const home = person.group_kind === "home";
+  const off = home ? homeAccountOff(account) : null;
+  if (off) throw refuse(fail(403, off, off === "self_signup_off" ? "Pupils who signed up on their own can't sign in here any more" : "Home accounts set up by a parent can't sign in here any more"));
+  if (home && !(await homeAppAllowed(db, appCode))) throw refuse(fail(403, "app_not_for_self_signup", "This app doesn't take pupils who signed up on their own"));
+  const dataState = home ? { state: "home" } : await agreementState(db, groupId);
+  if (dataState.state === "expired") throw refuse(fail(403, "school_data_expired", "This school's data agreement ended over a year ago"));
   const staff = (await db.query(
     `select 1 from membership where person_id = $1 and status = 'active' and role <> 'pupil'
      union all select 1 from group_role where person_id = $1 limit 1`, [person.id])).rowCount > 0;
   if (!staff && dataState.state === "none") {
-    try { await requirePupilData(db, groupId); } catch (e) { throw Object.assign(e, { person, groupId }); }
+    try { await requirePupilData(db, groupId); } catch (e) { throw refuse(e); }
   }
+  // A parent whose children's schools have all switched parent access off
+  // (GDPR rule 11, src/schoolsettings.js) has nothing to sign in to.
+  if (!staff && await parentAccessBlocked(db, person.id)) throw refuse(fail(403, "parent_access_off", "Your child's school has switched parent access off"));
   // Only apps the school has switched on (Leroy, Dec 5 2026). The app code is
   // in the message so a refusal says which app UMS took the client to be.
-  if (!(await appEnabledFor(db, person.id, appCode))) {
-    throw Object.assign(fail(403, "app_not_enabled", `Your school has not switched this app (${appCode}) on`, { app: appCode }), { person, groupId });
+  if (!home && !(await appEnabledFor(db, person.id, appCode))) {
+    throw refuse(fail(403, "app_not_enabled", `Your school has not switched this app (${appCode}) on`, { app: appCode }));
   }
   return { person, groupId, dataState };
 }

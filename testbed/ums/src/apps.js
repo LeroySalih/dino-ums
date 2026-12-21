@@ -35,6 +35,18 @@ export async function checkAppsConfig(db, apps = config.apps) {
 
 const CODE = /^[a-z][a-z0-9-]{1,39}$/;
 
+/**
+ * Rule 7 (Leroy, Dec 20 2026): each app decides whether pupils sign up for
+ * free or must have it paid for. Paid means a parent or the school buys it:
+ * a pupil's account can never start a payment (src/parents.js isPupilAccount).
+ */
+export const PUPIL_SIGNUP = ["free", "paid"];
+export function pupilSignupValue(v, fallback) {
+  if (v === undefined || v === null || v === "") return fallback;
+  if (!PUPIL_SIGNUP.includes(v)) throw fail(400, "bad_request", "pupil_signup must be free or paid");
+  return v;
+}
+
 /** A return URL prefix: https (http only for localhost), host ends with /. */
 export function cleanReturnUrl(raw) {
   const s = String(raw ?? "").trim();
@@ -68,9 +80,10 @@ export async function createApp(db, b) {
   const approved = b.approved === true;
   if (approved && (!purpose || !dataUsed)) throw fail(400, "bad_request", "An approved app needs a purpose and data_used (the school's list shows them)");
   const accessPolicy = b.access_policy === "approval" ? "approval" : "open";
+  const pupilSignup = pupilSignupValue(b.pupil_signup, "free");
   return (await db.query(
-    `insert into app (code, name, keycloak_client_id, data_mode, approved, access_policy, return_urls, purpose, data_used)
-     values ($1,$2,$3,'school_agreement',$4,$5,$6,$7,$8)
-     returning code, name, keycloak_client_id, approved, access_policy, return_urls, purpose, data_used`,
-    [code, name, clientId, approved, accessPolicy, returnUrl ? [returnUrl] : [], purpose, dataUsed])).rows[0];
+    `insert into app (code, name, keycloak_client_id, data_mode, approved, access_policy, return_urls, purpose, data_used, pupil_signup)
+     values ($1,$2,$3,'school_agreement',$4,$5,$6,$7,$8,$9)
+     returning code, name, keycloak_client_id, approved, access_policy, return_urls, purpose, data_used, pupil_signup`,
+    [code, name, clientId, approved, accessPolicy, returnUrl ? [returnUrl] : [], purpose, dataUsed, pupilSignup])).rows[0];
 }
