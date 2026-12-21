@@ -78,7 +78,7 @@ test("a signer must be a person in the group", async () => {
 
 test("online signing needs the current version, a name and a role", async () => {
   const t = await school();
-  const base = { groupId: t.groupId, accountId: t.admin.account.id, personId: t.admin.personId, capacity: "school_admin" };
+  const base = { groupId: t.groupId, accountId: t.admin.account.id, personId: t.admin.personId, capacity: "school_admin", authorised: true };
   await assert.rejects(tx((db) => ag.signAgreement(db, { ...base, name: "Ada Zed", role: "Principal", version: "old" })), (e) => e.code === "not_current_version");
   await assert.rejects(tx((db) => ag.signAgreement(db, { ...base, name: "A", role: "Principal", version: ag.currentAgreementVersion() })), (e) => e.status === 400);
   const a = await tx((db) => ag.signAgreement(db, { ...base, name: "Ada Zed", role: "Principal", version: ag.currentAgreementVersion() }));

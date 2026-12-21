@@ -139,3 +139,9 @@ form.sa-rename .kp-btn { flex: none; margin: 0; }
   .pn-ks2.pn-sheet .pn-h { font-size: 16px; }
   .pn-ks2.pn-sheet .pn-box { font-size: 11.5px; }
 }
+@media print {
+  /* KS3 to KS5 is longer (more so where self sign-up is on): smaller text keeps it on one A4 page. */
+  .pn-ks3-5.pn-sheet { font-size: 10.5px; line-height: 1.35; }
+  .pn-ks3-5.pn-sheet .pn-section { margin-bottom: 7px; }
+  .pn-ks3-5.pn-sheet .pn-box { font-size: 9.5px; padding: 4px 6px; }
+}

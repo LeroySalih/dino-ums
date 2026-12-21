@@ -40,11 +40,13 @@ Other pupils cannot see your work or your scores.
 
 We never sell your data and never share it for anyone else's purposes. There are no adverts in our apps.
 
-<!-- if schoolPickList -->
+<!-- if selfSignup -->
 ## If you signed up on your own {icon=school}
 
-If you are 13 or over and made an account yourself, it is not linked to a school, so it holds no school or class data.
+If you are 13 or over and made an account yourself, it is not linked to a school, so it holds no school or class data. You are in charge of your own account.
 
+<!-- end -->
+<!-- if schoolPickList -->
 We may ask which school you go to, so we can tell your school about the app. This question is optional. You pick from a list, and you can remove your answer at any time. Nobody else sees your answer. We only count pupils per school, and we contact the school, never you.
 <!-- end -->
 
@@ -61,7 +63,9 @@ Your data is kept on servers in {{region}}, protected by encryption, with backup
 You can ask to see your data, correct it, get a copy of it, or have it deleted.
 
 - **School pupils:** ask your school. Your school asks us and we help them within 5 working days.
+<!-- if selfSignup -->
 - **If you signed up on your own:** email privacy@mr-salih.org.
+<!-- end -->
 
 ## Report a concern {icon=help}
 

@@ -1,0 +1,117 @@
+# Sign-up in line with the company GDPR plan
+
+Leroy, Dec 21 2026. Sources (the authority, in the GDPR folder on Google Drive):
+"Company-wide design requirements" (27 rules, each with a Review check),
+"GDPR findings and decisions" and "Children's Code findings and decisions".
+Code: `testbed/ums/src/homeaccounts.js`, `src/schoolsignup.js`, changes in
+`src/signup.js`, `src/selfsignup.js`, `src/schoolsettings.js`, `src/web.js`,
+`src/caps.js`, `src/parents.js`, `src/billing.js`; migration
+`033_gdpr_sign_up.sql`; tests `test/gdpr-sign-up.test.js`.
+
+Built on the open GDPR day branches it changes: day 3 (school settings, PR 72),
+day 6 (parent codes and records, PR 76) and day 7 (self sign-up, PR 74).
+
+## Every sign-up route
+
+| Who | Route | What UMS keeps | Switch |
+|---|---|---|---|
+| Guest | none: apps keep work in the browser | nothing (rule 27) | none |
+| School pupil | class link `/join/<code>` or code at `/signup/join` | id, username (or school ID), password, the class; names only if the school asks, email only if the school offers it | school settings "Ask for names", "Offer email sign-in" (both off for new schools) |
+| Pupil 13+ alone | `/signup/self` | id, username, password, first name if they want, the age check passed (method, age, time; never the answer), optional pick-list choice | `UMS_SELF_SIGNUP` (sa off, uk on) |
+| Parent | `/signup/parent` (Keycloak registration, email always verified) | email, name, verified time, Terms acceptance | none |
+| Parent of a school pupil | `/account/link-child` with the school's single-use code, one per child | guardian link, parent acceptance record | school "Parent access" (on) |
+| Child under 13 at home | `/account/children/new` from a verified parent account | child: id, username, password, first name if the parent wants; one home group, guardian link, settings and acceptance record per child | `UMS_PARENT_HOME_ACCOUNTS` (sa off, uk on) |
+| Teacher, school already in UMS | school admin's invitation email | email, name, staff membership, Terms acceptance | school must be verified |
+| Teacher, new school | `/signup/school` | the school (unverified), the teacher as school admin, the data agreement record | none |
+
+## 1. What a class join asks for (rule 2)
+
+Two school settings, in the school admin's "Privacy and parents" section,
+part "Joining a class": **Ask for names** (`school.join_ask_names`) and
+**Offer email sign-in** (`school.join_ask_email`). Both start off for new
+schools: the join page asks only for a username (or school ID) and a password,
+and UMS drops names or refuses an email (`400 email_not_offered`) even if a
+form sends them. Schools already in UMS keep asking for names (what their join
+page did before) but stop offering email until an admin switches it on.
+Apps see both under `join` in `GET /v1/me/school-settings`. A pupil with no
+name shows to the teacher on Join requests as "Username: ...".
+
+## 2. Pupil self sign-up (rules 10, 18)
+
+As built on day 7, plus: the account records **which age check** was passed
+(`age_check_method = 'self_declared_month_year'`, `age_check_min_age`,
+`age_check_at`), never the month or year typed. The first name is optional.
+Under the age, the page points to a parent account where the installation has
+parent home accounts on. Self-signed-up accounts have no school, class or
+membership; the pick-list stores one directory id (no school, no membership),
+removable at any time, counted only for schools with 10 or more. A pupil who
+signed up alone sets their own privacy at `/account/privacy` (all off to start).
+
+Older pupils: UMS holds no ages, so `isOlderPupil` counts a school pupil as
+older from **Year 9** (their year group, else their class's; unknown = no), a
+13+ self sign-up as older, and a child set up by a parent as not.
+`GET /v1/me/school-settings` returns `pupil: { older, older_from_year: 9 }`.
+
+## 3. Under-13s at home (rules 5, 7, 10, 11, 13, 25)
+
+- A parent signs up at `/signup/parent`. UMS refuses to finish unless Keycloak
+  says the email is verified (`403 email_not_verified`), whatever
+  `UMS_SIGNUP_REQUIRE_VERIFIED_EMAIL` says. `account.email_verified_at` is set,
+  and kept up to date at every UMS sign-in.
+- From `/account`, a verified adult (not a pupil's account) sets up a child:
+  username, password, first name if they want, relationship, "I have parental
+  responsibility", Terms and Privacy. Each child gets their **own home group**:
+  the child is one person in it (`home_pupil`), the parent another with the
+  `owner` and `billing` group roles and a guardian link
+  (`confirmed_via 'home_account'`), plus a `parent_acceptance` record
+  (`confirmed_via 'home_account'`, locked like the others) and private
+  `home_settings` (leaderboards, rankings, sharing off; only the parent changes
+  them). So one parent account holds several children, each separate.
+- **Paddle, parent only.** `/account/children/<group>` has "Buy a plan", which
+  opens the usual Paddle checkout for that home group. The child's account can
+  never start a payment (`billingCapacity` and `refusePupils`). Home groups can
+  buy only where `UMS_PARENT_HOME_ACCOUNTS` is on.
+- **90 days after a lapse.** When a home group's paid Paddle subscription has
+  ended and none is active, the sweep emails the parent once (renew or
+  download; no names or ids in it), then deletes the home group and the child's
+  account at whichever is later: 90 days after the lapse, or 14 days after the
+  reminder. A renewed plan stops it. The parent's account stays.
+  `UMS_HOME_LAPSE_JOBS`: `preview` (default: reports only, sends nothing),
+  `on`, `off`. The parent can download the child's UMS data from the child's page.
+- Apps: a child's home account signs in like a self-signed-up pupil (only apps
+  ticked "takes pupils who signed up on their own"; `403
+  parent_home_accounts_off` if the switch is later turned off).
+
+## 4. Parents of school pupils (rule 11)
+
+Unchanged from day 6 (single-use code per pupil sent by the school, the school
+lists and removes links), plus parents can now make their own account first
+(`/signup/parent`); before, `/account/link-child` needed an account UMS had no
+way to create. One account uses one code per child; each link has its own
+acceptance record (tested).
+
+## 5. A teacher signs up a new school (rules 11, 25)
+
+`/signup/school`: the school's name, website and town, the teacher's full name
+and role, the data agreement version shown, "I am authorised to sign this data
+agreement for the school", Terms and Privacy. Then Keycloak registration (or
+sign-in) with a school address: free mail domains are refused
+(`school_email_required`) and the address must be verified. UMS makes the
+group, the school (`verification 'unverified'`, `access_rules 'on'`, email
+domain and confirmed contact from the verified address, `signed_up_by_account`),
+the teacher's `school_admin` membership, and signs the agreement at once
+(`school_agreement`: signer account and person, name, role, version, time, IP,
+`signer_authorised`; locked by migration 032). The teacher lands on the school
+page. Until Leroy verifies it, invitations, classes and join codes are refused
+(`school_not_verified`), as for any unverified school.
+
+## Open for Leroy
+
+- Existing schools keep "Ask for names" on (their join page as before). Say if
+  they should start off instead.
+- Pupils whose accounts a teacher or site admin makes (pupil cards, CSV) still
+  need names; only class joins changed.
+- Plans and prices for home accounts: any paid plan with a Paddle price can be
+  bought for a home group now. Home plans aren't defined yet.
+- New schools signing up don't alert Leroy yet: they show in Site admin,
+  Schools, filter unverified (PR 78's alerts could carry it once merged).

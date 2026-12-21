@@ -9,6 +9,10 @@ effective: "[date to be set]"
 We are **mr-salih.org**. We make apps that your school uses, like DINO and Kerf.
 
 Your school decides what we keep about you. We only do what your school asks.
+<!-- if parentHomeAccounts -->
+
+If your parent or carer made your account at home, they decide instead, and they can see how you are getting on.
+<!-- end -->
 
 ## What we keep about you {icon=box}
 
@@ -50,7 +54,7 @@ You can ask to:
 - fix something that is wrong,
 - delete your data.
 
-Ask your teacher. Your school asks us, and we help them quickly.
+Ask your teacher. Your school asks us, and we help them quickly. If your parent or carer made your account at home, they can ask us.
 
 ## Worried about something? {icon=help}
 

@@ -63,8 +63,8 @@ One notice covers every app, with a short box per app.
   group: Year 7 and up get KS3 to KS5, otherwise KS2 (also when no year is known, as the simpler text).
 - **When it shows:** first sign-in, then again when either file's `version` changes, or when a
   parent or carer starts or stops being able to see the pupil's progress (an active
-  guardianship with `can_view_progress`). The first screen says which, in words
-  (`parent_text`). When day 6 adds the school's "parent access" switch, add it to that check.
+  guardianship with `can_view_progress`, at a school whose parent access setting is on, see
+  `parent_access_allowed`). The first screen says which, in words (`parent_text`).
 - **Installation:** `{{region}}` and `{{regulator}}` come from `UMS_DATA_REGION` (Saudi
   Arabia and SDAIA, or the United Kingdom and the ICO); the self-sign-up and school pick-list
   part shows only where `UMS_SCHOOL_PICK_LIST` is on.

@@ -129,15 +129,18 @@ export async function pupilNoticeStatus(db, accountId) {
        join membership m on m.person_id = p.id and m.role = 'pupil' and m.status in ('active','pending')
        left join class_member cm on cm.person_id = p.id and cm.role = 'pupil' and cm.status = 'active'
        left join class c on c.id = cm.class_id
-       left join guardianship g on g.pupil_person_id = p.id and g.status = 'active' and g.can_view_progress
+       left join guardianship g on g.pupil_person_id = p.id and g.status = 'active' and g.can_view_progress and parent_access_allowed(p.id)
       where p.account_id = $1 and p.status = 'active'`, [accountId])).rows[0];
-  const isPupil = (await db.query(
+  const isSchoolPupil = (await db.query(
     `select 1 from person p join membership m on m.person_id = p.id
       where p.account_id = $1 and p.status = 'active' and m.role = 'pupil' and m.status in ('active','pending') limit 1`, [accountId])).rowCount > 0;
-  if (!isPupil) return { applies: false };
-  const ks = keyStageFor(r.year_group ?? r.class_year ?? null);
+  // Pupils outside a school (GDPR days 6 and 7): 13+ who signed up alone, and
+  // under-13s a parent set up at home (the parent sees their progress).
+  const acc = (await db.query(`select self_signed_up_at is not null as self, home_parent_account_id is not null as home_child from account where id = $1`, [accountId])).rows[0];
+  if (!isSchoolPupil && !acc?.self && !acc?.home_child) return { applies: false };
+  const ks = isSchoolPupil ? keyStageFor(r.year_group ?? r.class_year ?? null) : acc.home_child ? "ks2" : "ks3-5";
+  const parentCanSee = Boolean(r.parent) || Boolean(acc?.home_child);
   const n = notice(ks);
-  const parentCanSee = Boolean(r.parent);
   const seen = (await db.query(
     `select seen_at from pupil_notice_seen where account_id = $1 and key_stage = $2 and version = $3 and parent_can_see = $4`,
     [accountId, ks, n.version, parentCanSee])).rows[0];

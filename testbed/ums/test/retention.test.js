@@ -69,7 +69,8 @@ test("past 12 months: the group and its people go, the audit log stays, shared l
   assert.ok(done.some((d) => d.group_id === t.groupId));
   assert.equal(await count(`select count(*)::int n from "group" where id = $1`, [t.groupId]), 0);
   assert.equal(await count(`select count(*)::int n from person where group_id = $1`, [t.groupId]), 0);
-  assert.equal(await count(`select count(*)::int n from school_agreement where group_id = $1`, [t.groupId]), 0);
+  // The agreement record stays, ended, for 6 years after its end (rule 25, migration 032).
+  assert.equal(await count(`select count(*)::int n from school_agreement where group_id = $1 and ended_at is not null`, [t.groupId]), 1);
   assert.equal(await count(`select count(*)::int n from activity_event where group_id = $1`, [t.groupId]), 0);
   assert.equal(await count(`select count(*)::int n from account where id = $1`, [t.pupil.accountId]), 0);
   assert.equal(await count(`select count(*)::int n from account where id = $1`, [t.admin.accountId]), 1);

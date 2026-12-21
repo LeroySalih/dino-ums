@@ -145,7 +145,7 @@ test("a pupil sees the notice once; it shows again when a parent can start seein
   assert.ok(await one(`select 1 from audit_log where action = 'pupil_notice.seen' and target_id = $1`, [acc.id]));
 
   // The school links a parent: the pupil is told at their next sign-in.
-  const pacc = await one(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `pn-parent${++n}@example.test`]);
+  const pacc = await one(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `pn-parent${++n}-${Date.now()}@example.test`]);
   const parent = (await one(`insert into person (account_id, group_id, given_name) values ($1,$2,'Pat') returning id`, [pacc.id, sc.g])).id;
   const gs = await one(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status) values ($1,$2,'guardian','pending') returning id`, [parent, p]);
   assert.equal((await pn.pupilNoticeStatus(pool, acc.id)).needs_showing, false); // not confirmed yet
@@ -154,6 +154,11 @@ test("a pupil sees the notice once; it shows again when a parent can start seein
   assert.equal(st.parent_can_see, true);
   assert.equal(st.needs_showing, true);
   assert.match(st.parent_text, /can see your progress/);
+
+  // The school switches parent access off (day 6 setting): parents can't see, and the pupil is told.
+  await pool.query(`update school set parent_access = false where id = $1`, [sc.s.id]);
+  assert.equal((await pn.pupilNoticeStatus(pool, acc.id)).parent_can_see, false);
+  await pool.query(`update school set parent_access = true where id = $1`, [sc.s.id]);
 
   // The pupil's own data export lists what they were shown.
   const mine = await selfExport(pool, acc.id);
@@ -167,6 +172,26 @@ test("a pupil's own year group wins over the class's; staff get no notice", asyn
   const t = await person(sc, { role: "teacher" });
   assert.deepEqual(await pn.pupilNoticeStatus(pool, t.acc.id), { applies: false });
   await assert.rejects(tx((db) => pn.markPupilNoticeSeen(db, t.acc.id, {})), { code: "not_a_pupil" });
+});
+
+test("pupils outside a school: 13+ who signed up alone get KS3 to KS5; a parent's home child gets KS2", async () => {
+  const self = await one(`insert into account (keycloak_sub, username, self_signed_up_at) values ($1,$2,now()) returning id`, [randomUUID(), `pn-self${++n}-${Date.now()}`]);
+  let st = await pn.pupilNoticeStatus(pool, self.id);
+  assert.equal(st.applies, true);
+  assert.equal(st.key_stage, "ks3-5");
+  assert.equal(st.parent_can_see, false);
+  const parent = await one(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `pn-hp${++n}-${Date.now()}@example.test`]);
+  const child = await one(`insert into account (keycloak_sub, username, home_parent_account_id) values ($1,$2,$3) returning id`, [randomUUID(), `pn-hc${++n}-${Date.now()}`, parent.id]);
+  st = await pn.pupilNoticeStatus(pool, child.id);
+  assert.equal(st.key_stage, "ks2");
+  assert.equal(st.parent_can_see, true);
+  assert.equal((await pn.pupilNoticeStatus(pool, parent.id)).applies, false);
+  // The UK installation explains home accounts and self sign-up; Saudi Arabia (schools only) doesn't.
+  const uk = readInstallation({ UMS_INSTALLATION: "uk" }), sa = readInstallation({ UMS_INSTALLATION: "sa" });
+  assert.match(pn.notice("ks2", uk).source, /made your account at home, they decide/);
+  assert.doesNotMatch(pn.notice("ks2", sa).source, /made your account at home, they decide/);
+  assert.match(pn.notice("ks3-5", uk).source, /in charge of your own account/);
+  assert.doesNotMatch(pn.notice("ks3-5", sa).source, /signed up on your own/);
 });
 
 test("UMS's own first sign-in screen: /account shows the notice first, then goes back to the app", async () => {
