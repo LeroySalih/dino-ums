@@ -60,6 +60,11 @@ dino_client="$(kcadm get clients -r mrsalih -q clientId=dino --fields id --forma
 kcadm update "clients/$dino_client" -r mrsalih -s "redirectUris=[\"$PREVIEW_URL/dino/*\"]" -s "webOrigins=[\"$PREVIEW_URL\"]" \
   -s "attributes.\"post.logout.redirect.uris\"=$PREVIEW_URL/dino/*"
 echo "OK  DINO-lite signs in at $PREVIEW_URL/dino"
+# Export links ask for a password and an authenticator app code (GDPR day 4): the ums-export
+# client and its sign-in flow, added to a preview realm made before them. Safe to run again.
+KC_EXEC="docker compose -p ums-preview --env-file $PWD/$envf -f $PWD/deploy/preview.compose.yml exec -T keycloak" KC_SERVER=http://localhost:8080/auth \
+  KC_ADMIN_USER=admin KC_ADMIN_PASSWORD="$PREVIEW_KC_ADMIN_PASSWORD" UMS_PUBLIC_URL="$PREVIEW_URL" deploy/scripts/set-export-mfa.sh >/dev/null
+echo "OK  export links ask for an authenticator app code (client ums-export)"
 
 # The made-up data, once, into an empty database.
 accounts() { compose exec -T postgres psql -U postgres -d ums -tAc "select count(*) from account" | tr -d '[:space:]'; }

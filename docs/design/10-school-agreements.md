@@ -185,7 +185,7 @@ that app; each export says so. Every export is audited.
 
 | Who | How |
 |---|---|
-| School admin: everything in the school group | "Export everything" on `/school/<id>` (`/school/<id>/export.json`), or `GET /v1/schools/{id}/export`. Also while read-only. |
+| School admin: everything in the school group | "Email me an export link" on `/school/<id>` (Export), or `POST /v1/schools/{id}/exports`: an emailed single-use link that needs an authenticator app code (GDPR day 4, [20-exports-and-alerts.md](20-exports-and-alerts.md)). Also while read-only. |
 | Teacher: only their own classes | "Email me a link" on `/account`, or `POST /v1/me/exports { school_id?, class_ids? }`. UMS emails a **link, never a file**, to the account's address, which must be on the school's email domain (so only while they still control their school email). The link is **single-use**, works **24 hours**, and needs **sign-in as the same account**; it opens a page with a Download button. Classes they stopped teaching are left out. Table `data_export` (token hash only). Without UMS email settings it refuses (`503 email_not_configured`): the link never comes back to the app. |
 | Anyone (pupils too): their own data | "Download my data" on `/account` (`/account/my-data.json`), or `GET /v1/me/export` (Keycloak token). Works after the school's agreement ended, until the data is deleted. |
 

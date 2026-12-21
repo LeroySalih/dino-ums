@@ -26,6 +26,9 @@ export const config = {
     // Keycloak's registration form and receives the result at /signup/callback.
     signupClientId: env("KC_SIGNUP_CLIENT_ID", "ums-signup"),
     signupClientSecret: env("KC_SIGNUP_CLIENT_SECRET", "ums-signup-dev-secret"),
+    // Export links (src/exports.js): a public client whose sign-in always asks
+    // for the password and an authenticator app code (GDPR day 4).
+    exportClientId: env("KC_EXPORT_CLIENT_ID", "ums-export"),
   },
   // Platform admin API (/v1/admin, src/admin.js), used by the UMS admin MCP
   // server. Tokens must come from one of these Keycloak clients and carry this
@@ -71,6 +74,22 @@ export const config = {
     password: env("UMS_SMTP_PASSWORD", ""),
     from: env("UMS_SMTP_FROM", "mr-salih.org <no-reply@mr-salih.org>"),
   },
+  // Warning signs in the audit log (src/alerts.js, GDPR day 4). High-risk
+  // events go at once to this email address and/or are POSTed as JSON to this
+  // URL (ids only, no names). With neither set, they go to the server log.
+  alerts: {
+    email: env("UMS_ALERT_EMAIL", ""),
+    webhook: env("UMS_ALERT_WEBHOOK", ""),
+    sendSeconds: Number(env("UMS_ALERT_SEND_SECONDS", 30)),
+  },
+  // Bulk exports (src/exports.js, GDPR day 4). Opening an export link needs a
+  // fresh sign-in with a second factor (Keycloak step-up, acr "mfa"; set up by
+  // deploy/scripts/set-export-mfa.sh). "off" only for a stand-in without it.
+  exports: {
+    requireMfa: env("UMS_EXPORT_MFA", "on") !== "off",
+    // How long after that sign-in the link can still be opened.
+    mfaMinutes: Number(env("UMS_EXPORT_MFA_MINUTES", 10)),
+  },
   // School data agreements and what happens when one ends
   // (docs/design/10-school-agreements.md).
   retention: {
@@ -81,7 +100,21 @@ export const config = {
     // Then the server deletes the group's data (src/retention.js).
     autoDelete: env("UMS_RETENTION_AUTO_DELETE", "true") === "true",
     sweepHours: Number(env("UMS_RETENTION_SWEEP_HOURS", 6)),
+    // Every other retention period (GDPR rule 13; src/retentionjobs.js). The
+    // jobs run with the sweep. "preview" (the default) only works out and
+    // records what is due; "delete" deletes it. Turn on by hand on each server.
+    jobs: env("UMS_RETENTION_JOBS", "preview") === "delete" ? "delete" : "preview",
+    activityMonths: Number(env("UMS_KEEP_ACTIVITY_MONTHS", 24)),
+    auditYears: Number(env("UMS_KEEP_AUDIT_YEARS", 6)),
+    leaverDays: Number(env("UMS_KEEP_LEAVERS_DAYS", 90)),
+    inactiveMonths: Number(env("UMS_INACTIVE_MONTHS", 24)),
+    inactiveGraceDays: Number(env("UMS_INACTIVE_GRACE_DAYS", 90)),
+    billingYears: Number(env("UMS_KEEP_BILLING_YEARS", 6)),
+    agreementYears: Number(env("UMS_KEEP_AGREEMENTS_YEARS", 6)),
+    changeFeedDays: Number(env("UMS_KEEP_CHANGE_FEED_DAYS", 400)),
   },
+  // Where people send privacy requests and concerns (GDPR rule 21; /concern).
+  privacyEmail: env("UMS_PRIVACY_EMAIL", "privacy@mr-salih.org"),
   // Who gets security alerts by email (a canary was used, src/canary.js).
   // Empty = the alert is only in the log and the audit log.
   alertEmail: env("UMS_ALERT_EMAIL", ""),

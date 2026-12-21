@@ -54,8 +54,11 @@ const lastMail = new Map();
 export async function trip({ kind, label, where, ip = null }, db = pool) {
   try {
     console.error(`[ALERT] canary ${kind} "${label}" used (${where})${ip ? ` from ${ip}` : ""}`);
-    await audit(db, { action: "canary.tripped", outcome: "refused", via: "ums", targetType: kind, after: { label, where, ip } });
     const to = config.alertEmail;
+    // Flagged high in the audit log (src/alerts.js); marked as already alerted
+    // when this sends its own email, so the alert sender doesn't send it again.
+    await audit(db, { action: "canary.tripped", outcome: "refused", via: "ums", targetType: kind, after: { label, where, ip },
+      alerted: Boolean(to && mailer.mailConfigured()) });
     const k = `${kind}:${label}`;
     if (to && mailer.mailConfigured() && Date.now() - (lastMail.get(k) ?? 0) > 3600_000) {
       lastMail.set(k, Date.now());

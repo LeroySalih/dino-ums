@@ -5,10 +5,15 @@ import nodemailer from "nodemailer";
 import { config } from "./config.js";
 
 let transport = null;
+let testSender = null;
 
-export const mailConfigured = () => Boolean(config.smtp.host);
+export const mailConfigured = () => Boolean(testSender || config.smtp.host);
+
+/** Tests only: catch every email UMS sends (null puts the real sender back). */
+export function _setSender(fn) { testSender = fn; }
 
 export async function send({ to, subject, text, html }) {
+  if (testSender) return testSender({ to, subject, text, html });
   if (!mailConfigured()) return false;
   transport ??= nodemailer.createTransport({
     host: config.smtp.host, port: config.smtp.port, secure: config.smtp.port === 465,

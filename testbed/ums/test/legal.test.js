@@ -92,3 +92,24 @@ test("a sign-up with no ticked box records nothing", async () => {
   assert.equal(c, 0);
   assert.equal((await lg.acceptanceStatus(pool, r.account_id)).needs_acceptance, true);
 });
+
+test("Report a concern: a public page in plain words, linked from every page's footer", async () => {
+  const { default: express } = await import("express");
+  const { legalRoutes } = await import("../src/legal.js");
+  const app = express();
+  app.use(legalRoutes);
+  const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const res = await fetch(`${base}/concern`);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /Report a concern/);
+    assert.match(html, /mailto:privacy@mr-salih\.org/);
+    assert.match(html, /Tell your teacher/);
+    assert.match(html, /delete its copy/);
+    assert.match(await (await fetch(`${base}/`)).text(), /href="\/concern"/);
+  } finally {
+    server.close();
+  }
+});

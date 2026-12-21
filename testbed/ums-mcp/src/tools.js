@@ -311,11 +311,28 @@ export function registerTools(server, ums) {
     + "Their solo teacher or personal group goes too if nobody else is in it. Their login is deleted only if it has no other person; "
     + "otherwise it is left alone. Refuses if their group has billing history or a licence, if they are the only owner of a group with other people, "
     + "or if the login is a platform admin's. Without confirm it only previews and changes nothing: always preview, show the user, and get their yes "
-    + "before sending confirm: true. For real people who leave, end their membership instead (they get the 90-day retention).",
-    { person_id: id("Person"), confirm: z.boolean().optional().describe("true to remove; leave out to preview") },
+    + "before sending confirm: true. For real people who leave, end their membership instead (they get the 90-day retention). "
+    + "For a rights request to delete (GDPR rule 21) send reason rights_request: apps that may hold a copy are told to delete it through the archived and removed feed.",
+    { person_id: id("Person"), confirm: z.boolean().optional().describe("true to remove; leave out to preview"),
+      reason: z.enum(["mistake", "rights_request"]).optional().describe("mistake (default): a duplicate or test; rights_request: the person or their school asked for deletion") },
     DESTRUCTIVE, (a) => a.confirm === true
-      ? ums("POST", `/people/${a.person_id}/remove`, { body: { confirm: true } })
+      ? ums("POST", `/people/${a.person_id}/remove`, { body: { confirm: true, reason: a.reason ?? "mistake" } })
       : ums("GET", `/people/${a.person_id}/removal`));
+
+  tool("person_rights", "What UMS holds about one person (rights requests)",
+    "For a rights request (GDPR rule 21): counts of what UMS holds about one person (school roles, class places, guardian links, activity, "
+    + "pupil fields, accepted terms, audit rows), the apps that may hold a copy, and how to export, correct or delete. No names, emails or usernames.",
+    { person_id: id("Person") }, READ, (a) => ums("GET", `/people/${a.person_id}/rights`));
+
+  tool("send_data_link", "Email a person a link to their data",
+    "For a rights request to see one's data: emails the person's own login address a link to sign in and download their data. The email holds no data. "
+    + "Refuses a login with no email (pupils with a username or card: their school admin exports it) or one that is switched off. Confirm with the user first.",
+    { person_id: id("Person") }, WRITE, (a) => ums("POST", `/people/${a.person_id}/data-link`, { body: {} }));
+
+  tool("retention_status", "Retention jobs: what is due",
+    "GDPR rule 13: what each retention job (activity 2 years, audit 6 years, leavers 90 days, inactive logins 2 years + 90 days, billing and agreements 6 years) "
+    + "would delete now, whether the jobs only preview or delete, and the last runs. Counts only.",
+    {}, READ, () => ums("GET", "/retention"));
 
   tool("reset_password", "Reset a person's password",
     "Password help for one person's login. method email: UMS's sign-in service emails them a link to choose a new password (logins with an email only); "
@@ -379,10 +396,11 @@ export function registerTools(server, ums) {
     READ, (a) => ums("GET", "/activity/summary", { query: a }));
 
   tool("audit_log", "Audit log",
-    "Recent audit entries (newest first): when, actor ids, capacity, app, action, target, outcome. Admin reads are hidden unless include_reads is true. Change details stay in UMS.",
+    "Recent audit entries (newest first): when, actor ids, capacity, app, action, target, outcome, and any warning sign (flag warn, or high = alerted at once, with the reason). Admin reads are hidden unless include_reads is true or they are flagged. flag=any lists only warning signs. Change details stay in UMS.",
     { group_id: id("Group").optional(), action: z.string().max(100).optional().describe("Action prefix, e.g. admin.school"),
       actor_account_id: id("Actor account").optional(), target_id: z.string().uuid().optional(), since: z.string().optional(),
-      outcome: z.enum(["ok", "refused", "error"]).optional(), include_reads: z.boolean().optional(), ...page },
+      outcome: z.enum(["ok", "refused", "error"]).optional(), include_reads: z.boolean().optional(),
+      flag: z.enum(["any", "warn", "high"]).optional().describe("Only warning signs: any, warn or high"), ...page },
     READ, (a) => ums("GET", "/audit", { query: a }));
 
   tool("migration_status", "Migration status",

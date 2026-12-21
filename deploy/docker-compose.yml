@@ -121,6 +121,10 @@ services:
       UMS_TRIAL_PLAN: ${UMS_TRIAL_PLAN:-school}
       UMS_TRIAL_DAYS: ${UMS_TRIAL_DAYS:-7}
       UMS_FIELD_KEYS: ${UMS_FIELD_KEYS:-}
+      # Warning signs in the audit log: where high-risk alerts go (GDPR day 4).
+      UMS_ALERT_EMAIL: ${UMS_ALERT_EMAIL:-}
+      UMS_ALERT_WEBHOOK: ${UMS_ALERT_WEBHOOK:-}
+      UMS_EXPORT_MFA: ${UMS_EXPORT_MFA:-on}
       # Per-installation switches (testbed/ums/src/installation.js); unset = Saudi.
       UMS_INSTALLATION: ${UMS_INSTALLATION:-sa}
       UMS_SELF_SIGNUP: ${UMS_SELF_SIGNUP:-}
@@ -132,8 +136,10 @@ services:
       UMS_DATA_REGION: ${UMS_DATA_REGION:-}
       UMS_HOSTING_REGION: ${UMS_HOSTING_REGION:-}
       UMS_BACKUP_REGION: ${UMS_BACKUP_REGION:-}
-      # Security (GDPR rules 17 and 24): who gets canary alerts, and the site admin sign-in rules.
-      UMS_ALERT_EMAIL: ${UMS_ALERT_EMAIL:-}
+      # Retention jobs (GDPR rule 13, testbed/ums/src/retentionjobs.js): preview until set to delete.
+      UMS_RETENTION_JOBS: ${UMS_RETENTION_JOBS:-preview}
+      UMS_PRIVACY_EMAIL: ${UMS_PRIVACY_EMAIL:-privacy@mr-salih.org}
+      # Security (GDPR rules 17 and 24): the site admin sign-in rules (UMS_ALERT_EMAIL above also gets canary alerts).
       UMS_ADMIN_TWO_STEP: ${UMS_ADMIN_TWO_STEP:-off}
       UMS_ADMIN_SEPARATE_LOGIN: ${UMS_ADMIN_SEPARATE_LOGIN:-off}
     volumes:

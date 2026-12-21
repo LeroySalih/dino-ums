@@ -149,7 +149,7 @@ export async function deleteGroupsAndAccounts(db, G, A) {
   const has = async (t) => Boolean((await db.query(`select to_regclass($1) as t`, [t])).rows[0].t);
   if (await has("school_agreement")) {
     // Agreement records stay (rule 25): deleting the group ends them (migration 032).
-    await q(`delete from school_app where school_id in (select id from school where group_id = any($1::uuid[]))`);
+    // The school's apps go after its people (below), for the apps' feed.
     await q(`delete from school_email_check where school_id in (select id from school where group_id = any($1::uuid[]))`);
   }
   if (await has("data_export")) {
@@ -160,7 +160,10 @@ export async function deleteGroupsAndAccounts(db, G, A) {
     await pq(`update account_notice set actor_person_id = null where actor_person_id = any($1::uuid[])`);
     await pq(`delete from account_notice where person_id = any($1::uuid[])`);
   }
+  // Deleting a person writes a 'removed' row to the apps' feed (migration 036), which reads the
+  // school's switched-on apps: so the school's apps go only after its people.
   await pq(`delete from person where id = any($1::uuid[])`);
+  if (await has("school_app")) await q(`delete from school_app where school_id in (select id from school where group_id = any($1::uuid[]))`);
   await q(`delete from school where group_id = any($1::uuid[])`);
   await q(`delete from "group" where id = any($1::uuid[])`);
 

@@ -25,7 +25,7 @@ async function school({ domain = "school.test" } = {}) {
     [g, `Ex School ${n}`, `ex-${n}-${Date.now()}`, domain]);
   await pool.query(`insert into school_agreement (group_id, version, method, signer_name, signer_role) values ($1,'t','recorded','X','Principal')`, [g]);
   const mk = async (role, email, given = "Pat") => {
-    const acc = await one(`insert into account (keycloak_sub, email, username) values ($1,$2,$3) returning *`, [randomUUID(), email, email ? null : `ex${++n}`]);
+    const acc = await one(`insert into account (keycloak_sub, email, username, created_at) values ($1,$2,$3, now() - interval '30 days') returning *`, [randomUUID(), email, email ? null : `ex${++n}`]);
     const p = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,'Quinn') returning id`, [acc.id, g, given])).id;
     await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,$3,'active')`, [p, s.id, role]);
     return { account: acc, personId: p };
@@ -79,12 +79,18 @@ test("teacher export: emailed link to the school address, own classes only, once
   const stored = await one(`select token_hash from data_export where id = $1`, [r.export.id]);
   assert.notEqual(stored.token_hash, token, "only the hash is kept");
 
-  await assert.rejects(tx((db) => ex.useExport(db, { token, accountId: t.other.account.id })), (e) => e.code === "export_other_account");
-  const d = await tx((db) => ex.useExport(db, { token, accountId: t.teacher.account.id }));
+  await assert.rejects(tx((db) => ex.useExport(db, { token, accountId: t.other.account.id, sendMail })), (e) => e.code === "export_other_account");
+  mailbox.length = 0;
+  const out = await tx((db) => ex.useExport(db, { token, accountId: t.teacher.account.id, sendMail }));
+  assert.equal(out.filename, "class-export.json");
+  const d = out.data;
+  assert.deepEqual(mailbox.map((m) => m.to), [t.admin.account.email], "the school's admins are told");
+  assert.match(mailbox[0].text, /A teacher, Tom Q\., downloaded an export of 2 classes/);
+  assert.doesNotMatch(mailbox[0].text, /Quinn|@/, "first name and initial only, no addresses");
   assert.deepEqual(d.classes.map((c) => c.name).sort(), ["7A", "7B"]);
   assert.equal(d.activity.length, 2);
   assert.ok(!d.members.some((m) => m.person_id === t.c3.pupil.personId));
-  await assert.rejects(tx((db) => ex.useExport(db, { token, accountId: t.teacher.account.id })), (e) => e.code === "export_used");
+  await assert.rejects(tx((db) => ex.useExport(db, { token, accountId: t.teacher.account.id, sendMail })), (e) => e.code === "export_used");
   assert.ok(await one(`select 1 as x from audit_log where action = 'export.download' and target_id = $1`, [r.export.id]));
 });
 
@@ -101,7 +107,47 @@ test("teacher export: only to an address on the school's domain; expired links d
   mailbox.length = 0;
   const r = await tx((db) => ex.requestTeacherExport(db, { personId: t.other.personId, accountId: t.other.account.id, schoolId: t.school.id, sendMail }));
   await pool.query(`update data_export set created_at = now() - interval '2 days', expires_at = now() - interval '1 day' where id = $1`, [r.export.id]);
-  await assert.rejects(tx((db) => ex.useExport(db, { token: tokenFrom(mailbox[0]), accountId: t.other.account.id })), (e) => e.code === "export_expired");
+  await assert.rejects(tx((db) => ex.useExport(db, { token: tokenFrom(mailbox[0]), accountId: t.other.account.id, sendMail })), (e) => e.code === "export_expired");
+  assert.ok(await ex.sweepExports(pool) >= 1);
+  assert.equal(await one(`select id from data_export where id = $1`, [r.export.id]), undefined, "expired links are deleted");
+});
+
+test("school admin export: an emailed single-use link, only for school admins, admins told on download", async () => {
+  const t = await school();
+  await assert.rejects(tx((db) => ex.requestSchoolExport(db, { personId: t.teacher.personId, accountId: t.teacher.account.id, schoolId: t.school.id, sendMail })),
+    (e) => e.code === "not_school_admin");
+  mailbox.length = 0;
+  const r = await tx((db) => ex.requestSchoolExport(db, { personId: t.admin.personId, accountId: t.admin.account.id, schoolId: t.school.id, sendMail }));
+  assert.equal(mailbox.length, 1);
+  assert.equal(mailbox[0].to, t.admin.account.email);
+  assert.ok(!mailbox[0].attachments, "a link, never a file");
+  assert.match(mailbox[0].text, /authenticator app code/);
+  assert.match(r.emailed_to, /^a\*\*\*@school\.test$/);
+  const token = tokenFrom(mailbox[0]);
+  const req = await one(`select flag, flag_reason from audit_log where action = 'export.school_request' and target_id = $1`, [r.export.id]);
+  assert.deepEqual(req, { flag: "warn", flag_reason: "bulk export asked for" });
+
+  // A second school admin; both are told about the download.
+  const acc = await one(`insert into account (keycloak_sub, email, created_at) values ($1,$2, now() - interval '30 days') returning id, email`, [randomUUID(), `a2-${++n}@school.test`]);
+  const p2 = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Bea','Moss') returning id`, [acc.id, t.groupId])).id;
+  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'school_admin','active')`, [p2, t.school.id]);
+  await assert.rejects(tx((db) => ex.useExport(db, { token, accountId: acc.id, sendMail })), (e) => e.code === "export_other_account");
+  mailbox.length = 0;
+  const out = await tx((db) => ex.useExport(db, { token, accountId: t.admin.account.id, sendMail }));
+  assert.equal(out.kind, "school");
+  assert.equal(out.data.people.length, 7);
+  assert.match(out.filename, /-export\.json$/);
+  assert.deepEqual(mailbox.map((m) => m.to).sort(), [t.admin.account.email, acc.email].sort());
+  assert.match(mailbox[0].text, /A school admin, Ada Q\., downloaded an export of the whole school/);
+  const dl = await one(`select flag, flag_reason, after from audit_log where action = 'export.download' and target_id = $1`, [r.export.id]);
+  assert.equal(dl.flag, "warn");
+  assert.deepEqual(dl.after, { kind: "school", people: 7, classes: 3 });
+
+  // No longer a school admin: the link can't be used.
+  const r2 = await tx((db) => ex.requestSchoolExport(db, { personId: t.admin.personId, accountId: t.admin.account.id, schoolId: t.school.id, sendMail }));
+  await pool.query(`update membership set status = 'left' where person_id = $1 and role = 'school_admin'`, [t.admin.personId]);
+  await assert.rejects(tx((db) => ex.useExport(db, { token: tokenFrom(mailbox.at(-1)), accountId: t.admin.account.id, sendMail })), (e) => e.code === "export_not_admin");
+  assert.equal((await one(`select used_at from data_export where id = $1`, [r2.export.id])).used_at, null, "a refused download leaves the link unused");
 });
 
 test("own data: a pupil can download theirs, also after the school's agreement ended", async () => {
@@ -155,6 +201,8 @@ test("school ID instead of an email: <school>.<id> login, unique in the school",
 // --- pages -------------------------------------------------------------------------------
 
 const { web } = await import("../src/web.js");
+const mailer = await import("../src/mailer.js");
+const pn = await import("../src/pupilnotice.js");
 let base, server;
 before(async () => {
   const app = express();
@@ -164,10 +212,12 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(() => server?.close());
-async function sessionFor(accountId) {
+/** A signed-in browser. mfa: minutes since it signed in with an authenticator app code (null = it didn't). */
+async function sessionFor(accountId, { mfa = null } = {}) {
   const token = randomBytes(32).toString("base64url"), csrf = "c" + randomBytes(8).toString("hex");
-  await pool.query(`insert into web_session (id_hash, account_id, csrf, expires_at) values ($1,$2,$3, now() + interval '1 hour')`,
-    [createHash("sha256").update(token).digest("hex"), accountId, csrf]);
+  await pool.query(`insert into web_session (id_hash, account_id, csrf, expires_at, mfa_at) values ($1,$2,$3, now() + interval '1 hour',
+                    case when $4::int is not null then now() - make_interval(mins => $4::int) end)`,
+    [createHash("sha256").update(token).digest("hex"), accountId, csrf, mfa]);
   return { cookie: `ums_web=${token}`, csrf };
 }
 const get = (path, s) => fetch(base + path, { headers: s ? { cookie: s.cookie } : {}, redirect: "manual" });
@@ -178,9 +228,44 @@ test("pages: school export, own data, export link needs sign-in as the right acc
   const t = await school();
   const admin = await sessionFor(t.admin.account.id);
   const sx = await get(`/school/${t.school.id}/export.json`, admin);
-  assert.equal(sx.status, 200);
-  assert.equal((await sx.json()).classes.length, 3);
+  assert.equal(sx.status, 410, "no direct download any more");
+  assert.match(await sx.text(), /Exports are emailed now/);
   assert.equal((await get(`/school/${t.school.id}/export.json`, await sessionFor(t.teacher.account.id))).status, 403);
+  assert.match(await (await get(`/school/${t.school.id}?section=export`, admin)).text(), /Email me an export link/);
+
+  // The school admin asks for a link; it comes by email.
+  mailer._setSender(sendMail);
+  try {
+    mailbox.length = 0;
+    assert.equal((await post(`/school/${t.school.id}/exports`, await sessionFor(t.teacher.account.id), {})).status, 403, "no csrf");
+    const teacherS = await sessionFor(t.teacher.account.id);
+    assert.equal((await post(`/school/${t.school.id}/exports`, teacherS, { csrf: teacherS.csrf })).status, 403, "school admins only");
+    const asked = await post(`/school/${t.school.id}/exports`, admin, { csrf: admin.csrf });
+    assert.equal(asked.status, 303);
+    assert.match(asked.headers.get("location"), /done=export_sent/);
+    assert.match(await (await get(asked.headers.get("location"), admin)).text(), /We emailed a link to a\*\*\*@school\.test/);
+    assert.equal(mailbox.length, 1);
+    const link = `/export/${tokenFrom(mailbox[0])}`;
+    // Signed in, but without an authenticator app code: asked to sign in again with one.
+    const confirm = await get(link, admin);
+    assert.equal(confirm.status, 200);
+    assert.ok((await confirm.text()).includes(`/account/confirm?next=${encodeURIComponent(link)}`));
+    assert.match(await (await post(link, admin, { csrf: admin.csrf })).text(), /Confirm it/);
+    const stale = await sessionFor(t.admin.account.id, { mfa: 30 });
+    assert.match(await (await get(link, stale)).text(), /Confirm it/, "the code sign-in must be recent");
+    const fresh = await sessionFor(t.admin.account.id, { mfa: 1 });
+    assert.match(await (await get(link, fresh)).text(), /Download your school export/);
+    assert.equal((await get(link, await sessionFor(t.teacher.account.id, { mfa: 1 }))).status, 403, "another account");
+    mailbox.length = 0;
+    const dl = await post(link, fresh, { csrf: fresh.csrf });
+    assert.equal(dl.status, 200);
+    assert.match(dl.headers.get("content-disposition"), /-export\.json/);
+    assert.equal((await dl.json()).classes.length, 3);
+    assert.deepEqual(mailbox.map((m) => m.to), [t.admin.account.email], "the school's admins are told");
+    assert.equal((await post(link, fresh, { csrf: fresh.csrf })).status, 410, "once only");
+  } finally {
+    mailer._setSender(null);
+  }
 
   const pupil = await sessionFor(t.c1.pupil.account.id);
   const mine = await get(`/account/my-data.json`, pupil);
@@ -191,8 +276,8 @@ test("pages: school export, own data, export link needs sign-in as the right acc
   await tx((db) => ex.requestTeacherExport(db, { personId: t.teacher.personId, accountId: t.teacher.account.id, schoolId: t.school.id, sendMail }));
   const path = `/export/${tokenFrom(mailbox[0])}`;
   assert.equal((await get(path)).status, 303, "sign-in first");
-  assert.equal((await get(path, admin)).status, 403, "another account");
-  const me = await sessionFor(t.teacher.account.id);
+  assert.equal((await get(path, await sessionFor(t.admin.account.id, { mfa: 1 }))).status, 403, "another account");
+  const me = await sessionFor(t.teacher.account.id, { mfa: 2 });
   assert.equal((await get(path, me)).status, 200);
   const dl = await post(path, me, { csrf: me.csrf });
   assert.equal(dl.status, 200);
@@ -202,6 +287,47 @@ test("pages: school export, own data, export link needs sign-in as the right acc
   const kc = { setPassword: async () => {} };
   await tx((db) => nt.resetPupilPassword(db, { personId: t.c1.pupil.personId, kc,
     actor: { accountId: t.teacher.account.id, personId: t.teacher.personId, capacity: "teacher:class:x", via: "dino", groupId: t.groupId } }));
+  // A pupil sees the privacy notice first (GDPR day 8); the reset notice is still waiting after it.
+  const first = await get(`/account`, pupil);
+  assert.equal(first.headers.get("location"), "/account/pupil-notice");
+  const st = await pn.pupilNoticeStatus(pool, t.c1.pupil.account.id);
+  await tx((db) => pn.markPupilNoticeSeen(db, t.c1.pupil.account.id, st));
   assert.match(await (await get(`/account`, pupil)).text(), /reset your password/);
   assert.doesNotMatch(await (await get(`/account`, pupil)).text(), /reset your password/);
+});
+
+test("API: a school admin's app asks for an emailed link and never gets the data; the old download is gone", async () => {
+  const { schoolRoutes } = await import("../src/schools.js");
+  const { capsFor } = await import("../src/caps.js");
+  const t = await school();
+  let who = null;
+  const app = express();
+  app.use(express.json());
+  app.use(schoolRoutes({ contextAuth: async (req, _res, next) => {
+    req.ctx = { sub: who.personId, acct: who.account.id, grp: t.groupId, aud: "dino", caps: await capsFor(pool, who.personId) };
+    next();
+  } }));
+  app.use((err, _req, res, _next) => res.status(err.status ?? 500).json({ error: err.code ?? "internal" }));
+  const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  const url = `http://127.0.0.1:${srv.address().port}/v1/schools/${t.school.id}`;
+  mailer._setSender(sendMail);
+  try {
+    who = t.teacher;
+    assert.equal((await fetch(`${url}/exports`, { method: "POST" })).status, 403);
+    who = t.admin;
+    mailbox.length = 0;
+    const r = await fetch(`${url}/exports`, { method: "POST" });
+    assert.equal(r.status, 202);
+    const body = await r.json();
+    assert.equal(body.export.kind, "school");
+    assert.ok(!("people" in body) && !("data" in body), "only where the link went");
+    assert.equal(mailbox[0].to, t.admin.account.email);
+    const old = await fetch(`${url}/export`);
+    assert.equal(old.status, 410);
+    assert.equal((await old.json()).error, "export_link_required");
+    assert.equal((await one(`select via_app from audit_log where action = 'export.school_request' and target_id = $1`, [body.export.id])).via_app, "dino");
+  } finally {
+    mailer._setSender(null);
+    srv.close();
+  }
 });

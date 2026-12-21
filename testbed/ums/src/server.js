@@ -20,11 +20,16 @@ import { classRoutes } from "./classes.js";
 import { invitationRoutes } from "./invitations.js";
 import { isPupilAccount, parentRoutes } from "./parents.js";
 import { acceptanceStatus, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
+import { markPupilNoticeSeen, pupilNoticeRoutes, pupilNoticeStatus } from "./pupilnotice.js";
 import { agreementState, requirePupilData } from "./agreements.js";
 import { schoolAccess, schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
 import { siteAdmin } from "./siteadmin.js";
 import { startRetentionSweep } from "./retention.js";
+import { heartbeatStatus, startAlerts } from "./alerts.js";
+import { sweepExports } from "./exports.js";
+import { startRetentionJobs } from "./retentionjobs.js";
+import { changesRoutes } from "./changes.js";
 import { OLDER_PUPIL_FROM_YEAR, homeSettings, isOlderPupil, startHomeLapseSweep } from "./homeaccounts.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { cutOffByArchive } from "./archive.js";
@@ -84,6 +89,8 @@ app.use(checkKeys);
 
 // Home page, Terms and Conditions and Privacy Statement (src/legal.js).
 app.use(legalRoutes);
+// The pupil privacy notice, KS2 and KS3 to KS5 (src/pupilnotice.js).
+app.use(pupilNoticeRoutes);
 
 // Sign-up pages (HTML, docs/design/08-sign-up.md). /join/<code> is the class
 // link teachers share.
@@ -159,7 +166,11 @@ app.get("/health", async (_req, res) => {
   // schema = the newest database migration applied: a quick way to see which
   // version is live (e.g. 016_pilot_until.sql = PR 29 or later).
   const m = (await query("select max(name) as name from schema_migrations")).rows[0];
-  res.set("Cache-Control", "no-store").json({ ok: true, schema: m?.name ?? null, installation: installation().name });
+  // audit: the newest audit row (the server writes a heartbeat row every
+  // hour), so the dashboard app can alert when it is 24 hours old (GDPR day 4).
+  const hb = await heartbeatStatus(pool);
+  res.set("Cache-Control", "no-store").json({ ok: true, schema: m?.name ?? null, installation: installation().name,
+    audit: { last_event_at: hb.last_event_at, quiet_hours: hb.quiet_hours, ok: hb.ok } });
 });
 
 // This installation's switches (src/installation.js), so an app can tell
@@ -175,7 +186,16 @@ app.get("/.well-known/jwks.json", async (_req, res) => {
 app.get("/v1/me", keycloakAuth, async (req, res) => {
   const a = req.account;
   res.json({ id: a.id, email: a.email, username: a.username, display_name: a.display_name, locale: a.locale, status: a.status, is_platform_admin: a.is_platform_admin,
-    legal: await acceptanceStatus(pool, a.id) });
+    legal: await acceptanceStatus(pool, a.id), pupil_notice: await pupilNoticeStatus(pool, a.id) });
+});
+
+/**
+ * A pupil was shown the pupil privacy notice (pupil_notice in GET /v1/me or
+ * POST /v1/context, while needs_showing). Body: { key_stage, version,
+ * parent_can_see }, as the app showed them; they must be the current ones.
+ */
+app.post("/v1/me/pupil-notice/seen", keycloakAuth, async (req, res) => {
+  res.json(await tx((db) => markPupilNoticeSeen(db, req.account.id, req.body ?? {}, { via: req.app_code })));
 });
 
 /**
@@ -312,8 +332,11 @@ app.post("/v1/context", (req, res, next) => keycloakAuth(req, res, (err) => {
 
   // Tell the person at sign-in about anything done to their account (e.g. a
   // teacher reset their password). The app shows these, then marks them seen.
+  // Pupils: the privacy notice at first sign-in, and again when it changes or a
+  // parent or carer starts or stops seeing their progress (GDPR rule 20).
+  const pupilNotice = await pupilNoticeStatus(pool, req.account.id);
   res.json({ context_token: token, token_type: "Bearer", expires_in: config.contextTokenSeconds,
-    notices: await unseenNotices(pool, req.account.id) });
+    notices: await unseenNotices(pool, req.account.id), ...(pupilNotice.applies ? { pupil_notice: pupilNotice } : {}) });
 });
 
 // --- reads with a context token -------------------------------------------
@@ -566,6 +589,8 @@ if (!new URLSearchParams(location.search).get("_ptxn")) document.getElementById(
 
 // --- classes made by teachers in apps, and pupils joining with a code ---------
 
+// The archived and removed feed apps poll with their own client-credentials token (src/changes.js).
+app.use(changesRoutes({ db: pool, verify: async (t) => (await jwtVerify(t, kcJwks, { issuer: kcIssuer })).payload }));
 app.use(classRoutes({ keycloakAuth, contextAuth, fail }));
 app.use(invitationRoutes({ keycloakAuth, contextAuth }));
 app.use(parentRoutes({ keycloakAuth, contextAuth, schoolAccess }));
@@ -599,6 +624,9 @@ await signingKey();
 startSweep(pool);
 setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup] sweep:", e.message)), 3600_000).unref();
 startRetentionSweep({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
+startRetentionJobs({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startHomeLapseSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
+setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", e.message)), 3600_000).unref();
+startAlerts(pool);
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));

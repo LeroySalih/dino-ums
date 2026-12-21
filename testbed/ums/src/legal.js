@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { config } from "./config.js";
 import { audit } from "./people.js";
+import { pupilNoticeVersions } from "./pupilnotice.js";
 
 export const DOCS = ["terms", "privacy"];
 const dir = new URL("../legal/", import.meta.url);
@@ -197,14 +198,14 @@ export function shell(res, { title, body, wide = false, signedIn = false, status
 <link rel="stylesheet" href="/signup/assets/css/legal.css?v=${LEGAL_CSS_V}">${scripts}</head>
 <body class="dino-body"><div class="dino-page">
 <header class="dino-bar"><div class="dino-bar-inner"><a class="dino-brand lg-brand" href="/"><img src="/signup/assets/img/dino-mark.png" alt="" width="44" height="35"><span class="dino-word">mr-salih.org</span></a>
-<nav class="lg-nav" aria-label="Main"><a href="/legal/terms">Terms</a><a href="/legal/privacy">Privacy</a>${signedIn ? `<a href="/account">My account</a><a href="/account/sign-out">Sign out</a>` : `<a href="/account">Sign in</a>`}</nav></div></header>
+<nav class="lg-nav" aria-label="Main"><a href="/legal/terms">Terms</a><a href="/legal/privacy">Privacy</a><a href="/legal/pupils">Pupils</a>${signedIn ? `<a href="/account">My account</a><a href="/account/sign-out">Sign out</a>` : `<a href="/account">Sign in</a>`}</nav></div></header>
 <main class="dino-main"><div class="lg-wrap${wide ? " lg-wide" : ""}">${body}</div></main>
 ${footer()}
 </div></body></html>`);
 }
 
 export const footer = () => `<footer class="dino-foot"><div class="dino-foot-inner"><span>mr-salih.org · data kept in Saudi Arabia</span>
-<span class="lg-footlinks"><a href="/legal/terms">Terms and Conditions</a><a href="/legal/privacy">Privacy Statement</a><a href="mailto:leroy@mr-salih.org">Contact</a></span></div></footer>`;
+<span class="lg-footlinks"><a href="/legal/terms">Terms and Conditions</a><a href="/legal/privacy">Privacy Statement</a><a href="/legal/pupils">For pupils</a><a href="/concern">Report a concern</a><a href="mailto:leroy@mr-salih.org">Contact</a></span></div></footer>`;
 
 function homePage(res) {
   shell(res, { title: "Accounts", wide: true, body: `
@@ -222,10 +223,34 @@ function homePage(res) {
 <section class="lg-cards" aria-label="Documents">
 <a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that schools and their staff accept when they join. Version ${esc(legal.terms.version)}.</span></a>
 <a class="lg-card" href="/legal/privacy"><strong>Privacy Statement</strong><span>What data we keep, why, where and for how long. Version ${esc(legal.privacy.version)}.</span></a>
+<a class="lg-card" href="/legal/pupils"><strong>For pupils</strong><span>How we look after your data, in simple words: a Key Stage 2 version and a Key Stages 3 to 5 version.</span></a>
 <a class="lg-card" href="/docs/integration"><strong>For app developers</strong><span>How an app adds sign-in with your mr-salih.org account: the integration guide.</span></a>
 <a class="lg-card" href="/sign-up-flows"><strong>Sign-up flows</strong><span>How teachers and pupils join: the routes for each app, in diagrams.</span></a>
+<a class="lg-card" href="/concern"><strong>Report a concern</strong><span>Worried about your data, or want a copy, a change or it deleted? Here is how to ask.</span></a>
 <a class="lg-card" href="mailto:leroy@mr-salih.org"><strong>Contact</strong><span>Questions about your account, privacy or a payment: leroy@mr-salih.org.</span></a>
 </section>` });
+}
+
+// Report a concern (GDPR rule 21, Leroy, Dec 20 2026). Every app links here
+// (docs/integration/06-rules.md). Plain words: pupils read it too (rule 1).
+function concernPage(res) {
+  const mail = esc(config.privacyEmail);
+  shell(res, { title: "Report a concern", body: `<article class="lg-doc">
+<h1 class="lg-h1">Report a concern</h1>
+<p class="lg-lead">You can ask what we keep about you, ask for a copy, ask us to fix it, or ask us to delete it. You can also tell us if something worries you.</p>
+<h2>If you are a pupil at a school</h2>
+<p>Tell your teacher, or anyone at your school you trust. Your school looks after your data and asks us for what you need. We help your school within 5 school days.</p>
+<p>If something online worries you or makes you feel unsafe, tell an adult you trust straight away.</p>
+<h2>Everyone else</h2>
+<p>Parents, teachers and anyone who signed up on their own: email <a href="mailto:${mail}?subject=Report%20a%20concern">${mail}</a>. Say what you would like us to do. Please don't send passwords.</p>
+<p>We may ask you to sign in, so we know it is you. We reply within 30 days.</p>
+<h2>What you can ask for</h2>
+<ul><li>A copy of your data. Signed-in people can also download it from <a href="/account">My account</a>.</li>
+<li>To fix something that is wrong.</li>
+<li>To delete your data. When we delete it, we also tell every app that uses your account to delete its copy.</li>
+<li>To complain about how we use your data.</li></ul>
+<p>Read more in the <a href="/legal/privacy">Privacy Statement</a>.</p>
+</article>` });
 }
 
 // The app integration guide lives in the repository (docs/integration/); this page points to it.
@@ -270,6 +295,7 @@ export const legalRoutes = express.Router();
 legalRoutes.get("/", (_req, res) => homePage(res));
 legalRoutes.get("/legal", (_req, res) => res.redirect(302, "/"));
 legalRoutes.get("/docs/integration", (_req, res) => integrationPage(res));
+legalRoutes.get("/concern", (_req, res) => concernPage(res));
 legalRoutes.get("/docs", (_req, res) => res.redirect(302, "/docs/integration"));
 for (const d of DOCS) {
   legalRoutes.get(`/legal/${d}`, (_req, res) => docPage(res, legal[d]));
@@ -278,6 +304,6 @@ for (const d of DOCS) {
 }
 legalRoutes.get("/legal/school-agreement", (_req, res) => docPage(res, schoolAgreement));
 legalRoutes.get("/legal/school-agreement.md", (_req, res) => res.type("text/markdown").send(readFileSync(new URL("school-agreement.md", dir), "utf8")));
-legalRoutes.get("/v1/legal", (_req, res) => res.json(Object.fromEntries(DOCS.map((d) => [d, {
+legalRoutes.get("/v1/legal", (_req, res) => res.json({ ...Object.fromEntries(DOCS.map((d) => [d, {
   title: legal[d].title, version: legal[d].version, effective: legal[d].effective, url: `${config.publicUrl}/legal/${d}`,
-}]))));
+}])), pupil_notice: pupilNoticeVersions() }));
