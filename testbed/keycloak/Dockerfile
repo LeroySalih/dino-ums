@@ -2,7 +2,7 @@
 # and the "dino" login + email theme (themes/dino: DINO's look for every sign-in page and email).
 # Mirror if quay.io is blocked: --build-arg KEYCLOAK_IMAGE=keycloak/keycloak:26.8.2 (Docker Hub)
 ARG KEYCLOAK_IMAGE=quay.io/keycloak/keycloak:26.8.2
-FROM maven:3.9-eclipse-temurin-21 AS extension
+FROM maven:3.10.2-eclipse-temurin-27 AS extension
 WORKDIR /src
 COPY extension/pom.xml .
 RUN mvn -q -B dependency:go-offline
