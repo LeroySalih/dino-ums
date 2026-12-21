@@ -4,7 +4,7 @@ Where UMS is going. This page lists features and plans for the future. It is not
 promise: only Version 1 is the current goal. Everything after it is an **idea** until
 Leroy decides to build it.
 
-Last updated: 11-12-2026.
+Last updated: 21-12-2026.
 
 ## Version 1 (current goal)
 
@@ -31,10 +31,10 @@ Version 1 is the basic roster that apps share, and safe access to pupil informat
 
 **A test school for development and testing**
 
-- A test school with made-up classes, staff and pupils, that apps' dev and test
-  environments can connect to and sign in with. Today each app builds its own fake UMS
-  ([integration/07-testing.md](integration/07-testing.md)) and must not test against
-  live UMS, which holds real schools. Not built yet.
+- **Built (Dec 2026):** the test school "BISAK (Test)" in live UMS, with BISAK's shape
+  and made-up people only, for apps' dev and test environments. See
+  [runbooks/test-school.md](runbooks/test-school.md) and
+  [integration/07-testing.md](integration/07-testing.md).
 
 **Backups you can see and test**
 
