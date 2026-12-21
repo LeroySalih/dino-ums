@@ -21,7 +21,7 @@ import { invitationRoutes } from "./invitations.js";
 import { isPupilAccount, parentRoutes } from "./parents.js";
 import { acceptanceStatus, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
 import { markPupilNoticeSeen, pupilNoticeRoutes, pupilNoticeStatus } from "./pupilnotice.js";
-import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
+import { agreementState, requirePupilData } from "./agreements.js";
 import { schoolAccess, schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
 import { siteAdmin } from "./siteadmin.js";
@@ -32,17 +32,17 @@ import { startRetentionJobs } from "./retentionjobs.js";
 import { changesRoutes } from "./changes.js";
 import { OLDER_PUPIL_FROM_YEAR, homeSettings, isOlderPupil, startHomeLapseSweep } from "./homeaccounts.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
-import { schoolOpen } from "./pilot.js";
-import { archivedOnly, cutOffByArchive } from "./archive.js";
-import { appForClient } from "./apps.js";
-import { parentAccessBlocked, settingsForPerson } from "./schoolsettings.js";
+import { cutOffByArchive } from "./archive.js";
+import { appForClient, checkAppsConfig } from "./apps.js";
+import { auditContextRefusal, contextFor, SCHOOL_GROUP as CONTEXT_SCHOOL_GROUP } from "./context.js";
+import { settingsForPerson } from "./schoolsettings.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
 import { myAccess, rosterThroughRules, setPupilField } from "./access.js";
 import { parseKeys } from "./fieldcrypt.js";
 import { describe, installation, publicView, regionProblems } from "./installation.js";
 import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
-import { homeAccountOff, homeAccountsOn, homeAppAllowed, homeGroups, selfSignup } from "./selfsignup.js";
+import { homeAccountsOn, homeGroups, selfSignup } from "./selfsignup.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
 parseKeys(config.fieldKeys);
@@ -54,9 +54,8 @@ const kcJwks = createRemoteJWKSet(new URL(`${kc.internalUrl}/realms/${kc.realm}/
 const app = express();
 
 // Schools only (Leroy, Dec 5, 2026): people get context tokens only in a
-// school group that holds at least one verified school.
-const SCHOOL_GROUP = `g.kind in ('school','organisation') and exists (select 1 from school vs where vs.group_id = g.id
-  and ${schoolOpen("vs")} and not vs.is_personal and vs.status = 'active')`;
+// school group that holds at least one verified school (src/context.js).
+const SCHOOL_GROUP = CONTEXT_SCHOOL_GROUP;
 
 // Paddle webhooks need the raw body for the signature, so this comes before
 // express.json(). Public: Paddle calls it. Trust comes from the signature only.
@@ -126,9 +125,11 @@ function bearer(req) {
 async function keycloakAuth(req, _res, next) {
   try {
     const { payload } = await jwtVerify(bearer(req), kcJwks, { issuer: kcIssuer });
+    req.kc_client = payload.azp;
     await checkLogin(payload.sub, `${req.method} ${req.path}`, req.ip);
     const appCode = await appForClient(pool, payload.azp);
     if (!appCode) throw fail(403, "unknown_client", `client ${payload.azp} may not use UMS`);
+    req.app_code = appCode;
     const acc = await query(`select * from account where keycloak_sub = $1`, [payload.sub]);
     if (!acc.rowCount) {
       // Someone with a Keycloak login who never finished UMS sign-up: the app
@@ -136,6 +137,7 @@ async function keycloakAuth(req, _res, next) {
       throw Object.assign(fail(403, "signup_required", "Signed in, but this account has not finished signing up"),
         { details: { signup_url: `${config.publicUrl}/signup?app=${encodeURIComponent(payload.azp)}` } });
     }
+    req.account_id = acc.rows[0].id;
     if (acc.rows[0].status !== "active") throw fail(403, "account_not_active", `Account is ${acc.rows[0].status}`);
     req.kc = payload;
     req.app_code = appCode;
@@ -278,55 +280,34 @@ app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
   res.json({ groups });
 });
 
-app.post("/v1/context", keycloakAuth, async (req, res) => {
-  // An app that handles no personal data never gets a person from UMS.
-  const appRow = (await query(`select data_mode from app where code = $1`, [req.app_code])).rows[0];
-  if (appRow?.data_mode === "no_personal_data") throw fail(403, "app_holds_no_personal_data", "This app does not sign people in through UMS");
-  let groupId = req.body?.group_id;
-  const persons = (await query(
-    `select p.*, g.kind as group_kind from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}) and not ${cutOffByArchive("p")}`, [req.account.id])).rows;
-  // Archived school (Leroy, Dec 11 2026): its people have nothing to sign in to,
-  // unless they are also in another school.
-  if (!persons.length || (groupId && !persons.some((p) => p.group_id === groupId))) {
-    const archived = await archivedOnly(pool, req.account.id, groupId);
-    if (archived) throw fail(403, "school_archived", "This account's school has been archived, so it can't sign in to apps. Ask the school.");
-  }
-  if (!groupId) {
-    if (!persons.length && req.account.self_signed_up_at) throw fail(403, "self_signup_off", "Pupils who signed up on their own can't sign in here any more");
-    if (!persons.length) throw fail(403, "no_school", "This account is not in a verified school. Teachers join through their school's invitation.");
-    if (persons.length !== 1) throw fail(409, "group_required", `This account is in ${persons.length} groups; send group_id`);
-    groupId = persons[0].group_id;
-  }
-  const person = persons.find((p) => p.group_id === groupId);
-  if (!person) throw fail(403, "not_in_group", "This account has no active person in that group");
+// A refused context request is audited (ids and the error code only), so a
+// sign-in an app can't get past shows in the audit log as
+// context.refused.<code> with the app it was for.
+async function contextRefused(req, err) {
+  if (!err?.status || err.status >= 500 || err.status === 401) return;
+  await auditContextRefusal(pool, { err, accountId: req.account?.id ?? req.account_id, appCode: req.app_code, clientId: req.kc_client,
+    person: err.person, groupId: err.groupId }).catch((e) => console.error("[context] audit:", e.message));
+}
 
-  // The school's data agreement (docs/design/10-school-agreements.md). Staff
-  // can sign in without one (to set up and sign); pupils and parents can't.
-  // Read-only after it ends: everyone signs in, apps must not write.
-  // A self-signed-up pupil (GDPR day 7, src/selfsignup.js): no school, so no
-  // school agreement; only apps that take pupils who signed up alone.
-  const home = person.group_kind === "home";
-  const off = home ? homeAccountOff(req.account) : null;
-  if (off) throw fail(403, off, off === "self_signup_off" ? "Pupils who signed up on their own can't sign in here any more" : "Home accounts set up by a parent can't sign in here any more");
-  if (home && !(await homeAppAllowed(pool, req.app_code))) throw fail(403, "app_not_for_self_signup", "This app doesn't take pupils who signed up on their own");
-  const dataState = home ? { state: "home" } : await agreementState(pool, groupId);
-  if (dataState.state === "expired") throw fail(403, "school_data_expired", "This school's data agreement ended over a year ago");
-  const staff = (await query(
-    `select 1 from membership where person_id = $1 and status = 'active' and role <> 'pupil'
-     union all select 1 from group_role where person_id = $1 limit 1`, [person.id])).rowCount > 0;
-  if (!staff && dataState.state === "none") await requirePupilData(pool, groupId);
-  // A parent whose children's schools have all switched parent access off
-  // (GDPR rule 11, src/schoolsettings.js) has nothing to sign in to.
-  if (!staff && await parentAccessBlocked(pool, person.id)) throw fail(403, "parent_access_off", "Your child's school has switched parent access off");
-  // Only apps the school has switched on (Leroy, Dec 5 2026).
-  if (!home && !(await appEnabledFor(pool, person.id, req.app_code))) throw fail(403, "app_not_enabled", "Your school has not switched this app on");
+app.post("/v1/context", (req, res, next) => keycloakAuth(req, res, (err) => {
+  if (!err) return next();
+  contextRefused(req, err).finally(() => next(err));
+}), async (req, res) => {
+  let person, groupId, dataState;
+  try {
+    ({ person, groupId, dataState } = await contextFor(pool, { account: req.account, appCode: req.app_code, groupId: req.body?.group_id }));
+  } catch (e) {
+    await contextRefused(req, e);
+    throw e;
+  }
 
   // First sign-in to this app: open apps let the account straight in.
   const access = await grantAppAccess(pool, req.account.id, req.app_code, "first_sign_in");
   if (access && access.status !== "active") {
-    throw fail(403, access.status === "pending" ? "app_access_pending" : "app_access_revoked",
+    const e = fail(403, access.status === "pending" ? "app_access_pending" : "app_access_revoked",
       access.status === "pending" ? "This app has not approved this account yet" : "This account may no longer use this app");
+    await contextRefused(req, Object.assign(e, { person, groupId }));
+    throw e;
   }
 
   const caps = await capsFor(pool, person.id);
@@ -637,6 +618,7 @@ if (regionTrouble.length) {
 }
 console.log(`[installation] ${installation().name}: ${describe(installation()).map(([k, v]) => `${k}: ${v}`).join("; ")}`);
 await migrate({ log: (m) => console.log(`[migrate] ${m}`) });
+for (const p of await checkAppsConfig(pool)) console.warn(`[apps] ${p}`);
 await reloadCanaries();
 await signingKey();
 startSweep(pool);
