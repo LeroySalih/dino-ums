@@ -1184,6 +1184,7 @@ siteAdmin.get("/admin/people/:id", handle(async (req, res) => {
   const r = await op(req, "admin.read.person", { params: { id: req.params.id } });
   const p = r.person;
   const { login } = await op(req, "admin.read.person_login", { params: { id: req.params.id }, query: { login: "no" } });
+  const rights = await op(req, "admin.read.person_rights", { params: { id: req.params.id } });
   page(res, { title: p.name, body: `<p class="lg-small"><a href="/admin/people">Find people</a></p>
 <h1 class="lg-h1">${esc(p.name)}</h1>
 <p><code>${esc(p.person_id)}</code> · ${esc(p.status)}${p.left_at ? ` (left ${day(p.left_at)})` : ""} · added ${day(p.created_at)}</p>
@@ -1194,7 +1195,102 @@ ${r.memberships.length ? `<ul>${r.memberships.map((m) => `<li>${m.school_id ? `<
 <h2>Classes</h2>
 ${r.classes.length ? `<ul>${r.classes.map((c) => `<li>${esc(c.code ?? "")} ${esc(c.name)}: ${esc(c.role)}${c.status !== "active" ? ` (${esc(c.status)})` : ""}</li>`).join("")}</ul>` : "<p>None.</p>"}
 ${r.guardians.length ? `<h2>Guardians</h2><ul>${r.guardians.map((g) => `<li><a href="/admin/people/${g.person_id}">${esc(g.name)}</a>, ${esc(g.relationship ?? "guardian")}, ${esc(g.status)}</li>`).join("")}</ul>` : ""}
-${r.children.length ? `<h2>Children</h2><ul>${r.children.map((g) => `<li><a href="/admin/people/${g.person_id}">${esc(g.name)}</a>, ${esc(g.status)}</li>`).join("")}</ul>` : ""}` });
+${r.children.length ? `<h2>Children</h2><ul>${r.children.map((g) => `<li><a href="/admin/people/${g.person_id}">${esc(g.name)}</a>, ${esc(g.status)}</li>`).join("")}</ul>` : ""}
+${rightsSection(req, p, rights)}` });
+}));
+
+// --- rights requests (GDPR rule 21; src/rights.js) ------------------------------
+
+const PERSON_DONE = { data_link: "Email sent: a link to sign in and download their data.", data_link_unsent: "Email is not set up on this server, so nothing was sent.",
+  name: "Name saved." };
+
+function rightsSection(req, p, r) {
+  const me = `/admin/people/${p.person_id}`, csrf = csrfField(req);
+  const h = r.holds;
+  return `<h2 id="rights">Rights request</h2>
+${notice(PERSON_DONE[req.query.done])}
+<p>For a request from this person (school pupils ask through their school). UMS holds: ${esc([
+    `${h.memberships} school role${h.memberships === 1 ? "" : "s"}`, `${h.class_places} class place${h.class_places === 1 ? "" : "s"}`,
+    `${h.guardian_links} guardian link${h.guardian_links === 1 ? "" : "s"}`, `${h.activity_events} activity event${h.activity_events === 1 ? "" : "s"}`,
+    `${h.pupil_fields} pupil field${h.pupil_fields === 1 ? "" : "s"}`, `${h.accepted_terms} accepted terms`].join(", "))}.</p>
+<p>Apps that may hold a copy: ${r.apps_that_may_hold_a_copy.length ? esc(r.apps_that_may_hold_a_copy.join(", ")) : "none"}. They are told through the apps' archived and removed feed.</p>
+<h3>Send them their data</h3>
+${r.login.has_email ? `<form method="post" action="${me}/data-link">${csrf}
+<p>Emails their own address a link to sign in and download their data. The email holds no data.</p>
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Email a link to their data</button></form>`
+    : `<p>Their login has no email address: their school admin exports their data from the school page.</p>`}
+<h3>Correct their name</h3>
+<form class="kp-form" method="post" action="${me}/names" autocomplete="off">${csrf}
+<div class="kp-field"><label class="kp-label" for="r_given">New first name</label><input class="kp-input" id="r_given" name="given_name" maxlength="80" placeholder="Unchanged"></div>
+<div class="kp-field"><label class="kp-label" for="r_family">New family name</label><input class="kp-input" id="r_family" name="family_name" maxlength="80" placeholder="Unchanged"></div>
+<button class="kp-btn kp-secondary" type="submit">Save the name</button></form>
+<p class="lg-small">Roles and classes are corrected on their page at each school.</p>
+<h3>Delete everywhere</h3>
+<p>Deletes this person from UMS and tells every app to delete its copy. It can't be undone.</p>
+<p><a class="kp-btn kp-secondary lg-inline-btn" href="${me}/erase">Check what would be deleted</a></p>`;
+}
+
+siteAdmin.post("/admin/people/:id/data-link", handle(async (req, res) => {
+  if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  if (confirmFirst(req, res, { title: "Email a link to their data?", back: `/admin/people/${req.params.id}#rights`, button: "Send it",
+    lines: ["UMS emails the login's own address a link to sign in and download their data. Send it only for a request from this person."] })) return;
+  const r = await op(req, "admin.person.data_link", { params: { id: req.params.id } });
+  res.redirect(303, `/admin/people/${req.params.id}?done=${r.sent ? "data_link" : "data_link_unsent"}#rights`);
+}));
+
+siteAdmin.post("/admin/people/:id/names", handle(async (req, res) => {
+  if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  await op(req, "admin.person.update", { params: { id: req.params.id }, body: { given_name: req.body.given_name, family_name: req.body.family_name } });
+  res.redirect(303, `/admin/people/${req.params.id}?done=name#rights`);
+}));
+
+siteAdmin.get("/admin/people/:id/erase", handle(async (req, res) => {
+  if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  const plan = await op(req, "admin.read.person_removal", { params: { id: req.params.id } });
+  const rights = await op(req, "admin.read.person_rights", { params: { id: req.params.id } });
+  const me = `/admin/people/${req.params.id}`;
+  const rm = plan.removes;
+  page(res, { title: "Delete everywhere", body: `<p class="lg-small"><a href="${me}">${esc(plan.person.name)}</a></p>
+<h1 class="lg-h1">Delete ${esc(plan.person.name)} everywhere?</h1>
+<ul><li>The person, ${rm.memberships} school role${rm.memberships === 1 ? "" : "s"}, ${rm.class_places} class place${rm.class_places === 1 ? "" : "s"}, ${rm.guardian_links} guardian link${rm.guardian_links === 1 ? "" : "s"} and ${rm.activity_events} activity event${rm.activity_events === 1 ? "" : "s"}.</li>
+<li>Their login: ${esc(plan.account.action === "delete" ? "deleted, with its sign-in" : "kept, because another of their records uses it")}.</li>
+<li>Apps told to delete their copy: ${rights.apps_that_may_hold_a_copy.length ? esc(rights.apps_that_may_hold_a_copy.join(", ")) : "none"}.</li>
+<li>The audit log keeps ids and counts only, for 6 years.</li></ul>
+${plan.can_remove ? `<form method="post" action="${me}/erase">${csrfField(req)}
+<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="sure" value="yes" required><span>This person (or their school) asked for their data to be deleted.</span></label>
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Delete everywhere</button>
+<a class="kp-btn kp-secondary lg-inline-btn" href="${me}">Cancel</a></form>`
+    : `<p class="kp-alert kp-alert-warning">It can't be deleted yet:</p><ul>${plan.blockers.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>
+<p><a class="kp-btn kp-secondary lg-inline-btn" href="${me}">Back</a></p>`}` });
+}));
+
+siteAdmin.post("/admin/people/:id/erase", handle(async (req, res) => {
+  if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  if (req.body.sure !== "yes") return res.redirect(303, `/admin/people/${req.params.id}/erase`);
+  await op(req, "admin.person.remove", { params: { id: req.params.id }, body: { confirm: true, reason: "rights_request" } });
+  page(res, { title: "Deleted", body: `<h1 class="lg-h1">Deleted</h1>
+<p>The person is deleted from UMS. Every app that may hold a copy reads this from the apps' feed and deletes theirs.</p>
+<p><a class="kp-btn kp-primary lg-inline-btn" href="/admin/people">Find people</a></p>` });
+}));
+
+// --- retention (GDPR rule 13; src/retentionjobs.js) --------------------------------
+
+siteAdmin.get("/admin/retention", handle(async (req, res) => {
+  const r = await op(req, "admin.read.retention");
+  page(res, { title: "Retention", body: `<h1 class="lg-h1">Retention</h1>
+<p>What each retention job would delete now. ${r.mode === "delete"
+    ? "The jobs are <strong>on</strong>: they delete what is due every few hours."
+    : "The jobs are in <strong>preview</strong>: they only count what is due and delete nothing. <code>UMS_RETENTION_JOBS=delete</code> in the server's settings file turns them on."}</p>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Job</th><th scope="col">Kept for</th><th scope="col">Due now</th><th scope="col">Note</th></tr></thead><tbody>
+${r.jobs.map((j) => `<tr><td>${esc(j.label)}</td><td>${esc(j.rule)}</td><td>${esc(j.due)}</td><td>${esc(j.note ?? "")}</td></tr>`).join("")}
+</tbody></table></div>
+<h2>Recent runs</h2>
+${r.recent_runs.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">When</th><th scope="col">Mode</th><th scope="col">Deleted or flagged</th></tr></thead><tbody>
+${r.recent_runs.map((x) => `<tr><td>${when(x.ran_at)}</td><td>${esc(x.mode)}</td><td>${esc(Object.entries(x.results).map(([k, v]) => {
+    const did = (v.deleted ?? 0) + (v.flagged ?? 0);
+    return x.mode === "delete" ? (did || v.blocked ? `${k} ${did}${v.blocked ? ` (${v.blocked} blocked)` : ""}` : "") : (v.due ? `${k} ${v.due} due` : "");
+  }).filter(Boolean).join(", ") || "nothing")}</td></tr>`).join("")}
+</tbody></table></div>` : "<p>None yet.</p>"}` });
 }));
 
 // --- installation ---------------------------------------------------------------

@@ -23,7 +23,7 @@ const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
 before(async () => {
   await migrate({ log: () => {} });
   // No Keycloak here: the person pages fall back to what UMS keeps.
-  _setAdminKeycloak({ loginDetails: async () => { throw new Error("no keycloak in this test"); } });
+  _setAdminKeycloak({ loginDetails: async () => { throw new Error("no keycloak in this test"); }, deleteUser: async () => {} });
   const app = express();
   app.use(web);
   app.use(siteAdmin);
@@ -289,4 +289,43 @@ test("licence states: past due, paused and an active row past its end date", asy
   assert.equal(licenceState({ status: "active", is_trial: true, ends_at: past }), "lapsed");
   assert.equal(licenceState({ status: "cancelled", ended_reason: "paddle_paused", ends_at: past }), "paused");
   assert.equal(licenceState({ status: "cancelled", ended_reason: "paddle_canceled", ends_at: past }), "lapsed");
+});
+
+test("rights request on a person's page: counts and apps, then delete everywhere asks, and the apps' feed says removed", async () => {
+  const me = await session(await account({ admin: true }));
+  const t = await school();
+  await pool.query(`insert into school_app (school_id, app_code) values ($1,'dino')`, [t.school.id]);
+  const acc = await account();
+  const pid = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Ida','Hiddenname') returning id`, [acc.id, t.groupId])).id;
+  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'pupil','active')`, [pid, t.school.id]);
+
+  const page = await (await get(`/admin/people/${pid}`, me)).text();
+  assert.match(page, /Rights request/);
+  assert.match(page, /Apps that may hold a copy: dino/);
+  assert.match(page, /Email a link to their data/);
+  assert.ok(!page.includes("Hiddenname") && !page.includes(acc.email), "no full name or login");
+
+  const check = await (await get(`/admin/people/${pid}/erase`, me)).text();
+  assert.match(check, /Delete Ida H\. everywhere\?/);
+  assert.match(check, /Apps told to delete their copy: dino/);
+  // Without the tick nothing happens.
+  assert.equal((await post(`/admin/people/${pid}/erase`, me)).status, 303);
+  assert.ok(await one(`select 1 from person where id = $1`, [pid]));
+  const done = await post(`/admin/people/${pid}/erase`, me, { sure: "yes" });
+  assert.equal(done.status, 200);
+  assert.ok(!(await one(`select 1 from person where id = $1`, [pid])));
+  const feed = await one(`select change, reason, apps from account_change where person_id = $1 order by id desc limit 1`, [pid]);
+  assert.deepEqual(feed, { change: "removed", reason: "rights_request", apps: ["dino"] });
+});
+
+test("the Retention page lists every job and says it is only a preview", async () => {
+  const me = await session(await account({ admin: true }));
+  const res = await get("/admin/retention", me);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /preview/);
+  for (const j of ["Activity events", "Audit log", "Pupils and staff who left their school", "Logins with no sign-in", "Billing records", "School agreements and accepted terms"]) {
+    assert.match(html, new RegExp(j));
+  }
+  assert.match(html, /href="\/admin\/retention"/, "in the left menu");
 });

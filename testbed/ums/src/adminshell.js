@@ -26,6 +26,7 @@ const NAV_ICONS = {
   account: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
   join: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/>',
   signout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+  retention: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   installation: '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
   menu: '<path d="M4 12h16"/><path d="M4 6h16"/><path d="M4 18h16"/>',
 };
@@ -57,6 +58,7 @@ export function activeItem(path) {
   if (p.startsWith("/admin/people")) return "admin:people";
   if (p.startsWith("/admin/audit")) return "admin:audit";
   if (p.startsWith("/admin/installation")) return "admin:installation";
+  if (p.startsWith("/admin/retention")) return "admin:retention";
   const school = /^\/school\/([0-9a-f-]{36})/i.exec(p);
   if (school) return `school:${school[1].toLowerCase()}`;
   if (p.startsWith("/account/join-requests")) return "me:join";
@@ -79,6 +81,7 @@ export function sideMenu(menu, { path, sub = null, subLabel = "Sections", subTit
   if (menu?.isSiteAdmin) {
     groups.push(["Site admin", [item("admin:schools", "/admin", "schools", "Schools"), item("admin:apps", "/admin/apps", "apps", "Apps"),
       item("admin:people", "/admin/people", "people", "People"), item("admin:audit", "/admin/audit", "audit", "Audit log"),
+      item("admin:retention", "/admin/retention", "retention", "Retention"),
       item("admin:installation", "/admin/installation", "installation", "Installation")]]);
   }
   if (menu?.adminOf?.length) {
