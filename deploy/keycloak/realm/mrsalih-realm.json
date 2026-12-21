@@ -10,7 +10,7 @@
   "duplicateEmailsAllowed": false,
   "resetPasswordAllowed": false,
   "rememberMe": false,
-  "passwordPolicy": "length(8) and notUsername and notEmail",
+  "passwordPolicy": "length(8) and notUsername and notEmail and pwnedPasswords(1)",
   "bruteForceProtected": true,
   "permanentLockout": false,
   "failureFactor": 5,
@@ -81,6 +81,37 @@
           "priority": 10,
           "authenticatorFlow": false,
           "userSetupAllowed": false
+        },
+        {
+          "flowAlias": "two-step sign-in",
+          "requirement": "CONDITIONAL",
+          "priority": 20,
+          "authenticatorFlow": true,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "two-step sign-in",
+      "description": "A one-time code from an app, for anyone who has set one up (platform admins must: GDPR rule 24). Marks the token's amr with otp.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-user-configured",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorConfig": "otp-amr",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
         }
       ]
     },
@@ -107,6 +138,15 @@
           "userSetupAllowed": false
         }
       ]
+    }
+  ],
+  "authenticatorConfig": [
+    {
+      "alias": "otp-amr",
+      "config": {
+        "default.reference.value": "otp",
+        "default.reference.maxAge": "28800"
+      }
     }
   ],
   "clients": [
@@ -185,6 +225,16 @@
             "id.token.claim": "false",
             "introspection.token.claim": "true"
           }
+        },
+        {
+          "name": "amr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-amr-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
         }
       ],
       "defaultClientScopes": [
@@ -214,6 +264,18 @@
       "attributes": {
         "pkce.code.challenge.method": "S256"
       },
+      "protocolMappers": [
+        {
+          "name": "amr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-amr-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ],
       "defaultClientScopes": [
         "basic",
         "web-origins",
@@ -225,7 +287,7 @@
     {
       "clientId": "ums-export",
       "name": "mr-salih.org",
-      "description": "UMS export links: a fresh sign-in with password and authenticator app code before a bulk export opens (docs/design/17-exports-and-alerts.md)",
+      "description": "UMS export links: a fresh sign-in with password and authenticator app code before a bulk export opens (docs/design/14-exports-and-alerts.md)",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": true,

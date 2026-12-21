@@ -20,18 +20,19 @@ export async function newPupilCode(db, schoolId, given, family) {
 
 /**
  * Writes one audit row. Warning signs are flagged as the row is written
- * (src/alerts.js flagFor); a high flag is sent as an alert within a minute.
+ * (src/alerts.js flagFor); a high flag is sent as an alert within a minute,
+ * unless `alerted` says the caller has already sent one (canaries).
  * Returns the flag ({ flag, reason }) or null.
  */
 export async function audit(db, entry) {
   const f = await flagFor(db, { ...entry, outcome: entry.outcome ?? "ok" });
   await db.query(
-    `insert into audit_log (actor_account_id, actor_person_id, capacity, via_app, group_id, action, target_type, target_id, before, after, outcome, ip, flag, flag_reason)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+    `insert into audit_log (actor_account_id, actor_person_id, capacity, via_app, group_id, action, target_type, target_id, before, after, outcome, ip, flag, flag_reason, alerted_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, case when $15 and $13::text is not null then now() end)`,
     [entry.actorAccount ?? null, entry.actorPerson ?? null, entry.capacity ?? null, entry.via ?? null, entry.groupId ?? null,
      entry.action, entry.targetType ?? null, entry.targetId ?? null,
      entry.before ? JSON.stringify(entry.before) : null, entry.after ? JSON.stringify(entry.after) : null, entry.outcome ?? "ok",
-     entry.ip ?? null, f?.flag ?? null, f?.reason ?? null]);
+     entry.ip ?? null, f?.flag ?? null, f?.reason ?? null, Boolean(entry.alerted)]);
   return f;
 }
 

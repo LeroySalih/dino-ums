@@ -26,7 +26,10 @@
 import express from "express";
 import { pool } from "./db.js";
 import { heartbeatStatus } from "./alerts.js";
+import { config } from "./config.js";
 import { describe, installation } from "./installation.js";
+import { list as listCanaries } from "./canary.js";
+import { adminLoginProblem } from "./adminlogin.js";
 import { pickReport } from "./selfsignup.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
@@ -153,6 +156,12 @@ async function siteAdminOnly(req, res, next) {
       await audit(pool, { actorAccount: s.account.id, via: WEB_VIA, action: "admin.auth", outcome: "refused", after: { reason: "not_platform_admin", path: req.path } });
       return adminShell(res, { status: 403, menu: res.locals.menu, path: req.originalUrl, title: "Site admins only", body: `<article class="lg-doc"><h1 class="lg-h1">Site admins only</h1>
 <p>This part of mr-salih.org is for its site admins.</p><p><a class="kp-btn kp-primary lg-inline-btn" href="/account">My account</a></p></article>` });
+    }
+    const login = await adminLoginProblem(pool, s.account, { twoStep: s.twoStep });
+    if (login) {
+      await audit(pool, { actorAccount: s.account.id, via: WEB_VIA, action: "admin.auth", outcome: "refused", after: { reason: login.code, path: req.path } });
+      return adminShell(res, { status: 403, menu: res.locals.menu, path: req.originalUrl, title: "Admin login needed", body: `<article class="lg-doc"><h1 class="lg-h1">Admin login needed</h1>
+<p class="kp-alert kp-alert-warning" role="alert">${esc(login.text)}</p><p><a class="kp-btn kp-primary lg-inline-btn" href="/account/sign-out">Sign out</a></p></article>` });
     }
     if (req.method === "POST" && req.body?.csrf !== s.csrf) return problem(res, { status: 403, title: "Try again", text: "This form is out of date. Go back, reload the page and try again." });
     next();
@@ -1193,8 +1202,9 @@ ${r.children.length ? `<h2>Children</h2><ul>${r.children.map((g) => `<li><a href
 
 // This installation's switches (src/installation.js). Read-only: they are set
 // in the server's deploy/.env, per country, not from a page.
-siteAdmin.get("/admin/installation", handle(async (_req, res) => {
+siteAdmin.get("/admin/installation", handle(async (req, res) => {
   const inst = installation();
+  const canaries = await listCanaries(pool);
   const report = inst.schoolPickList ? await pickReport(pool) : null;
   page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
 <p>UMS runs once per country. Where a company-wide GDPR rule clashes with a country's installation, it is switched on or off here for the whole installation, never per school.
@@ -1208,7 +1218,17 @@ ${report ? `<h2 id="school-picks">Schools chosen by pupils who signed up alone</
 <p>Only counts, and only for schools that ${report.min} or more pupils chose (GDPR rule 18). Nothing here says who chose them. We contact the school, never the pupils.</p>
 ${report.schools.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">School</th><th scope="col">Town</th><th scope="col">List id</th><th scope="col">Pupils</th></tr></thead><tbody>
 ${report.schools.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.town ?? "")}</td><td><code>${esc(r.ref)}</code></td><td>${r.pupils}</td></tr>`).join("")}
-</tbody></table></div>` : `<p>No school has ${report.min} or more yet.</p>`}` : ""}` });
+</tbody></table></div>` : `<p>No school has ${report.min} or more yet.</p>`}` : ""}
+<h2 id="admin-login">Site admin sign-in</h2>
+${facts([["One-time code needed", config.admin.twoStep ? "On" : "Off (UMS_ADMIN_TWO_STEP)"], ["Separate admin login needed", config.admin.separateLogin ? "On" : "Off (UMS_ADMIN_SEPARATE_LOGIN)"],
+  ["This sign-in", esc(req.web?.twoStep ? "With a one-time code" : "Password only")]])}
+<h2 id="canaries">Canaries</h2>
+<p>Made-up keys and logins planted where a thief would look. Nothing legitimate uses them, so any use is refused and raises an alert
+(audit log action <code>canary.tripped</code>${config.alertEmail ? ", and an email" : ""}). Plant them with <code>scripts/plant-canaries.js</code>.</p>
+${canaries.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Kind</th><th scope="col">Label</th><th scope="col">Planted</th><th scope="col">Used</th></tr></thead><tbody>
+${canaries.map((c) => `<tr><td>${esc(c.kind)}</td><td>${esc(c.label)}</td><td>${when(c.created_at)}</td><td>${c.seen_count ? `<strong>${c.seen_count} times, last ${when(c.last_seen_at)}</strong>` : "Never"}</td></tr>`).join("")}
+</tbody></table></div>` : `<p><strong>None planted yet.</strong></p>`}` });
+
 }));
 
 // --- audit log ------------------------------------------------------------------

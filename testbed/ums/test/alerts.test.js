@@ -64,6 +64,9 @@ test("people read across several schools in an hour; refused site admin; mass ch
   assert.deepEqual(await audit(pool, { action: "access.mode", after: { mode: "off" } }), { flag: "high", reason: "pupil data rules switched off" });
   assert.equal(await audit(pool, { action: "access.mode", after: { mode: "on" } }), null);
   assert.equal((await audit(pool, { action: "canary.tripped", outcome: "refused" })).flag, "high");
+  assert.ok((await last("canary.tripped")).alerted_at === null, "sent by the alert sender");
+  await audit(pool, { action: "canary.tripped", outcome: "refused", alerted: true });
+  assert.ok((await last("canary.tripped")).alerted_at, "already emailed by the canary itself: not sent twice");
   assert.equal(await audit(pool, { action: "class.create", after: { classes: true } }), null, "a yes/no is not a count");
 });
 

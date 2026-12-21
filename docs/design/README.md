@@ -25,6 +25,7 @@ checked against the current code, and wins where these design notes are older.
 | [18-gdpr-sign-up.md](18-gdpr-sign-up.md) | Every sign-up route against the company GDPR plan: class joins with username and password only, recorded age check, parent accounts and children's home accounts, first school sign-up with the data agreement |
 | [16-parents-and-records.md](16-parents-and-records.md) | GDPR day 6: parents link with a single-use code from the school, agreement records that can't be edited (kept 6 years after they end), only adults pay, free or paid pupil sign-up per app |
 | [17-exports-and-alerts.md](17-exports-and-alerts.md) | Bulk exports as emailed single-use links with an authenticator app code, school admins told of every download; warning signs flagged in the audit log, instant alerts and the heartbeat (GDPR day 4) |
+| [19-security-basics.md](19-security-basics.md) | Pwned Passwords check, canary keys and logins, site admin sign-in with a one-time code on a separate admin login, Dependabot |
 
 ## Vocabulary
 

@@ -36,6 +36,9 @@ export const config = {
   admin: {
     clients: env("UMS_ADMIN_CLIENTS", "claude-ums-mcp").split(",").map((s) => s.trim()).filter(Boolean),
     audience: env("UMS_ADMIN_AUDIENCE", "http://localhost:4100/mcp"),
+    // Platform admin sign-in rules (src/adminlogin.js, GDPR rule 24).
+    twoStep: env("UMS_ADMIN_TWO_STEP", "off") === "on",
+    separateLogin: env("UMS_ADMIN_SEPARATE_LOGIN", "off") === "on",
   },
   // Billing (docs/design/07-billing.md). Trials run in UMS; Paddle is only
   // used for checkout and paid subscriptions. Without PADDLE_API_KEY and
@@ -98,6 +101,9 @@ export const config = {
     autoDelete: env("UMS_RETENTION_AUTO_DELETE", "true") === "true",
     sweepHours: Number(env("UMS_RETENTION_SWEEP_HOURS", 6)),
   },
+  // Who gets security alerts by email (a canary was used, src/canary.js).
+  // Empty = the alert is only in the log and the audit log.
+  alertEmail: env("UMS_ALERT_EMAIL", ""),
   // Home accounts 90 days after a paid plan lapses (src/homeaccounts.js):
   // "preview" (default) only reports, "on" emails the parent and deletes, "off" stops it.
   homeLapseJobs: ["off", "preview", "on"].includes(env("UMS_HOME_LAPSE_JOBS", "preview")) ? env("UMS_HOME_LAPSE_JOBS", "preview") : "preview",

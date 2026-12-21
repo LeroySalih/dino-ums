@@ -136,6 +136,10 @@ services:
       UMS_DATA_REGION: ${UMS_DATA_REGION:-}
       UMS_HOSTING_REGION: ${UMS_HOSTING_REGION:-}
       UMS_BACKUP_REGION: ${UMS_BACKUP_REGION:-}
+      # Security (GDPR rules 17 and 24): who gets canary alerts, and the site admin sign-in rules.
+      UMS_ALERT_EMAIL: ${UMS_ALERT_EMAIL:-}
+      UMS_ADMIN_TWO_STEP: ${UMS_ADMIN_TWO_STEP:-off}
+      UMS_ADMIN_SEPARATE_LOGIN: ${UMS_ADMIN_SEPARATE_LOGIN:-off}
     volumes:
       - ums-data:/app/data          # the context-token signing key; backed up nightly
     depends_on:

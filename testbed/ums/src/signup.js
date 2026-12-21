@@ -32,6 +32,8 @@ import { requirePupilData } from "./agreements.js";
 import { schoolOpen } from "./pilot.js";
 import { appForClient } from "./apps.js";
 import { withArticle } from "./schoolroles.js";
+import { checkLogin } from "./canary.js";
+import { usedTwoStep } from "./adminlogin.js";
 import { installation } from "./installation.js";
 import { checkSchoolForm, createSignedUpSchool } from "./schoolsignup.js";
 import { currentAgreementVersion } from "./agreements.js";
@@ -443,6 +445,7 @@ signup.get("/callback", async (req, res) => {
   const tokens = await exchangeCode(String(req.query.code ?? ""), session.pkce_verifier, clientId);
   const { payload } = await jwtVerify(tokens.id_token, kcJwks, { issuer: kcIssuer, audience: clientId });
   if (payload.nonce !== session.nonce) throw fail(400, "bad_nonce", "Sign-up check failed");
+  await checkLogin(payload.sub, `sign-in callback (${session.kind})`, req.ip);
   await pool.query(`update signup_session set completed_at = now() where id = $1`, [session.id]);
   res.clearCookie(COOKIE, { path: "/signup" });
 
@@ -453,8 +456,11 @@ signup.get("/callback", async (req, res) => {
     if (!acc || acc.status !== "active") return messagePage(res, { status: 403, title: "No account here",
       text: "That sign-in has no mr-salih.org account, or it can't be used right now. Parents: make a parent account first.", link: { href: "/signup/parent", label: "Make a parent account" } });
     if (payload.email_verified === true) await pool.query(`update account set email_verified_at = now() where id = $1 and email is not null and email_verified_at is null`, [acc.id]);
-    const mfa = session.kind === "web_mfa";
-    await createWebSession(pool, res, { accountId: acc.id, ip: req.ip, kcSid: payload.sid ?? null, mfa });
+    // A sign-in that used an authenticator app code counts for export links
+    // too: through ums-export (web_mfa), or the everyday sign-in's two-step code.
+    const twoStep = usedTwoStep(payload);
+    const mfa = session.kind === "web_mfa" || twoStep;
+    await createWebSession(pool, res, { accountId: acc.id, ip: req.ip, kcSid: payload.sid ?? null, twoStep, mfa });
     // Logged with the address, so a sign-in from a new one is flagged (src/alerts.js).
     await audit(pool, { actorAccount: acc.id, capacity: "self", via: "ums", action: "account.sign_in", targetType: "account", targetId: acc.id,
       ip: req.ip ?? null, after: { second_factor: mfa } });
@@ -742,7 +748,7 @@ signup.post("/join/:code", async (req, res) => {
       given: form.given_name, family: form.family_name, appCode: c.app?.code ?? null, schoolId });
     classJoinedPage(res, { app: c.app, returnTo: c.returnTo ?? c.app?.return_urls?.[0] ?? null, joined, login: joined.login });
   } catch (e) {
-    if (e.code === "login_taken" || e.code === "no_such_class" || e.code === "email_not_offered") return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: e.message, form });
+    if (e.code === "login_taken" || e.code === "no_such_class" || e.code === "email_not_offered" || e.code === "password_refused") return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: e.message, form });
     if (/keycloak create user .*: 400/.test(e.message)) return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: "That password isn't allowed. Try a longer one.", form });
     throw e;
   }
