@@ -5,9 +5,21 @@ import { config } from "./config.js";
 export async function capsFor(db, personId) {
   const caps = [];
 
+  // A pupil who signed up alone (src/selfsignup.js): one capacity, nothing
+  // else. Their home group has no school, class, membership or guardian.
+  // A child's home account set up by a parent (Dec 21 2026) is the same. The
+  // parent is a person in that home group too, with the group's owner and
+  // billing roles and a guardian link: they get those capacities below.
+  const kind = (await db.query(`select g.kind from person p join "group" g on g.id = p.group_id where p.id = $1`, [personId])).rows[0]?.kind;
+  if (kind === "home" && !(await db.query(`select 1 from group_role where person_id = $1`, [personId])).rowCount) return [{ r: "home_pupil" }];
+
   const memberships = (await db.query(
     `select m.role, m.school_id, school_role_label(m.school_id, m.role) as label
-       from membership m where m.person_id = $1 and m.status = 'active' order by m.role`,
+       from membership m join school s on s.id = m.school_id
+      where m.person_id = $1 and m.status = 'active'
+        -- A school that has switched parent access off (GDPR rule 11) gives its parents nothing.
+        and (m.role <> 'guardian' or s.parent_access)
+      order by m.role`,
     [personId])).rows;
 
   for (const m of memberships) {
@@ -27,7 +39,7 @@ export async function capsFor(db, personId) {
 
   const pupils = (await db.query(
     `select g.pupil_person_id from guardianship g join person p on p.id = g.pupil_person_id
-      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active'`, [personId])).rows.map((r) => r.pupil_person_id);
+      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and parent_access_allowed(p.id)`, [personId])).rows.map((r) => r.pupil_person_id);
   if (pupils.length) caps.push({ r: "guardian", pupils });
 
   const groupRoles = (await db.query(`select role from group_role where person_id = $1`, [personId])).rows;

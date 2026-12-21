@@ -18,9 +18,9 @@
 //   region checks              off     on     9 (hosting and backups in-region)
 //     data region              SA      GB
 //
-// Self sign-up, parent home accounts and the pick-list are not built yet
-// (GDPR days 6 and 7): the switches are here so that work reads them, and so
-// each installation's choice is recorded and shown in site admin today.
+// Self sign-up and the pick-list are built (GDPR day 7, src/selfsignup.js)
+// and stay closed where their switch is off. Parent home accounts are a
+// switch only for now.
 
 const PRESETS = {
   sa: {

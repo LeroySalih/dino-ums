@@ -19,8 +19,12 @@ checked against the current code, and wins where these design notes are older.
 | [10-school-agreements.md](10-school-agreements.md) | School data agreements (placeholder text), data states (none, active, read-only, expired), the school verification email check, approved apps per school, school admin pages |
 | [11-archive-school.md](11-archive-school.md) | Archiving a school from the site admin Schools list: what stops, who keeps access, unarchive, and how it sits with memberships and the data agreement's retention |
 | [12-access-rules.md](12-access-rules.md) | Pupil data access rules: field groups, rules per school, app scopes, `restricted`, the off/shadow/on switch (stage 1 built; new schools start on) |
-| [14-security-basics.md](14-security-basics.md) | Pwned Passwords check, canary keys and logins, site admin sign-in with a one-time code on a separate admin login, Dependabot |
 | [13-installations.md](13-installations.md) | One UMS per country: the per-installation switches for GDPR rules that clash (self sign-up and its age, parent home accounts, school pick-list, admin connector, region checks) |
+| [14-school-settings.md](14-school-settings.md) | School settings with private defaults (leaderboards, rankings, sharing, parent access and averages, anonymised and identifiable use) and each school's breach contact (GDPR day 3) |
+| [15-self-sign-up.md](15-self-sign-up.md) | Pupil self sign-up with a minimum age, home accounts with no school, and the optional school pick-list (only where the installation switches them on) |
+| [18-gdpr-sign-up.md](18-gdpr-sign-up.md) | Every sign-up route against the company GDPR plan: class joins with username and password only, recorded age check, parent accounts and children's home accounts, first school sign-up with the data agreement |
+| [16-parents-and-records.md](16-parents-and-records.md) | GDPR day 6: parents link with a single-use code from the school, agreement records that can't be edited (kept 6 years after they end), only adults pay, free or paid pupil sign-up per app |
+| [19-security-basics.md](19-security-basics.md) | Pwned Passwords check, canary keys and logins, site admin sign-in with a one-time code on a separate admin login, Dependabot |
 
 ## Vocabulary
 
