@@ -87,13 +87,15 @@ export function agreementCapacity(caps, groupSchools) {
  * A school admin signs online. The version must be the one shown.
  * A live agreement is replaced (ended "replaced") so there is one in force.
  */
-export async function signAgreement(db, { groupId, accountId, personId, name, role, version, capacity, via = "ums", ip = null }) {
+export async function signAgreement(db, { groupId, accountId, personId, name, role, version, authorised, capacity, via = "ums", ip = null }) {
   if (version !== currentAgreementVersion()) throw fail(409, "not_current_version", `Sign the current version (${currentAgreementVersion()})`);
+  // GDPR rule 25 (Leroy, Dec 20 2026): the signer ticks that they are authorised to sign for the school.
+  if (authorised !== true && authorised !== "yes") throw fail(400, "authorisation_required", "Tick the box to confirm you are authorised to sign for the school");
   const signer = String(name ?? "").trim(), title = String(role ?? "").trim();
   if (signer.length < 3 || signer.length > 120) throw fail(400, "bad_request", "Type your full name");
   if (!title || title.length > 80) throw fail(400, "bad_request", "Type your role at the school");
   return insertAgreement(db, { groupId, version, method: "online", signer_account_id: accountId, signer_person_id: personId,
-    signer_name: signer, signer_role: title, ip, actor: { accountId, personId, capacity, via } });
+    signer_name: signer, signer_role: title, signer_authorised: true, ip, actor: { accountId, personId, capacity, via } });
 }
 
 /**
@@ -122,10 +124,10 @@ async function insertAgreement(db, a) {
                    where group_id = $1 and ended_at is null`, [a.groupId]);
   const row = (await db.query(
     `insert into school_agreement (group_id, version, is_interim, method, signer_account_id, signer_person_id, signer_name, signer_role,
-                                   signed_at, recorded_by, ip, note)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9::timestamptz, now()),$10,$11,$12) returning *`,
+                                   signed_at, recorded_by, ip, note, signer_authorised)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9::timestamptz, now()),$10,$11,$12,$13) returning *`,
     [a.groupId, a.version, a.is_interim ?? isPlaceholderVersion(a.version), a.method, a.signer_account_id ?? null, a.signer_person_id ?? null,
-     a.signer_name, a.signer_role, a.signed_at ?? null, a.recorded_by ?? null, a.ip ?? null, a.note ?? null])).rows[0];
+     a.signer_name, a.signer_role, a.signed_at ?? null, a.recorded_by ?? null, a.ip ?? null, a.note ?? null, a.signer_authorised ?? null])).rows[0];
   // Read-only or waiting for deletion: a new agreement restores everything.
   await db.query(`update "group" set status = 'active', cancelled_at = null, delete_after = null where id = $1 and status <> 'deleted'`, [a.groupId]);
   await audit(db, { actorAccount: a.actor.accountId ?? null, actorPerson: a.actor.personId ?? null, capacity: a.actor.capacity ?? null,
@@ -151,7 +153,7 @@ export async function endAgreement(db, { groupId, reason, actor }) {
 /** An agreement as apps and the admin API see it: no signer name. */
 export function publicAgreement(a) {
   return { id: a.id, version: a.version, is_interim: a.is_interim, method: a.method, signer_role: a.signer_role,
-    signed_at: a.signed_at, ended_at: a.ended_at ?? null, ended_reason: a.ended_reason ?? null };
+    signer_authorised: a.signer_authorised ?? null, signed_at: a.signed_at, ended_at: a.ended_at ?? null, ended_reason: a.ended_reason ?? null };
 }
 
 // --- verification: a contact on the school's own email domain ----------------

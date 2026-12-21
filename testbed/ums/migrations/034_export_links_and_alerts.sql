@@ -25,4 +25,4 @@ create index audit_log_group_time on audit_log (group_id, occurred_at desc);
 -- 4. Sign-in for an export link goes through Keycloak's ums-export client
 --    (password + authenticator app code): signup_session kind 'web_mfa'.
 alter table signup_session drop constraint signup_session_kind_check;
-alter table signup_session add constraint signup_session_kind_check check (kind in ('teacher', 'pupil', 'existing', 'web', 'web_mfa'));
+alter table signup_session add constraint signup_session_kind_check check (kind in ('teacher','pupil','existing','web','self','parent','school','web_mfa'));

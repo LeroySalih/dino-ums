@@ -578,3 +578,18 @@ test("class membership: one box finds people to add by first name, family name o
   assert.ok(rows.length >= 5);
   for (const r of rows) assert.doesNotMatch(JSON.stringify(r.after), /zed|odd_one|hiddenname/i);
 });
+
+test("the Settings and breach contact tab shows the school's settings and its breach contact's addresses, read-only (GDPR day 3)", async () => {
+  const t = await school();
+  await pool.query(`update school set pupil_rankings = true, breach_contact_person_id = $2, breach_contact_email = 'dpo@tab.example.sa' where id = $1`, [t.school.id, t.teacher]);
+  const me = await session(await account({ admin: true }));
+  const page = `/admin/schools/${t.school.id}`;
+  const html = await (await get(`${page}?tab=settings`, me)).text();
+  assert.match(html, /<a href="[^"]*\?tab=settings"[^>]*>Settings and breach contact<\/a>/);
+  assert.match(html, /Rankings: <strong>on<\/strong>/);
+  assert.match(html, /Leaderboards: <strong>off<\/strong>/);
+  assert.match(html, /Parent access: <strong>on<\/strong>/);
+  assert.match(html, /<dd>Tess H\.?<\/dd>/);
+  assert.match(html, /mailto:dpo@tab\.example\.sa/);
+  assert.doesNotMatch(html, /<form[^>]*action="[^"]*settings/, "site admin can't change them");
+});

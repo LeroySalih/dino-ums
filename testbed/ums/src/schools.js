@@ -53,7 +53,7 @@ export function schoolRoutes({ contextAuth }) {
     if (role !== "admin") throw fail(403, "forbidden", "Only a school admin can sign the data agreement");
     const b = req.body ?? {};
     const a = await tx((db) => signAgreement(db, { groupId: school.group_id, accountId: req.ctx.acct, personId: req.ctx.sub,
-      name: b.name, role: b.role, version: b.version, capacity, via: req.ctx.aud, ip: req.ip }));
+      name: b.name, role: b.role, version: b.version, authorised: b.authorised, capacity, via: req.ctx.aud, ip: req.ip }));
     res.status(201).json({ agreement: a });
   });
 

@@ -98,6 +98,9 @@ export const config = {
     autoDelete: env("UMS_RETENTION_AUTO_DELETE", "true") === "true",
     sweepHours: Number(env("UMS_RETENTION_SWEEP_HOURS", 6)),
   },
+  // Home accounts 90 days after a paid plan lapses (src/homeaccounts.js):
+  // "preview" (default) only reports, "on" emails the parent and deletes, "off" stops it.
+  homeLapseJobs: ["off", "preview", "on"].includes(env("UMS_HOME_LAPSE_JOBS", "preview")) ? env("UMS_HOME_LAPSE_JOBS", "preview") : "preview",
   // UMS's own signed-in pages (/account, /school/...).
   web: { sessionHours: Number(env("UMS_WEB_SESSION_HOURS", 8)) },
   // Keycloak client id -> UMS app code, for clients allowed to get context tokens.
