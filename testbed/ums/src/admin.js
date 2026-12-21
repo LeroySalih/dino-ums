@@ -22,11 +22,12 @@ import { pool, query } from "./db.js";
 import { audit, resetPin } from "./people.js";
 import * as keycloak from "./keycloak.js";
 import { planRemoval, removePerson } from "./removal.js";
+import { breachContact, breachContactSummary, schoolSettings } from "./schoolsettings.js";
 import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
 import { setSchoolRollout } from "./pilot.js";
 import { archivePreview, archiveSchool, refuseIfArchived, unarchiveSchool } from "./archive.js";
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
-import { cleanReturnUrl, createApp } from "./apps.js";
+import { cleanReturnUrl, pupilSignupValue, createApp } from "./apps.js";
 import { newJoinCode, settleJoin } from "./classes.js";
 import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { addSchoolRole, isRoleKey, renameSchoolRole, requireSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles, SCHOOL_ROLES } from "./schoolroles.js";
@@ -379,7 +380,12 @@ admin.get("/schools/:id", route("admin.read.school", async (db, req, a) => {
     `select id, role, email, sent_at, expires_at, accepted_at, revoked_at from invitation
       where school_id = $1 and role not in ('pupil','guardian','group_admin') order by expires_at desc limit 50`, [id])).rows;
   const licences = (await groupLicences(db, [s.group_id])).get(s.group_id);
+  // GDPR day 3 (src/schoolsettings.js): the school's own settings, and its
+  // breach contact without addresses or numbers (the connector sees this too).
+  const settings = (await schoolSettings(db, id)).values;
+  const breach_contact = breachContactSummary(await breachContact(db, id));
   return { school: s, roles: await schoolRoles(db, id), role_list: await schoolRoleList(db, id), school_admins, apps: await schoolApps(db, id), licences,
+    settings, breach_contact,
     data_agreement: { state: st.state, read_only_until: st.read_only_until, needs_new_version: st.needs_new_version,
       current: st.agreement && st.state === "active" ? publicAgreement(st.agreement) : null, current_version: currentAgreementVersion(),
       history: agreements.map((r) => ({ ...publicAgreement(r), signer: r.signer ?? null, signer_person_id: r.signer_person_id, recorded: r.method === "recorded" })) },
@@ -679,6 +685,15 @@ async function findPeople(db, q, a, { login = null, text = null } = {}) {
  * a login email or username (adding people to a class; Leroy, Dec 11 2026). Site admin pages only,
  * for the same reason as admin.read.people_by_login; the audit keeps only that it was used.
  */
+/** The school's breach contact with its addresses and phone: site admin pages only, for the breach procedure. */
+webOnly("admin.read.breach_contact", async (db, req, a) => {
+  const id = uuid(req.params.id, "school id");
+  const s = await one(db, `select id, group_id from school where id = $1 and not is_personal`, [id], "school");
+  Object.assign(a, { targetType: "school", targetId: id, groupId: s.group_id });
+  const b = await breachContact(db, id);
+  return { breach_contact: { ...breachContactSummary(b), extra_email: b.extra_email, phone: b.phone, recipients: b.recipients } };
+});
+
 webOnly("admin.read.people_search", async (db, req, a) => {
   const text = String(req.query?.text ?? "").trim();
   if (!text || text.length > 254) throw fail(400, "bad_request", "send 1 to 254 characters of a name, email or username");
@@ -1055,9 +1070,10 @@ admin.post("/guardianships", route("admin.guardianship.create", async (db, req, 
   const rel = oneOf(b.relationship, "relationship", ["mother", "father", "guardian", "other"], { required: true });
   const p = await one(db, `select group_id from person where id = $1`, [pupil], "pupil person");
   const g = (await db.query(
-    `insert into guardianship (guardian_person_id, pupil_person_id, relationship, status, confirmed_at)
-     values ($1,$2,$3,'active',now())
-     on conflict (guardian_person_id, pupil_person_id) do update set status = 'active', relationship = excluded.relationship, confirmed_at = now()
+    `insert into guardianship (guardian_person_id, pupil_person_id, relationship, status, confirmed_at, confirmed_via, linked_at)
+     values ($1,$2,$3,'active',now(),'site_admin',now())
+     on conflict (guardian_person_id, pupil_person_id) do update set status = 'active', relationship = excluded.relationship, confirmed_at = now(),
+       confirmed_via = 'site_admin', linked_at = now()
      returning id as guardianship_id, guardian_person_id, pupil_person_id, relationship, status`, [guardian, pupil, rel])).rows[0];
   Object.assign(a, { targetType: "guardianship", targetId: g.guardianship_id, groupId: p.group_id, after: { relationship: rel, status: "active" } });
   return { guardianship: g };
@@ -1309,7 +1325,7 @@ admin.post("/groups/:id/agreements/end", route("admin.agreement.end", async (db,
 
 admin.get("/apps", route("admin.read.apps", async (db) => {
   const rows = (await db.query(
-    `select a.code, a.name, a.status, a.data_mode, a.approved, a.purpose, a.data_used, a.access_policy, a.keycloak_client_id, a.return_urls,
+    `select a.code, a.name, a.status, a.data_mode, a.approved, a.self_signup, a.purpose, a.data_used, a.access_policy, a.keycloak_client_id, a.return_urls, a.pupil_signup,
             (select count(*) from school_app sa where sa.app_code = a.code and sa.enabled)::int as schools_on
        from app a where a.code not in ('ums','ums-admin') order by a.name`)).rows;
   return { apps: rows };
@@ -1326,7 +1342,11 @@ admin.post("/apps", route("admin.app.create", async (db, req, a) => {
 admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
   const code = need(req.params.code, "app code");
   const b = req.body ?? {};
-  const before = await one(db, `select code, name, approved, purpose, data_used, data_mode, keycloak_client_id, return_urls from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
+  const before = await one(db, `select code, name, approved, self_signup, purpose, data_used, data_mode, keycloak_client_id, return_urls, pupil_signup from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
+  // Pupils who signed up alone (GDPR day 7): only where this installation has self sign-up on.
+  if (typeof b.self_signup === "boolean" && b.self_signup !== before.self_signup && !installation().selfSignup)
+    throw fail(409, "self_signup_off", "Pupil self sign-up is off on this installation");
+  const selfSignup = typeof b.self_signup === "boolean" ? b.self_signup : before.self_signup;
   const approved = typeof b.approved === "boolean" ? b.approved : before.approved;
   if (approved && before.data_mode !== "school_agreement") throw fail(409, "no_personal_data_app", "Apps that hold no personal data are not on the school list");
   const purpose = b.purpose === undefined ? before.purpose : (String(b.purpose).trim().slice(0, 500) || null);
@@ -1346,10 +1366,11 @@ admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
     returnUrls = [...new Set(b.return_urls.map(cleanReturnUrl).filter(Boolean))];
   }
   const row = (await db.query(
-    `update app set approved = $2, purpose = $3, data_used = $4, name = $5, keycloak_client_id = $6, return_urls = $7 where code = $1
-     returning code, name, keycloak_client_id, return_urls, approved, purpose, data_used`,
-    [code, approved, purpose, dataUsed, name, clientId, returnUrls])).rows[0];
-  Object.assign(a, { targetType: "app", before: { approved: before.approved, client: before.keycloak_client_id }, after: { app: code, approved, client: clientId } });
+    `update app set approved = $2, purpose = $3, data_used = $4, name = $5, keycloak_client_id = $6, return_urls = $7, self_signup = $8, pupil_signup = $9 where code = $1
+     returning code, name, keycloak_client_id, return_urls, approved, self_signup, purpose, data_used, pupil_signup`,
+    [code, approved, purpose, dataUsed, name, clientId, returnUrls, selfSignup, pupilSignupValue(b.pupil_signup, before.pupil_signup)])).rows[0];
+  Object.assign(a, { targetType: "app", before: { approved: before.approved, self_signup: before.self_signup, client: before.keycloak_client_id, pupil_signup: before.pupil_signup },
+    after: { app: code, approved, self_signup: selfSignup, client: clientId, pupil_signup: row.pupil_signup } });
   return { app: row };
 }));
 
