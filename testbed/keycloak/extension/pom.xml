@@ -7,7 +7,7 @@
   <artifactId>ums-keycloak-extension</artifactId>
   <version>0.1.0</version>
   <packaging>jar</packaging>
-  <name>UMS Keycloak extension (bcrypt import + pupil PIN sign-in)</name>
+  <name>UMS Keycloak extension (bcrypt import + pupil PIN sign-in + Pwned Passwords policy)</name>
 
   <properties>
     <keycloak.version>26.8.2</keycloak.version>
@@ -23,11 +23,17 @@
     <dependency><groupId>jakarta.ws.rs</groupId><artifactId>jakarta.ws.rs-api</artifactId><version>3.1.0</version><scope>provided</scope></dependency>
     <!-- Bundled into the jar: verifies DINO's bcrypt hashes. -->
     <dependency><groupId>org.mindrot</groupId><artifactId>jbcrypt</artifactId><version>0.4</version></dependency>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency>
   </dependencies>
 
   <build>
     <finalName>ums-keycloak-extension</finalName>
     <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.2</version>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-shade-plugin</artifactId>
