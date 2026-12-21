@@ -6,6 +6,7 @@
 //   /account/join-requests       teachers (and school admins): pupils waiting to join their classes
 //   /school/:id?section=...      school admin, in sections (left menu): overview, data agreement, apps,
 //                                classes each app covers, roles, export
+//   /account/link-child          a parent types the school's single-use code for their child
 //   /school-check/:token         a school's contact confirms their address (public)
 //   /export/:token               a teacher's emailed export link (sign-in as the same account)
 //
@@ -32,6 +33,8 @@ import { SETTINGS, breachContact, breachContactChoices, schoolSettings, setBreac
 import { ACTIONS, approveAppScopes, schoolAccess as accessSettings, setAccessMode } from "./access.js";
 import { isSelfSignedUp, myPick, pickSchool, removePick, searchDirectory } from "./selfsignup.js";
 import { installation } from "./installation.js";
+import { RELATIONSHIPS, cancelParentCode, CODE_DAYS, createParentCode, findPupils, isPupilAccount, myChildren, redeemWithLimit, removeParentLink, schoolParentLinks } from "./parents.js";
+import { agreeBox, parseAgree } from "./legal.js";
 import { addSchoolRole, isRoleKey, previewLines, renameSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles } from "./schoolroles.js";
 
 export { sweepWebSessions };
@@ -50,6 +53,8 @@ const icon = (d) => `<svg class="sa-icon" viewBox="0 0 24 24" width="18" height=
 const ICON = {
   check: icon('<path d="M20 6 9 17l-5-5"/>'),
   plus: icon('<path d="M5 12h14"/><path d="M12 5v14"/>'),
+  trash: icon('<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>'),
+  key: icon('<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>'),
   archive: icon('<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>'),
   unarchive: icon('<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/>'),
 };
@@ -117,6 +122,7 @@ web.get("/account", signedIn, async (req, res) => {
   const waiting = staffAt.length ? (await joinRequestsFor(a)).length : 0;
   // Shown once here (and in apps at sign-in), then marked seen.
   const notices = await unseenNotices(pool, a.id);
+  const children = await myChildren(pool, a.id);
   if (notices.length) await markNoticesSeen(pool, a.id, notices.map((x) => x.id));
   const selfMade = Boolean(a.self_signed_up_at);
   const pick = selfMade ? await myPick(pool, a.id) : null;
@@ -135,6 +141,8 @@ ${staffAt.length ? `<h2>Pupils waiting to join</h2>
   : `Nobody is waiting to join your classes. <a href="/account/join-requests">Join requests</a>`}</p>` : ""}
 ${selfMade && installation().schoolPickList ? `<h2>My school (optional)</h2>
 <p>${pick ? `You chose <strong>${esc(pick.name)}</strong>${pick.town ? `, ${esc(pick.town)}` : ""}. ` : "You haven't chosen a school. "}<a href="/account/school">${pick ? "Change or remove it" : "Choose a school"}</a></p>` : ""}
+${children.length ? `<h2>My children</h2><ul>${children.map((c) => `<li><strong>${esc(c.name)}</strong>${c.schools ? `, ${esc(c.schools)}` : ""} <span class="lg-small">(${esc(c.relationship)}, linked ${day(c.linked_at)})</span></li>`).join("")}</ul>` : ""}
+<p><a href="/account/link-child">Link to my child with a code from the school</a></p>
 <h2>My data</h2>
 <p><a href="/account/my-data.json">Download my data</a> (what mr-salih.org accounts keep about you). Work you made in an app is downloaded from that app.</p>
 ${teaching.length ? `<h2>Export my classes</h2>
@@ -371,9 +379,9 @@ const STATE_TEXT = {
 // The school admin page is in sections (Leroy, Dec 19 2026): ?section=<key>, listed
 // in the left menu under the school. Each section is its own page load, so it
 // works without scripts, and each change comes back to its section.
-const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["settings", "Privacy and parents"], ["breach", "Breach contact"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
+const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["settings", "Privacy and parents"], ["parents", "Parents"], ["breach", "Breach contact"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
 /** Which section a "done" message belongs to, for links that name only the message. */
-const DONE_SECTION = { signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data", settings: "settings", breach: "breach" };
+const DONE_SECTION = { signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data", settings: "settings", breach: "breach", link_removed: "parents", code_cancelled: "parents" };
 const schoolHref = (school, section, done) => `/school/${school.id}?section=${section}${done ? `&done=${done}` : ""}`;
 
 web.get("/school/:id", signedIn, async (req, res) => {
@@ -394,9 +402,12 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const wanted = String(req.query.section ?? DONE_SECTION[req.query.done] ?? "overview");
   const section = keys.has(wanted) ? wanted : "overview";
   const classes = section === "classes" ? await schoolClasses(pool, school.id) : [];
+  const parents = section === "parents" ? { ...(await schoolParentLinks(pool, school.id)), q: String(req.query.q ?? ""), found: await findPupils(pool, school.id, req.query.q) } : null;
   const done = { signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", role_added: "Role added.", role_renamed: "Role renamed.", role_archived: "Role archived.", role_restored: "Role restored.", classes: "Saved. The app picks up the change within a few minutes.",
     access_mode: "Saved. Apps follow the new setting from their next call.", access_app: "Saved. The app gets only what you approved from its next call.",
-    settings: "Saved. Apps follow the new settings from their next call.", breach: "Saved." }[req.query.done];
+    settings: "Saved. Apps follow the new settings from their next call.", breach: "Saved.",
+    link_removed: "Link removed. That parent no longer sees the child.", code_cancelled: "Code cancelled. It no longer works.",
+    }[req.query.done];
   const status = schoolStatus({ ...school, data: await agreementState(pool, school.group_id) });
   const on = apps.filter((a) => a.enabled);
   const href = (k) => schoolHref(school, k);
@@ -411,6 +422,7 @@ ${school.rollout === "pilot" ? `<h2>Pilot</h2>
 <a class="adm-card" href="${href("pupil-data")}"><strong>Pupil data</strong><span>Rules are ${esc({ off: "off", shadow: "being tried out", on: "on" }[rules.mode] ?? rules.mode)}.${rules.apps.some((x) => x.waiting) ? " <strong>An app is waiting for your approval.</strong>" : ""}</span></a>
 <a class="adm-card" href="${href("settings")}"><strong>Privacy and parents</strong><span>${esc(settingsSummary(settings.values))}</span></a>
 <a class="adm-card" href="${href("breach")}"><strong>Breach contact</strong><span>${esc(breachSummary(breach))}</span></a>
+<a class="adm-card" href="${href("parents")}"><strong>Parents</strong><span>Give a parent a single-use code to link to their child, and see or remove links.</span></a>
 <a class="adm-card" href="${href("apps")}"><strong>Apps</strong><span>${on.length ? `${on.length} switched on: ${esc(on.map((a) => a.name).join(", "))}` : "No apps switched on yet."}</span></a>
 ${keys.has("classes") ? `<a class="adm-card" href="${href("classes")}"><strong>Classes each app covers</strong><span>Choose which classes ${esc(limited.map((a) => a.name).join(", "))} cover${limited.length === 1 ? "s" : ""}.</span></a>` : ""}
 <a class="adm-card" href="${href("roles")}"><strong>Roles</strong><span>${roleList.filter((x) => !x.archived).length} roles in use: ${esc(roleList.filter((x) => !x.archived).map((x) => x.label).join(", "))}.</span></a>
@@ -426,7 +438,7 @@ ${ag.state !== "active" || ag.needs_new_version ? `
 <form class="kp-form" method="post" action="/school/${school.id}/agreement">${csrf}<input type="hidden" name="version" value="${esc(v)}">
 <div class="kp-field"><label class="kp-label" for="name">Your full name</label><input class="kp-input" id="name" name="name" required minlength="3" maxlength="120" autocomplete="name"></div>
 <div class="kp-field"><label class="kp-label" for="role">Your role at the school</label><input class="kp-input" id="role" name="role" required maxlength="80" placeholder="Principal"></div>
-<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="authorised" value="yes" required><span>I can sign for ${esc(school.name)}, and I agree to this data agreement for the school.</span></label>
+<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="authorised" value="yes" required><span>I am authorised to sign for ${esc(school.name)}, and I agree to this data agreement for the school.</span></label>
 <button class="kp-btn kp-primary" type="submit">Sign the agreement</button></form>` : `
 <details><summary>End the agreement</summary>
 <p>When it ends, the school's data is read-only for 12 months, then deleted. Pupils can still download their own work in that time. Signing again in the 12 months brings everything back.</p>
@@ -450,6 +462,7 @@ ${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)
     settings: () => settingsSection(school, settings.values, csrf),
 
     breach: async () => breachSection(school, breach, await breachContactChoices(pool, school.id), csrf),
+    parents: () => parentsSection(school, parents, csrf),
 
     classes: () => classChoiceSection(school, limited, classes, csrf),
 
@@ -638,7 +651,7 @@ web.post("/school/:id/agreement", signedIn, async (req, res) => {
   if (req.body?.authorised !== "yes") return message(res, { status: 400, title: "Not signed", text: "Tick the box to confirm you can sign for the school.", link: { href: schoolHref(acc.school, "agreement"), label: "Back" } });
   try {
     await tx((db) => signAgreement(db, { groupId: acc.school.group_id, accountId: req.web.account.id, personId: acc.ctx.sub,
-      name: req.body.name, role: req.body.role, version: req.body.version, capacity: acc.capacity, via: "ums", ip: req.ip }));
+      name: req.body.name, role: req.body.role, version: req.body.version, authorised: req.body.authorised, capacity: acc.capacity, via: "ums", ip: req.ip }));
   } catch (e) {
     if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not signed", text: e.message, link: { href: schoolHref(acc.school, "agreement"), label: "Back" } });
     throw e;
@@ -867,4 +880,129 @@ web.post("/export/:token", signedIn, async (req, res) => {
     return message(res, { status: e.status, title: "Link can't be used", text: e.code === "export_other_account" ? e.message : EXPORT_GONE[e.code.slice(7)] ?? e.message });
   }
   res.set("Cache-Control", "no-store").attachment("class-export.json").json(data);
+});
+
+// --- parents: single-use link codes (GDPR rule 11, Leroy Dec 20 2026; src/parents.js) ----------
+
+const REL_TEXT = { mother: "Mother", father: "Father", guardian: "Guardian", other: "Other" };
+
+/** The school page's "Parents" section: find a pupil and make a code; the links and open codes. */
+export function parentsSection(school, p, csrf) {
+  const off = school.parent_access === false;
+  return `<h2>Parents</h2>
+<p>A parent links to their child with a code that works once. Make the code here and give it to the parent through the school's own channels (a letter, or the school's own messages). mr-salih.org never asks for parents' email addresses. You can remove any link.</p>
+${off ? `<p class="kp-alert kp-alert-warning" role="status">Parent access is switched off for ${esc(school.name)}, so you can't make codes and parents can't link.</p>` : `
+<h3>Make a code</h3>
+<form class="sa-filter" method="get" action="/school/${school.id}"><input type="hidden" name="section" value="parents">
+<label class="kp-label" for="pq">Find a pupil</label><input class="kp-input" id="pq" name="q" value="${esc(p.q)}" placeholder="Name or pupil ID" maxlength="60">
+<button class="kp-btn kp-secondary" type="submit">Find</button></form>
+${p.q ? (p.found.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Classes</th><th scope="col"><span class="sa-sr">Make a code</span></th></tr></thead><tbody>
+${p.found.map((x) => `<tr><td>${esc(x.name)}${x.pupil_code ? ` <span class="lg-small">${esc(x.pupil_code)}</span>` : ""}</td><td>${esc(x.classes ?? "")}</td>
+<td><form method="post" action="/school/${school.id}/parent-codes">${csrf}<input type="hidden" name="pupil" value="${x.id}">
+<button class="kp-btn kp-primary sa-icon-btn" type="submit" aria-label="Make a parent code for ${esc(x.name)}" title="Make a parent code">${ICON.key}</button></form></td></tr>`).join("")}
+</tbody></table></div>` : `<p>No pupil at ${esc(school.name)} matches that.</p>`) : ""}`}
+<h3>Linked parents</h3>
+${p.links.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Parent</th><th scope="col">Relationship</th><th scope="col">Linked</th><th scope="col"><span class="sa-sr">Remove</span></th></tr></thead><tbody>
+${p.links.map((l) => `<tr><td>${esc(l.pupil_name)}</td><td>${esc(l.parent_name ?? "")}</td><td>${esc(REL_TEXT[l.relationship] ?? l.relationship)}</td>
+<td>${day(l.linked_at)}${l.confirmed_via === "school_code" ? "" : ` <span class="lg-small">(${l.confirmed_via ? esc(l.confirmed_via.replace(/_/g, " ")) : "before codes"})</span>`}${l.status === "pending" ? " <span class=\"lg-small\">(pending)</span>" : ""}</td>
+<td><form method="post" action="/school/${school.id}/parent-links/${l.id}/remove">${csrf}
+<button class="kp-btn kp-secondary sa-icon-btn" type="submit" aria-label="Remove the link between ${esc(l.parent_name ?? "this parent")} and ${esc(l.pupil_name)}" title="Remove the link">${ICON.trash}</button></form></td></tr>`).join("")}
+</tbody></table></div>` : "<p>No parents are linked yet.</p>"}
+<h3>Codes not used yet</h3>
+${p.codes.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Made</th><th scope="col">Works until</th><th scope="col"><span class="sa-sr">Cancel</span></th></tr></thead><tbody>
+${p.codes.map((c) => `<tr><td>${esc(c.pupil_name)}</td><td>${day(c.created_at)}</td><td>${day(c.expires_at)}</td>
+<td><form method="post" action="/school/${school.id}/parent-codes/${c.id}/cancel">${csrf}
+<button class="kp-btn kp-secondary sa-icon-btn" type="submit" aria-label="Cancel the code for ${esc(c.pupil_name)}" title="Cancel the code">${ICON.trash}</button></form></td></tr>`).join("")}
+</tbody></table></div>` : "<p>None.</p>"}`;
+}
+
+const back = (school) => ({ href: schoolHref(school, "parents"), label: "Back" });
+
+web.post("/school/:id/parent-codes", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  const pupil = String(req.body?.pupil ?? "");
+  if (!UUID.test(pupil)) return message(res, { status: 404, title: "Not found", text: "No such pupil.", link: back(acc.school) });
+  let made;
+  try {
+    made = await tx((db) => createParentCode(db, { ctx: acc.ctx, pupilPersonId: pupil, via: "ums" }));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "No code made", text: e.message, link: back(acc.school) });
+    throw e;
+  }
+  // Shown once: only a hash is kept.
+  page(res, { title: "Parent code", body: `<article class="lg-doc">
+<h1 class="lg-h1">Parent code for ${esc(made.pupil_name)}</h1>
+<p class="pc-code" style="font:700 2rem/1.2 ui-monospace,monospace;letter-spacing:.08em" data-parent-code>${esc(made.code)}</p>
+<p>Give this code to ${esc(made.pupil_name)}'s parent through ${esc(made.school_name)}'s own channels. It works once, until ${esc(longDay(made.expires_at))}. Write it down now: it is not shown again. Any older code for this pupil no longer works.</p>
+<p>The parent goes to <strong>${esc(req.protocol)}://${esc(req.get("host"))}/account/link-child</strong>, signs in or makes an account, and types the code.</p>
+<p><a class="kp-btn kp-primary lg-inline-btn" href="${schoolHref(acc.school, "parents")}">Done</a></p></article>` });
+});
+
+web.post("/school/:id/parent-links/:gid/remove", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  if (!UUID.test(req.params.gid)) return message(res, { status: 404, title: "Not found", text: "No such link.", link: back(acc.school) });
+  try {
+    await tx((db) => removeParentLink(db, { schoolId: acc.school.id, guardianshipId: req.params.gid,
+      actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } }));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not removed", text: e.message, link: back(acc.school) });
+    throw e;
+  }
+  res.redirect(303, schoolHref(acc.school, "parents", "link_removed"));
+});
+
+web.post("/school/:id/parent-codes/:cid/cancel", signedIn, async (req, res) => {
+  const acc = await schoolPageAccess(req, res);
+  if (!acc) return;
+  if (!UUID.test(req.params.cid)) return message(res, { status: 404, title: "Not found", text: "No such code.", link: back(acc.school) });
+  try {
+    await tx((db) => cancelParentCode(db, { schoolId: acc.school.id, codeId: req.params.cid,
+      actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } }));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not cancelled", text: e.message, link: back(acc.school) });
+    throw e;
+  }
+  res.redirect(303, schoolHref(acc.school, "parents", "code_cancelled"));
+});
+
+function linkChildForm(csrf, { error = null, code = "", relationship = "" } = {}) {
+  return `<article class="lg-doc">
+<p class="lg-small"><a href="/account">My account</a></p>
+<h1 class="lg-h1">Link to my child</h1>
+${error ? `<p class="kp-alert kp-alert-warning" role="alert">${esc(error)}</p>` : ""}
+<p>Type the code your child's school gave you. It works once. Then you can see your child in the apps the school uses.</p>
+<form class="kp-form" method="post" action="/account/link-child">${csrf}
+<div class="kp-field"><label class="kp-label" for="code">Code from the school</label><input class="kp-input" id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="ABCD-EFGH-JKMN" value="${esc(code)}"></div>
+<fieldset class="kp-field"><legend class="kp-label">I am the child's</legend>
+${RELATIONSHIPS.map((r) => `<label class="kp-check"><input type="radio" name="relationship" value="${r}" required${relationship === r ? " checked" : ""}><span>${esc(REL_TEXT[r])}</span></label>`).join("")}
+</fieldset>
+<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="responsibility" value="yes" required><span>I have parental responsibility for this child.</span></label>
+${agreeBox()}
+<button class="kp-btn kp-primary" type="submit">Link to my child</button></form>
+<p class="lg-small">A code works for ${CODE_DAYS} days. If yours doesn't work, ask the school for a new one.</p></article>`;
+}
+
+web.get("/account/link-child", signedIn, async (req, res) => {
+  if (await isPupilAccount(pool, req.web.account.id)) {
+    return message(res, { status: 403, title: "Parents only", text: "Pupil accounts can't link to a child. A parent signs in with their own account.", link: { href: "/account", label: "My account" } });
+  }
+  page(res, { title: "Link to my child", body: linkChildForm(`<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`) });
+});
+
+web.post("/account/link-child", signedIn, async (req, res) => {
+  const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
+  const b = req.body ?? {};
+  let out;
+  try {
+    out = await redeemWithLimit({ account: req.web.account, code: b.code, relationship: b.relationship, responsibility: b.responsibility,
+      versions: parseAgree(b.agree), via: "ums", ip: req.ip });
+  } catch (e) {
+    if (e.status && e.status < 500) {
+      return page(res, { title: "Link to my child", status: e.status, body: linkChildForm(csrf, { error: e.message, code: e.code === "bad_code" ? "" : b.code, relationship: b.relationship }) });
+    }
+    throw e;
+  }
+  message(res, { title: "Linked", text: `You are linked to ${out.pupil_name} at ${out.school_name}. The school can see this link.`, link: { href: "/account", label: "My account" } });
 });

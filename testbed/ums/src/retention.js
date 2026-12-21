@@ -14,6 +14,7 @@
 import { config } from "./config.js";
 import { agreementState } from "./agreements.js";
 import { deleteGroupsAndAccounts } from "./cleanup.js";
+import { purgeOldRecords } from "./records.js";
 import { audit } from "./people.js";
 
 /** Groups past their read-only time, with what would go. Reads only. */
@@ -66,6 +67,9 @@ export async function runRetention({ tx, now = new Date(), deleteLogin = null, l
     if (deleteLogin) for (const sub of subs) await deleteLogin(sub).catch(() => { failed++; });
     done.push({ ...g, keycloak_subs: subs, keycloak_failed: failed });
   }
+  // Agreement records whose 6 years after the end are over (rule 25, src/records.js).
+  const records = await tx((db) => purgeOldRecords(db));
+  if (Object.values(records).some(Boolean)) log(`deleted old agreement records ${JSON.stringify(records)}`);
   return done;
 }
 
