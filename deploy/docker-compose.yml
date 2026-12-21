@@ -120,6 +120,22 @@ services:
       PADDLE_CLIENT_TOKEN: ${PADDLE_CLIENT_TOKEN:-}
       UMS_TRIAL_PLAN: ${UMS_TRIAL_PLAN:-school}
       UMS_TRIAL_DAYS: ${UMS_TRIAL_DAYS:-7}
+      UMS_FIELD_KEYS: ${UMS_FIELD_KEYS:-}
+      # Per-installation switches (testbed/ums/src/installation.js); unset = Saudi.
+      UMS_INSTALLATION: ${UMS_INSTALLATION:-sa}
+      UMS_SELF_SIGNUP: ${UMS_SELF_SIGNUP:-}
+      UMS_SELF_SIGNUP_MIN_AGE: ${UMS_SELF_SIGNUP_MIN_AGE:-}
+      UMS_PARENT_HOME_ACCOUNTS: ${UMS_PARENT_HOME_ACCOUNTS:-}
+      UMS_SCHOOL_PICK_LIST: ${UMS_SCHOOL_PICK_LIST:-}
+      UMS_ADMIN_CONNECTOR: ${UMS_ADMIN_CONNECTOR:-}
+      UMS_REGION_CHECKS: ${UMS_REGION_CHECKS:-}
+      UMS_DATA_REGION: ${UMS_DATA_REGION:-}
+      UMS_HOSTING_REGION: ${UMS_HOSTING_REGION:-}
+      UMS_BACKUP_REGION: ${UMS_BACKUP_REGION:-}
+      # Security (GDPR rules 17 and 24): who gets canary alerts, and the site admin sign-in rules.
+      UMS_ALERT_EMAIL: ${UMS_ALERT_EMAIL:-}
+      UMS_ADMIN_TWO_STEP: ${UMS_ADMIN_TWO_STEP:-off}
+      UMS_ADMIN_SEPARATE_LOGIN: ${UMS_ADMIN_SEPARATE_LOGIN:-off}
     volumes:
       - ums-data:/app/data          # the context-token signing key; backed up nightly
     depends_on:

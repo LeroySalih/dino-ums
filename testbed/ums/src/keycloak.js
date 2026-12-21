@@ -22,13 +22,35 @@ async function serviceToken() {
   return cached.token;
 }
 
+/**
+ * A plain-words reason when Keycloak's answer is a password policy refusal,
+ * else null. Keycloak names the policy's message key in errorMessage.
+ */
+export function passwordRefusal(text) {
+  let key = "";
+  try { const j = JSON.parse(text); key = String(j?.errorMessage ?? j?.error ?? ""); } catch { return null; }
+  if (key.includes("invalidPasswordPwned")) return "That password has appeared in a data breach somewhere, so it is easy to guess. Please choose a different one.";
+  if (key.includes("invalidPasswordNotUsername") || key.includes("invalidPasswordNotEmail")) return "Your password can't be your username or email.";
+  if (key.includes("invalidPasswordMinLength")) return "Your password needs at least 8 characters.";
+  if (key.startsWith("invalidPassword")) return "That password isn't allowed. Please choose a different one.";
+  return null;
+}
+
 async function call(method, url, body) {
   const res = await fetch(url, {
     method,
     headers: { authorization: `Bearer ${await serviceToken()}`, ...(body ? { "content-type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok && res.status !== 404) throw new Error(`keycloak ${method} ${url}: ${res.status} ${await res.text()}`);
+  if (!res.ok && res.status !== 404) {
+    const text = await res.text();
+    // The realm's password policy refused it (e.g. pwnedPasswords, GDPR rule 17).
+    if (res.status === 400) {
+      const refusal = passwordRefusal(text);
+      if (refusal) throw Object.assign(new Error(refusal), { status: 400, code: "password_refused" });
+    }
+    throw new Error(`keycloak ${method} ${url}: ${res.status} ${text}`);
+  }
   return res;
 }
 
@@ -67,6 +89,20 @@ export async function createUser({ username, email, firstName, lastName, enabled
   return res.headers.get("location").split("/").pop();
 }
 
+/** True when the user has a one-time code (OTP) set up. */
+export async function hasOtp(userId) {
+  const res = await call("GET", `${admin}/users/${userId}/credentials`);
+  return res.ok && (await res.json()).some((c) => c.type === "otp");
+}
+
+/** Adds a required action (e.g. CONFIGURE_TOTP) for the user's next sign-in. */
+export async function addRequiredAction(userId, action) {
+  const res = await call("GET", `${admin}/users/${userId}`);
+  const user = await res.json();
+  const actions = [...new Set([...(user.requiredActions ?? []), action])];
+  await call("PUT", `${admin}/users/${userId}`, { requiredActions: actions });
+}
+
 export async function setEnabled(userId, enabled) {
   await call("PUT", `${admin}/users/${userId}`, { enabled });
 }
@@ -103,4 +139,44 @@ export async function setNames(userId, { firstName, lastName }) {
 export async function sendPasswordEmail(userId) {
   const res = await call("PUT", `${admin}/users/${userId}/execute-actions-email?lifespan=86400`, ["UPDATE_PASSWORD"]);
   if (res.status !== 204) throw new Error(`keycloak password email: ${res.status}`);
+}
+
+/**
+ * What Keycloak knows about one login, for the site admin person page: whether
+ * it is switched on, the email check, what it still has to do at its next
+ * sign-in, its credential types (password, pupil-pin, otp), linked Google or
+ * Microsoft sign-ins, open sessions and failed-password lock-outs. No secrets
+ * leave Keycloak: credentials come back as types and dates only.
+ * Returns null when Keycloak has no such user.
+ */
+export async function loginDetails(userId) {
+  const id = encodeURIComponent(userId);
+  const json = async (path) => {
+    const res = await call("GET", `${admin}${path}`);
+    return res.status === 404 ? null : res.json();
+  };
+  const user = await json(`/users/${id}`);
+  if (!user) return null;
+  const [credentials, identities, sessions, lockout] = await Promise.all([
+    json(`/users/${id}/credentials`),
+    json(`/users/${id}/federated-identity`),
+    json(`/users/${id}/sessions`),
+    json(`/attack-detection/brute-force/users/${id}`).catch(() => null),
+  ]);
+  const ms = (t) => (t ? new Date(t).toISOString() : null);
+  return {
+    username: user.username ?? null,
+    email: user.email ?? null,
+    enabled: user.enabled !== false,
+    email_verified: Boolean(user.emailVerified),
+    required_actions: user.requiredActions ?? [],
+    created_at: ms(user.createdTimestamp),
+    credentials: (credentials ?? []).map((c) => ({ type: c.type, created_at: ms(c.createdDate) })),
+    identity_providers: (identities ?? []).map((f) => f.identityProvider),
+    sessions: (sessions ?? []).length,
+    last_seen_at: ms(Math.max(0, ...(sessions ?? []).map((s) => s.lastAccess ?? 0)) || null),
+    locked_out: Boolean(lockout?.disabled),
+    failed_sign_ins: lockout?.numFailures ?? 0,
+    last_failed_at: ms(lockout?.lastFailure || null),
+  };
 }

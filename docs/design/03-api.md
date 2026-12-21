@@ -35,7 +35,8 @@ original outline.
 | Method | Path | Purpose |
 |---|---|---|
 | ~~POST~~ | ~~`/v1/signup/teacher`~~ | Retired Dec 5, 2026: no solo teacher groups. Staff join from a verified school's invitation (08-sign-up.md). |
-| POST | `/v1/signup/pupil` | `{ birth_year_month, country_code }`. Applies `country_consent_rule`: refuses below `min_signup_age`; below `consent_age` sets the account `pending_consent` and starts a consent request; else makes a `personal` group. |
+| GET | `/v1/installation` | No sign-in. This installation's switches: `{ installation, self_signup: { enabled, min_age }, parent_home_accounts, school_pick_list }` (13-installations.md). |
+| POST | `/v1/signup/pupil` | Not built. Only where the installation has self sign-up on; checks age against `min_age` without storing a birth date (GDPR rule 2). |
 | POST | `/v1/consents` | `{ guardian_email }` → emails the parent a consent link |
 | GET / POST | `/v1/consents/{token}` | The parent's page: view what is asked, `grant` or `refuse` |
 
@@ -95,7 +96,12 @@ original outline.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/v1/persons/{pupil_id}/guardian-invitations` | `{ email, relationship }` (staff) |
+| POST | `/v1/persons/{pupil_id}/parent-code` | Staff (school admin, the pupil's teacher): a single-use code for the pupil's parent, shown once (design 16) |
+| POST | `/v1/me/parent-links` | Keycloak token, adults only: `{ code, relationship, responsibility: true, accepted: { terms, privacy } }` |
+| GET | `/v1/me/parent-links` | Keycloak token: my children, and the current Terms and Privacy versions |
+| GET | `/v1/schools/{id}/parent-links` | School admin: links and open codes |
+| DELETE | `/v1/schools/{id}/parent-links/{guardianship_id}` | School admin: remove a link |
+| DELETE | `/v1/schools/{id}/parent-codes/{code_id}` | School admin: cancel a code |
 | GET | `/v1/persons/{pupil_id}/guardians` | Staff, and the guardians themselves for their own link |
 | PATCH | `/v1/guardianships/{id}` | Flags (`can_view_progress`, `receives_reports`, primary contact) |
 | DELETE | `/v1/guardianships/{id}` | Revoke (staff) |

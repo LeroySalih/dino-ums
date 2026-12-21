@@ -1,0 +1,58 @@
+# School settings and breach contact
+
+GDPR design rules 5, 8, 11 and 16 (company-wide design requirements, Leroy, 20 Dec 2026);
+GDPR day 3. Code: `testbed/ums/src/schoolsettings.js`, migration `027_school_settings.sql`.
+
+## Who decides
+
+The **school** decides, through its school admins, on the school page in UMS
+(`/school/<id>?section=settings` and `?section=breach`). Pupils in a school have no privacy
+settings of their own. Site admin (`/admin/schools/<id>?tab=settings`) and the admin
+connector (`get_school`) can see the settings but not change them. Every change is in the
+audit log (`school.settings`, `school.breach_contact`), with ids and on/off values only.
+
+Pupils who sign up on their own (GDPR day 7) will get the same private defaults; they are
+the only pupils who may change their own.
+
+## Settings and their defaults
+
+Each starts at the most private value the rule allows.
+
+| Setting | Column on `school` | Starts | Rule |
+|---|---|---|---|
+| Leaderboards | `pupil_leaderboards` | off | 5, 8 |
+| Rankings | `pupil_rankings` | off | 5, 8 |
+| Showing work to other pupils | `pupil_sharing` | off | 5 |
+| Parent access | `parent_access` | **on** | 11 |
+| Class and school averages for parents | `parent_averages` | off (groups of 10+, average only) | 11 |
+| Anonymised use by mr-salih.org | `anonymised_use` | **on** (school opts out) | 11 |
+| Identifiable use (e.g. the school's learning-gains results) | `identifiable_use` | off (school opts in) | 11 |
+
+Apps read them with `GET /v1/me/school-settings` (docs/integration/04-api.md) and must not
+offer what is off. Whether an app has leaderboards or rankings at all, and how it names
+pupils in them, is decided app by app and recorded in that app's GDPR supplement (rule 8).
+
+### Parent access off
+
+UMS enforces it itself: `parent_access_allowed(pupil)` (SQL) is false when any school where
+the child is an active pupil has parent access off. Such children drop out of the parent's
+`guardian` capacity in the token and out of `/v1/me/children`; a guardian membership at that
+school gives no capacity; and a person who is only a parent there is refused a context token
+with `403 parent_access_off`. Staff are never affected. Parent link codes (GDPR day 6) check
+the same setting.
+
+## Breach contact (rule 16)
+
+Who mr-salih.org tells first if the school's data is in a breach (within 24 hours of finding
+it), and how:
+
+- **Contact**: one active member of staff with an email sign-in, or, until the school chooses
+  one, **every active school admin**. If the chosen person leaves, it falls back to the school
+  admins and the page says so.
+- **Also email** (optional): e.g. the school's data protection officer. When the school has an
+  email domain, the address must be on it (or a subdomain).
+- **Alert by**: email, or email and a phone call (then a phone number is needed).
+
+The addresses and the phone are shown only on the school's own page and on site admin's
+web-only read (`admin.read.breach_contact`), for the breach procedure. The connector and the
+audit log see only ids and whether an address or phone is set. The school export includes them.

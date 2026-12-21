@@ -14,11 +14,16 @@ import { audit, ensureMembership, ensurePerson } from "./people.js";
 import { mailConfigured, send } from "./mailer.js";
 import { requireWritable } from "./agreements.js";
 import { isSchoolOpen } from "./pilot.js";
+import { isRoleKey, requireSchoolRole, schoolRoles, withArticle } from "./schoolroles.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const hash = (token) => createHash("sha256").update(token).digest("hex");
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-export const ROLES = ["teacher", "school_admin", "technician"];
+/** The standard staff roles. A school's own roles (custom_...) are staff roles too. */
+export const ROLES = ["teacher", "school_admin", "technician", "librarian"];
+const isStaffRole = (r) => isRoleKey(r) && r !== "pupil";
+/** The staff roles this school uses, so the ones people can be invited to. */
+export const invitableRoles = async (db, schoolId) => (await schoolRoles(db, schoolId)).filter(isStaffRole);
 export const inviteUrl = (token) => `${config.publicUrl}/signup/invite/${token}`;
 
 /** Shows j***@bisak.org: enough to recognise, not enough to harvest. */
@@ -39,9 +44,10 @@ export function inviteCapacity(ctx, school) {
 export async function createInvitation(db, { schoolId, email, role = "teacher", invitedBy = null, actor }) {
   const addr = String(email ?? "").trim().toLowerCase();
   if (!EMAIL.test(addr) || addr.length > 254) throw fail(400, "bad_email", "That email address does not look right");
-  if (!ROLES.includes(role)) throw fail(400, "bad_role", `role must be one of ${ROLES.join(", ")}`);
+  if (!isStaffRole(role)) throw fail(400, "bad_role", `role must be one of ${ROLES.join(", ")}, or one of the school's own roles`);
   const school = (await db.query(`select * from school where id = $1 and status = 'active' and not is_personal`, [schoolId])).rows[0];
   if (!school) throw fail(404, "not_found", "No such school");
+  await requireSchoolRole(db, school.id, role);
   // Staff accounts exist only in verified schools (Leroy, Dec 5, 2026).
   if (!isSchoolOpen(school)) throw fail(403, "school_not_verified", "Verify the school (or start its pilot) before inviting staff");
   await requireWritable(db, school.group_id);
@@ -67,7 +73,7 @@ export async function createInvitation(db, { schoolId, email, role = "teacher", 
 /** Emails the link if UMS can send email. Marks it sent. Returns true if sent. */
 export async function sendInvitation(db, { invitation, token, school }) {
   const link = inviteUrl(token);
-  const what = invitation.role === "teacher" ? "a teacher" : invitation.role === "school_admin" ? "a school admin" : "a technician";
+  const what = withArticle((await db.query(`select school_role_label($1, $2) as l`, [invitation.school_id, invitation.role])).rows[0].l);
   const sent = await send({
     to: invitation.email,
     subject: `You're invited to join ${school.name}`,
@@ -83,7 +89,7 @@ export async function sendInvitation(db, { invitation, token, school }) {
 export async function findInvitation(db, token) {
   if (typeof token !== "string" || !/^[\w-]{20,64}$/.test(token)) return { error: "not_found" };
   const inv = (await db.query(
-    `select i.*, s.name as school_name, s.status as school_status, s.verification as school_verification, s.rollout as school_rollout, s.pilot_until as school_pilot_until
+    `select i.*, school_role_label(i.school_id, i.role) as role_name, s.name as school_name, s.status as school_status, s.verification as school_verification, s.rollout as school_rollout, s.pilot_until as school_pilot_until
        from invitation i join school s on s.id = i.school_id
       where i.token_hash = $1`, [hash(token)])).rows[0];
   if (!inv || inv.school_status !== "active" || !isSchoolOpen({ verification: inv.school_verification, rollout: inv.school_rollout, pilot_until: inv.school_pilot_until })) return { error: "not_found" };
@@ -145,7 +151,7 @@ export function invitationRoutes({ keycloakAuth, contextAuth }) {
   r.get("/v1/schools/:id/invitations", contextAuth, async (req, res) => {
     const school = (await query(`select * from school where id = $1`, [req.params.id])).rows[0];
     if (!inviteCapacity(req.ctx, school)) throw fail(403, "forbidden", "Only the school's admins can see invitations");
-    const rows = (await query(`select * from invitation where school_id = $1 and role in ('teacher','school_admin','technician')
+    const rows = (await query(`select * from invitation where school_id = $1 and role not in ('pupil','guardian','group_admin')
                                 order by expires_at desc limit 200`, [school.id])).rows;
     res.json({ invitations: rows.map(publicInvitation), email_configured: mailConfigured() });
   });

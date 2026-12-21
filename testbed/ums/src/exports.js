@@ -10,6 +10,7 @@
 //
 // UMS holds rosters and activity summaries. Work kept in an app (lessons,
 // files, marks) is exported from that app.
+import { exportDetails } from "./access.js";
 import { createHash, randomBytes } from "node:crypto";
 import { config } from "./config.js";
 import { audit } from "./people.js";
@@ -30,7 +31,9 @@ export async function schoolExport(db, groupId) {
   const people = `select id from person where group_id = $1`;
   return {
     exported_at: new Date().toISOString(), kind: "school", note: APP_WORK, group,
-    schools: await rows(db, `select id, name, short_code, website, email_domain, country_code, city, verification, status from school where group_id = $1 and not is_personal order by name`, [groupId]),
+    schools: await rows(db, `select id, name, short_code, website, email_domain, country_code, city, verification, status,
+      pupil_leaderboards, pupil_rankings, pupil_sharing, parent_access, parent_averages, anonymised_use, identifiable_use,
+      breach_contact_person_id, breach_contact_email, breach_alert_method, breach_contact_phone from school where group_id = $1 and not is_personal order by name`, [groupId]),
     apps: await rows(db, `select sa.school_id, sa.app_code, a.name, a.purpose, a.data_used, sa.enabled, sa.changed_at
                             from school_app sa join app a on a.code = sa.app_code join school s on s.id = sa.school_id where s.group_id = $1`, [groupId]),
     data_agreements: (await rows(db, `select * from school_agreement where group_id = $1 order by signed_at`, [groupId]))
@@ -39,6 +42,7 @@ export async function schoolExport(db, groupId) {
     people: await rows(db, `select p.id, p.given_name, p.family_name, p.external_ref, p.status, p.created_at, a.email, a.username
                               from person p join account a on a.id = p.account_id where p.group_id = $1 order by p.family_name, p.given_name`, [groupId]),
     memberships: await rows(db, `select person_id, school_id, role, status, year_group, pupil_code, started_at, ended_at from membership where person_id in (${people})`, [groupId]),
+    pupil_details: await exportDetails(db, groupId),
     group_roles: await rows(db, `select person_id, role from group_role where person_id in (${people})`, [groupId]),
     classes: await rows(db, `select id, school_id, name, code, subject, year_group, academic_year, status from class where group_id = $1 order by code, name`, [groupId]),
     class_members: await rows(db, `select cm.class_id, cm.person_id, cm.role, cm.status, cm.joined_at, cm.left_at
@@ -79,6 +83,8 @@ export async function selfExport(db, accountId) {
                                 from activity_event where person_id in (${mine}) order by occurred_at`, [accountId]),
     apps: await rows(db, `select app_code, status, granted_at from app_access where account_id = $1`, [accountId]),
     legal_acceptances: await rows(db, `select document, version, accepted_at from legal_acceptance where account_id = $1 order by accepted_at`, [accountId]),
+    // A self-signed-up pupil's optional school (GDPR rule 18).
+    school_pick: (await rows(db, `select d.name, d.town, p.picked_at from school_pick p join school_directory d on d.id = p.directory_id where p.account_id = $1`, [accountId]))[0] ?? null,
   };
 }
 

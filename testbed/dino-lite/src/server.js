@@ -14,6 +14,8 @@ const env = (k, d) => process.env[k] ?? d;
 const cfg = {
   port: Number(env("PORT", 3000)),
   baseUrl: env("DINO_LITE_URL", "http://localhost:3000"),
+  // When served under a path (the UMS preview's /dino), links and redirects get it in front.
+  basePath: env("DINO_LITE_BASE_PATH", "").replace(/\/$/, ""),
   kcPublic: env("KC_PUBLIC_URL", "http://localhost:8080"),
   kcInternal: env("KC_INTERNAL_URL", env("KC_PUBLIC_URL", "http://localhost:8080")),
   realm: env("KC_REALM", "mrsalih"),
@@ -36,7 +38,7 @@ function session(req, res) {
   const id = b64url(randomBytes(18));
   const s = { id };
   sessions.set(id, s);
-  res.setHeader("set-cookie", `dl_sid=${id}; HttpOnly; SameSite=Lax; Path=/`);
+  res.setHeader("set-cookie", `dl_sid=${id}; HttpOnly; SameSite=Lax; Path=${cfg.basePath || "/"}`);
   return s;
 }
 
@@ -65,7 +67,8 @@ const signupUrl = () => `${cfg.umsPublic}/signup?${new URLSearchParams({ app: cf
 
 // --- HTML ------------------------------------------------------------------
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+const withBase = (html) => (cfg.basePath ? html.replace(/(href|action)="\/(?!\/)/g, `$1="${cfg.basePath}/`) : html);
+const page = (title, body) => withBase(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · DINO-lite</title><style>
 :root{--bg:#f7f7f5;--fg:#1d1d1b;--muted:#6b6b66;--card:#fff;--line:#e3e3de;--acc:#2f6f4f}
 body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
@@ -77,10 +80,15 @@ table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 8px;
 .btn.alt{background:#fff;color:var(--acc);border:1px solid var(--acc)}code,pre{font:13px ui-monospace,monospace}pre{white-space:pre-wrap;word-break:break-all;background:#f0f0ec;padding:10px;border-radius:6px}
 .ok{color:#2f6f4f}.bad{color:#a33}.pill{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:0 8px;margin:0 4px 4px 0;font-size:13px}
 input{font:inherit;padding:6px;border:1px solid var(--line);border-radius:4px}
-</style></head><body><header><strong>DINO-lite</strong><span>test stand-in for DINO · signs in through Keycloak + UMS</span><span style="flex:1"></span><a href="/">Home</a></header><main>${body}</main></body></html>`;
+</style></head><body><header><strong>DINO-lite</strong><span>test stand-in for DINO · signs in through Keycloak + UMS</span><span style="flex:1"></span><a href="/">Home</a></header><main>${body}</main></body></html>`);
 
 const app = express();
 app.use(express.urlencoded({ extended: false }));
+app.use((req, res, next) => {
+  const redirect = res.redirect.bind(res);
+  res.redirect = (url) => redirect(cfg.basePath && /^\/(?!\/)/.test(url) ? cfg.basePath + url : url);
+  next();
+});
 
 app.get("/", async (req, res) => {
   const s = session(req, res);
@@ -219,12 +227,43 @@ app.get("/classes/:id", async (req, res, next) => {
     s.flash = null;
     res.send(page(r.class.code, `<div class="card"><h2><code>${esc(r.class.code)}</code> ${esc(r.class.name !== r.class.code ? r.class.name : "")}</h2>
       <p class="muted">Allowed as <code>${esc(r.capacity)}</code></p>${flash ?? ""}
-      <table><tr><th>Name</th><th>Role</th><th>Sign-in</th><th></th></tr>${r.members.map((m) => `<tr><td>${esc(m.given_name)} ${esc(m.family_name)}</td><td>${esc(m.role)}</td>
-      <td>${m.email ? esc(m.email) : m.username ? `PIN · <code>${esc(m.username)}</code>` : ""}</td>
-      <td>${m.role === "pupil" && m.username ? `<form method="post" action="/classes/${esc(req.params.id)}/reset-pin"><input type="hidden" name="person_id" value="${esc(m.person_id)}"><button class="btn alt">Reset PIN</button></form>` : ""}</td></tr>`).join("")}</table></div>
+      <p class="muted">Pupil data access rules at this school: <strong>${esc(r.access_rules ?? "off")}</strong>. Anything shown as <em>restricted</em> is held back by UMS.</p>
+      ${roster(req.params.id, r.members)}</div>
       <div class="card"><h3>Add a pupil with a PIN login</h3><form method="post" action="/classes/${esc(req.params.id)}/pupils">
       <input name="given_name" placeholder="First name" required> <input name="family_name" placeholder="Last name"> <input name="pupil_id" placeholder="Pupil ID (optional)" size="14">
       <button class="btn">Create</button></form></div>`));
+  } catch (e) { next(e); }
+});
+
+// A UMS value: "restricted" is shown as held back, never as the word itself.
+const R = "restricted";
+const shown = (v) => (v === R ? '<span class="muted"><em>restricted</em></span>' : esc(v ?? ""));
+const nameOf = (m) => `${shown(m.given_name)} ${m.family_name && m.family_name !== R ? esc(m.family_name) : m.family_initial && m.family_initial !== R ? `${esc(m.family_initial)}.` : shown(m.family_name)}`;
+const LSP = "learning_support_plan";
+
+function roster(classId, members) {
+  const lsp = members.some((m) => LSP in m);
+  return `<table><tr><th>Name</th><th>Role</th><th>Sign-in</th>${lsp ? "<th>On Learning Support Plan</th>" : ""}<th></th></tr>${members.map((m) => `<tr><td>${nameOf(m)}</td><td>${esc(m.role)}</td>
+      <td>${m.email && m.email !== R ? esc(m.email) : m.username && m.username !== R ? `<code>${esc(m.username)}</code>` : m.role === "pupil" ? shown(m.username ?? m.email) : ""}</td>
+      ${lsp ? `<td>${m.role !== "pupil" ? "" : m[LSP] === R ? shown(R) : `${m[LSP] === true ? "Yes" : m[LSP] === false ? "No" : '<span class="muted">not set</span>'}
+        <form method="post" action="/classes/${esc(classId)}/lsp" style="display:inline"><input type="hidden" name="person_id" value="${esc(m.person_id)}">
+        <button class="btn alt" name="value" value="true">Yes</button> <button class="btn alt" name="value" value="false">No</button> <button class="btn alt" name="value" value="">Clear</button></form>`}</td>` : ""}
+      <td>${m.role === "pupil" && m.username && m.username !== R ? `<form method="post" action="/classes/${esc(classId)}/reset-pin"><input type="hidden" name="person_id" value="${esc(m.person_id)}"><button class="btn alt">Reset PIN</button></form>` : ""}</td></tr>`).join("")}</table>`;
+}
+
+/** Sets On Learning Support Plan through UMS; UMS checks the school's rules and its approval for this app. */
+app.post("/classes/:id/lsp", async (req, res, next) => {
+  try {
+    const s = session(req, res);
+    const value = req.body.value === "true" ? true : req.body.value === "false" ? false : null;
+    try {
+      await ums(`/v1/persons/${encodeURIComponent(req.body.person_id)}/fields/${LSP}`, s.context, { method: "PUT", body: { value } });
+      s.flash = `<p class="ok">Saved in UMS.</p>`;
+    } catch (e) {
+      if (!e.ums) throw e;
+      s.flash = `<p class="bad">UMS said no: <code>${esc(e.ums.error)}</code> ${esc(e.ums.message ?? "")}</p>`;
+    }
+    res.redirect(`/classes/${encodeURIComponent(req.params.id)}`);
   } catch (e) { next(e); }
 });
 

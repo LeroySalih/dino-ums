@@ -18,17 +18,29 @@ import { entVersion, personEntitlements } from "./licences.js";
 import { grantAppAccess, signup, sweepSignupSessions } from "./signup.js";
 import { classRoutes } from "./classes.js";
 import { invitationRoutes } from "./invitations.js";
+import { isPupilAccount, parentRoutes } from "./parents.js";
 import { acceptanceStatus, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
 import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
-import { schoolRoutes } from "./schools.js";
+import { schoolAccess, schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
 import { siteAdmin } from "./siteadmin.js";
 import { startRetentionSweep } from "./retention.js";
+import { OLDER_PUPIL_FROM_YEAR, homeSettings, isOlderPupil, startHomeLapseSweep } from "./homeaccounts.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { schoolOpen } from "./pilot.js";
+import { archivedOnly, cutOffByArchive } from "./archive.js";
 import { appForClient } from "./apps.js";
+import { parentAccessBlocked, settingsForPerson } from "./schoolsettings.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
+import { myAccess, rosterThroughRules, setPupilField } from "./access.js";
+import { parseKeys } from "./fieldcrypt.js";
+import { describe, installation, publicView, regionProblems } from "./installation.js";
+import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
+import { homeAccountOff, homeAccountsOn, homeAppAllowed, homeGroups, selfSignup } from "./selfsignup.js";
+
+// A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
+parseKeys(config.fieldKeys);
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -67,11 +79,18 @@ app.post("/v1/billing/paddle/webhook", express.raw({ type: "*/*", limit: "1mb" }
 // Behind Caddy (a private address): req.ip is the browser's address.
 app.set("trust proxy", "loopback, uniquelocal");
 
+// Canary keys (src/canary.js): a revoked key is refused, with an alert,
+// before any route sees it.
+app.use(checkKeys);
+
 // Home page, Terms and Conditions and Privacy Statement (src/legal.js).
 app.use(legalRoutes);
 
 // Sign-up pages (HTML, docs/design/08-sign-up.md). /join/<code> is the class
 // link teachers share.
+// Pupil self sign-up (GDPR day 7, src/selfsignup.js): only where the
+// installation switches it on; elsewhere these pages answer 404.
+app.use("/signup/self", selfSignup);
 app.use("/signup", signup);
 app.get("/join", (req, res) => res.redirect(303, `/signup/join${req.url.slice("/join".length)}`));
 app.get("/join/:code", (req, res) => res.redirect(303, `/signup/join/${encodeURIComponent(req.params.code)}${req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : ""}`));
@@ -100,6 +119,7 @@ function bearer(req) {
 async function keycloakAuth(req, _res, next) {
   try {
     const { payload } = await jwtVerify(bearer(req), kcJwks, { issuer: kcIssuer });
+    await checkLogin(payload.sub, `${req.method} ${req.path}`, req.ip);
     const appCode = await appForClient(pool, payload.azp);
     if (!appCode) throw fail(403, "unknown_client", `client ${payload.azp} may not use UMS`);
     const acc = await query(`select * from account where keycloak_sub = $1`, [payload.sub]);
@@ -137,7 +157,13 @@ app.get("/health", async (_req, res) => {
   // schema = the newest database migration applied: a quick way to see which
   // version is live (e.g. 016_pilot_until.sql = PR 29 or later).
   const m = (await query("select max(name) as name from schema_migrations")).rows[0];
-  res.set("Cache-Control", "no-store").json({ ok: true, schema: m?.name ?? null });
+  res.set("Cache-Control", "no-store").json({ ok: true, schema: m?.name ?? null, installation: installation().name });
+});
+
+// This installation's switches (src/installation.js), so an app can tell
+// whether pupils may sign up on their own here, and from what age.
+app.get("/v1/installation", (_req, res) => {
+  res.set("Cache-Control", "no-store").json(publicView(installation()));
 });
 
 app.get("/.well-known/jwks.json", async (_req, res) => {
@@ -198,10 +224,13 @@ app.get("/v1/me/apps", keycloakAuth, async (req, res) => {
        from app_access x join app a on a.code = x.app_code
       where x.account_id = $1
         -- Only apps switched on at one of the account's schools (Leroy, Dec 5 2026).
-        and exists (select 1 from person p join school s on s.group_id = p.group_id
+        and (exists (select 1 from person p join school s on s.group_id = p.group_id and s.status = 'active'
                       join school_app sa on sa.school_id = s.id and sa.app_code = a.code and sa.enabled
                      where p.account_id = x.account_id and p.status = 'active' and a.approved)
-      order by x.granted_at`, [req.account.id])).rows;
+             -- Or, for a pupil who signed up alone, apps that take them (GDPR day 7).
+             or ($2 and a.self_signup and a.approved and exists (select 1 from person p join "group" g on g.id = p.group_id
+                      where p.account_id = x.account_id and p.status = 'active' and g.kind = 'home')))
+      order by x.granted_at`, [req.account.id, homeAccountsOn()])).rows;
   res.json({ apps: rows });
 });
 
@@ -209,14 +238,19 @@ app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
   const persons = (await query(
     `select p.id as person_id, g.id as group_id, g.name, g.kind
        from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP} order by g.name`, [req.account.id])).rows;
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}) and not ${cutOffByArchive("p")} order by g.name`, [req.account.id])).rows;
   const groups = [];
   for (const p of persons) {
+    if (p.kind === "home") {
+      groups.push({ group_id: p.group_id, name: p.name, kind: p.kind, person_id: p.person_id, schools: [], caps: await capsFor(pool, p.person_id),
+        data_state: "home", read_only_until: null });
+      continue;
+    }
     const schools = (await query(
       `select s.id, s.name, s.short_code, s.rollout, s.pilot_until,
               coalesce((select json_agg(sa.app_code order by sa.app_code) from school_app sa join app a on a.code = sa.app_code
                          where sa.school_id = s.id and sa.enabled and a.approved), '[]') as apps
-         from school s where s.group_id = $1 and not s.is_personal order by s.name`, [p.group_id])).rows;
+         from school s where s.group_id = $1 and not s.is_personal and s.status = 'active' order by s.name`, [p.group_id])).rows;
     const st = await agreementState(pool, p.group_id);
     groups.push({ group_id: p.group_id, name: p.name, kind: p.kind, person_id: p.person_id, schools, caps: await capsFor(pool, p.person_id),
       data_state: st.state, read_only_until: st.read_only_until });
@@ -230,9 +264,16 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
   if (appRow?.data_mode === "no_personal_data") throw fail(403, "app_holds_no_personal_data", "This app does not sign people in through UMS");
   let groupId = req.body?.group_id;
   const persons = (await query(
-    `select p.* from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP}`, [req.account.id])).rows;
+    `select p.*, g.kind as group_kind from person p join "group" g on g.id = p.group_id
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}) and not ${cutOffByArchive("p")}`, [req.account.id])).rows;
+  // Archived school (Leroy, Dec 11 2026): its people have nothing to sign in to,
+  // unless they are also in another school.
+  if (!persons.length || (groupId && !persons.some((p) => p.group_id === groupId))) {
+    const archived = await archivedOnly(pool, req.account.id, groupId);
+    if (archived) throw fail(403, "school_archived", "This account's school has been archived, so it can't sign in to apps. Ask the school.");
+  }
   if (!groupId) {
+    if (!persons.length && req.account.self_signed_up_at) throw fail(403, "self_signup_off", "Pupils who signed up on their own can't sign in here any more");
     if (!persons.length) throw fail(403, "no_school", "This account is not in a verified school. Teachers join through their school's invitation.");
     if (persons.length !== 1) throw fail(409, "group_required", `This account is in ${persons.length} groups; send group_id`);
     groupId = persons[0].group_id;
@@ -243,14 +284,23 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
   // The school's data agreement (docs/design/10-school-agreements.md). Staff
   // can sign in without one (to set up and sign); pupils and parents can't.
   // Read-only after it ends: everyone signs in, apps must not write.
-  const dataState = await agreementState(pool, groupId);
+  // A self-signed-up pupil (GDPR day 7, src/selfsignup.js): no school, so no
+  // school agreement; only apps that take pupils who signed up alone.
+  const home = person.group_kind === "home";
+  const off = home ? homeAccountOff(req.account) : null;
+  if (off) throw fail(403, off, off === "self_signup_off" ? "Pupils who signed up on their own can't sign in here any more" : "Home accounts set up by a parent can't sign in here any more");
+  if (home && !(await homeAppAllowed(pool, req.app_code))) throw fail(403, "app_not_for_self_signup", "This app doesn't take pupils who signed up on their own");
+  const dataState = home ? { state: "home" } : await agreementState(pool, groupId);
   if (dataState.state === "expired") throw fail(403, "school_data_expired", "This school's data agreement ended over a year ago");
   const staff = (await query(
     `select 1 from membership where person_id = $1 and status = 'active' and role <> 'pupil'
      union all select 1 from group_role where person_id = $1 limit 1`, [person.id])).rowCount > 0;
   if (!staff && dataState.state === "none") await requirePupilData(pool, groupId);
+  // A parent whose children's schools have all switched parent access off
+  // (GDPR rule 11, src/schoolsettings.js) has nothing to sign in to.
+  if (!staff && await parentAccessBlocked(pool, person.id)) throw fail(403, "parent_access_off", "Your child's school has switched parent access off");
   // Only apps the school has switched on (Leroy, Dec 5 2026).
-  if (!(await appEnabledFor(pool, person.id, req.app_code))) throw fail(403, "app_not_enabled", "Your school has not switched this app on");
+  if (!home && !(await appEnabledFor(pool, person.id, req.app_code))) throw fail(403, "app_not_enabled", "Your school has not switched this app on");
 
   // First sign-in to this app: open apps let the account straight in.
   const access = await grantAppAccess(pool, req.account.id, req.app_code, "first_sign_in");
@@ -314,6 +364,23 @@ app.get("/v1/me/licensed-classes", contextAuth, async (req, res) => {
   res.set("Cache-Control", "no-store").json({ app: appCode, schools: await licensedClassesFor(pool, req.ctx.sub, appCode) });
 });
 
+/** What the signed-in person may do to pupils' fields through the calling app, per school (access rules). */
+app.get("/v1/me/access", contextAuth, async (req, res) => {
+  res.set("Cache-Control", "no-store").json({ app: req.ctx.aud, schools: await myAccess(pool, { personId: req.ctx.sub, appCode: req.ctx.aud }) });
+});
+
+// The school's privacy, parent and data-use settings (GDPR rules 5, 8, 11;
+// src/schoolsettings.js). Apps must not offer what is off. Re-read at renewal.
+app.get("/v1/me/school-settings", contextAuth, async (req, res) => {
+  // A home account (no school): its own private settings, set by the parent or
+  // by the pupil who signed up alone (GDPR rule 5, src/homeaccounts.js).
+  const kind = (await query(`select kind from "group" where id = $1`, [req.ctx.grp])).rows[0]?.kind;
+  res.set("Cache-Control", "no-store").json({ schools: kind === "home" ? [] : await settingsForPerson(pool, { personId: req.ctx.sub, groupId: req.ctx.grp }),
+    home: kind === "home" ? { pupils: await homeSettings(pool, req.ctx.grp) } : null,
+    // Rule 10: the older-pupil notice and self-managed settings only from Year 9 (or 13+ self sign-up).
+    pupil: { older: await isOlderPupil(pool, req.ctx.sub), older_from_year: OLDER_PUPIL_FROM_YEAR } });
+});
+
 app.get("/v1/me/children", contextAuth, async (req, res) => {
   const rows = (await query(
     `select p.id as person_id, p.given_name, p.family_name, g.relationship, g.can_view_progress,
@@ -321,7 +388,8 @@ app.get("/v1/me/children", contextAuth, async (req, res) => {
                         from class_member cm join class c on c.id = cm.class_id
                        where cm.person_id = p.id and cm.role = 'pupil' and cm.status = 'active' and c.status = 'active'), '[]') as classes
        from guardianship g join person p on p.id = g.pupil_person_id
-      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' order by p.given_name`, [req.ctx.sub])).rows;
+      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and parent_access_allowed(p.id)
+      order by p.given_name`, [req.ctx.sub])).rows;
   res.json({ children: rows });
 });
 
@@ -341,7 +409,9 @@ app.get("/v1/classes/:id/members", contextAuth, async (req, res) => {
        from class_member cm join person p on p.id = cm.person_id join account a on a.id = p.account_id
        left join membership m on m.person_id = p.id and m.school_id = $2 and m.role = 'pupil' and m.status = 'active'
       where cm.class_id = $1 and cm.status = 'active' order by cm.role desc, p.family_name, p.given_name`, [cls.id, cls.school_id])).rows;
-  res.json({ class: { id: cls.id, code: cls.code, name: cls.name }, capacity, members });
+  // Pupil data access rules (src/access.js): off, shadow or on per school.
+  const r = await rosterThroughRules(pool, { ctx: req.ctx, schoolId: cls.school_id, members });
+  res.json({ class: { id: cls.id, code: cls.code, name: cls.name }, capacity, access_rules: r.mode, members: r.members });
 });
 
 // --- writes with a context token ------------------------------------------
@@ -396,6 +466,17 @@ app.post("/v1/persons/:id/password", contextAuth, async (req, res) => {
   res.json(r);
 });
 
+/**
+ * Sets one of a pupil's fields kept by UMS (e.g. On Learning Support Plan),
+ * through the access rules: body { value } (null clears it). Only when the
+ * pupil's school has its access rules on.
+ */
+app.put("/v1/persons/:id/fields/:field", contextAuth, async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw fail(404, "not_found", "No such pupil");
+  if (!req.body || !("value" in req.body)) throw fail(400, "bad_request", "Send { value }, or { value: null } to clear it");
+  res.json(await tx((db) => setPupilField(db, { ctx: req.ctx, personId: req.params.id, field: req.params.field, value: req.body.value, auditDb: pool })));
+});
+
 /** Notices for the signed-in account (e.g. "your teacher reset your password"). Apps show them, then mark them seen. */
 app.get("/v1/me/notices", keycloakAuth, async (req, res) => {
   res.json({ notices: await unseenNotices(pool, req.account.id) });
@@ -436,8 +517,16 @@ app.get("/v1/groups/:id/subscription", contextAuth, async (req, res) => {
     trial: { used: trialUsed, days: config.billing.trialDays, plan_code: config.billing.trialPlan } });
 });
 
+/** Rule 7 (Leroy, Dec 20 2026): payments and trials only from adult accounts (school staff, parents). */
+async function refusePupils(req) {
+  if ((req.ctx.caps ?? []).some((c) => c.r === "pupil" || c.r === "home_pupil") || await isPupilAccount(pool, req.ctx.acct)) {
+    throw fail(403, "adult_account_required", "Only an adult (a parent or the school) can buy. Pupil accounts can't start a payment");
+  }
+}
+
 app.post("/v1/groups/:id/trial", contextAuth, async (req, res) => {
   const groupId = ownGroup(req);
+  await refusePupils(req);
   const capacity = await billingCapacity(pool, req.ctx);
   if (!capacity) throw fail(403, "forbidden", "Only the group's owner, billing contact or school admin can start a trial");
   let row;
@@ -455,6 +544,7 @@ app.post("/v1/groups/:id/trial", contextAuth, async (req, res) => {
 
 app.post("/v1/groups/:id/checkout", contextAuth, async (req, res) => {
   const groupId = ownGroup(req);
+  await refusePupils(req);
   const capacity = await billingCapacity(pool, req.ctx);
   if (!capacity) throw fail(403, "forbidden", "Only the group's owner, billing contact or school admin can buy a plan");
   const r = await createCheckout(pool, { groupId, priceId: req.body?.price_id ?? null, planCode: req.body?.plan_code ?? null });
@@ -497,6 +587,7 @@ if (!new URLSearchParams(location.search).get("_ptxn")) document.getElementById(
 
 app.use(classRoutes({ keycloakAuth, contextAuth, fail }));
 app.use(invitationRoutes({ keycloakAuth, contextAuth }));
+app.use(parentRoutes({ keycloakAuth, contextAuth, schoolAccess }));
 app.use(schoolRoutes({ contextAuth }));
 
 // --- platform admin (used by the MCP server, ../ums-mcp) --------------------
@@ -511,10 +602,21 @@ app.use((err, _req, res, _next) => {
   res.status(status).json({ error: err.code ?? "internal", message: err.message, ...(err.details ? { details: err.details } : {}) });
 });
 
+// GDPR rule 9: an installation with region checks on won't start unless its
+// declared hosting and backup regions are its data region.
+const regionTrouble = regionProblems(installation());
+if (regionTrouble.length) {
+  for (const p of regionTrouble) console.error(`[installation] ${p}`);
+  console.error("[installation] UMS will not start until the hosting and backup regions match (UMS_REGION_CHECKS=off turns the check off).");
+  process.exit(1);
+}
+console.log(`[installation] ${installation().name}: ${describe(installation()).map(([k, v]) => `${k}: ${v}`).join("; ")}`);
 await migrate({ log: (m) => console.log(`[migrate] ${m}`) });
+await reloadCanaries();
 await signingKey();
 startSweep(pool);
 setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup] sweep:", e.message)), 3600_000).unref();
 startRetentionSweep({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
+startHomeLapseSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));
