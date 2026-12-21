@@ -13,7 +13,8 @@
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "paddle:catalog": "node scripts/paddle-catalog.js",
     "cleanup:unverified": "node scripts/cleanup-unverified.js",
-    "test-school": "node scripts/test-school.js"
+    "test-school": "node scripts/test-school.js",
+    "canaries": "node scripts/plant-canaries.js"
   },
   "dependencies": {
     "express": "^5.1.0",

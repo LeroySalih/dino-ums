@@ -36,6 +36,7 @@ import * as keycloakAdmin from "./keycloak.js";
 import { myAccess, rosterThroughRules, setPupilField } from "./access.js";
 import { parseKeys } from "./fieldcrypt.js";
 import { describe, installation, publicView, regionProblems } from "./installation.js";
+import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
 import { homeAccountOff, homeAccountsOn, homeAppAllowed, homeGroups, selfSignup } from "./selfsignup.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
@@ -78,6 +79,10 @@ app.post("/v1/billing/paddle/webhook", express.raw({ type: "*/*", limit: "1mb" }
 // Behind Caddy (a private address): req.ip is the browser's address.
 app.set("trust proxy", "loopback, uniquelocal");
 
+// Canary keys (src/canary.js): a revoked key is refused, with an alert,
+// before any route sees it.
+app.use(checkKeys);
+
 // Home page, Terms and Conditions and Privacy Statement (src/legal.js).
 app.use(legalRoutes);
 
@@ -114,6 +119,7 @@ function bearer(req) {
 async function keycloakAuth(req, _res, next) {
   try {
     const { payload } = await jwtVerify(bearer(req), kcJwks, { issuer: kcIssuer });
+    await checkLogin(payload.sub, `${req.method} ${req.path}`, req.ip);
     const appCode = await appForClient(pool, payload.azp);
     if (!appCode) throw fail(403, "unknown_client", `client ${payload.azp} may not use UMS`);
     const acc = await query(`select * from account where keycloak_sub = $1`, [payload.sub]);
@@ -606,6 +612,7 @@ if (regionTrouble.length) {
 }
 console.log(`[installation] ${installation().name}: ${describe(installation()).map(([k, v]) => `${k}: ${v}`).join("; ")}`);
 await migrate({ log: (m) => console.log(`[migrate] ${m}`) });
+await reloadCanaries();
 await signingKey();
 startSweep(pool);
 setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup] sweep:", e.message)), 3600_000).unref();
