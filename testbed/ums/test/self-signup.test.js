@@ -19,6 +19,7 @@ const { admin, adminOp, _setAdminKeycloak } = await import("../src/admin.js");
 const { capsFor } = await import("../src/caps.js");
 const { selfExport } = await import("../src/exports.js");
 const { currentVersions } = await import("../src/legal.js");
+const pn = await import("../src/pupilnotice.js");
 const { createWebSession } = await import("../src/websession.js");
 const inst = await import("../src/installation.js");
 
@@ -250,6 +251,10 @@ test("a self-signed-up pupil picks a school from the list, sees it, changes or r
   const closedId = (await one(`select id from school_directory where ref = $1`, [`${tag}-2`])).id;
   const made = await ss.createSelfSignedUpPupil({ given: "Ann", login: uname(), password: "long-enough", legalVersions: currentVersions() });
   const { cookie, csrf } = await webCookie(made.account_id);
+  // They see the pupil privacy notice (KS3 to KS5) at their first sign-in to /account; seen here.
+  const st = await pn.pupilNoticeStatus(pool, made.account_id);
+  assert.equal(st.key_stage, "ks3-5");
+  await tx((db) => pn.markPupilNoticeSeen(db, made.account_id, st));
 
   const page = await (await get("/account/school", cookie)).text();
   assert.match(page, /You don't have to tell us/);

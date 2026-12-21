@@ -44,6 +44,34 @@ Each acceptance writes one row per document and version (repeat yes is a
 no-op) and an audit entry `legal.accept`. Change `version` in a document's
 front matter whenever its meaning changes.
 
+## Pupil privacy notice (GDPR day 8, Dec 20 2026)
+
+GDPR design rules 1 and 20: pupils get their own notice in simple, child-friendly words (not
+STE), in two versions, as a page in the app and a one-page illustrated sheet with the same text.
+One notice covers every app, with a short box per app.
+
+| What | Where |
+|---|---|
+| Text | `testbed/ums/legal/pupils-ks2.md`, `pupils-ks3-5.md`; app boxes `pupils-apps.md` |
+| Code | `testbed/ums/src/pupilnotice.js` |
+| Pages | `/legal/pupils` (pick a version), `/legal/pupils/<ks2 or ks3-5>`, `.../sheet` (one A4 page when printed), `.md` |
+| First sign-in screen | `/account/pupil-notice?app=&return_to=` (UMS); `pupil_notice` in `POST /v1/context` and `GET /v1/me` for apps |
+| Record | table `pupil_notice_seen` (migration 038): key stage, version, whether a parent could see progress, time, app; audit `pupil_notice.seen`; in the pupil's own export |
+| Links | home page card, page header and footer, class join page and "You're in" page, Keycloak sign-in and pupil card pages |
+
+- **Which version:** the pupil's year group (membership), else their classes' highest year
+  group: Year 7 and up get KS3 to KS5, otherwise KS2 (also when no year is known, as the simpler text).
+- **When it shows:** first sign-in, then again when either file's `version` changes, or when a
+  parent or carer starts or stops being able to see the pupil's progress (an active
+  guardianship with `can_view_progress`, at a school whose parent access setting is on, see
+  `parent_access_allowed`). The first screen says which, in words (`parent_text`).
+- **Installation:** `{{region}}` and `{{regulator}}` come from `UMS_DATA_REGION` (Saudi
+  Arabia and SDAIA, or the United Kingdom and the ICO); the self-sign-up and school pick-list
+  part shows only where `UMS_SCHOOL_PICK_LIST` is on.
+- **Still to check** (in [brackets] in `pupils-apps.md`): whether DINO and Reading Ranger send
+  answers to an AI marking service, and that it gets no names. The "Report a concern" link
+  each app must show (rule 21) is not built yet; the notice already points to it.
+
 ## Writing rules (ASD-STE100)
 
 Short sentences (procedural 20 words or fewer, descriptive 25 or fewer), one
