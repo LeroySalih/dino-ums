@@ -114,6 +114,30 @@
           "userSetupAllowed": false
         }
       ]
+    },
+    {
+      "id": "5e1f0a2b-4c3d-4e5f-8a9b-0c1d2e3f4a5b",
+      "alias": "export sign-in",
+      "description": "Password, then an authenticator app code (set one up if there is none). Only for the ums-export client: opening a bulk export link (GDPR rule 14).",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-username-password-form",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
     }
   ],
   "authenticatorConfig": [
@@ -252,6 +276,35 @@
           }
         }
       ],
+      "defaultClientScopes": [
+        "basic",
+        "web-origins",
+        "acr",
+        "profile",
+        "email"
+      ]
+    },
+    {
+      "clientId": "ums-export",
+      "name": "mr-salih.org",
+      "description": "UMS export links: a fresh sign-in with password and authenticator app code before a bulk export opens (docs/design/14-exports-and-alerts.md)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "${UMS_PUBLIC_URL}/signup/callback"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "+"
+      },
+      "authenticationFlowBindingOverrides": {
+        "browser": "5e1f0a2b-4c3d-4e5f-8a9b-0c1d2e3f4a5b"
+      },
       "defaultClientScopes": [
         "basic",
         "web-origins",

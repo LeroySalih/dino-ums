@@ -1,0 +1,70 @@
+# Bulk exports and warning signs in the audit log (GDPR day 4)
+
+Leroy's company-wide GDPR design rules 14 and 15 (20 Dec 2026), built as "day 4". Code:
+`testbed/ums/src/exports.js`, `src/alerts.js`, `src/web.js` (pages), migration
+`037_export_links_and_alerts.sql`, Keycloak client `ums-export`.
+
+## Rule 14: every bulk export is an emailed single-use link with a second factor
+
+A bulk export is a copy of many people's data: a school admin's export of the whole school, or a
+teacher's export of their classes. (Anyone's export of their own data, `/account/my-data.json`,
+is not a bulk export and is unchanged.)
+
+1. **Ask.** School admin: school page, Export, "Email me an export link". Teacher: My account. The
+   old direct download `/school/<id>/export.json` now answers 410 with a link to the Export page.
+2. **Email.** UMS emails a link to the person's own account address, which must be on the school's
+   email domain when the school has one. The email never carries a file. Only the hash of the
+   link's token is kept (`data_export`, kind `school` or `teacher_classes`).
+3. **Open.** The link works once, for 24 hours, and only for the account that asked. Before it
+   opens, the person signs in again (`/account/confirm`) through Keycloak's `ums-export` client,
+   whose own flow ("export sign-in") always asks for the password **and** an authenticator app
+   code; someone with no authenticator app sets one up there and then. UMS checks the ID token's
+   audience is `ums-export` and marks the session (`web_session.mfa_at`); the link opens only
+   within 10 minutes of that sign-in (`UMS_EXPORT_MFA_MINUTES`). Other sign-ins are not changed.
+4. **Download.** The file is made at that moment and never stored on the server. A school export
+   still needs its asker to be a school admin; a teacher's leaves out classes they no longer teach.
+5. **Tell the school.** Every download is emailed to all of the school's active admins: who
+   (role and first name with family initial), what (whole school or how many classes), when, and
+   whether it was flagged as unusual.
+6. **Delete on expiry.** The server deletes link rows once they have expired, used or not
+   (hourly, `sweepExports`). The audit log keeps the record.
+7. **Alert on unusual exports.** See rule 15: a 4th export by one account in 24 hours, a 6th in
+   one school, or any by an account under 7 days old is flagged high and alerted at once.
+
+`UMS_EXPORT_MFA=off` turns the second factor off, only for a stand-in without the `ums-export`
+client. On a realm made before this change, run `deploy/scripts/set-export-mfa.sh` once (the
+preview script runs it itself).
+
+## Rule 15: warning signs, instant alerts, heartbeat
+
+Every audit row goes through `flagFor()` as it is written (`audit()` in `src/people.js`), and can
+be flagged `warn` (listed in site admin) or `high` (also alerted at once):
+
+| Warning sign | Flag |
+|---|---|
+| Bulk export asked for or downloaded | warn |
+| ...by an account under 7 days old, or a 4th by one account / 6th in one school in 24 hours | high |
+| People read in 3 or more schools by one account within an hour (cross-school reads) | warn |
+| Refused site admin sign-in | warn |
+| UMS sign-in from an address not seen for that account in 90 days | warn (high for a site admin) |
+| One action changing 25+ people or rows | warn (200+: high) |
+| Retention deletes, clean-up scripts, pupil data rules switched off, a canary used | high |
+| The audit log was silent for 24 hours or more (heartbeat gap) | high |
+
+- **Alerts.** Every 30 seconds the server sends any high flags not yet sent, as one email to
+  `UMS_ALERT_EMAIL` and/or one JSON POST to `UMS_ALERT_WEBHOOK`: ids, times, actions and
+  reasons only, never names or emails. With neither set they go to the server log. If every
+  channel that is set fails, they are kept and tried again.
+- **Heartbeat.** The server writes a `system.heartbeat` row when it starts and every hour, so a
+  gap means UMS was down or could not write its log. `GET /health` shows
+  `audit.last_event_at` and `audit.quiet_hours` for the dashboard app to watch (alert at 24
+  hours), and UMS raises a high flag itself when it finds such a gap.
+- **Where to see them.** Site admin, Audit log: a "Warning signs" filter and column, and a line
+  saying whether the log is writing. The admin connector's `audit_log` tool takes `flag`
+  (`any`, `warn`, `high`). Heartbeat rows are not listed unless flagged.
+
+## Not done here
+
+- Teachers asking from inside an app (DINO) still use UMS's My account page.
+- Alerts by text message, and a daily digest of warn flags.
+- The dashboard app watching `/health` is set up in the dashboard, not here.

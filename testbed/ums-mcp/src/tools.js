@@ -396,10 +396,11 @@ export function registerTools(server, ums) {
     READ, (a) => ums("GET", "/activity/summary", { query: a }));
 
   tool("audit_log", "Audit log",
-    "Recent audit entries (newest first): when, actor ids, capacity, app, action, target, outcome. Admin reads are hidden unless include_reads is true. Change details stay in UMS.",
+    "Recent audit entries (newest first): when, actor ids, capacity, app, action, target, outcome, and any warning sign (flag warn, or high = alerted at once, with the reason). Admin reads are hidden unless include_reads is true or they are flagged. flag=any lists only warning signs. Change details stay in UMS.",
     { group_id: id("Group").optional(), action: z.string().max(100).optional().describe("Action prefix, e.g. admin.school"),
       actor_account_id: id("Actor account").optional(), target_id: z.string().uuid().optional(), since: z.string().optional(),
-      outcome: z.enum(["ok", "refused", "error"]).optional(), include_reads: z.boolean().optional(), ...page },
+      outcome: z.enum(["ok", "refused", "error"]).optional(), include_reads: z.boolean().optional(),
+      flag: z.enum(["any", "warn", "high"]).optional().describe("Only warning signs: any, warn or high"), ...page },
     READ, (a) => ums("GET", "/audit", { query: a }));
 
   tool("migration_status", "Migration status",

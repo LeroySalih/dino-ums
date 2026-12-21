@@ -11,7 +11,7 @@
 import express from "express";
 import { config } from "./config.js";
 import { query, tx } from "./db.js";
-import { schoolExport } from "./exports.js";
+import { requestSchoolExport } from "./exports.js";
 import { audit } from "./people.js";
 import { agreementDoc, agreementState, appsCsv, currentAgreementVersion, endAgreement, publicAgreement, schoolApps, setSchoolApp, signAgreement } from "./agreements.js";
 
@@ -87,16 +87,16 @@ export function schoolRoutes({ contextAuth }) {
     res.type("text/csv").attachment(`${school.short_code}-apps.csv`).send(appsCsv(school, await schoolApps({ query }, school.id)));
   });
 
-  r.get("/v1/schools/:id/export", contextAuth, async (req, res) => {
-    const { school, role, capacity } = await schoolAccess({ query }, req.ctx, req.params.id);
+  // A school export is an emailed single-use link (GDPR day 4): the app gets
+  // only where it went, never the data. The old direct download is gone.
+  r.post("/v1/schools/:id/exports", contextAuth, async (req, res) => {
+    const { school, role } = await schoolAccess({ query }, req.ctx, req.params.id);
     if (role !== "admin") throw fail(403, "forbidden", "Only a school admin can export the school");
-    const data = await tx(async (db) => {
-      const d = await schoolExport(db, school.group_id);
-      await audit(db, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId: school.group_id,
-        action: "export.school", targetType: "group", targetId: school.group_id });
-      return d;
-    });
-    res.set("Cache-Control", "no-store").attachment(`${school.short_code}-export.json`).json(data);
+    const out = await tx((db) => requestSchoolExport(db, { personId: req.ctx.sub, accountId: req.ctx.acct, schoolId: school.id, via: req.ctx.aud }));
+    res.status(202).json(out);
+  });
+  r.get("/v1/schools/:id/export", contextAuth, async () => {
+    throw fail(410, "export_link_required", "School exports are emailed links now: POST /v1/schools/{id}/exports");
   });
 
   return r;
