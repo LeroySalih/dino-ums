@@ -32,6 +32,7 @@ import { requirePupilData } from "./agreements.js";
 import { schoolOpen } from "./pilot.js";
 import { appForClient } from "./apps.js";
 import { withArticle } from "./schoolroles.js";
+import { installation } from "./installation.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -145,9 +146,9 @@ async function recordSessionAcceptance(db, session, accountId) {
 
 // --- pages ----------------------------------------------------------------
 
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-function page({ title, app, body, status = 200 }, res) {
+export function page({ title, app, body, status = 200 }, res) {
   res.status(status).type("html").set("Cache-Control", "no-store").set("X-Frame-Options", "DENY")
     .set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; form-action 'self' " + kc.publicUrl)
     .send(`<!doctype html>
@@ -173,11 +174,11 @@ ${footer()}
 </div></body></html>`);
 }
 
-const hidden = (app, returnTo, extra = {}) =>
+export const hidden = (app, returnTo, extra = {}) =>
   [["app", app?.code], ["return_to", returnTo], ...Object.entries(extra)]
     .filter(([, v]) => v).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("");
 
-const qs = (app, returnTo, extra = {}) => {
+export const qs = (app, returnTo, extra = {}) => {
   const p = new URLSearchParams();
   if (app) p.set("app", app.code);
   if (returnTo) p.set("return_to", returnTo);
@@ -194,12 +195,14 @@ ${note ? `<p class="kp-alert kp-alert-warning" role="status">${esc(note)}</p>` :
 <p class="kp-lead"><strong>Teachers:</strong> your school invites you. Ask your school's admin to send an invitation to your school email address, then use the link in that email.</p>
 <p class="kp-lead"><strong>Pupils:</strong> your teacher gives you a class link or a class code.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/join">I have a class code</a>
+${installation().selfSignup ? `<p class="kp-lead"><strong>Not with a school?</strong> You may be able to make an account on your own.</p>
+<a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/self${qs(app, returnTo)}">Make my own account</a>` : ""}
 <p class="kp-hint">Without an account you can still use the apps as a guest. Nothing about you is kept.</p>
 <p class="kp-hint">Is your school new to mr-salih.org? Contact mr-salih.org: we check every school, and it signs a data agreement, before it can join.</p>
 ${signedIn ? "" : `<a class="kp-btn kp-primary kp-linkbtn" href="/signup/existing${qs(app, returnTo)}">Sign in</a>`}` }, res);
 }
 
-function messagePage(res, { app, title, text, link, status = 200, signOut = false }) {
+export function messagePage(res, { app, title, text, link, status = 200, signOut = false }) {
   page({ title, app, status, body: `<p class="kp-lead">${esc(text)}</p>${link ? `<a class="kp-btn kp-primary kp-linkbtn" href="${esc(link.href)}">${esc(link.label)}</a>` : ""}${signOut
     ? `<p class="kp-hint">Signed in with the wrong account? Sign out, then open the link again.</p><a class="kp-btn kp-secondary kp-linkbtn" href="/account/sign-out">Sign out</a>` : ""}` }, res);
 }
@@ -409,7 +412,7 @@ signup.get("/callback", async (req, res) => {
 // to verify one), the account, a person in the class's group and the place in
 // the class.
 
-const USERNAME = /^[a-z0-9_-]{3,30}$/;            // no dots: PIN logins are <school>.<code>
+export const USERNAME = /^[a-z0-9_-]{3,30}$/;            // no dots: PIN logins are <school>.<code>
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const normaliseLogin = (s) => String(s ?? "").trim().toLowerCase();
 
@@ -495,7 +498,7 @@ export async function createJoiningPupil({ code, login, password, given, family,
 // Unsigned-in account creation: at most this many per IP address per hour.
 const tries = new Map();
 // Generous, since a whole school can share one address.
-function tooMany(ip, limit = 200) {
+export function tooMany(ip, limit = 200) {
   const now = Date.now(), hour = 3600_000;
   const list = (tries.get(ip) ?? []).filter((t) => now - t < hour);
   list.push(now);

@@ -5,6 +5,11 @@ import { config } from "./config.js";
 export async function capsFor(db, personId) {
   const caps = [];
 
+  // A pupil who signed up alone (src/selfsignup.js): one capacity, nothing
+  // else. Their home group has no school, class, membership or guardian.
+  const kind = (await db.query(`select g.kind from person p join "group" g on g.id = p.group_id where p.id = $1`, [personId])).rows[0]?.kind;
+  if (kind === "home") return [{ r: "home_pupil" }];
+
   const memberships = (await db.query(
     `select m.role, m.school_id, school_role_label(m.school_id, m.role) as label
        from membership m join school s on s.id = m.school_id

@@ -34,6 +34,7 @@ import * as keycloakAdmin from "./keycloak.js";
 import { myAccess, rosterThroughRules, setPupilField } from "./access.js";
 import { parseKeys } from "./fieldcrypt.js";
 import { describe, installation, publicView, regionProblems } from "./installation.js";
+import { homeAppAllowed, homeGroups, selfSignup } from "./selfsignup.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
 parseKeys(config.fieldKeys);
@@ -80,6 +81,9 @@ app.use(legalRoutes);
 
 // Sign-up pages (HTML, docs/design/08-sign-up.md). /join/<code> is the class
 // link teachers share.
+// Pupil self sign-up (GDPR day 7, src/selfsignup.js): only where the
+// installation switches it on; elsewhere these pages answer 404.
+app.use("/signup/self", selfSignup);
 app.use("/signup", signup);
 app.get("/join", (req, res) => res.redirect(303, `/signup/join${req.url.slice("/join".length)}`));
 app.get("/join/:code", (req, res) => res.redirect(303, `/signup/join/${encodeURIComponent(req.params.code)}${req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : ""}`));
@@ -212,10 +216,13 @@ app.get("/v1/me/apps", keycloakAuth, async (req, res) => {
        from app_access x join app a on a.code = x.app_code
       where x.account_id = $1
         -- Only apps switched on at one of the account's schools (Leroy, Dec 5 2026).
-        and exists (select 1 from person p join school s on s.group_id = p.group_id and s.status = 'active'
+        and (exists (select 1 from person p join school s on s.group_id = p.group_id and s.status = 'active'
                       join school_app sa on sa.school_id = s.id and sa.app_code = a.code and sa.enabled
                      where p.account_id = x.account_id and p.status = 'active' and a.approved)
-      order by x.granted_at`, [req.account.id])).rows;
+             -- Or, for a pupil who signed up alone, apps that take them (GDPR day 7).
+             or ($2 and a.self_signup and a.approved and exists (select 1 from person p join "group" g on g.id = p.group_id
+                      where p.account_id = x.account_id and p.status = 'active' and g.kind = 'home')))
+      order by x.granted_at`, [req.account.id, installation().selfSignup])).rows;
   res.json({ apps: rows });
 });
 
@@ -223,9 +230,14 @@ app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
   const persons = (await query(
     `select p.id as person_id, g.id as group_id, g.name, g.kind
        from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP} and not ${cutOffByArchive("p")} order by g.name`, [req.account.id])).rows;
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}) and not ${cutOffByArchive("p")} order by g.name`, [req.account.id])).rows;
   const groups = [];
   for (const p of persons) {
+    if (p.kind === "home") {
+      groups.push({ group_id: p.group_id, name: p.name, kind: p.kind, person_id: p.person_id, schools: [], caps: await capsFor(pool, p.person_id),
+        data_state: "home", read_only_until: null });
+      continue;
+    }
     const schools = (await query(
       `select s.id, s.name, s.short_code, s.rollout, s.pilot_until,
               coalesce((select json_agg(sa.app_code order by sa.app_code) from school_app sa join app a on a.code = sa.app_code
@@ -244,8 +256,8 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
   if (appRow?.data_mode === "no_personal_data") throw fail(403, "app_holds_no_personal_data", "This app does not sign people in through UMS");
   let groupId = req.body?.group_id;
   const persons = (await query(
-    `select p.* from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and ${SCHOOL_GROUP} and not ${cutOffByArchive("p")}`, [req.account.id])).rows;
+    `select p.*, g.kind as group_kind from person p join "group" g on g.id = p.group_id
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}) and not ${cutOffByArchive("p")}`, [req.account.id])).rows;
   // Archived school (Leroy, Dec 11 2026): its people have nothing to sign in to,
   // unless they are also in another school.
   if (!persons.length || (groupId && !persons.some((p) => p.group_id === groupId))) {
@@ -253,6 +265,7 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
     if (archived) throw fail(403, "school_archived", "This account's school has been archived, so it can't sign in to apps. Ask the school.");
   }
   if (!groupId) {
+    if (!persons.length && req.account.self_signed_up_at) throw fail(403, "self_signup_off", "Pupils who signed up on their own can't sign in here any more");
     if (!persons.length) throw fail(403, "no_school", "This account is not in a verified school. Teachers join through their school's invitation.");
     if (persons.length !== 1) throw fail(409, "group_required", `This account is in ${persons.length} groups; send group_id`);
     groupId = persons[0].group_id;
@@ -263,7 +276,11 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
   // The school's data agreement (docs/design/10-school-agreements.md). Staff
   // can sign in without one (to set up and sign); pupils and parents can't.
   // Read-only after it ends: everyone signs in, apps must not write.
-  const dataState = await agreementState(pool, groupId);
+  // A self-signed-up pupil (GDPR day 7, src/selfsignup.js): no school, so no
+  // school agreement; only apps that take pupils who signed up alone.
+  const home = person.group_kind === "home";
+  if (home && !(await homeAppAllowed(pool, req.app_code))) throw fail(403, "app_not_for_self_signup", "This app doesn't take pupils who signed up on their own");
+  const dataState = home ? { state: "home" } : await agreementState(pool, groupId);
   if (dataState.state === "expired") throw fail(403, "school_data_expired", "This school's data agreement ended over a year ago");
   const staff = (await query(
     `select 1 from membership where person_id = $1 and status = 'active' and role <> 'pupil'
@@ -273,7 +290,7 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
   // (GDPR rule 11, src/schoolsettings.js) has nothing to sign in to.
   if (!staff && await parentAccessBlocked(pool, person.id)) throw fail(403, "parent_access_off", "Your child's school has switched parent access off");
   // Only apps the school has switched on (Leroy, Dec 5 2026).
-  if (!(await appEnabledFor(pool, person.id, req.app_code))) throw fail(403, "app_not_enabled", "Your school has not switched this app on");
+  if (!home && !(await appEnabledFor(pool, person.id, req.app_code))) throw fail(403, "app_not_enabled", "Your school has not switched this app on");
 
   // First sign-in to this app: open apps let the account straight in.
   const access = await grantAppAccess(pool, req.account.id, req.app_code, "first_sign_in");
