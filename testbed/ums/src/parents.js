@@ -50,15 +50,17 @@ export function normalizeCode(typed) {
 
 /**
  * Is this a pupil's account? Pupils can't link as parents or pay (rule 7):
- * an active pupil membership anywhere, a person in a self-signed-up pupil's
- * home group (GDPR day 7), or an account marked self-signed-up.
+ * an active pupil membership anywhere, the pupil in a home group (GDPR day 7;
+ * the parent in a child's home group has group roles, the child none), or an
+ * account marked self-signed-up or set up by a parent.
  */
 export async function isPupilAccount(db, accountId) {
   const r = await db.query(
     `select exists (select 1 from person p join membership m on m.person_id = p.id
                      where p.account_id = $1 and m.role = 'pupil' and m.status in ('active','pending','invited','suspended'))
-         or exists (select 1 from person p join "group" g on g.id = p.group_id where p.account_id = $1 and g.kind = 'home')
-         or exists (select 1 from account a where a.id = $1 and to_jsonb(a)->>'self_signed_up_at' is not null) as pupil`, [accountId]);
+         or exists (select 1 from person p join "group" g on g.id = p.group_id where p.account_id = $1 and g.kind = 'home'
+                     and not exists (select 1 from group_role r where r.person_id = p.id))
+         or exists (select 1 from account a where a.id = $1 and (to_jsonb(a)->>'self_signed_up_at' is not null or to_jsonb(a)->>'home_parent_account_id' is not null)) as pupil`, [accountId]);
   return r.rows[0].pupil;
 }
 
@@ -248,6 +250,7 @@ export async function cancelParentCode(db, { schoolId, codeId, actor }) {
 export async function myChildren(db, accountId) {
   return (await db.query(
     `select g.id as guardianship_id, short_name(pp.given_name, pp.family_name) as name, g.relationship, coalesce(g.linked_at, g.confirmed_at) as linked_at,
+            (select hg.id from "group" hg where hg.id = pp.group_id and hg.kind = 'home') as home_group_id,
             (select string_agg(s.name, ', ') from membership m join school s on s.id = m.school_id
               where m.person_id = pp.id and m.role = 'pupil' and m.status = 'active') as schools
        from person gp join guardianship g on g.guardian_person_id = gp.id and g.status = 'active'

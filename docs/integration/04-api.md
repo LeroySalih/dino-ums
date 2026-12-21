@@ -133,7 +133,10 @@ children's schools). Only the school changes them, in UMS.
 { "schools": [ { "school_id": "…",
   "pupils": { "leaderboards": false, "rankings": false, "sharing": false },
   "parents": { "access": true, "averages": { "on": false, "min_group": 10, "average_only": true } },
-  "data_use": { "anonymised": true, "identifiable": false } } ] }
+  "data_use": { "anonymised": true, "identifiable": false },
+  "join": { "names": false, "email": false } } ],
+  "home": null,
+  "pupil": { "older": false, "older_from_year": 9 } }
 ```
 
 - `pupils`: leaderboards, rankings and showing a pupil's work to other pupils. All start
@@ -144,6 +147,11 @@ children's schools). Only the school changes them, in UMS.
   of `min_group` or more pupils, and only the average (no rankings, highest or lowest).
 - `data_use`: use the school's data anonymised and combined only while `anonymised` is true;
   anything that names the school only while `identifiable` is true.
+- `join`: whether the school's class joins ask for names, and offer email sign-in (both off to start).
+- `home`: for a home account (no school), `{ "pupils": { leaderboards, rankings, sharing } }`, set
+  by the parent or by the pupil who signed up alone; all `false` to start. `schools` is then `[]`.
+- `pupil.older`: show the older-pupil notice, and any setting a pupil may change themselves, only
+  when `true` (school pupils from Year 9; UMS holds no ages).
 - Re-read at each renewal. Don't store it.
 
 ### `GET /v1/me/children` (guardians)

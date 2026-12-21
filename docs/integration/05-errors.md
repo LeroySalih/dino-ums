@@ -24,6 +24,7 @@ Replace `<app>` with your app's name.
 | 403 | `app_not_enabled` | The school hasn't switched your app on | "Your school hasn't switched on <app> yet. Ask your school admin." |
 | 403 | `parent_access_off` | A parent whose children's schools have all switched parent access off | "Your child's school has switched off parent access." |
 | 403 | `app_not_for_self_signup` | A pupil who signed up on their own, and your app doesn't take them | "<app> needs a school account. Ask your teacher if your school uses it." |
+| 403 | `parent_home_accounts_off` | A child's home account on an installation where parent home accounts have been switched off | "Accounts here come from your school." |
 | 403 | `self_signup_off` | A self-signed-up pupil on an installation where self sign-up has been switched off | "Accounts here come from your school." |
 | 403 | `app_access_pending` | App needs approval and hasn't given it | "<app> hasn't let your account in yet." |
 | 403 | `app_access_revoked` | Access was taken away | "<app> no longer lets your account in." |

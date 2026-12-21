@@ -52,10 +52,17 @@ export function oldEnough({ year, month }, minAge, today = new Date()) {
   return monthsOld > minAge * 12;
 }
 
-/** The problem with the account form, or null. */
+/**
+ * The age check a pupil passes to sign up alone, as recorded on their account
+ * (Leroy, Dec 21 2026: "record what it is"). Only the method, the age it
+ * checked for and when: never the answer.
+ */
+export const AGE_CHECK_METHOD = "self_declared_month_year";
+export const AGE_CHECK_TEXT = "The pupil says the month and year they were born. UMS checks it against the minimum age and forgets it. An answer under the age blocks that browser for a day.";
+
+/** The problem with the account form, or null. A first name is optional (GDPR rule 2). */
 export function checkSelfForm({ given, login, password, password2 }) {
-  if (!given?.trim()) return "Type your first name.";
-  if (given.trim().length > 60) return "That first name is too long.";
+  if (given && given.trim().length > 60) return "That first name is too long.";
   if (!USERNAME.test(login)) return "Usernames are 3 to 30 letters, numbers, - or _ (no spaces, no email).";
   if (String(password ?? "").length < 8) return "Your password needs at least 8 characters.";
   if (password !== password2) return "The two passwords are different.";
@@ -86,12 +93,14 @@ export async function createSelfSignedUpPupil({ given, login, password, legalVer
   if (!inst.selfSignup) throw fail(404, "self_signup_off", "Pupils can't sign up on their own here");
   if (!legalVersions) throw fail(400, "agree_required", "Tick the box to agree to the Terms");
   if (!(await loginFree(pool, login, kc))) throw fail(409, "login_taken", "That username is already used. Pick another, or sign in if it's yours.");
-  const kcId = await kc.createUser({ username: login, firstName: given, password: { value: password } });
+  given = String(given ?? "").trim() || null;
+  const kcId = await kc.createUser({ username: login, firstName: given ?? undefined, password: { value: password } });
   try {
     return await tx(async (db) => {
       const account = (await db.query(
-        `insert into account (keycloak_sub, username, display_name, country_code, self_signed_up_at) values ($1,$2,$3,$4, now()) returning *`,
-        [kcId, login, given, inst.dataRegion])).rows[0];
+        `insert into account (keycloak_sub, username, display_name, country_code, self_signed_up_at, age_check_method, age_check_min_age, age_check_at)
+         values ($1,$2,$3,$4, now(), $5, $6, now()) returning *`,
+        [kcId, login, given, inst.dataRegion, AGE_CHECK_METHOD, inst.minSignupAge])).rows[0];
       const group = (await db.query(
         `insert into "group" (kind, name, country_code, created_by_account) values ('home', 'Home', $1, $2) returning id`,
         [inst.dataRegion, account.id])).rows[0];
@@ -100,7 +109,8 @@ export async function createSelfSignedUpPupil({ given, login, password, legalVer
       await recordAcceptance(db, { accountId: account.id, versions: legalVersions, via: appCode ?? "ums", context: "self_signup", ip });
       const access = appCode ? await grantAppAccess(db, account.id, appCode, "signup") : null;
       await audit(db, { actorAccount: account.id, capacity: "self", via: appCode ?? "ums", groupId: group.id,
-        action: "signup.self", targetType: "account", targetId: account.id, after: { app: appCode, min_age: inst.minSignupAge } });
+        action: "signup.self", targetType: "account", targetId: account.id, after: { app: appCode, min_age: inst.minSignupAge, age_check: AGE_CHECK_METHOD } });
+      await db.query(`insert into home_settings (group_id) values ($1)`, [group.id]);
       return { account_id: account.id, group_id: group.id, person_id: person.id, login, app_access: access?.status ?? null };
     });
   } catch (e) {
@@ -113,11 +123,25 @@ export async function createSelfSignedUpPupil({ given, login, password, legalVer
  * SQL to add to a "which groups can this person sign in to" filter (alias g):
  * home groups, only while this installation has self sign-up on.
  */
-export const homeGroups = () => (installation().selfSignup ? ` or g.kind = 'home'` : "");
+export const homeGroups = () => (homeAccountsOn() ? ` or g.kind = 'home'` : "");
 
-/** May a self-signed-up pupil use this app? Only one the site admin ticked, and approved. */
+/** Home accounts exist here: pupils who sign up alone, or children a parent sets up (GDPR day 7 and Dec 21). */
+export const homeAccountsOn = () => installation().selfSignup || installation().parentHomeAccounts;
+
+/**
+ * Why this home account can't sign in to apps on this installation now, or
+ * null: a self-signed-up pupil needs self sign-up on, a child a parent set up
+ * needs parent home accounts on.
+ */
+export function homeAccountOff(account) {
+  if (account?.self_signed_up_at && !installation().selfSignup) return "self_signup_off";
+  if (account?.home_parent_account_id && !installation().parentHomeAccounts) return "parent_home_accounts_off";
+  return null;
+}
+
+/** May a home account use this app? Only one the site admin ticked, and approved. */
 export async function homeAppAllowed(db, appCode) {
-  if (!installation().selfSignup) return false;
+  if (!homeAccountsOn()) return false;
   return (await db.query(`select 1 from app where code = $1 and self_signup and approved and status = 'active'`, [appCode])).rowCount > 0;
 }
 
@@ -255,8 +279,12 @@ async function ctx(req) {
 }
 
 function notYetPage(res) {
+  // Under-13s at home join through a parent's account (GDPR rule 10), where this installation has that on.
   messagePage(res, { status: 403, title: "You can't make an account on your own yet",
-    text: "Ask a parent or carer to help you, or ask your teacher if your school uses these apps. You can still use the apps as a guest: nothing about you is kept." });
+    text: installation().parentHomeAccounts
+      ? "Ask a parent or carer: they can make an account for you from their own account. Or ask your teacher if your school uses these apps. You can still use the apps as a guest: nothing about you is kept."
+      : "Ask a parent or carer to help you, or ask your teacher if your school uses these apps. You can still use the apps as a guest: nothing about you is kept.",
+    link: installation().parentHomeAccounts ? { href: "/signup/parent", label: "For parents: make a parent account" } : null });
 }
 
 function agePage(res, { app, returnTo, error }) {
@@ -279,8 +307,8 @@ function accountPage(res, { app, returnTo, error, form = {} }) {
 ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
 <p class="kp-lead">Your account is just for you. It is not linked to a school or a class.</p>
 <form class="kp-form" method="post" action="/signup/self/account">${hidden(app, returnTo)}
-<div class="kp-field"><label class="kp-label" for="given">First name</label><input class="kp-input" id="given" name="given_name" required maxlength="60" autocomplete="given-name" value="${esc(form.given_name)}">
-<span class="kp-hint">Only your first name. Apps show it to you.</span></div>
+<div class="kp-field"><label class="kp-label" for="given">First name (you don't have to)</label><input class="kp-input" id="given" name="given_name" maxlength="60" autocomplete="given-name" value="${esc(form.given_name)}">
+<span class="kp-hint">Only your first name, if you want apps to show it to you.</span></div>
 <div class="kp-field"><label class="kp-label" for="login">Username</label><input class="kp-input" id="login" name="login" required maxlength="30" autocapitalize="none" spellcheck="false" autocomplete="username" value="${esc(form.login)}">
 <span class="kp-hint">3 to 30 letters, numbers, - or _. Don't use your real name or your email.</span></div>
 <div class="kp-field"><label class="kp-label" for="pw">Password</label><input class="kp-input" id="pw" name="password" type="password" required minlength="8" autocomplete="new-password"></div>

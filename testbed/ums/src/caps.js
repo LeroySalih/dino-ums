@@ -7,8 +7,11 @@ export async function capsFor(db, personId) {
 
   // A pupil who signed up alone (src/selfsignup.js): one capacity, nothing
   // else. Their home group has no school, class, membership or guardian.
+  // A child's home account set up by a parent (Dec 21 2026) is the same. The
+  // parent is a person in that home group too, with the group's owner and
+  // billing roles and a guardian link: they get those capacities below.
   const kind = (await db.query(`select g.kind from person p join "group" g on g.id = p.group_id where p.id = $1`, [personId])).rows[0]?.kind;
-  if (kind === "home") return [{ r: "home_pupil" }];
+  if (kind === "home" && !(await db.query(`select 1 from group_role where person_id = $1`, [personId])).rowCount) return [{ r: "home_pupil" }];
 
   const memberships = (await db.query(
     `select m.role, m.school_id, school_role_label(m.school_id, m.role) as label

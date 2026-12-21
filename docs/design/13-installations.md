@@ -46,7 +46,7 @@ before the switches.
   self-signed-up pupil may choose their school from a loaded list, and
   change or remove it, at `/account/school`; site admin sees counts for
   schools with 10 or more. Off: no page, no question, no report.
-- **Parent home accounts:** a switch only for now (not built yet).
+- **Parent home accounts on:** a verified parent can set up a home account for a child under 13 from their own account, and buy a plan for it ([18-gdpr-sign-up.md](18-gdpr-sign-up.md)). Off: no such page, and home accounts already made can't sign in to apps (`403 parent_home_accounts_off`).
 
 Apps can read the switches (not the hosting details) from
 `GET /v1/installation`, with no sign-in. Site admins see them all at

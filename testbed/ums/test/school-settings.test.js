@@ -58,10 +58,12 @@ const actor = { capacity: "test", via: "test" };
 test("a new school starts at the most private settings: pupil features off, parent access on, averages off, anonymised on, identifiable off", async () => {
   const t = await school();
   const s = await ss.schoolSettings(pool, t.school.id);
-  assert.deepEqual(s.values, { leaderboards: false, rankings: false, sharing: false, parent_access: true, parent_averages: false, anonymised_use: true, identifiable_use: false });
+  assert.deepEqual(s.values, { leaderboards: false, rankings: false, sharing: false, parent_access: true, parent_averages: false, anonymised_use: true, identifiable_use: false,
+    join_ask_names: false, join_ask_email: false });
   assert.deepEqual(s.pupils, { leaderboards: false, rankings: false, sharing: false });
   assert.deepEqual(s.parents, { access: true, averages: { on: false, min_group: 10, average_only: true } });
   assert.deepEqual(s.data_use, { anonymised: true, identifiable: false });
+  assert.deepEqual(s.join, { names: false, email: false });
   for (const x of ss.SETTINGS) assert.equal(s.values[x.key], x.default, `${x.key} starts at its default`);
 });
 

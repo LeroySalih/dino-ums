@@ -189,10 +189,12 @@ test("old enough: makes a private home account with no school, class or membersh
   assert.equal(kcu.lastName, undefined);
 });
 
-test("account form checks: first name, username (no email), password", () => {
+test("account form checks: first name optional (GDPR rule 2), username (no email), password", () => {
   const ok = { given: "Ann", login: "ann_k", password: "long-enough", password2: "long-enough" };
   assert.equal(ss.checkSelfForm(ok), null);
-  assert.match(ss.checkSelfForm({ ...ok, given: " " }), /first name/);
+  assert.equal(ss.checkSelfForm({ ...ok, given: " " }), null);
+  assert.equal(ss.checkSelfForm({ ...ok, given: "" }), null);
+  assert.match(ss.checkSelfForm({ ...ok, given: "x".repeat(61) }), /first name/);
   assert.match(ss.checkSelfForm({ ...ok, login: "ann@example.test" }), /no email/);
   assert.match(ss.checkSelfForm({ ...ok, password2: "different!" }), /different/);
   assert.match(ss.checkSelfForm({ ...ok, password: "ann_kxyz", password2: "ann_kxyz", login: "ann_kxyz" }), /username/);

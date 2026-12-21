@@ -31,6 +31,12 @@ export const SETTINGS = [
     label: "Anonymised use", help: "mr-salih.org may use the school's data with nobody named, combined with other schools, to improve the apps." },
   { key: "identifiable_use", column: "identifiable_use", default: false, part: "data_use",
     label: "Identifiable use", help: "mr-salih.org may use results that name the school (for example, the school's own learning-gains results)." },
+  // What a class link or join code asks a pupil for (GDPR rule 2, Leroy Dec 21 2026):
+  // a username and a password, nothing more, unless the school switches these on.
+  { key: "join_ask_names", column: "join_ask_names", default: false, part: "join",
+    label: "Ask for names", help: "Pupils type their first and last name when they join a class. Off: only a username and a password." },
+  { key: "join_ask_email", column: "join_ask_email", default: false, part: "join",
+    label: "Offer email sign-in", help: "Pupils may use an email address instead of a username when they join a class." },
 ];
 const BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]));
 const COLUMNS = SETTINGS.map((s) => s.column).join(", ");
@@ -50,6 +56,7 @@ export function settingsView(row) {
     parents: { access: v.parent_access,
       averages: { on: v.parent_averages, min_group: PARENT_AVERAGE_MIN_GROUP, average_only: true } },
     data_use: { anonymised: v.anonymised_use, identifiable: v.identifiable_use },
+    join: { names: v.join_ask_names, email: v.join_ask_email },
   };
 }
 

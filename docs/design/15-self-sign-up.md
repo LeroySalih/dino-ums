@@ -52,9 +52,9 @@ default (rule 4).
 
 ### Not built here
 
-- **Under-13 home accounts from a verified parent** (switch
-  `UMS_PARENT_HOME_ACCOUNTS`): needs parent accounts first. Under the age, the
-  page only says to ask a parent or the school.
+- Under-13 home accounts from a verified parent: built Dec 21, see
+  [18-gdpr-sign-up.md](18-gdpr-sign-up.md). The age check is now recorded on the
+  account (method, age, time; never the answer) and the first name is optional.
 - The older-pupil notice and settings from Year 9 apply to school pupils (day 8).
 - Deleting unused home accounts (retention, day 5).
 

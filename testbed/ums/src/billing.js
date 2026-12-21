@@ -8,6 +8,7 @@
 //   opens checkout, and then only the group id (custom_data.ums_group_id).
 // - Paddle webhooks are applied once each (paddle_event), and an older event
 //   for a subscription never overwrites a newer one (paddle_updated_at).
+import { installation } from "./installation.js";
 import { config } from "./config.js";
 import { isPupilAccount } from "./parents.js";
 import { audit } from "./people.js";
@@ -184,6 +185,13 @@ export async function billingCapacity(db, ctx) {
  * or organisation with at least one verified school.
  */
 export async function assertSchoolGroup(db, g) {
+  // A child's home account (Dec 21 2026, GDPR rules 7 and 10): the parent buys
+  // any paid tier, only where this installation has parent home accounts on.
+  // billingCapacity keeps the child (home_pupil) out.
+  if (g.kind === "home") {
+    if (!installation().parentHomeAccounts) throw fail(403, "school_billing_only", "Only schools can have a trial or buy a plan");
+    return;
+  }
   if (!["school", "organisation"].includes(g.kind)) throw fail(403, "school_billing_only", "Only schools can have a trial or buy a plan");
   const ok = (await db.query(
     `select 1 from school where group_id = $1 and verification = 'verified' and not is_personal and status = 'active' limit 1`, [g.id])).rowCount;

@@ -25,6 +25,7 @@ import { schoolAccess, schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
 import { siteAdmin } from "./siteadmin.js";
 import { startRetentionSweep } from "./retention.js";
+import { OLDER_PUPIL_FROM_YEAR, homeSettings, isOlderPupil, startHomeLapseSweep } from "./homeaccounts.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { schoolOpen } from "./pilot.js";
 import { archivedOnly, cutOffByArchive } from "./archive.js";
@@ -35,7 +36,7 @@ import * as keycloakAdmin from "./keycloak.js";
 import { myAccess, rosterThroughRules, setPupilField } from "./access.js";
 import { parseKeys } from "./fieldcrypt.js";
 import { describe, installation, publicView, regionProblems } from "./installation.js";
-import { homeAppAllowed, homeGroups, selfSignup } from "./selfsignup.js";
+import { homeAccountOff, homeAccountsOn, homeAppAllowed, homeGroups, selfSignup } from "./selfsignup.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
 parseKeys(config.fieldKeys);
@@ -223,7 +224,7 @@ app.get("/v1/me/apps", keycloakAuth, async (req, res) => {
              -- Or, for a pupil who signed up alone, apps that take them (GDPR day 7).
              or ($2 and a.self_signup and a.approved and exists (select 1 from person p join "group" g on g.id = p.group_id
                       where p.account_id = x.account_id and p.status = 'active' and g.kind = 'home')))
-      order by x.granted_at`, [req.account.id, installation().selfSignup])).rows;
+      order by x.granted_at`, [req.account.id, homeAccountsOn()])).rows;
   res.json({ apps: rows });
 });
 
@@ -280,6 +281,8 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
   // A self-signed-up pupil (GDPR day 7, src/selfsignup.js): no school, so no
   // school agreement; only apps that take pupils who signed up alone.
   const home = person.group_kind === "home";
+  const off = home ? homeAccountOff(req.account) : null;
+  if (off) throw fail(403, off, off === "self_signup_off" ? "Pupils who signed up on their own can't sign in here any more" : "Home accounts set up by a parent can't sign in here any more");
   if (home && !(await homeAppAllowed(pool, req.app_code))) throw fail(403, "app_not_for_self_signup", "This app doesn't take pupils who signed up on their own");
   const dataState = home ? { state: "home" } : await agreementState(pool, groupId);
   if (dataState.state === "expired") throw fail(403, "school_data_expired", "This school's data agreement ended over a year ago");
@@ -363,7 +366,13 @@ app.get("/v1/me/access", contextAuth, async (req, res) => {
 // The school's privacy, parent and data-use settings (GDPR rules 5, 8, 11;
 // src/schoolsettings.js). Apps must not offer what is off. Re-read at renewal.
 app.get("/v1/me/school-settings", contextAuth, async (req, res) => {
-  res.set("Cache-Control", "no-store").json({ schools: await settingsForPerson(pool, { personId: req.ctx.sub, groupId: req.ctx.grp }) });
+  // A home account (no school): its own private settings, set by the parent or
+  // by the pupil who signed up alone (GDPR rule 5, src/homeaccounts.js).
+  const kind = (await query(`select kind from "group" where id = $1`, [req.ctx.grp])).rows[0]?.kind;
+  res.set("Cache-Control", "no-store").json({ schools: kind === "home" ? [] : await settingsForPerson(pool, { personId: req.ctx.sub, groupId: req.ctx.grp }),
+    home: kind === "home" ? { pupils: await homeSettings(pool, req.ctx.grp) } : null,
+    // Rule 10: the older-pupil notice and self-managed settings only from Year 9 (or 13+ self sign-up).
+    pupil: { older: await isOlderPupil(pool, req.ctx.sub), older_from_year: OLDER_PUPIL_FROM_YEAR } });
 });
 
 app.get("/v1/me/children", contextAuth, async (req, res) => {
@@ -601,5 +610,6 @@ await signingKey();
 startSweep(pool);
 setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup] sweep:", e.message)), 3600_000).unref();
 startRetentionSweep({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
+startHomeLapseSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));
