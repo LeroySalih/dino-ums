@@ -135,6 +135,10 @@ services:
       # Retention jobs (GDPR rule 13, testbed/ums/src/retentionjobs.js): preview until set to delete.
       UMS_RETENTION_JOBS: ${UMS_RETENTION_JOBS:-preview}
       UMS_PRIVACY_EMAIL: ${UMS_PRIVACY_EMAIL:-privacy@mr-salih.org}
+      # Security (GDPR rules 17 and 24): who gets canary alerts, and the site admin sign-in rules.
+      UMS_ALERT_EMAIL: ${UMS_ALERT_EMAIL:-}
+      UMS_ADMIN_TWO_STEP: ${UMS_ADMIN_TWO_STEP:-off}
+      UMS_ADMIN_SEPARATE_LOGIN: ${UMS_ADMIN_SEPARATE_LOGIN:-off}
     volumes:
       - ums-data:/app/data          # the context-token signing key; backed up nightly
     depends_on:

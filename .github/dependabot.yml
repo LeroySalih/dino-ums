@@ -1,0 +1,21 @@
+# Dependabot (GDPR design rule 17, Dec 20 2026): weekly update PRs for UMS's
+# packages, the Keycloak extension, the Docker images and the GitHub Actions.
+# Secret scanning, push protection and Dependabot alerts are switched on in the
+# repo's Settings, Code security (by Leroy).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories: ["/testbed/ums", "/testbed/ums-mcp", "/testbed/dino-lite"]
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: maven
+    directory: /testbed/keycloak/extension
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+  - package-ecosystem: docker
+    directories: ["/testbed/ums", "/testbed/ums-mcp", "/testbed/keycloak", "/deploy/backup"]
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

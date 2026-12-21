@@ -22,13 +22,35 @@ async function serviceToken() {
   return cached.token;
 }
 
+/**
+ * A plain-words reason when Keycloak's answer is a password policy refusal,
+ * else null. Keycloak names the policy's message key in errorMessage.
+ */
+export function passwordRefusal(text) {
+  let key = "";
+  try { const j = JSON.parse(text); key = String(j?.errorMessage ?? j?.error ?? ""); } catch { return null; }
+  if (key.includes("invalidPasswordPwned")) return "That password has appeared in a data breach somewhere, so it is easy to guess. Please choose a different one.";
+  if (key.includes("invalidPasswordNotUsername") || key.includes("invalidPasswordNotEmail")) return "Your password can't be your username or email.";
+  if (key.includes("invalidPasswordMinLength")) return "Your password needs at least 8 characters.";
+  if (key.startsWith("invalidPassword")) return "That password isn't allowed. Please choose a different one.";
+  return null;
+}
+
 async function call(method, url, body) {
   const res = await fetch(url, {
     method,
     headers: { authorization: `Bearer ${await serviceToken()}`, ...(body ? { "content-type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok && res.status !== 404) throw new Error(`keycloak ${method} ${url}: ${res.status} ${await res.text()}`);
+  if (!res.ok && res.status !== 404) {
+    const text = await res.text();
+    // The realm's password policy refused it (e.g. pwnedPasswords, GDPR rule 17).
+    if (res.status === 400) {
+      const refusal = passwordRefusal(text);
+      if (refusal) throw Object.assign(new Error(refusal), { status: 400, code: "password_refused" });
+    }
+    throw new Error(`keycloak ${method} ${url}: ${res.status} ${text}`);
+  }
   return res;
 }
 
@@ -65,6 +87,20 @@ export async function createUser({ username, email, firstName, lastName, enabled
   });
   if (res.status !== 201) throw new Error(`keycloak create user ${username}: ${res.status}`);
   return res.headers.get("location").split("/").pop();
+}
+
+/** True when the user has a one-time code (OTP) set up. */
+export async function hasOtp(userId) {
+  const res = await call("GET", `${admin}/users/${userId}/credentials`);
+  return res.ok && (await res.json()).some((c) => c.type === "otp");
+}
+
+/** Adds a required action (e.g. CONFIGURE_TOTP) for the user's next sign-in. */
+export async function addRequiredAction(userId, action) {
+  const res = await call("GET", `${admin}/users/${userId}`);
+  const user = await res.json();
+  const actions = [...new Set([...(user.requiredActions ?? []), action])];
+  await call("PUT", `${admin}/users/${userId}`, { requiredActions: actions });
 }
 
 export async function setEnabled(userId, enabled) {
