@@ -16,11 +16,13 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 |---|---|---|---|
 | `GET /health` | none | anyone | `{ ok, schema }`: is UMS up, which migration is live |
 | `GET /.well-known/jwks.json` | none | anyone | Keys to verify context tokens |
-| `GET /v1/me` | KC | anyone signed in | Account status, legal acceptance |
+| `GET /v1/me` | KC | anyone signed in | Account status, legal acceptance, pupil notice |
 | `GET /v1/me/groups` | KC | anyone signed in | Groups to choose from |
 | `POST /v1/context` | KC | anyone signed in | Get a context token |
 | `GET /v1/me/notices` | KC | anyone signed in | Unseen sign-in notices |
 | `POST /v1/me/notices/seen` | KC | anyone signed in | Mark notices seen |
+| `POST /v1/me/pupil-notice/seen` | KC | pupils | The pupil saw the privacy notice (`pupil_notice` in `GET /v1/me` and `POST /v1/context`) |
+| `GET /v1/legal` | none | anyone | Versions and links of the Terms, Privacy Statement and pupil notices |
 | `GET /v1/me/apps` | KC | anyone signed in | Apps this account uses |
 | `GET /v1/me/export` | KC | anyone signed in | The person's own UMS data (JSON) |
 | `GET /v1/me/person` | CTX | anyone | Own name, for "Signed in as" |

@@ -32,6 +32,8 @@
                 </div>
                 <button class="kp-btn kp-primary" type="submit">${msg("doLogIn")}</button>
             </form>
+            <#assign umsHome = (properties.dinoHomeUrl!"https://ums.mr-salih.org")><#if !umsHome?starts_with("http")><#assign umsHome = "https://ums.mr-salih.org"></#if>
+            <p class="kp-hint"><a class="kp-textlink" href="${umsHome?remove_ending("/")}/legal/pupils" target="_blank" rel="noopener">${msg("dinoPupilNotice")}</a></p>
         </div>
         <script type="module" src="${url.resourcesPath}/js/dino-show-password.js"></script>
     </#if>

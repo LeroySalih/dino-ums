@@ -241,8 +241,9 @@ ${installation().selfSignup ? `<p class="kp-lead"><strong>Not with a school?</st
 ${signedIn ? "" : `<a class="kp-btn kp-primary kp-linkbtn" href="/signup/existing${qs(app, returnTo)}">Sign in</a>`}` }, res);
 }
 
-export function messagePage(res, { app, title, text, link, status = 200, signOut = false }) {
-  page({ title, app, status, body: `<p class="kp-lead">${esc(text)}</p>${link ? `<a class="kp-btn kp-primary kp-linkbtn" href="${esc(link.href)}">${esc(link.label)}</a>` : ""}${signOut
+export function messagePage(res, { app, title, text, link, status = 200, signOut = false, pupilNotice = false }) {
+  page({ title, app, status, body: `<p class="kp-lead">${esc(text)}</p>${pupilNotice
+    ? `<p class="kp-hint">Before you start, read <a href="/legal/pupils" target="_blank" rel="noopener">how we look after your data</a>. You will see it again the first time you sign in.</p>` : ""}${link ? `<a class="kp-btn kp-primary kp-linkbtn" href="${esc(link.href)}">${esc(link.label)}</a>` : ""}${signOut
     ? `<p class="kp-hint">Signed in with the wrong account? Sign out, then open the link again.</p><a class="kp-btn kp-secondary kp-linkbtn" href="/account/sign-out">Sign out</a>` : ""}` }, res);
 }
 
@@ -651,7 +652,7 @@ ${cls.join_ask_names ? `<div class="kp-field"><label class="kp-label" for="given
 <span class="kp-hint">Nobody else can have the same one. With a school ID you sign in as ${esc(cls.school_code)}.<em>your ID</em>.</span></div>
 <div class="kp-field"><label class="kp-label" for="pw">Password</label><input class="kp-input" id="pw" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
 <div class="kp-field"><label class="kp-label" for="pw2">Type it again</label><input class="kp-input" id="pw2" name="password2" type="password" required minlength="8" autocomplete="new-password"></div>
-<p class="kp-hint">Your teacher agreed to our <a href="/legal/terms" target="_blank" rel="noopener">Terms</a> for this class. Our <a href="/legal/privacy" target="_blank" rel="noopener">Privacy Statement</a> tells you what we keep about you.</p>
+<p class="kp-hint">Your teacher agreed to our <a href="/legal/terms" target="_blank" rel="noopener">Terms</a> for this class. <a href="/legal/pupils" target="_blank" rel="noopener">How we look after your data</a> tells you what we keep about you, in simple words.</p>
 <button class="kp-btn ${me ? "kp-secondary" : "kp-primary"}" type="submit">Create account and join</button></form>
 ${me ? "" : `<p class="kp-info">Already have an account? <a class="kp-textlink" href="/signup/existing${qs(app, returnTo, { join: cls.join_code })}">Sign in and join</a></p>`}` }, res);
 }
@@ -672,7 +673,7 @@ function classJoinedPage(res, { app, returnTo, joined, login }) {
   const waiting = joined.status !== "active";
   const text = (waiting ? `You've asked to join ${joined.class_name}. Your teacher needs to let you in.` : `You're in ${joined.class_name}.`)
     + (login ? ` Sign in with ${login} and your password.` : "");
-  messagePage(res, { app, title: waiting ? "Almost there" : "You're in", text,
+  messagePage(res, { app, title: waiting ? "Almost there" : "You're in", text, pupilNotice: true,
     link: returnTo ? { href: returnTo, label: "Go to the app" } : null });
 }
 

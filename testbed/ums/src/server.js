@@ -20,6 +20,7 @@ import { classRoutes } from "./classes.js";
 import { invitationRoutes } from "./invitations.js";
 import { isPupilAccount, parentRoutes } from "./parents.js";
 import { acceptanceStatus, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
+import { markPupilNoticeSeen, pupilNoticeRoutes, pupilNoticeStatus } from "./pupilnotice.js";
 import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
 import { schoolAccess, schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
@@ -87,6 +88,8 @@ app.use(checkKeys);
 
 // Home page, Terms and Conditions and Privacy Statement (src/legal.js).
 app.use(legalRoutes);
+// The pupil privacy notice, KS2 and KS3 to KS5 (src/pupilnotice.js).
+app.use(pupilNoticeRoutes);
 
 // Sign-up pages (HTML, docs/design/08-sign-up.md). /join/<code> is the class
 // link teachers share.
@@ -175,7 +178,16 @@ app.get("/.well-known/jwks.json", async (_req, res) => {
 app.get("/v1/me", keycloakAuth, async (req, res) => {
   const a = req.account;
   res.json({ id: a.id, email: a.email, username: a.username, display_name: a.display_name, locale: a.locale, status: a.status, is_platform_admin: a.is_platform_admin,
-    legal: await acceptanceStatus(pool, a.id) });
+    legal: await acceptanceStatus(pool, a.id), pupil_notice: await pupilNoticeStatus(pool, a.id) });
+});
+
+/**
+ * A pupil was shown the pupil privacy notice (pupil_notice in GET /v1/me or
+ * POST /v1/context, while needs_showing). Body: { key_stage, version,
+ * parent_can_see }, as the app showed them; they must be the current ones.
+ */
+app.post("/v1/me/pupil-notice/seen", keycloakAuth, async (req, res) => {
+  res.json(await tx((db) => markPupilNoticeSeen(db, req.account.id, req.body ?? {}, { via: req.app_code })));
 });
 
 /**
@@ -333,8 +345,11 @@ app.post("/v1/context", keycloakAuth, async (req, res) => {
 
   // Tell the person at sign-in about anything done to their account (e.g. a
   // teacher reset their password). The app shows these, then marks them seen.
+  // Pupils: the privacy notice at first sign-in, and again when it changes or a
+  // parent or carer starts or stops seeing their progress (GDPR rule 20).
+  const pupilNotice = await pupilNoticeStatus(pool, req.account.id);
   res.json({ context_token: token, token_type: "Bearer", expires_in: config.contextTokenSeconds,
-    notices: await unseenNotices(pool, req.account.id) });
+    notices: await unseenNotices(pool, req.account.id), ...(pupilNotice.applies ? { pupil_notice: pupilNotice } : {}) });
 });
 
 // --- reads with a context token -------------------------------------------

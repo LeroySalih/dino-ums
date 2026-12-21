@@ -12,6 +12,7 @@ if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Er
 const { pool } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
 const { web } = await import("../src/web.js");
+const pn = await import("../src/pupilnotice.js");
 const { siteAdmin } = await import("../src/siteadmin.js");
 const { createWebSession } = await import("../src/websession.js");
 const { activeItem, statusBadges } = await import("../src/adminshell.js");
@@ -73,6 +74,8 @@ test("the left menu lists only what each person may open", async () => {
   assert.doesNotMatch(teacherMenu, /My schools/, "teachers aren't school admins");
   assert.match(teacherMenu, /Pupils waiting to join/);
 
+  // (A pupil sees the privacy notice first; seen here so /account opens.)
+  await pn.markPupilNoticeSeen(pool, t.people.pupil.account.id, await pn.pupilNoticeStatus(pool, t.people.pupil.account.id));
   const pupilMenu = menuOf(await (await get("/account", await session(t.people.pupil.account))).text());
   assert.doesNotMatch(pupilMenu, /My schools|Pupils waiting to join|Site admin/);
   assert.match(pupilMenu, /My account/);
