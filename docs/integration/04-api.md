@@ -26,6 +26,10 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/classes` | CTX | teachers, pupils | Classes, join codes, `licensed` |
 | `GET /v1/me/licensed-classes` | CTX | staff | The school's class choice for an app |
 | `GET /v1/me/children` | CTX | guardians | Their children and classes |
+| `GET /v1/me/school-settings` | CTX | anyone | The school's privacy, parent and data-use settings |
+| `POST /v1/persons/{id}/parent-code` | CTX | school admin, the pupil's teacher | A single-use code for the pupil's parent (shown once) |
+| `POST /v1/me/parent-links` | KC | adults | A parent uses the school's code (UMS's own page `/account/link-child` does the same) |
+| `GET /v1/me/access` | CTX | anyone | What this person may do to pupils' fields through your app |
 | `GET /v1/me/entitlements` | CTX | anyone | Plan and features for this person |
 | `GET /v1/groups/{grp}/entitlements` | CTX | anyone in the group | Plan and features for the group |
 | `GET /v1/classes/{id}/members` | CTX | class teacher, school admin | Roster |
@@ -36,6 +40,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `POST /v1/classes/{id}/pupils` | CTX | class teacher, school admin | Make PIN-card pupils |
 | `POST /v1/persons/{id}/password` | CTX | a teacher of the pupil, school admin | Temporary password for a pupil |
 | `POST /v1/persons/{id}/pin` | CTX | a teacher of the pupil, school admin | New PIN for a PIN pupil |
+| `PUT /v1/persons/{id}/fields/{field}` | CTX | whoever the school's access rules allow | Set a pupil field UMS keeps (e.g. `learning_support_plan`) |
 | `POST /v1/me/exports` | CTX | teacher | Email the teacher a link to their classes' UMS export |
 
 Not for apps (UMS's own pages do these; link a school admin to
@@ -119,6 +124,36 @@ In memory only, for the "Signed in as" line.
 
 `chosen: false` = every class covered. `limit` = the plan's cap across the school (`null` = no cap).
 
+### `GET /v1/me/school-settings`
+
+The settings of the schools this person belongs to in the token's group (for a parent, their
+children's schools). Only the school changes them, in UMS.
+
+```json
+{ "schools": [ { "school_id": "…",
+  "pupils": { "leaderboards": false, "rankings": false, "sharing": false },
+  "parents": { "access": true, "averages": { "on": false, "min_group": 10, "average_only": true } },
+  "data_use": { "anonymised": true, "identifiable": false },
+  "join": { "names": false, "email": false } } ],
+  "home": null,
+  "pupil": { "older": false, "older_from_year": 9 } }
+```
+
+- `pupils`: leaderboards, rankings and showing a pupil's work to other pupils. All start
+  `false`. Don't offer a feature that is `false`, and don't give pupils a switch for it.
+- `parents.access: false`: show parents nothing from that school (UMS already leaves those
+  children out of `/v1/me/children` and the token).
+- `parents.averages`: show parents a class or school average only when `on`, only for groups
+  of `min_group` or more pupils, and only the average (no rankings, highest or lowest).
+- `data_use`: use the school's data anonymised and combined only while `anonymised` is true;
+  anything that names the school only while `identifiable` is true.
+- `join`: whether the school's class joins ask for names, and offer email sign-in (both off to start).
+- `home`: for a home account (no school), `{ "pupils": { leaderboards, rankings, sharing } }`, set
+  by the parent or by the pupil who signed up alone; all `false` to start. `schools` is then `[]`.
+- `pupil.older`: show the older-pupil notice, and any setting a pupil may change themselves, only
+  when `true` (school pupils from Year 9; UMS holds no ages).
+- Re-read at each renewal. Don't store it.
+
 ### `GET /v1/me/children` (guardians)
 
 ```json
@@ -190,6 +225,49 @@ Every join waits for a teacher: there is no automatic entry.
 ```
 
 Drop `email` and `username` on arrival. `pupil_code` (the school's own pupil id) is for staff screens only.
+
+**Pupil data access rules** (being switched on one school at a time). The response also has
+`"access_rules": "off" | "shadow" | "on"`. Once a school is `on`, each pupil row has only what the
+school's rules allow the signed-in person, and what the school approved for your app:
+
+- A field they may not see has the value `"restricted"` and is listed in the row's `restricted`
+  array. It looks the same whether the real value is empty or not. Show it as withheld; never
+  treat the word as a real value.
+- By default everyone gets only a first name and `family_initial` (e.g. `"E"`), and teachers also
+  get `username` for their own classes' pupils; `family_name`, `email` and `pupil_code` come back
+  `"restricted"` unless the school adds a rule.
+  Show pupils as "Ali E." in class lists.
+- Pupils they can't reach at all are left out.
+- If UMS can't check the rules it refuses with `503 access_check_failed` rather than send data.
+
+Once on, rows also carry the fields UMS keeps that today's roster doesn't, such as
+`learning_support_plan` (On Learning Support Plan: `true`, `false` or `null`). It is in the
+**sensitive** group, encrypted in UMS, and by default only school admins may see or set it, through an
+app the school approved for the sensitive group. Everyone else gets `"restricted"`.
+
+### `PUT /v1/persons/{id}/fields/{field}`
+
+Body `{ "value": true }` (`null` clears it). Allowed only when the pupil's school is on and the rules
+let the signed-in person, through your app, create (no value yet), update or delete it.
+`200 { "person_id": "…", "field": "learning_support_plan", "action": "create", "value": true }`.
+Never store or log the value.
+
+### `GET /v1/me/access`
+
+```json
+{ "app": "dino",
+  "schools": [ { "school_id": "…", "mode": "on",
+                 "rules": [ { "role": "teacher", "reach": "own_classes", "field_group": "basic",
+                              "fields": ["family_initial", "given_name"],
+                              "actions": ["read"] },
+                            { "role": "teacher", "reach": "own_classes", "field_group": "sign_in",
+                              "fields": ["username"],
+                              "actions": ["read"] } ] } ] }
+```
+
+The rules that apply to the signed-in person through your app, already cut down to what the
+school approved for it. `reach` is `own_classes` (pupils in the person's classes) or `school`.
+For debugging and for hiding buttons; UMS checks again on every call.
 
 ### `POST /v1/classes/{id}/pupils` (PIN-card pupils)
 

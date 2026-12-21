@@ -34,8 +34,7 @@ create table account (
   email            citext unique,            -- null for username+PIN pupils
   username         citext unique,            -- set for teacher-made pupil logins
   display_name     text,                     -- the account's own default name
-  birth_year_month date,                     -- first of month; only for self-signup age gate
-  country_code     char(2),                  -- ISO 3166-1, drives the age gate
+  country_code     char(2),                  -- ISO 3166-1
   locale           text not null default 'en',
   status           text not null default 'active'
                    check (status in ('active','pending_consent','suspended','deleted')),
@@ -47,7 +46,10 @@ create table account (
 
 - Names that schools see live on `person`, not here, so each group controls
   its own record and deleting a group's data does not touch other groups.
-- `birth_year_month` is kept only as precise as the age gate needs.
+- **No birth year, month or date of birth** (GDPR design rule 2, Leroy, Dec 20
+  2026; migration 025 dropped `birth_year_month`). Apps ask for a year group
+  instead. A self sign-up age check (where an installation allows it, see
+  13-installations.md) checks an age without storing it.
 
 ### person
 
@@ -183,6 +185,35 @@ create table school_sign_in_method (
 
 ## 3. Roles inside a school
 
+### school_role
+
+```sql
+create table school_role (
+  school_id   uuid not null references school(id) on delete cascade,
+  role        text not null check (role in ('school_admin','teacher','technician','librarian','pupil')
+                                   or role ~ '^custom_[a-z0-9_]{1,40}$'),
+  label       text,          -- the school's own name; null = the standard name
+  archived_at timestamptz,
+  added_at    timestamptz not null default now(),
+  primary key (school_id, role)
+);
+```
+
+The roles each school has (Leroy, Dec 14-15 2026; migration 023, `src/schoolroles.js`). A new
+school starts with the five standard roles. At school level (site admin Roles tab, the school
+admin's school page, or the connector) a role can be:
+
+- **added**: a role of the school's own, key `custom_<name>`, a staff role with no classes;
+  its token cap is `{ r: key, school, name }`;
+- **renamed**: `label` changes, the key (and the token's `r`) never does;
+- **archived**: every live membership in that role at the school ends, those people leave the
+  classes it gave them, and open invitations for it are withdrawn. `school_admin` can't be
+  archived, and roles are never deleted;
+- **restored**: in use again, given back to no one.
+
+Triggers refuse a live membership or an invitation in a role the school doesn't use.
+`school_role_label(school_id, role)` gives the name to show.
+
 ### membership
 
 ```sql
@@ -190,7 +221,7 @@ create table membership (
   id           uuid primary key,
   person_id    uuid not null references person(id),
   school_id    uuid not null references school(id),
-  role         text not null check (role in ('school_admin','teacher','technician','pupil')),
+  role         text not null check (role in ('school_admin','teacher','technician','librarian','pupil')),
   status       text not null default 'pending'
                check (status in ('pending','invited','active','suspended','left','rejected')),
   year_group   smallint,                       -- pupils only
@@ -283,7 +314,7 @@ create table invitation (
   school_id     uuid references school(id),
   class_id      uuid references class(id),
   pupil_person_id uuid references person(id),  -- for guardian invitations
-  role          text not null check (role in ('school_admin','teacher','technician','pupil','guardian','group_admin')),
+  role          text not null check (role in ('school_admin','teacher','technician','librarian','pupil','guardian','group_admin')),
   email         citext not null,
   token_hash    text unique not null,
   invited_by    uuid not null references person(id),
@@ -323,6 +354,10 @@ apps get a `class.transferred` webhook with `person_map` to re-key that class's
 history. (Open question 1 asks whether that second case is worth supporting.)
 
 ## 4. Pupil self-signup and consent
+
+> Not built. Whether an installation allows self sign-up at all, and from what
+> age, is now an installation switch (13-installations.md), not a row per
+> country. The table below was made in migration 007 and is unused.
 
 ### country_consent_rule
 

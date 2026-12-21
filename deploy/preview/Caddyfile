@@ -1,0 +1,42 @@
+# The UMS preview's one hostname (deploy/preview.compose.yml). Plain HTTP on :8080: the Cloudflare
+# tunnel ends TLS and sends X-Forwarded-Proto/For, which Caddy passes on to Keycloak and UMS.
+{
+	auto_https off
+	admin off
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+:8080 {
+	encode zstd gzip
+	header -Server
+
+	# Keycloak (its own, made-up preview realm): sign-in pages, OIDC and its admin console.
+	@keycloak path /auth /auth/*
+	handle @keycloak {
+		reverse_proxy keycloak:8080
+	}
+
+	# Mailpit: every email the preview sends.
+	@mail path /mail /mail/*
+	handle @mail {
+		reverse_proxy mailpit:8025
+	}
+
+	# The Claude admin connector (MCP) and its OAuth metadata, as on live.
+	@mcp path /mcp /mcp/* /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/*
+	handle @mcp {
+		reverse_proxy ums-mcp:4100
+	}
+
+	# DINO-lite, the stand-in app, under /dino (it adds the prefix to its own links).
+	handle_path /dino/* {
+		reverse_proxy dino-lite:3000
+	}
+	redir /dino /dino/
+
+	handle {
+		reverse_proxy ums:4000
+	}
+}

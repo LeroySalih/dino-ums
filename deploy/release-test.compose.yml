@@ -1,0 +1,13 @@
+# Laid over docker-compose.yml by scripts/release-test.sh: the same live services, built from this
+# commit, but tagged :release-test so a release test never replaces the images live UMS runs.
+# The release test runs as its own compose project (ums-release-test) with made-up secrets and
+# starts only postgres, keycloak, ums and ums-mcp (no Caddy, no published ports, no backups).
+services:
+  keycloak:
+    image: dino-ums/keycloak:release-test
+  ums:
+    image: dino-ums/ums:release-test
+  ums-mcp:
+    image: dino-ums/ums-mcp:release-test
+  backup:
+    image: dino-ums/backup:release-test
