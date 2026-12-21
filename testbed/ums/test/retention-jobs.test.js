@@ -1,5 +1,5 @@
 // GDPR day 5: every retention period (src/retentionjobs.js), the apps'
-// archived and removed feed (migration 027, src/changes.js) and one person's
+// archived and removed feed (migration 034, src/changes.js) and one person's
 // rights requests (src/rights.js). Against a throwaway *_test database.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -239,29 +239,30 @@ test("site admins' logins are never flagged as inactive", async () => {
   await pool.query(`update account set is_platform_admin = false, last_login_at = now() where id = $1`, [a.id]);
 });
 
-test("agreements and accepted terms outlive the school and login, then go 6 years after they end; old billing goes", async () => {
-  const t = await school();
-  const ag = (await one(`insert into school_agreement (group_id, version, method, signer_name, signer_role) values ($1,'v1','recorded','X Y','Head') returning id`, [t.groupId])).id;
-  await pool.query(`insert into legal_acceptance (account_id, document, version, context) values ($1,'terms','v1','school_invitation')`, [t.admin.accountId]);
-  await tx((db) => deleteGroupsAndAccounts(db, [t.groupId], [t.admin.accountId]));
-  const kept = await one(`select group_id, group_ref, ended_at from school_agreement where id = $1`, [ag]);
-  assert.equal(kept.group_id, null);
-  assert.equal(kept.group_ref, t.groupId);
-  assert.ok(kept.ended_at, "ended when the school went");
-  const acc = await one(`select account_id, ended_at from legal_acceptance where account_ref = $1`, [t.admin.accountId]);
-  assert.equal(acc.account_id, null);
-  assert.ok(acc.ended_at);
-
+test("old billing goes after 6 years; the Retention plan also counts records and home accounts run elsewhere", async () => {
   const pe = `rj-${uniq()}`;
   await pool.query(`insert into paddle_event (event_id, event_type, received_at, outcome) values ($1,'x', now() - interval '6 years 1 day','applied'), ($2,'x', now(),'applied')`, [pe, `${pe}-new`]);
-  await rj.runJobs({ tx, mode: "delete", deleteLogin, mail });
-  assert.ok(await one(`select 1 from school_agreement where id = $1`, [ag]), "kept within 6 years");
+  const r = await rj.runJobs({ tx, mode: "delete", deleteLogin, mail });
   assert.ok(!(await one(`select 1 from paddle_event where event_id = $1`, [pe])));
   assert.ok(await one(`select 1 from paddle_event where event_id = $1`, [`${pe}-new`]));
+  assert.ok(job(r.plan, "agreements").note.includes("records.js"));
+  assert.ok(job(r.plan, "home_data").note.includes("UMS_HOME_LAPSE_JOBS"));
+});
 
-  await rj.runJobs({ tx, now: new Date(Date.now() + (6 * 366 + 1) * 86400_000), mode: "delete", deleteLogin, mail });
-  assert.ok(!(await one(`select 1 from school_agreement where id = $1`, [ag])));
-  assert.ok(!(await one(`select 1 from legal_acceptance where account_ref = $1`, [t.admin.accountId])));
+test("inactive login in a home account: the parent who set it up is emailed", async () => {
+  const g = (await one(`insert into "group" (kind, name, country_code) values ('home',$1,'SA') returning id`, [`Rj home ${uniq()}`])).id;
+  const parent = await acct({});
+  const pp = (await one(`insert into person (account_id, group_id, given_name) values ($1,$2,'Pam') returning id`, [parent.id, g])).id;
+  await pool.query(`insert into group_role (person_id, role) values ($1,'owner')`, [pp]);
+  const child = await acct({ email: false, lastLogin: new Date(Date.now() - 800 * 86400_000) });
+  await pool.query(`insert into person (account_id, group_id, given_name) values ($1,$2,'Kit')`, [child.id, g]);
+  const parentEmail = (await one(`select email from account where id = $1`, [parent.id])).email;
+  mailbox.length = 0;
+  await rj.runJobs({ tx, mode: "delete", deleteLogin, mail });
+  const sent = mailbox.filter((m) => m.to === parentEmail);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /home account/);
+  assert.doesNotMatch(sent[0].text, /Kit/);
 });
 
 // --- rights requests -------------------------------------------------------------

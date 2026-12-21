@@ -27,6 +27,9 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/classes` | CTX | teachers, pupils | Classes, join codes, `licensed` |
 | `GET /v1/me/licensed-classes` | CTX | staff | The school's class choice for an app |
 | `GET /v1/me/children` | CTX | guardians | Their children and classes |
+| `GET /v1/me/school-settings` | CTX | anyone | The school's privacy, parent and data-use settings |
+| `POST /v1/persons/{id}/parent-code` | CTX | school admin, the pupil's teacher | A single-use code for the pupil's parent (shown once) |
+| `POST /v1/me/parent-links` | KC | adults | A parent uses the school's code (UMS's own page `/account/link-child` does the same) |
 | `GET /v1/me/access` | CTX | anyone | What this person may do to pupils' fields through your app |
 | `GET /v1/me/entitlements` | CTX | anyone | Plan and features for this person |
 | `GET /v1/groups/{grp}/entitlements` | CTX | anyone in the group | Plan and features for the group |
@@ -122,6 +125,36 @@ In memory only, for the "Signed in as" line.
 ```
 
 `chosen: false` = every class covered. `limit` = the plan's cap across the school (`null` = no cap).
+
+### `GET /v1/me/school-settings`
+
+The settings of the schools this person belongs to in the token's group (for a parent, their
+children's schools). Only the school changes them, in UMS.
+
+```json
+{ "schools": [ { "school_id": "…",
+  "pupils": { "leaderboards": false, "rankings": false, "sharing": false },
+  "parents": { "access": true, "averages": { "on": false, "min_group": 10, "average_only": true } },
+  "data_use": { "anonymised": true, "identifiable": false },
+  "join": { "names": false, "email": false } } ],
+  "home": null,
+  "pupil": { "older": false, "older_from_year": 9 } }
+```
+
+- `pupils`: leaderboards, rankings and showing a pupil's work to other pupils. All start
+  `false`. Don't offer a feature that is `false`, and don't give pupils a switch for it.
+- `parents.access: false`: show parents nothing from that school (UMS already leaves those
+  children out of `/v1/me/children` and the token).
+- `parents.averages`: show parents a class or school average only when `on`, only for groups
+  of `min_group` or more pupils, and only the average (no rankings, highest or lowest).
+- `data_use`: use the school's data anonymised and combined only while `anonymised` is true;
+  anything that names the school only while `identifiable` is true.
+- `join`: whether the school's class joins ask for names, and offer email sign-in (both off to start).
+- `home`: for a home account (no school), `{ "pupils": { leaderboards, rankings, sharing } }`, set
+  by the parent or by the pupil who signed up alone; all `false` to start. `schools` is then `[]`.
+- `pupil.older`: show the older-pupil notice, and any setting a pupil may change themselves, only
+  when `true` (school pupils from Year 9; UMS holds no ages).
+- Re-read at each renewal. Don't store it.
 
 ### `GET /v1/me/children` (guardians)
 

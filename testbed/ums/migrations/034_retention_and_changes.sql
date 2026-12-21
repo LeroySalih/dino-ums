@@ -1,5 +1,5 @@
 -- GDPR day 5 (Leroy, Dec 20 2026; design rules 13, 21 and 25):
--- docs/design/14-retention-and-rights.md.
+-- docs/design/17-retention-and-rights.md.
 --
 -- 1. account_change: the feed apps read to archive or delete their own copy
 --    of a person when UMS archives or removes them (GET /v1/apps/changes).
@@ -8,9 +8,8 @@
 -- 2. inactive_account_flag: accounts with no sign-in for 2 years, flagged to
 --    the school admin and deleted 90 days later unless they sign in.
 -- 3. retention_run: one row per retention sweep (counts only).
--- 4. Agreement and acceptance records outlive the school or login they
---    belong to, for 6 years after they end (rule 25), instead of going with
---    the group or account.
+-- Agreement and acceptance records (rule 25) are kept and deleted by
+-- migration 032 and src/records.js (GDPR day 6), not here.
 
 -- 1. The feed -----------------------------------------------------------------
 
@@ -110,47 +109,3 @@ create table retention_run (
   mode      text not null check (mode in ('preview','delete')),
   results   jsonb not null                  -- per job: counts only
 );
-
--- 4. Records kept after what they belong to has gone ---------------------------
-
--- A school's data agreement stays 6 years after it ends, even once the school's
--- group is deleted (12 months after the end). group_ref keeps the old id.
-alter table school_agreement add column group_ref uuid;
-update school_agreement set group_ref = group_id;
-alter table school_agreement alter column group_ref set not null;
-alter table school_agreement alter column group_id drop not null;
-
--- A teacher's acceptance of the terms likewise outlives their login.
-alter table legal_acceptance add column account_ref uuid;
-update legal_acceptance set account_ref = account_id;
-alter table legal_acceptance alter column account_ref set not null;
-alter table legal_acceptance add column ended_at timestamptz;   -- when the login was deleted
-alter table legal_acceptance alter column account_id drop not null;
-alter table legal_acceptance drop constraint legal_acceptance_account_id_fkey;
-alter table legal_acceptance add constraint legal_acceptance_account_id_fkey
-  foreign key (account_id) references account(id) on delete set null;
-
-create function school_agreement_group_ref() returns trigger language plpgsql as $$
-begin
-  new.group_ref := coalesce(new.group_ref, new.group_id);
-  return new;
-end $$;
-create trigger school_agreement_group_ref before insert on school_agreement
-  for each row execute function school_agreement_group_ref();
-
-create function legal_acceptance_account_ref() returns trigger language plpgsql as $$
-begin
-  new.account_ref := coalesce(new.account_ref, new.account_id);
-  return new;
-end $$;
-create trigger legal_acceptance_account_ref before insert on legal_acceptance
-  for each row execute function legal_acceptance_account_ref();
-
--- When a login is deleted its acceptances stay, marked with when it went.
-create function legal_acceptance_login_gone() returns trigger language plpgsql as $$
-begin
-  update legal_acceptance set ended_at = now() where account_id = old.id and ended_at is null;
-  return old;
-end $$;
-create trigger account_legal_acceptance_ended before delete on account
-  for each row execute function legal_acceptance_login_gone();

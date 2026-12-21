@@ -1,5 +1,5 @@
 // One person's rights requests (GDPR rule 21, Leroy, Dec 20 2026;
-// docs/design/14-retention-and-rights.md). A school pupil asks through their
+// docs/design/17-retention-and-rights.md). A school pupil asks through their
 // school; anyone else writes to privacy@mr-salih.org. The site admin then:
 //
 //   find     /admin/people (first name, email or username, id)

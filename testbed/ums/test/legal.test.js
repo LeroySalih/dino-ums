@@ -67,20 +67,23 @@ test("invited teacher sign-up records the ticked versions; a new version needs a
   assert.equal(st.needs_acceptance, false);
   assert.equal(st.terms.accepted_version, versions.terms);
 
+  // Records can't be edited or deleted (rule 25, migration 032).
+  await assert.rejects(pool.query(`delete from legal_acceptance where account_id = $1 and document = 'terms'`, [r.account_id]), /kept until 6 years/);
+  await assert.rejects(pool.query(`update legal_acceptance set version = 'x' where account_id = $1`, [r.account_id]), /cannot be edited/);
+
   // An old version on record: the teacher must accept again.
-  await pool.query(`delete from legal_acceptance where account_id = $1 and document = 'terms'`, [r.account_id]);
-  await tx((db) => lg.recordAcceptance(db, { accountId: r.account_id, versions: { terms: "old-1" }, context: "teacher_signup" }));
-  st = await lg.acceptanceStatus(pool, r.account_id);
+  const old = await invitedSignup({ legal_versions: { terms: "old-1", privacy: versions.privacy } });
+  st = await lg.acceptanceStatus(pool, old.account_id);
   assert.equal(st.needs_acceptance, true);
 
   // Accepting the same version twice keeps one row.
-  await tx((db) => lg.recordAcceptance(db, { accountId: r.account_id, versions, context: "app_prompt" }));
-  await tx((db) => lg.recordAcceptance(db, { accountId: r.account_id, versions, context: "app_prompt" }));
-  const count = (await pool.query(`select count(*)::int n from legal_acceptance where account_id = $1 and version = $2 and document = 'terms'`, [r.account_id, versions.terms])).rows[0].n;
+  await tx((db) => lg.recordAcceptance(db, { accountId: old.account_id, versions, context: "app_prompt" }));
+  await tx((db) => lg.recordAcceptance(db, { accountId: old.account_id, versions, context: "app_prompt" }));
+  const count = (await pool.query(`select count(*)::int n from legal_acceptance where account_id = $1 and version = $2 and document = 'terms'`, [old.account_id, versions.terms])).rows[0].n;
   assert.equal(count, 1);
-  assert.equal((await lg.acceptanceStatus(pool, r.account_id)).needs_acceptance, false);
-  const audits = (await pool.query(`select count(*)::int n from audit_log where target_id = $1 and action = 'legal.accept'`, [r.account_id])).rows[0].n;
-  assert.equal(audits, 3);
+  assert.equal((await lg.acceptanceStatus(pool, old.account_id)).needs_acceptance, false);
+  const audits = (await pool.query(`select count(*)::int n from audit_log where target_id = $1 and action = 'legal.accept'`, [old.account_id])).rows[0].n;
+  assert.equal(audits, 2);
 });
 
 test("a sign-up with no ticked box records nothing", async () => {

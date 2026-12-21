@@ -93,6 +93,9 @@ export const config = {
   },
   // Where people send privacy requests and concerns (GDPR rule 21; /concern).
   privacyEmail: env("UMS_PRIVACY_EMAIL", "privacy@mr-salih.org"),
+  // Home accounts 90 days after a paid plan lapses (src/homeaccounts.js):
+  // "preview" (default) only reports, "on" emails the parent and deletes, "off" stops it.
+  homeLapseJobs: ["off", "preview", "on"].includes(env("UMS_HOME_LAPSE_JOBS", "preview")) ? env("UMS_HOME_LAPSE_JOBS", "preview") : "preview",
   // UMS's own signed-in pages (/account, /school/...).
   web: { sessionHours: Number(env("UMS_WEB_SESSION_HOURS", 8)) },
   // Keycloak client id -> UMS app code, for clients allowed to get context tokens.

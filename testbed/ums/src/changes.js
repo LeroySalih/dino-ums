@@ -5,7 +5,7 @@
 //   GET /v1/apps/changes?after=<last id>&limit=500
 //
 // with an app token: a Keycloak client-credentials token for the app's own
-// client (service account on). The rows come from triggers (migration 027) and
+// client (service account on). The rows come from triggers (migration 034) and
 // hold ids only: person_id, group_id, school_id, role, change and reason.
 //
 //   archived  the person can no longer use the app at that school (left it, the

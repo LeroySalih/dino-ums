@@ -26,6 +26,7 @@
 import express from "express";
 import { pool } from "./db.js";
 import { describe, installation } from "./installation.js";
+import { pickReport } from "./selfsignup.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
 import { adminOp, WEB_VIA } from "./admin.js";
@@ -35,6 +36,7 @@ import { isPlaceholderVersion } from "./agreements.js";
 import { isSchoolOpen } from "./pilot.js";
 import { joinUrl } from "./classes.js";
 import { isRoleKey, previewLines } from "./schoolroles.js";
+import { SETTINGS } from "./schoolsettings.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -241,7 +243,7 @@ ${schools.map((s) => `<tr${s.status === "archived" ? ` class="sa-archived"` : ""
 // The school page is in tabs (Leroy, Dec 6 2026): ?tab=<key>. Each tab is its
 // own page load, so it works without scripts and each change comes back to it.
 const TABS = [
-  ["school", "School"], ["agreement", "Data agreement"], ["licences", "Licences"], ["apps", "Apps"],
+  ["school", "School"], ["agreement", "Data agreement"], ["settings", "Settings and breach contact"], ["licences", "Licences"], ["apps", "Apps"],
   ["roles", "Roles"], ["staff", "Staff invitations"], ["classes", "Classes"], ["users", "Users"], ["members", "Class membership"],
 ];
 const TAB_KEYS = new Set(TABS.map(([k]) => k));
@@ -311,6 +313,22 @@ ${body}
 }));
 
 const TAB_BODY = {
+  // GDPR day 3 (src/schoolsettings.js): read-only here, because only the school changes these.
+  settings: async ({ req, r }) => {
+    const b = (await op(req, "admin.read.breach_contact", { params: { id: r.school.id } })).breach_contact;
+    const v = r.settings;
+    const parts = [["pupils", "Pupils"], ["parents", "Parents"], ["data_use", "Data use"]];
+    return `<h2>Settings</h2>
+<p>The school's admins set these on their school page. Site admins can't change them.</p>
+${facts(parts.map(([p, label]) => [label, SETTINGS.filter((x) => x.part === p).map((x) => `${esc(x.label)}: <strong>${v[x.key] ? "on" : "off"}</strong>`).join("<br>")]))}
+<h2>Breach contact</h2>
+<p>Who to tell within 24 hours if this school's data is in a breach.</p>
+${facts([["Contact", b.contact === "person" ? esc(b.people[0]?.name ?? "") : `School admins${b.people.length ? `: ${esc(b.people.map((p) => p.name).join(", "))}` : " (<strong>none yet</strong>)"}`],
+  ...(b.chosen_has_left ? [["Note", "<strong>The chosen person has left; the school admins are the contact.</strong>"]] : []),
+  ["Email to", b.recipients.length ? b.recipients.map((x) => `<a href="mailto:${esc(x.email)}">${esc(x.email)}</a>`).join(", ") : "<strong>no address</strong>"],
+  ["Alert by", b.method === "email_and_phone" ? `Email and a phone call to ${esc(b.phone)}` : "Email"]])}`;
+  },
+
   school: ({ s, base, csrf }) => {
     const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
     return `<h2>Verification</h2>
@@ -1046,6 +1064,11 @@ siteAdmin.post("/admin/schools/:id/invitations/:inv/revoke", handle(async (req, 
 
 // --- approved apps --------------------------------------------------------------
 
+/** Rule 7: free or paid pupil sign-up for an app (paid = bought by a parent or the school). */
+const pupilSignupField = (key, value) => `<fieldset class="kp-field"><legend class="kp-label">Pupil sign-up</legend>
+${[["free", "Free for pupils"], ["paid", "Paid: bought by a parent or the school, never by a pupil"]].map(([v, t]) => `<label class="kp-check"><input type="radio" name="pupil_signup" value="${v}" id="ps-${esc(key)}-${v}"${value === v ? " checked" : ""}><span>${t}</span></label>`).join("")}
+</fieldset>`;
+
 siteAdmin.get("/admin/apps", handle(async (req, res) => {
   const { apps } = await op(req, "admin.read.apps");
   const csrf = csrfField(req);
@@ -1057,8 +1080,10 @@ ${apps.map((a) => `<section class="sa-app"><h2>${esc(a.name)} <span class="lg-sm
 <p>${a.approved ? "<strong>Approved</strong>" : "Not approved"} · ${a.data_mode === "school_agreement" ? "keeps personal data under a school agreement" : "keeps no personal data"} · ${esc(a.status)} · switched on at ${a.schools_on} school${a.schools_on === 1 ? "" : "s"}</p>
 ${a.data_mode === "school_agreement" ? `<form class="kp-form" method="post" action="/admin/apps/${encodeURIComponent(a.code)}">${csrf}
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"${a.approved ? " checked" : ""}><span>Approved for schools</span></label>
+${installation().selfSignup ? `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="self_signup" value="yes"${a.self_signup ? " checked" : ""}><span>Takes pupils who signed up on their own (no school)</span></label>` : ""}
 <div class="kp-field"><label class="kp-label" for="purpose-${esc(a.code)}">Purpose</label><textarea class="kp-input" id="purpose-${esc(a.code)}" name="purpose" maxlength="500" rows="2">${esc(a.purpose ?? "")}</textarea></div>
 <div class="kp-field"><label class="kp-label" for="data-${esc(a.code)}">Data used</label><textarea class="kp-input" id="data-${esc(a.code)}" name="data_used" maxlength="1000" rows="3">${esc(a.data_used ?? "")}</textarea></div>
+${pupilSignupField(a.code, a.pupil_signup)}
 <details><summary>Sign-in settings</summary>
 <div class="kp-field"><label class="kp-label" for="client-${esc(a.code)}">Keycloak client id</label><input class="kp-input" id="client-${esc(a.code)}" name="keycloak_client_id" maxlength="80" value="${esc(a.keycloak_client_id ?? "")}"></div>
 <div class="kp-field"><label class="kp-label" for="urls-${esc(a.code)}">Addresses UMS may send people back to after sign-up (one per line)</label><textarea class="kp-input" id="urls-${esc(a.code)}" name="return_urls" rows="2">${esc((a.return_urls ?? []).join("\n"))}</textarea></div>
@@ -1074,6 +1099,7 @@ ${a.data_mode === "school_agreement" ? `<form class="kp-form" method="post" acti
 <div class="kp-field"><label class="kp-label" for="new-url">The app's address (UMS sends people back here after sign-up)</label><input class="kp-input" id="new-url" name="return_url" type="url" maxlength="200" placeholder="https://app.mr-salih.org/"></div>
 <div class="kp-field"><label class="kp-label" for="new-purpose">Purpose</label><textarea class="kp-input" id="new-purpose" name="purpose" maxlength="500" rows="2"></textarea></div>
 <div class="kp-field"><label class="kp-label" for="new-data">Data used</label><textarea class="kp-input" id="new-data" name="data_used" maxlength="1000" rows="3"></textarea></div>
+${pupilSignupField("new", "free")}
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"><span>Approved for schools (needs purpose and data used)</span></label>
 <button class="kp-btn kp-primary" type="submit">Add the app</button></form></section>` });
 }));
@@ -1082,7 +1108,7 @@ siteAdmin.post("/admin/apps", handle(async (req, res) => {
   const b = req.body ?? {};
   try {
     await op(req, "admin.app.create", { body: { code: b.code, name: b.name, keycloak_client_id: b.keycloak_client_id, return_url: b.return_url,
-      purpose: b.purpose, data_used: b.data_used, approved: b.approved === "yes" } });
+      purpose: b.purpose, data_used: b.data_used, approved: b.approved === "yes", pupil_signup: b.pupil_signup } });
   } catch (e) {
     if (e.status && e.status < 500) return problem(res, { status: e.status, text: e.message, back: "/admin/apps#add" });
     throw e;
@@ -1096,6 +1122,8 @@ siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
   if (cur?.approved && !approved && confirmFirst(req, res, { title: "Take the app off the approved list?", back: "/admin/apps", button: "Take it off",
     lines: [`Schools can no longer switch on ${cur.name}.`] })) return;
   const body = { approved, purpose: req.body.purpose ?? "", data_used: req.body.data_used ?? "" };
+  if (installation().selfSignup) body.self_signup = req.body.self_signup === "yes";
+  if (typeof req.body.pupil_signup === "string") body.pupil_signup = req.body.pupil_signup;
   if (typeof req.body.keycloak_client_id === "string") body.keycloak_client_id = req.body.keycloak_client_id;
   if (typeof req.body.return_urls === "string") body.return_urls = req.body.return_urls.split(/\s+/).filter(Boolean);
   try {
@@ -1262,6 +1290,7 @@ ${r.recent_runs.map((x) => `<tr><td>${when(x.ran_at)}</td><td>${esc(x.mode)}</td
 // in the server's deploy/.env, per country, not from a page.
 siteAdmin.get("/admin/installation", handle(async (_req, res) => {
   const inst = installation();
+  const report = inst.schoolPickList ? await pickReport(pool) : null;
   page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
 <p>UMS runs once per country. Where a company-wide GDPR rule clashes with a country's installation, it is switched on or off here for the whole installation, never per school.
 These are set in the server's settings file (<code>deploy/.env</code>), so changing one is a redeploy.</p>
@@ -1269,7 +1298,12 @@ ${facts([["Installation", esc(inst.name === "uk" ? "United Kingdom (uk)" : inst.
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Switch</th><th scope="col">Here</th><th scope="col">GDPR rule</th><th scope="col">Setting</th></tr></thead><tbody>
 ${describe(inst).map(([label, value, keys, rule]) => `<tr><td>${esc(label)}</td><td>${esc(value)}</td><td>${esc(rule)}</td><td><code>${esc(keys)}</code></td></tr>`).join("")}
 </tbody></table></div>
-<p class="lg-small">Pupil self sign-up, parent home accounts and the school pick-list are switches only for now: those parts of UMS are still to be built.</p>` });
+<p class="lg-small">Parent home accounts are a switch only for now: that part of UMS is still to be built. Pupil self sign-up (<code>/signup/self</code>) and the school pick-list work where switched on; apps take self-signed-up pupils only once ticked on the <a href="/admin/apps">Apps</a> page.</p>
+${report ? `<h2 id="school-picks">Schools chosen by pupils who signed up alone</h2>
+<p>Only counts, and only for schools that ${report.min} or more pupils chose (GDPR rule 18). Nothing here says who chose them. We contact the school, never the pupils.</p>
+${report.schools.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">School</th><th scope="col">Town</th><th scope="col">List id</th><th scope="col">Pupils</th></tr></thead><tbody>
+${report.schools.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.town ?? "")}</td><td><code>${esc(r.ref)}</code></td><td>${r.pupils}</td></tr>`).join("")}
+</tbody></table></div>` : `<p>No school has ${report.min} or more yet.</p>`}` : ""}` });
 }));
 
 // --- audit log ------------------------------------------------------------------

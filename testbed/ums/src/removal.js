@@ -108,7 +108,7 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin, 
   const gid = plan.group.id;
   const aid = plan.account.id;
   const q = (sql, params) => db.query(sql, params);
-  // Why, for the apps' feed of removed people (migration 027's trigger reads it).
+  // Why, for the apps' feed of removed people (migration 034's trigger reads it).
   await q(`select set_config('ums.removal_reason', $1, true)`, [reason]);
 
   // Links to this person from rows that stay.
@@ -119,7 +119,6 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin, 
   await q(`update invitation set invited_by = null where invited_by = $1`, [pid]);
   await q(`update invitation set accepted_person_id = null where accepted_person_id = $1`, [pid]);
   await q(`update person set previous_person_id = null where previous_person_id = $1`, [pid]);
-  await q(`update school_agreement set signer_person_id = null where signer_person_id = $1`, [pid]);
   await q(`update account_notice set actor_person_id = null where actor_person_id = $1`, [pid]);
   await q(`delete from account_notice where person_id = $1`, [pid]);
   await q(`delete from data_export where person_id = $1`, [pid]);
@@ -141,8 +140,7 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin, 
     await q(`delete from school_sign_in_method where school_id in (select id from school where group_id = $1)`, [gid]);
     await q(`delete from school_app where school_id in (select id from school where group_id = $1)`, [gid]);
     await q(`delete from school_email_check where school_id in (select id from school where group_id = $1)`, [gid]);
-    await q(`update school_agreement set group_id = null, ended_at = coalesce(ended_at, now()),
-               ended_reason = coalesce(ended_reason, 'school deleted') where group_id = $1`, [gid]);
+    // Its agreement records stay (rule 25): deleting the group ends them (migration 032).
     await q(`delete from data_export where group_id = $1`, [gid]);
     await q(`delete from school where group_id = $1`, [gid]);
     await q(`delete from subscription where group_id = $1`, [gid]);   // only the default free plan gets here
@@ -158,7 +156,6 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin, 
     await q(`update consent_record set guardian_account_id = null where guardian_account_id = $1`, [aid]);
     await q(`delete from consent_record where subject_account_id = $1`, [aid]);
     await q(`delete from app_access where account_id = $1`, [aid]);
-    for (const col of ["signer_account_id", "ended_by", "recorded_by"]) await q(`update school_agreement set ${col} = null where ${col} = $1`, [aid]);
     await q(`update school_app set changed_by_account = null where changed_by_account = $1`, [aid]);
     await q(`update school_email_check set created_by = null where created_by = $1`, [aid]);
     await q(`delete from data_export where account_id = $1`, [aid]);

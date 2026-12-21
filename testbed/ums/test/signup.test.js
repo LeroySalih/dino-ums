@@ -271,6 +271,9 @@ test("an email already used by a teacher cannot be a pupil login", async () => {
   const ctx = await teacherCtx();
   const c = await tx((db) => cl.createClass(db, { ctx, name: "Email class", joinPolicy: "open" }));
   const teacherEmail = (await pool.query(`select email from account where id = $1`, [ctx.acct])).rows[0].email;
+  // Email sign-in only where the school offers it (GDPR rule 2, off by default).
+  await assert.rejects(su.createJoiningPupil({ code: c.join_code, login: teacherEmail, password: "pupil-pass-1", kc: fakeKeycloak() }), { code: "email_not_offered" });
+  await pool.query(`update school set join_ask_email = true where id = (select school_id from class where id = $1)`, [c.id]);
   await assert.rejects(su.createJoiningPupil({ code: c.join_code, login: teacherEmail, password: "pupil-pass-1", given: "A", family: "B", kc: fakeKeycloak() }), { code: "login_taken" });
 });
 

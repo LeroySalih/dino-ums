@@ -1,7 +1,7 @@
 # 14. Retention, the apps' archived and removed feed, and rights requests
 
 GDPR design rules 13, 21 and 25 (Leroy, Dec 20 2026; "Day 5" on the task
-dashboard). Built in `testbed/ums`: migration `027_retention_and_changes.sql`,
+dashboard). Built in `testbed/ums`: migration `034_retention_and_changes.sql`,
 `src/retentionjobs.js`, `src/changes.js`, `src/rights.js`.
 
 ## Retention periods
@@ -14,10 +14,10 @@ dashboard). Built in `testbed/ums`: migration `027_retention_and_changes.sql`,
 | The apps' archived and removed feed | 400 days | `change_feed` | deleted by date |
 | A class place someone left | 90 days | `class_places` | the `class_member` row goes |
 | Pupils and staff who left every school | 90 days after leaving | `leavers` | the whole person goes, as `remove_person` (login too, if it has no other person). Blocked ones (e.g. only owner of a group) are listed, never forced |
-| Logins with no sign-in | 2 years, then flagged; deleted 90 days later | `inactive_flag`, `inactive_delete` | the school admin gets one email per school (a count, the date and a link; no names). Signing in removes the flag. Site admins are never flagged |
+| Logins with no sign-in | 2 years, then flagged; deleted 90 days later | `inactive_flag`, `inactive_delete` | the school admin gets one email per school, and for a home account the parent who set it up (a count, the date and a link; no names). Signing in removes the flag. Site admins are never flagged |
 | Billing (Paddle events, ended subscriptions, trial claims) | 6 years | `billing` | deleted by date |
-| School agreements and accepted terms | 6 years after they end | `agreements` | the records now outlive the school group and the login (`group_ref`, `account_ref`), then go |
-| Home data after a subscription lapses | 90 days | `home_data` | nothing to do yet: UMS has no home accounts |
+| School agreements and accepted terms | 6 years after they end | `agreements` | shown here; kept and deleted by `src/records.js` (GDPR day 6, migration 032) |
+| Home data after a subscription lapses | 90 days, after a reminder | `home_data` | shown here; run by `src/homeaccounts.js` (GDPR day 7, `UMS_HOME_LAPSE_JOBS`) |
 
 The jobs run with the retention sweep (every `UMS_RETENTION_SWEEP_HOURS`,
 6). **`UMS_RETENTION_JOBS=preview` is the default**: the jobs only count what
@@ -73,6 +73,4 @@ Admin views still show only id, first name and family initial (rule 24).
 ## Still open
 
 - Apps must read the feed (prompts for each app's own agent; the app repos are read-only here).
-- Home accounts and their 90-day lapse (with parent accounts).
-- Inactive warnings to a parent or pupil for home accounts (no home accounts yet).
 - `UMS_RETENTION_JOBS=delete` on live, after Leroy has checked the Retention page.

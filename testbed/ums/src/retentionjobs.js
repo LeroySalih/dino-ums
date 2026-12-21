@@ -1,5 +1,5 @@
 // Every retention period (GDPR design rule 13, Leroy, Dec 20 2026;
-// docs/design/14-retention-and-rights.md). src/retention.js already deletes a
+// docs/design/17-retention-and-rights.md). src/retention.js already deletes a
 // school's data 12 months after its agreement ends; these jobs do the rest:
 //
 //   activity        activity events older than 2 years
@@ -10,19 +10,23 @@
 //   inactive        logins with no sign-in for 2 years: flagged to the school admin,
 //                   then deleted 90 days later unless they sign in
 //   billing         Paddle events and ended subscriptions older than 6 years
-//   agreements      school agreements and accepted terms 6 years after they end
-//   home_data       home subscriptions 90 days after they lapse (no home accounts yet)
+//
+// Shown on the Retention page but run elsewhere: agreement records 6 years after
+// they end (src/records.js, GDPR day 6) and home accounts 90 days after their plan
+// lapses (src/homeaccounts.js, UMS_HOME_LAPSE_JOBS, GDPR day 7).
 //
 // UMS_RETENTION_JOBS=preview (the default) only works out what is due and
 // records the counts (table retention_run); nothing is deleted, flagged or
 // emailed. UMS_RETENTION_JOBS=delete does it. Each person deleted writes a
-// 'removed' row to the apps' feed (migration 027), so apps delete their copy.
+// 'removed' row to the apps' feed (migration 034), so apps delete their copy.
 // Records and logs keep ids and counts only, never names.
 import { config } from "./config.js";
 import { audit } from "./people.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { deleteGroupsAndAccounts } from "./cleanup.js";
 import { planRetention } from "./retention.js";
+import { RECORD_TABLES, RECORD_YEARS } from "./records.js";
+import { planHomeLapses } from "./homeaccounts.js";
 import { send as sendMail } from "./mailer.js";
 
 const R = () => config.retention;
@@ -65,7 +69,6 @@ export async function planJobs(db, now = new Date()) {
   const cut = {
     activity: ago(now, "months", r.activityMonths), audit: ago(now, "years", r.auditYears), feed: ago(now, "days", r.changeFeedDays),
     leavers: ago(now, "days", r.leaverDays), inactive: ago(now, "months", r.inactiveMonths), billing: ago(now, "years", r.billingYears),
-    agreements: ago(now, "years", r.agreementYears),
   };
   const leavers = (await db.query(LEAVERS, [cut.leavers, LIVE])).rows.map((x) => x.id);
   const toFlag = (await db.query(INACTIVE, [cut.inactive])).rows;
@@ -94,11 +97,12 @@ export async function planJobs(db, now = new Date()) {
       { key: "billing", label: "Billing records", rule: `${r.billingYears} years`,
         due: await n(db, `select (select count(*) from paddle_event where received_at < $1)
                               + (select count(*) from subscription where status in ('cancelled','expired') and ends_at < $1)::int as n`, [cut.billing]) },
-      { key: "agreements", label: "School agreements and accepted terms", rule: `${r.agreementYears} years after they end`,
-        due: await n(db, `select (select count(*) from school_agreement where ended_at < $1 and group_id is null)
-                              + (select count(*) from legal_acceptance where account_id is null and ended_at < $1)::int as n`, [cut.agreements]) },
-      { key: "home_data", label: "Home accounts after their subscription lapses", rule: "90 days, after a reminder",
-        due: 0, note: "UMS has no home accounts yet (they come with parent accounts); nothing to delete." },
+      { key: "agreements", label: "School agreements and accepted terms", rule: `${RECORD_YEARS} years after they end`,
+        due: await n(db, `select (${RECORD_TABLES.map((t) => `(select count(*) from ${t} where ended_at < now() - make_interval(years => $1))`).join(" + ")})::int as n`, [RECORD_YEARS]),
+        note: "Deleted by the school sweep (src/records.js)." },
+      { key: "home_data", label: "Home accounts after their plan lapses", rule: "90 days, after a reminder",
+        due: (await planHomeLapses(db, now)).filter((h) => h.due !== "wait").length,
+        note: `Run by the home accounts sweep (UMS_HOME_LAPSE_JOBS=${config.homeLapseJobs ?? "preview"}).` },
     ],
     _cut: cut, _leavers: leavers, _toFlag: toFlag, _inactiveDue: inactiveDue,
   };
@@ -186,8 +190,6 @@ export async function runJobs({ tx, now = new Date(), mode = R().jobs, deleteLog
   await del("billing", `with gone as (select id from subscription where status in ('cancelled','expired') and ends_at < $1
                                        and not exists (select 1 from trial_claim t where t.subscription_id = subscription.id))
                         delete from subscription s using gone where s.id = gone.id`, [c.billing]);
-  await del("agreements", `delete from school_agreement where group_id is null and ended_at < $1`, [c.agreements]);
-  await del("agreements", `delete from legal_acceptance where account_id is null and ended_at < $1`, [c.agreements]);
 
   await tx(async (db) => {
     await db.query(`insert into retention_run (mode, results) values ('delete', $1)`, [JSON.stringify(results)]);
@@ -228,6 +230,23 @@ async function tellSchoolAdmins(db, accountIds, deleteAfter, mail) {
     await db.query(`update inactive_account_flag set notified = notified || to_jsonb($2::text)
                      where account_id in (select p.account_id from person p join membership m on m.person_id = p.id where m.school_id = $3::uuid)
                        and account_id = any($1::uuid[])`, [accountIds, s.school_id, s.school_id]);
+    if (sent) told++;
+  }
+  // Home accounts (no school): the parent who set it up is told (rule 13).
+  const homes = (await db.query(
+    `select g.id, count(distinct p.account_id)::int as n,
+            array(select distinct a.email::text from person op join group_role r on r.person_id = op.id and r.role in ('owner','billing')
+                    join account a on a.id = op.account_id where op.group_id = g.id and a.email is not null and a.status = 'active') as parents
+       from person p join "group" g on g.id = p.group_id and g.kind = 'home'
+      where p.account_id = any($1::uuid[]) group by g.id`, [accountIds])).rows;
+  for (const h of homes) {
+    let sent = false;
+    for (const to of h.parents) {
+      sent = (await mail({ to, subject: "A home account on mr-salih.org will be deleted unless used",
+        text: `${h.n === 1 ? "An account" : `${h.n} accounts`} in a home account you set up on mr-salih.org ${h.n === 1 ? "has" : "have"} not signed in for ${R().inactiveMonths / 12} years.\n\n`
+          + `Under our data rules, ${h.n === 1 ? "it" : "they"} will be deleted on ${date} unless ${h.n === 1 ? "it signs" : "they sign"} in before then. `
+          + `You can download the work first.\n\nSign in to see it: ${config.publicUrl}/account\n\nThis is a service email about your account.\n` }).catch(() => false)) || sent;
+    }
     if (sent) told++;
   }
   return told;

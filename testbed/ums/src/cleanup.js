@@ -148,10 +148,8 @@ export async function deleteGroupsAndAccounts(db, G, A) {
   // School agreements, apps and checks (migration 011), and later tables, if present.
   const has = async (t) => Boolean((await db.query(`select to_regclass($1) as t`, [t])).rows[0].t);
   if (await has("school_agreement")) {
-    await pq(`update school_agreement set signer_person_id = null where signer_person_id = any($1::uuid[])`);
-    // Agreement records stay 6 years after they end (rule 25; src/retentionjobs.js deletes them then).
-    await q(`update school_agreement set group_id = null, ended_at = coalesce(ended_at, now()),
-               ended_reason = coalesce(ended_reason, 'school deleted') where group_id = any($1::uuid[])`);
+    // Agreement records stay (rule 25): deleting the group ends them (migration 032).
+    // The school's apps go after its people (below), for the apps' feed.
     await q(`delete from school_email_check where school_id in (select id from school where group_id = any($1::uuid[]))`);
   }
   if (await has("data_export")) {
@@ -162,7 +160,7 @@ export async function deleteGroupsAndAccounts(db, G, A) {
     await pq(`update account_notice set actor_person_id = null where actor_person_id = any($1::uuid[])`);
     await pq(`delete from account_notice where person_id = any($1::uuid[])`);
   }
-  // Deleting a person writes a 'removed' row to the apps' feed (migration 027), which reads the
+  // Deleting a person writes a 'removed' row to the apps' feed (migration 034), which reads the
   // school's switched-on apps: so the school's apps go only after its people.
   await pq(`delete from person where id = any($1::uuid[])`);
   if (await has("school_app")) await q(`delete from school_app where school_id in (select id from school where group_id = any($1::uuid[]))`);
@@ -180,16 +178,13 @@ export async function deleteGroupsAndAccounts(db, G, A) {
   await aq(`delete from consent_record where subject_account_id = any($1::uuid[])`);
   await aq(`delete from app_access where account_id = any($1::uuid[])`);
   if (await has("school_agreement")) {
-    await aq(`update school_agreement set signer_account_id = null where signer_account_id = any($1::uuid[])`);
-    await aq(`update school_agreement set ended_by = null where ended_by = any($1::uuid[])`);
-    await aq(`update school_agreement set recorded_by = null where recorded_by = any($1::uuid[])`);
     await aq(`update school_app set changed_by_account = null where changed_by_account = any($1::uuid[])`);
     await aq(`update school_email_check set created_by = null where created_by = any($1::uuid[])`);
     await aq(`delete from web_session where account_id = any($1::uuid[])`);
   }
   if (await has("account_notice")) await aq(`delete from account_notice where account_id = any($1::uuid[])`);
   if (await has("data_export")) await aq(`delete from data_export where account_id = any($1::uuid[])`);
-  // Accepted terms stay 6 years (rule 25): deleting the account marks them ended (migration 027).
+  // Accepted terms stay (rule 25): deleting the account ends them (migration 032).
   await aq(`delete from account where id = any($1::uuid[])`);
   return subs;
 }

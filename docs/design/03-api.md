@@ -96,7 +96,12 @@ original outline.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/v1/persons/{pupil_id}/guardian-invitations` | `{ email, relationship }` (staff) |
+| POST | `/v1/persons/{pupil_id}/parent-code` | Staff (school admin, the pupil's teacher): a single-use code for the pupil's parent, shown once (design 16) |
+| POST | `/v1/me/parent-links` | Keycloak token, adults only: `{ code, relationship, responsibility: true, accepted: { terms, privacy } }` |
+| GET | `/v1/me/parent-links` | Keycloak token: my children, and the current Terms and Privacy versions |
+| GET | `/v1/schools/{id}/parent-links` | School admin: links and open codes |
+| DELETE | `/v1/schools/{id}/parent-links/{guardianship_id}` | School admin: remove a link |
+| DELETE | `/v1/schools/{id}/parent-codes/{code_id}` | School admin: cancel a code |
 | GET | `/v1/persons/{pupil_id}/guardians` | Staff, and the guardians themselves for their own link |
 | PATCH | `/v1/guardianships/{id}` | Flags (`can_view_progress`, `receives_reports`, primary contact) |
 | DELETE | `/v1/guardianships/{id}` | Revoke (staff) |

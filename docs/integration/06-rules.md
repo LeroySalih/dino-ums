@@ -62,6 +62,17 @@ covers; a pupil gets the apps of the classes they are in.
 - `none`: staff can set up; pupil features off.
 - Missing `data` claim: treat as `active`.
 
+## 6a. School settings: private by default
+
+Read `GET /v1/me/school-settings` ([04-api.md](04-api.md)).
+
+- DON'T show leaderboards, rankings or other pupils' work unless the school switched that on.
+  Pupils in a school have no privacy switches of their own.
+- DO say in your app's GDPR supplement whether it has leaderboards or rankings, and how pupils
+  are named in them.
+- DON'T show parents anything from a school with parent access off, or averages unless they are
+  on (groups of 10 or more, average only).
+
 ## 7. Guests and shared computers
 
 Pupils may use apps **signed out**, but school computers are shared.
