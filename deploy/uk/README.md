@@ -7,7 +7,7 @@ file is dino-webhook's `servers/prod-uk/compose.yml`).
 - `1-harden.sh`: Cyber Essentials hardening (`../harden/harden.sh` plus ClamAV, ModemManager off,
   no ICMP redirects, Tailscale with SSH). Run twice: the second run locks SSH to keys only.
 - `2-install.sh`: makes every secret in `/etc/dino-server/secrets.env` (root only, never printed),
-  writes UMS's `.env` and the dashboard's settings from it, starts everything, and sets up
+  installs Node.js (for the dashboard's agent), writes UMS's `.env` and the dashboard's settings from it, starts everything, and sets up
   Keycloak (the dashboard's sign-in client, your console admin, realm email), your UMS site
   admin and the dashboard's UMS app, then checks it all answers. Safe to run again.
 - `settings.example`: the only file you fill in. Nothing secret goes in it.
