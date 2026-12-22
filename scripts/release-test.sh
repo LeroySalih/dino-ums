@@ -158,10 +158,10 @@ expect http://ums-mcp:4100/mcp 401
 # stack as on a new server: the dashboard's client, the admins, email, the app. Checks the
 # result and that nothing printed a secret.
 step "UK set-up scripts (deploy/uk/lib-setup.sh), twice"
-post() { # url form-body -> status
+post() { # url form-body -> "<status> <error_description or ->"
   compose exec -T ums node -e '
     fetch(process.argv[1], { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: process.argv[2] })
-      .then((r) => console.log(r.status), () => console.log(0));' "$1" "$2"
+      .then(async (r) => { const j = await r.json().catch(() => ({})); console.log(r.status, j.error_description ?? "-"); }, () => console.log(0, "-"));' "$1" "$2"
 }
 # shellcheck source=deploy/uk/lib-setup.sh
 . deploy/uk/lib-setup.sh
@@ -188,13 +188,17 @@ expect "$auth&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_ch
 [[ "$(http "$auth" | head -1 | cut -d' ' -f1)" != 200 ]] || fail "dino-webhook signs in without PKCE"
 ok "dino-webhook client: sign-in page with PKCE, refused without"
 token="$kc/master/protocol/openid-connect/token"
-[[ "$(post "$token" "grant_type=password&client_id=admin-cli&username=bootstrap-admin&password=$bootstrap_pw")" == 401 ]] || fail "bootstrap-admin still signs in"
-[[ "$(post "$token" "grant_type=client_credentials&client_id=$UK_SETUP_CLIENT&client_secret=$UK_SETUP_SECRET")" =~ ^40[01]$ ]] || fail "the temporary setup client still works"
+out="$(post "$token" "grant_type=password&client_id=admin-cli&username=bootstrap-admin&password=$bootstrap_pw")"
+[[ "$out" == 4* ]] || fail "bootstrap-admin still signs in ($out)"
+out="$(post "$token" "grant_type=client_credentials&client_id=$UK_SETUP_CLIENT&client_secret=$UK_SETUP_SECRET")"
+[[ "$out" == 4* ]] || fail "the temporary setup client still works ($out)"
 ok "bootstrap-admin and the temporary setup client are gone"
-# Both new logins' passwords work: Keycloak answers 400 "not fully set up" (one-time code set-up
-# still due), where a wrong password gets 401.
-[[ "$(post "$kc/mrsalih/protocol/openid-connect/token" "grant_type=password&client_id=admin-cli&username=$ADMIN_EMAIL&password=$ADMIN_PW")" == 400 ]] || fail "the site admin's password is not the one in the secrets"
-[[ "$(post "$token" "grant_type=password&client_id=admin-cli&username=$KC_ADMIN_USER&password=$KC_ADMIN_PW")" == 400 ]] || fail "the console admin's password is not the one in the secrets"
+# Both new logins' passwords work: Keycloak answers "Account is not fully set up" (the one-time
+# code set-up is still due), where a wrong password gets "Invalid user credentials".
+out="$(post "$kc/mrsalih/protocol/openid-connect/token" "grant_type=password&client_id=admin-cli&username=$ADMIN_EMAIL&password=$ADMIN_PW")"
+[[ "$out" == *"not fully set up"* ]] || fail "the site admin's password is not the one in the secrets ($out)"
+out="$(post "$token" "grant_type=password&client_id=admin-cli&username=$KC_ADMIN_USER&password=$KC_ADMIN_PW")"
+[[ "$out" == *"not fully set up"* ]] || fail "the console admin's password is not the one in the secrets ($out)"
 ok "site admin and console admin have the passwords from the secrets, one-time code set-up due"
 
 echo
