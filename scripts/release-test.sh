@@ -9,6 +9,7 @@
 #    database with made-up secrets: Keycloak imports the live realm, UMS applies every migration,
 #    then a smoke test (health, schema, Keycloak's realm and sign-in page, refusals without a token,
 #    the admin connector).
+# 4. The UK set-up steps (deploy/uk/lib-setup.sh) run twice on that stack and checked.
 #
 # Needs Docker with the compose plugin; no secrets and no Node on the machine itself. Runs as its
 # own compose project (ums-release-test, images tagged :release-test, no published ports), so it can
@@ -151,6 +152,50 @@ expect "http://keycloak:8080${confirm#https://auth.release-test.invalid}" 200 'k
 expect http://127.0.0.1:4000/health 200 '"audit":{"last_event_at":"'
 expect http://ums-mcp:4100/health 200 '"ok":true'
 expect http://ums-mcp:4100/mcp 401
+
+# ---------------------------------------------------------------- 4. the UK set-up scripts
+# deploy/uk/2-install.sh's Keycloak and UMS steps (deploy/uk/lib-setup.sh), run twice on this
+# stack as on a new server: the dashboard's client, the admins, email, the app. Checks the
+# result and that nothing printed a secret.
+step "UK set-up scripts (deploy/uk/lib-setup.sh), twice"
+post() { # url form-body -> status
+  compose exec -T ums node -e '
+    fetch(process.argv[1], { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: process.argv[2] })
+      .then((r) => console.log(r.status), () => console.log(0));' "$1" "$2"
+}
+# shellcheck source=deploy/uk/lib-setup.sh
+. deploy/uk/lib-setup.sh
+dc() { compose "$@"; }
+kc_ready() { for _ in $(seq 100); do [[ "$(http "$kc_discovery" | head -1 | cut -d' ' -f1)" == 200 ]] && return 0; sleep 3; done; fail "Keycloak did not come back"; }
+DASH_SECRET="$(rnd)"; ADMIN_PW="Uk-$(rnd)"; KC_ADMIN_PW="Kc-$(rnd)"; SMTP_PW="Smtp-$(rnd)"
+ADMIN_EMAIL=uk-admin@release-test.invalid; KC_ADMIN_USER=keycloak-admin; ORG_NAME=release-test.invalid
+DASHBOARD_URL=https://dashboard.release-test.invalid
+SMTP_HOST=smtp.release-test.invalid; SMTP_PORT=587; SMTP_USER=mailer; SMTP_FROM="release-test.invalid <no-reply@release-test.invalid>"
+bootstrap_pw="$(grep '^KC_BOOTSTRAP_ADMIN_PASSWORD=' "$work/.env" | cut -d= -f2-)"
+for run in 1 2; do
+  log="$work/uk-setup-$run.log"
+  if ! { uk_keycloak_setup && uk_ums_setup; } >"$log" 2>&1; then cat "$log"; fail "UK set-up, run $run"; fi
+  sed 's/^/   /' "$log"
+  for secret in "$UK_SETUP_SECRET" "$DASH_SECRET" "$ADMIN_PW" "$KC_ADMIN_PW" "$SMTP_PW" "$bootstrap_pw"; do
+    grep -qF -- "$secret" "$log" && fail "UK set-up run $run printed a secret"
+  done
+  ok "UK set-up run $run, no secret printed"
+done
+grep -q "already registered" "$work/uk-setup-2.log" || fail "the second run registered the app again"
+kc=http://keycloak:8080/realms
+auth="$kc/mrsalih/protocol/openid-connect/auth?client_id=dino-webhook&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fdashboard.release-test.invalid%2Fcallback"
+expect "$auth&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256" 200 'kc-form-login'
+[[ "$(http "$auth" | head -1 | cut -d' ' -f1)" != 200 ]] || fail "dino-webhook signs in without PKCE"
+ok "dino-webhook client: sign-in page with PKCE, refused without"
+token="$kc/master/protocol/openid-connect/token"
+[[ "$(post "$token" "grant_type=password&client_id=admin-cli&username=bootstrap-admin&password=$bootstrap_pw")" == 401 ]] || fail "bootstrap-admin still signs in"
+[[ "$(post "$token" "grant_type=client_credentials&client_id=$UK_SETUP_CLIENT&client_secret=$UK_SETUP_SECRET")" =~ ^40[01]$ ]] || fail "the temporary setup client still works"
+ok "bootstrap-admin and the temporary setup client are gone"
+# Both new logins' passwords work: Keycloak answers 400 "not fully set up" (one-time code set-up
+# still due), where a wrong password gets 401.
+[[ "$(post "$kc/mrsalih/protocol/openid-connect/token" "grant_type=password&client_id=admin-cli&username=$ADMIN_EMAIL&password=$ADMIN_PW")" == 400 ]] || fail "the site admin's password is not the one in the secrets"
+[[ "$(post "$token" "grant_type=password&client_id=admin-cli&username=$KC_ADMIN_USER&password=$KC_ADMIN_PW")" == 400 ]] || fail "the console admin's password is not the one in the secrets"
+ok "site admin and console admin have the passwords from the secrets, one-time code set-up due"
 
 echo
 echo "OK: release test passed at commit $(git rev-parse --short HEAD 2>/dev/null || echo '?')"
