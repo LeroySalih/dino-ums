@@ -19,7 +19,7 @@
   "dependencies": {
     "express": "^5.1.0",
     "jose": "^6.0.11",
-    "nodemailer": "^7.0.13",
+    "nodemailer": "^10.6.7",
     "pg": "^8.16.0"
   }
 }
