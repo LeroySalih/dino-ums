@@ -61,6 +61,9 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
   plain http to another machine. A message lists at most 8 events and links to the audit log, which
   needs sign-in. The heartbeat gap and canaries go the same way. `scripts/test-alert.js` sends a
   test on every channel. Set-up: `deploy/README.md`, "Alerts through ntfy".
+- **Straight to ntfy (Leroy, 22 Dec 2026).** UMS publishes to ntfy itself. This differs on purpose
+  from the breach detection spec (UMS-2, DASH-4), where UMS tells the dashboard and only its notify
+  service publishes. So UMS holds its own write-only token for its own topic.
 - **New schools (Leroy, 22 Dec 2026).** A school signing up (`signup.school`) is sent on the same
   channels at normal priority, with its id and a link to its site admin page, because it can't do
   much until it is verified. It is not a warning sign, so it has no flag in the audit log.
