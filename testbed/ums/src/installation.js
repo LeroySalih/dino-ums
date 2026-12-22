@@ -79,6 +79,9 @@ export function readInstallation(env = process.env) {
     // by whoever set it up (deploy/.env). Checked against dataRegion below.
     hostingRegion: region(env, "UMS_HOSTING_REGION", ""),
     backupRegion: region(env, "UMS_BACKUP_REGION", ""),
+    // The words at the left of every page's footer; "" = the default, which
+    // names the data region (src/legal.js footerText()).
+    footerText: String(env.UMS_FOOTER_TEXT ?? "").trim(),
   });
 }
 

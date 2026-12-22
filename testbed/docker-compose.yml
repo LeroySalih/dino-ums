@@ -51,6 +51,7 @@ services:
       DINO_DATABASE_URL: postgres://postgres:postgres@postgres:5432/dino
       UMS_SMTP_HOST: mailpit          # school invitations; read them at http://localhost:8025
       UMS_SMTP_PORT: "1025"
+      UMS_FOOTER_TEXT: ${UMS_FOOTER_TEXT:-}
     ports: ["4000:4000"]
     volumes:
       - umskeys:/app/data
