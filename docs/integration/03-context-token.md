@@ -53,6 +53,7 @@ if you log the decision, log which capacity allowed it.
 | `teacher` | `school`, `classes` | Teaches these classes at this school. `classes` may be `"*"` (more than 50): then read `/v1/me/classes`. |
 | `pupil` | `school`, `classes` | A pupil in these classes. |
 | `school_admin` | `school` | Runs this school. |
+| `year_leader` | `school`, `years` (e.g. `[7, 8]`) | Leads these years: the pupils in them, in every class (added Dec 22 2026). Their classes are in `GET /v1/me/year-classes`, only at a school whose access rules are on. Often also has a `teacher` cap. |
 | `technician` | `school` | Staff, no classes. |
 | `librarian` | `school` | Staff, no classes (added Dec 10 2026). What a librarian may do in your app is your app's choice: by default treat it like `technician`. |
 | `guardian` | `pupils` (person ids) | Parent of these pupils. |
@@ -63,7 +64,7 @@ Other roles may be added later: ignore any `r` you don't know.
 
 **Each school has its own roles** (Dec 14-15 2026). A school's admin (or the site admin) can:
 
-- **archive** a standard role (`teacher`, `technician`, `librarian`, `pupil`; never
+- **archive** a standard role (`teacher`, `year_leader`, `technician`, `librarian`, `pupil`; never
   `school_admin`). Everyone there loses it, so their next token has no cap for it. Don't assume
   every school has technicians, librarians or even pupils.
 - **rename** a role to the school's own name. The key, and so `r`, never changes: a "Tutor" is

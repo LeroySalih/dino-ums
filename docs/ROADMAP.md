@@ -14,7 +14,7 @@ Version 1 is the basic roster that apps share, and safe access to pupil informat
 
 - Schools (inside a group), verified by hand by the site admin.
 - Classes in a school, with a join link and join code.
-- Staff in a school: school admin, teacher, technician, librarian.
+- Staff in a school: school admin, teacher, year leader, technician, librarian.
 - Pupils in classes: they join by class link or code (the teacher approves each join),
   or the teacher makes pupil cards (username and PIN).
 - One sign-in for every app: the school account (Keycloak), and a context token that
@@ -28,6 +28,8 @@ Version 1 is the basic roster that apps share, and safe access to pupil informat
   as **id + first name + family initial** ("Sara A."). Never full names or emails.
 - Full names are for staff screens of the same school only. Apps never store or log them.
 - Logs carry ids and error codes only.
+- **Built (Dec 2026):** each school's own rules for who sees and changes each pupil detail, additional
+  fields a school adds, and row level security underneath. See [design/12-access-rules.md](design/12-access-rules.md).
 
 **A test school for development and testing**
 

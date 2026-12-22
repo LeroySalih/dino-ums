@@ -1,7 +1,7 @@
 ---
 title: How we look after your data
 audience: Pupils in Key Stage 2 (Years 3 to 6, and younger)
-version: 2026-12-20-draft
+version: 2026-12-22-draft
 effective: "[date to be set]"
 ---
 ## Who we are {icon=hello}
@@ -21,6 +21,7 @@ If your parent or carer made your account at home, they decide instead, and they
 - Your first name, if your school adds it.
 - What you do in the apps: when you sign in, what you start and finish, and your scores.
 - Work you make or hand in.
+- Other details your school adds, like house points.
 
 We never ask for your birthday or where you live.
 
@@ -34,7 +35,7 @@ We never ask for your birthday or where you live.
 
 - **You.**
 - **Your teachers** and some other adults at your school.
-- **Your parent or carer**, if your school links them to your account. They can see how you are getting on. We tell you when they can see it.
+- **Your parent or carer**, if your school links them to your account. They can see how you are getting on. Your school can let them see other details too. We tell you when they can see it.
 
 Other pupils cannot see your work or your scores.
 

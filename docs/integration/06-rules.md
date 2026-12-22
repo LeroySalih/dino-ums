@@ -49,6 +49,9 @@ covers; a pupil gets the apps of the classes they are in.
 ## 5. Names, logs and tokens
 
 - Names are for staff screens of the same school only. Never shown to other pupils.
+- A school's additional fields (house points, detentions) are about one pupil. Show each person only what UMS
+  returns to them, and never a ranking or comparison unless the school's `rankings` or `leaderboards`
+  setting is on.
 - Logs carry ids and error codes only: never names, emails, usernames, PINs, temporary
   passwords, notice text or any token.
 - Tokens stay on your server. Never in the browser, URLs or logs.
