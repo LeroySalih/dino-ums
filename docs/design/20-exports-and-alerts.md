@@ -60,7 +60,8 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
   own ntfy on the dashboard server. UMS refuses the public ntfy.sh, a server without a token, and
   plain http to another machine. A message lists at most 8 events and links to the audit log, which
   needs sign-in. The heartbeat gap and canaries go the same way. `scripts/test-alert.js` sends a
-  test on every channel. Set-up: `deploy/README.md`, "Alerts through ntfy".
+  test on every channel. The ntfy server itself is `deploy/ntfy/`: its own container on prod-uk for
+  now, to move to a separate dashboard server before real pupil data goes in (Leroy, 22 Dec 2026).
 - **Straight to ntfy (Leroy, 22 Dec 2026).** UMS publishes to ntfy itself. This differs on purpose
   from the breach detection spec (UMS-2, DASH-4), where UMS tells the dashboard and only its notify
   service publishes. So UMS holds its own write-only token for its own topic.

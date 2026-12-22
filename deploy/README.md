@@ -195,25 +195,11 @@ picks the preset: `sa` (the default, and what this server has always done) or
 
 ## Alerts through ntfy (GDPR rule 26, Dec 22 2026)
 
-UMS pushes its high alerts to our own ntfy, on the dashboard server, beside the alert email and
-webhook. On the ntfy server (put `docker exec -it <ntfy container>` in front if it runs in Docker):
-
-1. Make a user that can only write to one private topic, and its token. Use a different topic and
-   user for the preview (`ums-preview`).
-
-   ```
-   ntfy user add ums-live                      # any long random password; it is not used again
-   ntfy access ums-live ums-live write-only    # user, topic
-   ntfy token add --label=ums-live ums-live    # prints tk_...
-   ```
-
-   Your own ntfy user needs read access to the topic (`ntfy access <you> ums-live read-only`), and
-   the server's default access must be `deny-all` (`auth-default-access` in `server.yml`).
-2. In `deploy/.env` set `UMS_NTFY_URL` (the server's https address, no topic), `UMS_NTFY_TOPIC` and
-   `UMS_NTFY_TOKEN`. For the preview, add `PREVIEW_NTFY_URL`, `PREVIEW_NTFY_TOPIC` and
-   `PREVIEW_NTFY_TOKEN` to `.env.preview` on coding. The token goes nowhere else.
-3. `docker compose up -d ums`, then `docker compose exec ums node scripts/test-alert.js`: it sends a
-   test on every channel and prints which worked. Subscribe to the topic in the ntfy phone app.
+UMS pushes its high alerts to our own ntfy, beside the alert email and webhook. The ntfy server is set
+up by `ntfy/install.sh`, which also writes `UMS_NTFY_URL`, `UMS_NTFY_TOPIC` and `UMS_NTFY_TOKEN` into
+`deploy/.env` here: see [ntfy/README.md](ntfy/README.md), also for the preview. After the next deploy,
+`docker compose exec ums node scripts/test-alert.js` sends a test on every channel and prints which
+worked.
 
 Messages hold ids, counts and event codes only. UMS refuses to use the public ntfy.sh, plain http to
 another machine, or a server without a token; Site admin > Audit log says which channels are on.
