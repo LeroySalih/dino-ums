@@ -1,0 +1,43 @@
+# Settings for a new UK server (deploy/uk/README.md). Nothing secret goes here: passwords and
+# keys are made by 2-install.sh in /etc/dino-server/secrets.env.
+#
+#   sudo install -d -m 700 /etc/dino-server
+#   sudo cp /opt/dino-ums/deploy/uk/settings.example /etc/dino-server/settings.env
+#   sudoedit /etc/dino-server/settings.env
+
+# --- The server (1-harden.sh) -----------------------------------------------
+# Hostname and Tailscale name. The dashboard's stack folder in dino-webhook is servers/prod-uk.
+SERVER_NAME=prod-uk
+# Your own login (sudo, docker). Not root.
+ADMIN_USER=leroy
+# Public SSH port after hardening: keys only, no root. Port 22 is closed afterwards.
+SSH_PORT=2224
+# The public half of your emergency SSH key (the iPad's), one line.
+SSH_PUBKEY=""
+
+# --- Addresses (2-install.sh) ------------------------------------------------
+# Three A records in DNS (DNS only, not proxied) to this server's IP:
+# auth.<DOMAIN>, ums.<DOMAIN> and dashboard.<DOMAIN>.
+DOMAIN=mr-salih.uk
+# Your sign-in for UMS site admin and the dashboard (made with a password from secrets.env,
+# and a one-time code set up at first sign-in).
+ADMIN_EMAIL=""
+# Let's Encrypt expiry notices.
+ACME_EMAIL=""
+# Name of the Keycloak console admin (master realm) that 2-install.sh makes for you.
+KC_ADMIN_USER=keycloak-admin
+
+# --- UMS ----------------------------------------------------------------------
+UMS_INSTALLATION=uk
+DATA_REGION=GB
+TZ=Europe/London
+# The PUBLIC backup key (age1...), made on your own device. The private key stays in
+# Apple Passwords and never comes onto the server.
+BACKUP_AGE_RECIPIENTS=""
+
+# --- Email (the same service as KSA) ---------------------------------------------
+# The password goes in /etc/dino-server/secrets.env as SMTP_PASSWORD (2-install.sh says when).
+SMTP_HOST=""
+SMTP_PORT=587
+SMTP_USER=""
+SMTP_FROM="mr-salih.uk <no-reply@mr-salih.uk>"
