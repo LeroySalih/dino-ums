@@ -19,12 +19,15 @@
 //
 // An alert: an audit_log row (action canary.tripped, outcome refused), an
 // "[ALERT] canary" line in the log, and an email to UMS_ALERT_EMAIL when UMS
-// can send email (at most one per canary per hour). Ids and labels only.
+// can send email (at most one per canary per hour), with a push through ntfy
+// beside it. With no email set, the alert sender (src/alerts.js) sends it to
+// ntfy and the webhook. Ids and labels only.
 import { createHash, randomBytes } from "node:crypto";
 import { pool } from "./db.js";
 import { config } from "./config.js";
 import { audit } from "./people.js";
 import * as mailer from "./mailer.js";
+import { ntfyStatus, postNtfy } from "./alerts.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 export const hashKey = (key) => createHash("sha256").update(String(key)).digest("hex");
@@ -51,7 +54,7 @@ async function fresh() {
 const lastMail = new Map();
 
 /** Records a trip and raises the alert. Never throws. */
-export async function trip({ kind, label, where, ip = null }, db = pool) {
+export async function trip({ kind, label, where, ip = null }, db = pool, { ntfy = postNtfy, ntfyOn = ntfyStatus().on } = {}) {
   try {
     console.error(`[ALERT] canary ${kind} "${label}" used (${where})${ip ? ` from ${ip}` : ""}`);
     const to = config.alertEmail;
@@ -62,6 +65,10 @@ export async function trip({ kind, label, where, ip = null }, db = pool) {
     const k = `${kind}:${label}`;
     if (to && mailer.mailConfigured() && Date.now() - (lastMail.get(k) ?? 0) > 3600_000) {
       lastMail.set(k, Date.now());
+      // No address in the push: ids and event types only (rule 26).
+      if (ntfyOn) await ntfy({ title: `UMS alert: a canary ${kind} was used`, priority: 5, tags: ["rotating_light"], click: `${config.publicUrl}/admin/audit?flag=high`,
+        message: `From ${new URL(config.publicUrl).host}\ncanary.tripped (refused): ${label}\nThe database or a server file may have been copied. See the breach plan.` })
+        .catch((e) => console.error("[canary] ntfy:", e.message));
       await mailer.send({ to, subject: `UMS alert: a canary ${kind} was used`,
         text: `A canary ${kind} ("${label}") was just used at ${where}${ip ? ` from ${ip}` : ""} on ${config.publicUrl}.\n\n`
           + `Nothing legitimate uses it, so the database or a server file may have been copied. UMS refused it.\n`

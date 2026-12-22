@@ -25,7 +25,7 @@
 // these pages have; the Claude connector can't (see webOnly in src/admin.js).
 import express from "express";
 import { pool } from "./db.js";
-import { heartbeatStatus } from "./alerts.js";
+import { heartbeatStatus, ntfyStatus } from "./alerts.js";
 import { config } from "./config.js";
 import { describe, installation } from "./installation.js";
 import { list as listCanaries } from "./canary.js";
@@ -1336,12 +1336,14 @@ siteAdmin.get("/admin/audit", handle(async (req, res) => {
   const { entries } = await op(req, "admin.read.audit", { query: { action, outcome, flag, limit: 100 } });
   const hb = await heartbeatStatus(pool);
   const FLAG = { warn: "Warning", high: "High: alerted" };
+  const ntfy = ntfyStatus();
+  const channels = [ntfy.on && "ntfy", config.alerts.email && "email", config.alerts.webhook && "webhook"].filter(Boolean);
   page(res, { title: "Audit log", body: `<h1 class="lg-h1">Audit log</h1>
 <p>The latest 100 changes (page views are logged too, but not listed here unless flagged). Details stay in UMS.</p>
 <p class="kp-alert ${hb.ok ? "kp-alert-success" : "kp-alert-warning"}" role="status">${hb.ok
     ? `The log is writing: newest entry ${when(hb.last_event_at)}. UMS adds a heartbeat entry every hour.`
     : `The log has been silent${hb.last_event_at ? ` since ${when(hb.last_event_at)}` : ""}. A gap of 24 hours is a high alert.`}</p>
-<p>Warning signs are flagged as they are written: bulk exports, people read across schools, refused site admin sign-ins, sign-ins from a new address, mass changes and deletions. High ones are sent at once to the alert email or webhook (UMS_ALERT_EMAIL, UMS_ALERT_WEBHOOK).</p>
+<p>Warning signs are flagged as they are written: bulk exports, people read across schools, refused site admin sign-ins, sign-ins from a new address, mass changes and deletions. High ones, and new schools signing up, are sent at once. ${channels.length ? `Alerts go to: <strong>${channels.join(", ")}</strong>.` : "<strong>No alert channel is set up</strong>, so they only go to the server log."}${ntfy.problem ? ` ntfy is off: ${esc(ntfy.problem)}.` : ""}</p>
 <form class="sa-filter" method="get" action="/admin/audit">
 <label class="kp-label" for="action">Action starts with</label><input class="kp-input" id="action" name="action" value="${esc(action)}" maxlength="60" placeholder="admin.school">
 <label class="kp-label" for="outcome">Outcome</label><select class="kp-input" id="outcome" name="outcome">

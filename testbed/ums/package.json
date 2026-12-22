@@ -14,6 +14,7 @@
     "paddle:catalog": "node scripts/paddle-catalog.js",
     "cleanup:unverified": "node scripts/cleanup-unverified.js",
     "test-school": "node scripts/test-school.js",
+    "test-alert": "node scripts/test-alert.js",
     "canaries": "node scripts/plant-canaries.js"
   },
   "dependencies": {
