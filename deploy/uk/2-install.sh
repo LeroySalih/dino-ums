@@ -87,6 +87,15 @@ fi
 sec() { getkey "$SECRETS" "$1"; }
 
 # ---------------------------------------------------------------------------
+say "Node.js (the dashboard's agent needs 18 or later)"
+node_major() { node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/'; }
+if [[ "$(node_major)" -lt 18 ]]; then   # empty (no node) counts as 0
+  DEBIAN_FRONTEND=noninteractive apt-get -y -q install nodejs >/dev/null
+fi
+[[ "$(node_major)" -ge 18 ]] || die "Node.js $(node -v 2>/dev/null || echo missing) is too old for the agent. Install 22: curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash - && sudo apt-get install -y nodejs"
+ok "Node.js $(node -v)"
+
+# ---------------------------------------------------------------------------
 say "User deploy (runs the stack)"
 if ! id deploy >/dev/null 2>&1; then
   useradd --system --create-home --shell /bin/bash deploy
