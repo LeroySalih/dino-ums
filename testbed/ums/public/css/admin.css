@@ -156,3 +156,15 @@ a.adm-card:hover { border-color: var(--green); }
   .adm { display: block; }
   .adm-side, .adm-main .dino-foot { display: none; }
 }
+
+/* Pupil data rules (src/accesspages.js): tick boxes in a row, and the matrix of fields by roles. */
+.adm-body .ac-ticks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.adm-body .ac-ticks .kp-check { font-weight: 400; }
+.adm-body fieldset.kp-field { border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px 14px; min-width: 0; }
+.adm-body td select.kp-input { min-width: 104px; padding-left: 6px; padding-right: 2px; font-size: 13px; }
+.adm-body td select.kp-input:not(:has(option[value="write"])) { min-width: 70px; }
+.adm-body .ac-matrix th, .adm-body .ac-matrix td { padding-left: 5px; padding-right: 5px; }
+.adm-body .ac-matrix th:first-child { position: sticky; left: 0; min-width: 104px; padding-left: 12px; z-index: 1; }
+.adm-body .lg-doc .ac-matrix tbody th { background: var(--card); }
+.adm-body .ac-matrix select:has(option[value="read"]:checked) { background-color: #eef4fb; }
+.adm-body .ac-matrix select:has(option[value="write"]:checked) { background-color: #e6f4ea; font-weight: 600; }

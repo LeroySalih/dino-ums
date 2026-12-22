@@ -20,7 +20,7 @@ const fail = (status, code, message) => Object.assign(new Error(message), { stat
 const hash = (token) => createHash("sha256").update(token).digest("hex");
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** The standard staff roles. A school's own roles (custom_...) are staff roles too. */
-export const ROLES = ["teacher", "school_admin", "technician", "librarian"];
+export const ROLES = ["teacher", "school_admin", "year_leader", "technician", "librarian"];
 const isStaffRole = (r) => isRoleKey(r) && r !== "pupil";
 /** The staff roles this school uses, so the ones people can be invited to. */
 export const invitableRoles = async (db, schoolId) => (await schoolRoles(db, schoolId)).filter(isStaffRole);

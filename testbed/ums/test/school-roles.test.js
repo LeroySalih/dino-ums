@@ -67,9 +67,9 @@ const post = (path, who, fields) => fetch(base + path, { method: "post", redirec
 const status = async (personId, schoolId, role) => (await one(
   `select status from membership where person_id = $1 and school_id = $2 and role = $3 order by started_at desc nulls last limit 1`, [personId, schoolId, role]))?.status;
 
-test("every school, old or new, starts with all five roles", async () => {
+test("every school, old or new, starts with all six roles", async () => {
   const t = await school();
-  assert.deepEqual(await schoolRoles(pool, t.school.id), ["school_admin", "teacher", "technician", "librarian", "pupil"]);
+  assert.deepEqual(await schoolRoles(pool, t.school.id), ["school_admin", "teacher", "year_leader", "technician", "librarian", "pupil"]);
   // Older schools got their roles from the migration; none is left without a list.
   const missing = await one(`select count(*)::int n from school s where not exists (select 1 from school_role r where r.school_id = s.id and r.role = 'school_admin')`);
   assert.equal(missing.n, 0, "every school has a role list");
@@ -79,7 +79,7 @@ test("site admin op: taking a role off previews first, then ends it for everyone
   const t = await school();
   const me = await account({ admin: true });
   await createInvitation(pool, { schoolId: t.school.id, email: `tech${++n}@example.test`, role: "technician", actor: {} });
-  const keep = ["school_admin", "teacher", "librarian", "pupil"];
+  const keep = ["school_admin", "teacher", "year_leader", "librarian", "pupil"];
 
   const preview = await adminOp("admin.school_roles.set", { accountId: me.id, params: { id: t.school.id }, body: { roles: keep } });
   assert.equal(preview.needs_confirm, true);
@@ -176,15 +176,15 @@ test("site admin Roles tab: add, rename, archive (asks first) and restore; only 
 test("a school's own role: staff with no classes, its name in the token, renamed without changing its key", async () => {
   const t = await school();
   const me = await account({ admin: true });
-  const added = await adminOp("admin.school_role.add", { accountId: me.id, params: { id: t.school.id }, body: { label: "Year leader" } });
-  assert.equal(added.role, "custom_year_leader");
-  await assert.rejects(adminOp("admin.school_role.add", { accountId: me.id, params: { id: t.school.id }, body: { label: "year LEADER" } }), (e) => e.code === "role_name_taken");
-  await assert.rejects(adminOp("admin.school_role.rename", { accountId: me.id, params: { id: t.school.id, role: "teacher" }, body: { label: "Year leader" } }), (e) => e.code === "role_name_taken");
+  const added = await adminOp("admin.school_role.add", { accountId: me.id, params: { id: t.school.id }, body: { label: "House leader" } });
+  assert.equal(added.role, "custom_house_leader");
+  await assert.rejects(adminOp("admin.school_role.add", { accountId: me.id, params: { id: t.school.id }, body: { label: "house LEADER" } }), (e) => e.code === "role_name_taken");
+  await assert.rejects(adminOp("admin.school_role.rename", { accountId: me.id, params: { id: t.school.id, role: "teacher" }, body: { label: "House leader" } }), (e) => e.code === "role_name_taken");
 
   const m = await adminOp("admin.membership.create", { accountId: me.id, body: { person_id: t.people.technician.personId, school_id: t.school.id, role: added.role } });
-  assert.equal(m.membership.role, "custom_year_leader");
+  assert.equal(m.membership.role, "custom_house_leader");
   const caps = await capsFor(pool, t.people.technician.personId);
-  assert.deepEqual(caps.find((c) => c.r === "custom_year_leader"), { r: "custom_year_leader", school: t.school.id, name: "Year leader" });
+  assert.deepEqual(caps.find((c) => c.r === "custom_house_leader"), { r: "custom_house_leader", school: t.school.id, name: "House leader" });
   const yl = await account();
   const ylPerson = (await one(`insert into person (account_id, group_id, given_name) values ($1,$2,'Yan') returning id`, [yl.id, t.groupId])).id;
   await adminOp("admin.membership.create", { accountId: me.id, body: { person_id: ylPerson, school_id: t.school.id, role: added.role } });
@@ -192,7 +192,7 @@ test("a school's own role: staff with no classes, its name in the token, renamed
   assert.equal(access.role, "staff", "a school's own role counts as staff");
 
   await adminOp("admin.school_role.rename", { accountId: me.id, params: { id: t.school.id, role: added.role }, body: { label: "Head of year" } });
-  const after = (await capsFor(pool, t.people.technician.personId)).find((c) => c.r === "custom_year_leader");
+  const after = (await capsFor(pool, t.people.technician.personId)).find((c) => c.r === "custom_house_leader");
   assert.equal(after.name, "Head of year", "renaming keeps the key; only the name changes");
   // A standard role renamed keeps its key and caps; a blank name puts the standard name back.
   await renameSchoolRole(pool, { schoolId: t.school.id, role: "teacher", label: "Tutor" });
@@ -244,7 +244,7 @@ test("the school admin's page: add, rename, archive (asks first) and restore", a
   assert.equal(await status(t.people.technician.personId, t.school.id, "technician"), "active");
   assert.equal((await post(`/school/${t.school.id}/roles/technician/archive`, admin, [["confirm", "yes"]])).status, 303);
   assert.equal(await status(t.people.technician.personId, t.school.id, "technician"), "left");
-  assert.deepEqual(await schoolRoles(pool, t.school.id), ["school_admin", "teacher", "librarian", "pupil", "custom_exams_officer"]);
+  assert.deepEqual(await schoolRoles(pool, t.school.id), ["school_admin", "teacher", "year_leader", "librarian", "pupil", "custom_exams_officer"]);
   assert.equal((await post(`/school/${t.school.id}/roles/technician/restore`, admin, [])).status, 303);
   assert.ok((await schoolRoles(pool, t.school.id)).includes("technician"));
   assert.equal((await post(`/school/${t.school.id}/roles/school_admin/archive`, admin, [["confirm", "yes"]])).status, 409);

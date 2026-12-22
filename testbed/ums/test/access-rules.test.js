@@ -77,7 +77,7 @@ test("a new school gets the default field groups and rules, and starts with the 
   const s = await one(`insert into school (group_id, name, short_code, country_code) values ($1,$2,$3,'SA') returning *`, [g, `AR New ${n}`, `arn-${n}-${Date.now()}`]);
   const a = await access.schoolAccess(pool, s.id);
   assert.equal(a.mode, "on");
-  assert.deepEqual(a.field_groups.map((g) => g.key), ["academic", "basic", "identity", "sensitive", "sign_in"]);
+  assert.deepEqual(a.field_groups.map((g) => g.key), ["academic", "additional", "basic", "identity", "sensitive", "sign_in"]);
   // Leroy (Dec 17): by default everybody sees a class, a first name and an initial.
   assert.deepEqual(a.field_groups.find((g) => g.key === "basic").fields, ["given_name", "family_initial"]);
   assert.deepEqual(a.field_groups.find((g) => g.key === "identity").fields, ["family_name", "email", "pupil_code"]);
@@ -90,9 +90,13 @@ test("a new school gets the default field groups and rules, and starts with the 
     "school_admin/school/academic/create+read+update+delete",
     "school_admin/school/basic/create+read+update+delete",
     "school_admin/school/sensitive/create+read+update+delete",
+    "school_admin/school/sign_in/update",
     "teacher/own_classes/academic/read",
-    "teacher/own_classes/basic/read",
-    "teacher/own_classes/sign_in/read",
+    "teacher/own_classes/basic/create+read",
+    "teacher/own_classes/sign_in/read+update",
+    "year_leader/year_group/academic/read",
+    "year_leader/year_group/basic/read",
+    "year_leader/year_group/sign_in/read",
   ]);
   assert.ok(a.fields.every((f) => !f.in_no_group));
 });
@@ -337,7 +341,7 @@ test("On Learning Support Plan: off or shadow never shows it or lets it be set; 
   _setFieldKeys(newKey("t1"));
   const { as, call, a, school: s, people: p } = await lspSchool();
   await assert.rejects(tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: LSP, value: "yes" })), (e) => e.status === 400);
-  await assert.rejects(tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: "given_name", value: "X" })), (e) => e.status === 404);
+  await assert.rejects(tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: "email", value: "x@example.test" })), (e) => e.status === 404);
   await tx((db) => access.setPupilField(db, { ctx: as("admin"), personId: p.p1, field: LSP, value: true }));
   const members = await roster(a);
   for (const mode of ["off", "shadow"]) {

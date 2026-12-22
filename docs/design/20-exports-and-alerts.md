@@ -48,6 +48,8 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | Refused site admin sign-in | warn |
 | UMS sign-in from an address not seen for that account in 90 days | warn (high for a site admin) |
 | One action changing 25+ people or rows | warn (200+: high) |
+| One person changing 25+ pupils' details in an hour | warn (200: high) |
+| One person clearing details for more than 30 pupils in 10 minutes | high |
 | Retention deletes, clean-up scripts, pupil data rules switched off, a canary used | high |
 | The audit log was silent for 24 hours or more (heartbeat gap) | high |
 

@@ -53,7 +53,7 @@ export async function unseenNotices(db, accountId) {
        from account_notice n left join person p on p.id = n.actor_person_id
       where n.account_id = $1 and n.seen_at is null order by n.created_at`, [accountId])).rows;
   return rows.map((r) => {
-    const who = `${r.actor_role === "school_admin" ? "Your school admin" : "Your teacher"}${r.actor ? ` (${r.actor})` : ""}`;
+    const who = `${r.actor_role === "school_admin" ? "Your school admin" : r.actor_role === "year_leader" ? "Your year leader" : "Your teacher"}${r.actor ? ` (${r.actor})` : ""}`;
     const what = r.kind === "password_reset" ? "reset your password" : "gave you a new PIN";
     return { id: r.id, kind: r.kind, created_at: r.created_at,
       text: `${who} ${what} on ${new Date(r.created_at).toISOString().slice(0, 10)}. If you didn't ask for this, tell your teacher.` };

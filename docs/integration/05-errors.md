@@ -55,6 +55,7 @@ At **renewal**, any 403 ends the session: show the matching message, not just "s
 | 409 | `no_school_email`, `no_classes` | Teacher export can't be sent | Show the reason in plain words. |
 | 503 | `email_not_configured` | UMS can't send email | "Try again later." |
 | 409 | `access_rules_off` | Setting a pupil field before the school's access rules are on | "This can't be changed yet. Ask your school admin." |
+| 503 | `field_key_missing` | This UMS server can't encrypt pupils' extra details yet | "This can't be saved at the moment." Tell Leroy. |
 | 403 | `forbidden` (pupil field) | The access rules don't allow this change through your app | "You can't change this for this pupil." |
 | 503 | `access_check_failed` | UMS couldn't check the pupil data access rules, so it sent nothing | "Pupil details can't be shown right now. Try again later." |
 | 500 | `internal` | UMS fault | "Something went wrong. Try again." Log the code and time. |

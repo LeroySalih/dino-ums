@@ -13,7 +13,9 @@
 //     account or a sixth in the school group, or by an account under 7 days old
 //   - reads of people across several schools by one account in an hour
 //   - refused site admin sign-ins, and UMS sign-ins from a new address
-//   - mass changes (25+ people or rows in one action; 200+ is high), data
+//   - mass changes (25+ people or rows in one action; 200+ is high), one person
+//     changing the details of 25 or more pupils in an hour (200 is high) or
+//     clearing them for more than 30 in 10 minutes (high), data
 //     deletion sweeps, pupil data rules switched off, and any canary.* row
 //     (bait records and keys, GDPR day 2)
 //   - the audit log having been silent for 24 hours (the heartbeat, below)
@@ -32,10 +34,11 @@ export const LIMITS = Object.freeze({
   newAccountDays: 7,         // bulk exports by accounts younger than this are high
   crossSchoolGroups: 3,      // people reads in this many school groups in an hour
   massWarn: 25, massHigh: 200,
+  clearedIn10Minutes: 30,    // pupil details cleared for more pupils than this by one person is high
   silentHours: 24,
 });
 const PEOPLE_READS = ["admin.read.people", "admin.read.person", "admin.read.people_by_login", "admin.read.class_members"];
-const COUNT_KEYS = ["added", "removed", "people", "deleted", "imported", "count", "accounts", "classes", "persons"];
+const COUNT_KEYS = ["added", "removed", "people", "deleted", "imported", "count", "accounts", "classes", "persons", "removed_values"];
 
 const count = async (db, sql, params) => (await db.query(sql, params)).rows[0].n;
 
@@ -48,6 +51,28 @@ export function changeSize(after) {
     else if (v && typeof v === "object" && !Array.isArray(v)) n = Math.max(n, changeSize(v));
   }
   return n;
+}
+
+/**
+ * Pupils' details are saved one pupil at a time, so a mass change shows only in
+ * how many pupils one person changed lately. Flagged as the count reaches a
+ * limit, not on every row after it.
+ */
+async function pupilFieldFlag(db, e) {
+  if (!e.actorAccount) return null;
+  // How many other pupils they changed in that time, and whether this one is already counted.
+  const lately = async (minutes, clearedOnly) => (await db.query(
+    `select count(distinct target_id) filter (where target_id <> $2)::int as others, coalesce(bool_or(target_id = $2), false) as counted from audit_log
+      where actor_account_id = $1 and action = 'pupil.field' and outcome = 'ok' and occurred_at > now() - make_interval(mins => $3)
+        and (not $4 or after->>'action' = 'delete')`, [e.actorAccount, e.targetId, minutes, clearedOnly])).rows[0];
+  const reaches = (r, limit) => !r.counted && r.others + 1 === limit;
+  if (e.after?.action === "delete" && reaches(await lately(10, true), LIMITS.clearedIn10Minutes + 1)) {
+    return { flag: "high", reason: `details cleared for ${LIMITS.clearedIn10Minutes + 1} pupils in 10 minutes by one person` };
+  }
+  const hour = await lately(60, false);
+  if (reaches(hour, LIMITS.massHigh)) return { flag: "high", reason: `mass change: details of ${LIMITS.massHigh} pupils changed in an hour by one person` };
+  if (reaches(hour, LIMITS.massWarn)) return { flag: "warn", reason: `mass change: details of ${LIMITS.massWarn} pupils changed in an hour by one person` };
+  return null;
 }
 
 /**
@@ -102,6 +127,8 @@ export async function flagFor(db, e) {
   if (a.startsWith("canary.")) return { flag: "high", reason: "a canary record or key was used" };
   if (a === "retention.delete" || a.startsWith("cleanup.")) return { flag: "high", reason: "school data deleted" };
   if ((a === "access.mode" || a === "admin.access.mode") && e.after?.mode === "off") return { flag: "high", reason: "pupil data rules switched off" };
+
+  if (a === "pupil.field" && e.outcome !== "refused") return pupilFieldFlag(db, e);
 
   const size = changeSize(e.after);
   if (size >= LIMITS.massHigh) return { flag: "high", reason: `mass change: ${size} in one action` };

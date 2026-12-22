@@ -27,6 +27,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/export` | KC | anyone signed in | The person's own UMS data (JSON) |
 | `GET /v1/me/person` | CTX | anyone | Own name, for "Signed in as" |
 | `GET /v1/me/classes` | CTX | teachers, pupils | Classes, join codes, `licensed` |
+| `GET /v1/me/year-classes` | CTX | year leaders | The classes in the years they lead |
 | `GET /v1/me/licensed-classes` | CTX | staff | The school's class choice for an app |
 | `GET /v1/me/children` | CTX | guardians | Their children and classes |
 | `GET /v1/me/school-settings` | CTX | anyone | The school's privacy, parent and data-use settings |
@@ -35,7 +36,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/access` | CTX | anyone | What this person may do to pupils' fields through your app |
 | `GET /v1/me/entitlements` | CTX | anyone | Plan and features for this person |
 | `GET /v1/groups/{grp}/entitlements` | CTX | anyone in the group | Plan and features for the group |
-| `GET /v1/classes/{id}/members` | CTX | class teacher, school admin | Roster |
+| `GET /v1/classes/{id}/members` | CTX | class teacher, school admin, year leader of that year | Roster |
 | `POST /v1/classes` | CTX | teacher, school admin | Make a class |
 | `GET /v1/classes/{id}/join-requests` | CTX | class teacher, school admin | Pupils waiting |
 | `POST /v1/classes/{id}/join-requests/{person_id}/approve` | CTX | class teacher, school admin | Let a pupil in |
@@ -43,7 +44,8 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `POST /v1/classes/{id}/pupils` | CTX | class teacher, school admin | Make PIN-card pupils |
 | `POST /v1/persons/{id}/password` | CTX | a teacher of the pupil, school admin | Temporary password for a pupil |
 | `POST /v1/persons/{id}/pin` | CTX | a teacher of the pupil, school admin | New PIN for a PIN pupil |
-| `PUT /v1/persons/{id}/fields/{field}` | CTX | whoever the school's access rules allow | Set a pupil field UMS keeps (e.g. `learning_support_plan`) |
+| `GET /v1/persons/{id}/fields` | CTX | whoever the school's access rules allow, incl. the pupil and their parents | One pupil's fields |
+| `PUT /v1/persons/{id}/fields/{field}` | CTX | staff the school's access rules allow | Set a pupil's name, a field UMS keeps or one of the school's additional fields |
 | `POST /v1/me/exports` | CTX | teacher | Email the teacher a link to their classes' UMS export |
 | `POST /v1/schools/{id}/exports` | CTX | school admin | Email the school admin a link to the whole school's UMS export |
 | `GET /v1/apps/changes` | APP | your app's server | People archived, restored or removed in UMS: do the same to your copy |
@@ -117,6 +119,12 @@ In memory only, for the "Signed in as" line.
   readable and exportable. A pupil whose classes are all `false`: "Your school hasn't added
   your class to <app>. Ask your teacher."
 - Re-read at each renewal. Don't store it.
+
+### `GET /v1/me/year-classes`
+
+For a `year_leader`: `{ "classes": [ { "id", "code", "name", "subject", "year_group", "academic_year", "school_id", "school_name" } ] }`,
+the active classes in the years they lead. Open each with `GET /v1/classes/{id}/members`. Empty where the
+school's access rules aren't on.
 
 ### `GET /v1/me/licensed-classes?app=<code>`
 
@@ -250,7 +258,42 @@ Once on, rows also carry the fields UMS keeps that today's roster doesn't, such 
 **sensitive** group, encrypted in UMS, and by default only school admins may see or set it, through an
 app the school approved for the sensitive group. Everyone else gets `"restricted"`.
 
+**The school's additional fields.** A school admin can add fields of the school's own (house points, a
+target grade) and say which roles see and change each. Once a school is `on`, the answer has
+`additional_fields`, the ones this person can meet through your app, and each pupil row has a value under
+each `key`:
+
+```json
+"additional_fields": [ { "key": "own_4f0a91c2d7e3", "label": "House points", "kind": "number", "subject": null, "secure": false } ]
+```
+
+- Build the screen from this list: use `label` as the heading and `kind` (`text`, `number`, `yes_no`) for the
+  input. Keys and labels differ at every school, so never write one into your code.
+- Your app gets them only if it asks for the `additional` scope (and `sensitive` for secure ones) and the
+  school approves it. Tell Leroy which actions you need.
+- **Never turn them into a ranking, leaderboard or comparison between pupils**, unless the school's
+  `rankings` or `leaderboards` setting is on. Never store or log a value.
+
+### `GET /v1/persons/{id}/fields`
+
+One pupil's fields as the signed-in person may see them: staff by the rules, a pupil for themselves, a
+parent for a linked child.
+
+```json
+{ "person_id": "…", "schools": [ { "school_id": "…",
+  "fields": { "given_name": "restricted", "own_4f0a91c2d7e3": 12, "...": "…" },
+  "restricted": [ "given_name", "…" ],
+  "additional_fields": [ { "key": "own_4f0a91c2d7e3", "label": "House points", "kind": "number", "subject": null, "secure": false } ] } ] }
+```
+
+`404` when they reach nothing of this pupil: for a pupil or parent that is also the answer when the school has
+opened no field to them, so show nothing. For the names of a parent's children keep using `GET /v1/me/children`.
+
 ### `PUT /v1/persons/{id}/fields/{field}`
+
+`{field}` is `given_name`, `family_name`, `learning_support_plan` or an additional field's `key`. The value is text
+(up to 500 characters), a number, or `true`/`false`, as its `kind` says. By default only school admins change names.
+Pupils and parents can never change a field. Many changes by one person in a short time are flagged.
 
 Body `{ "value": true }` (`null` clears it). Allowed only when the pupil's school is on and the rules
 let the signed-in person, through your app, create (no value yet), update or delete it.
@@ -271,19 +314,24 @@ Never store or log the value.
 ```
 
 The rules that apply to the signed-in person through your app, already cut down to what the
-school approved for it. `reach` is `own_classes` (pupils in the person's classes) or `school`.
+school approved for it. `reach` is `own_classes` (pupils in the person's classes), `year_group` (the years they lead) or `school`.
+Each school also has `additional_fields`: the same list as a roster's, with `role`, `reach` (also `self` or
+`children`) and `actions` for each. A parent gets their children's schools.
 For debugging and for hiding buttons; UMS checks again on every call.
 
 ### `POST /v1/classes/{id}/pupils` (PIN-card pupils)
 
 Body: one object or a list (1 to 60): `{ "given_name": "Ali", "family_name": "Example", "pupil_id": "AE12" }`.
 `201 { "pupils": [ { "person_id": "…", "school_code": "westfield", "pupil_id": "AE12", "username": "westfield.ae12", "pin": "123456" } ], "note": "PINs are shown once. Print the cards now." }`.
-Show the PINs once for printing. Never store or log them. Refused unless the school's `data` is `active` or `pilot`.
+Show the PINs once for printing. Never store or log them. At a school whose access rules are on, the person needs
+`create` on `given_name` (and on `family_name` or `family_initial`, if you send a family name) through your app;
+teachers have it by default and a school can switch it off (`403 forbidden`). Refused unless the school's `data` is `active` or `pilot`.
 
 ### `POST /v1/persons/{id}/password`
 
 No body. `{ "username": "ali.e", "temporary_password": "abcde-fghjk", "note": "Shown once. …" }`.
-Pupils only (`409 not_a_pupil` for staff). Keycloak makes the pupil choose a new password
+Pupils only (`409 not_a_pupil` for staff). At a school whose access rules are on, the person needs `update` on
+`username` through your app; teachers have it by default for their own classes and a school can switch it off. Keycloak makes the pupil choose a new password
 at the next sign-in, and UMS gives the pupil a notice saying who reset it.
 
 ### `POST /v1/persons/{id}/pin`

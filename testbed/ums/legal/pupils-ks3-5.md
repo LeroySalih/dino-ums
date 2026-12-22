@@ -1,7 +1,7 @@
 ---
 title: How we look after your data
 audience: Pupils in Key Stages 3 to 5 (Years 7 to 13)
-version: 2026-12-20-draft
+version: 2026-12-22-draft
 effective: "[date to be set]"
 ---
 ## Who we are {icon=hello}
@@ -17,7 +17,7 @@ Your school is in charge of your school data. We only use it in the ways your sc
 - **Your name**, only if your school chooses to add it. Apps usually show only your first name and the first letter of your family name.
 - **Activity:** when you sign in, what you start and finish, and your scores. These are short records, not a recording of everything you do.
 - **Your work**, in the apps that save work.
-- **Anything else your school adds.** Some details, such as support plans, are only kept if your school asks, and are locked with extra encryption.
+- **Anything else your school adds**, such as house points or a target grade. These details, and support plans, are only kept if your school asks, and are locked with extra encryption.
 
 We never ask for your date of birth, your home address or your location.
 
@@ -33,7 +33,7 @@ We do not use your data to build a profile of you, to guess things about you, or
 
 - **You.**
 - **Your teachers and school staff**, for your classes. Your school decides who sees what.
-- **Your parent or carer**, once your school confirms the link to your account. They can see your progress and activity. We tell you when a parent or carer can see your progress.
+- **Your parent or carer**, once your school confirms the link to your account. They can see your progress and activity. Your school can let them see other details too. We tell you when a parent or carer can see these.
 - **Us**, only to run and fix the service. Our support tools show only an ID, a first name and a family initial.
 
 Other pupils cannot see your work or your scores.

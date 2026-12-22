@@ -29,6 +29,10 @@ export async function capsFor(db, personId) {
           where cm.person_id = $1 and cm.role = $2 and cm.status = 'active' and c.school_id = $3 and c.status = 'active'
           order by c.code`, [personId, m.role, m.school_id])).rows.map((r) => r.class_id);
       caps.push({ r: m.role, school: m.school_id, classes: classes.length > config.capClassLimit ? "*" : classes });
+    } else if (m.role === "year_leader") {
+      // The years they lead (src/yearleaders.js).
+      const years = (await db.query(`select year_group::int as y from staff_year where person_id = $1 and school_id = $2 order by 1`, [personId, m.school_id])).rows.map((r) => r.y);
+      caps.push({ r: m.role, school: m.school_id, years });
     } else if (m.role.startsWith("custom_")) {
       // A role the school added (src/schoolroles.js): staff, no classes, with the school's name for it.
       caps.push({ r: m.role, school: m.school_id, name: m.label });
