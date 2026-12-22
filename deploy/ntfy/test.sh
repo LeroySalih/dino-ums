@@ -30,6 +30,16 @@ port="$(docker port ntfy-test-caddy 443/tcp | head -1 | sed 's/.*://')"
 export CONF="$t/conf" SITES="$t/apps" UMS_ENV="$t/ums.env" SKIP_DNS=1 CADDY_ID=ntfy-test-caddy
 export NTFY_CURL="curl -k --noproxy * --connect-to ::127.0.0.1:$port"
 
+# No network for Caddy and the apps: the advice depends on whether the dashboard's code has it.
+mkdir "$t/stack"; echo 'services: {}' > "$t/stack/ums.override.yml"
+if NET=ntfy-test-none STACK="$t/stack" "$t/ntfy/install.sh" > "$t/log-0" 2>&1; then fail "installed without the network"; fi
+grep -q 'too old for it.*deploy-dashboard.sh' "$t/log-0" || { cat "$t/log-0"; fail "old dashboard code: wrong advice"; }
+echo '# /etc/dino-caddy/apps' >> "$t/stack/ums.override.yml"
+if NET=ntfy-test-none STACK="$t/stack" "$t/ntfy/install.sh" > "$t/log-0" 2>&1; then fail "installed without the network"; fi
+! grep -q 'too old' "$t/log-0" || fail "current dashboard code: wrong advice"
+[[ ! -e "$t/conf/ntfy.env" ]] || fail "a refused install left files"
+echo "OK  without the network it stops, changes nothing and says what to run"
+
 for run in 1 2; do
   "$t/ntfy/install.sh" > "$t/log-$run" 2>&1 || { cat "$t/log-$run"; fail "install.sh, run $run"; }
   while IFS='=' read -r k v; do

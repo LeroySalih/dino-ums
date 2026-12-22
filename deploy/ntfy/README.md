@@ -18,6 +18,9 @@ if prod-uk goes down, its alerts go down too.
 
 ## Set it up
 
+Needs the dashboard's code from 22 Dec 2026 or later on the server (it gives Caddy the `dino-app`
+network and `/etc/dino-caddy/apps`), and Caddy restarted after that deploy. The script says so if not.
+
 1. Cloudflare: an A record `ntfy` to the server's IP, **DNS only** (grey cloud).
 2. On the server, one line at a time (`main` in place of the branch once this is merged):
 

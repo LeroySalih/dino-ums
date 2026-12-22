@@ -13,6 +13,8 @@ CONF="${CONF:-/etc/dino-server}"
 SITES="${SITES:-/etc/dino-caddy/apps}"
 UMS_ENV="${UMS_ENV:-/opt/dino-ums/deploy/.env}"
 SECRETS="$CONF/ntfy.env"
+STACK="${STACK:-/opt/dino-webhook/servers/prod-uk}"
+NET="${NET:-dino-app}"
 read -r -a CURL <<<"${NTFY_CURL:-curl}"           # test.sh points this at its own Caddy
 
 say()  { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -58,11 +60,17 @@ fi
 
 # ---------------------------------------------------------------------------
 say "This server"
-docker network inspect dino-app >/dev/null 2>&1 || die "there is no dino-app network. Run: cd /opt/dino-webhook/servers/prod-uk && sudo -u deploy docker compose up -d caddy"
+# Both come with the dashboard's code from 22 Dec 2026; with older code, restarting Caddy changes nothing.
+caddy_fix() {
+  if grep -q dino-caddy "$STACK/ums.override.yml" 2>/dev/null; then echo "Run: cd $STACK && sudo -u deploy docker compose up -d --no-deps caddy"
+  else echo "The dashboard's code on this server is too old for it. Run: cd /opt/dino-webhook && sudo -u deploy servers/prod-uk/deploy-dashboard.sh
+Then: cd $STACK && sudo -u deploy docker compose up -d --no-deps caddy"; fi
+}
+docker network inspect "$NET" >/dev/null 2>&1 || die "there is no $NET network. $(caddy_fix)"
 caddy="${CADDY_ID:-$(docker ps -q --filter label=com.docker.compose.service=caddy)}"
 [[ "$(wc -w <<<"$caddy")" == 1 ]] || die "expected one running Caddy container here, found $(wc -w <<<"$caddy")."
 docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' "$caddy" | grep -qxF "$SITES" \
-  || die "Caddy does not read $SITES yet. Run: cd /opt/dino-webhook/servers/prod-uk && sudo -u deploy docker compose up -d caddy"
+  || die "Caddy does not read $SITES yet. $(caddy_fix)"
 ok "Caddy and the dino-app network are here"
 if [[ -z "${SKIP_DNS:-}" ]]; then
   ip4="$(curl -fsS4 --max-time 5 https://ifconfig.me 2>/dev/null || true)"
