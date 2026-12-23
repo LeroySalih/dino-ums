@@ -1,0 +1,1 @@
+A new Retention page shows which old data is due for deletion. Nothing is deleted until the jobs are switched on for the server.

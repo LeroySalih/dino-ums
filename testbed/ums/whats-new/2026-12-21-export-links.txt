@@ -1,0 +1,1 @@
+School exports are now emailed as a link that works once and needs an authenticator code. The school's admins are told about every download.

@@ -1,0 +1,1 @@
+Signing in to UMS takes site admins straight to Site admin, and school admins straight to their school.

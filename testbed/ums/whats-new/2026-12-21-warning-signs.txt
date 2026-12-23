@@ -1,0 +1,1 @@
+The audit log flags warning signs, such as bulk exports and refused site admin sign-ins, and can send an alert for the serious ones.

@@ -1,0 +1,1 @@
+Serious alerts, and new schools signing up, can be sent to a phone through our own ntfy server once it is set up.

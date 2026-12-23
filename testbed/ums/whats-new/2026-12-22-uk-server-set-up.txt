@@ -1,0 +1,1 @@
+A new UK server can be set up with two scripts, without typing or showing any passwords.

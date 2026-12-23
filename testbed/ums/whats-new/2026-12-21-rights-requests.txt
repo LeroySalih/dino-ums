@@ -1,0 +1,1 @@
+A person's page in Site admin can answer a rights request: see what UMS holds, email them a link to it, correct their name or delete them everywhere.
