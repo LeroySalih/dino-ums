@@ -139,7 +139,7 @@ test("self sign-up records which age check was passed, never the answer; no scho
   inst._setInstallation(UK);
   ss._setKeycloak(fakeKeycloak());
   try {
-    const made = await ss.createSelfSignedUpPupil({ given: "", login: uname("self"), password: "long-enough", legalVersions: versions() });
+    const made = await ss.createSelfSignedUpPupil({ given: "", email: `self${++n}-${Date.now()}@example.test`, login: uname("self"), password: "long-enough", legalVersions: versions() });
     const a = await one(`select * from account where id = $1`, [made.account_id]);
     assert.equal(a.age_check_method, ss.AGE_CHECK_METHOD);
     assert.equal(a.age_check_min_age, 13);

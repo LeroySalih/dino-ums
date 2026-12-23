@@ -68,9 +68,11 @@ export async function findUserByEmail(email) {
 
 /**
  * Creates a Keycloak user and returns its id.
+ * emailVerified false (with an email): Keycloak emails a link to confirm the
+ * address at the first sign-in, and lets nobody in until it is opened.
  * password: { bcrypt } imports a DINO hash as-is; { value, temporary } sets a plain one.
  */
-export async function createUser({ username, email, firstName, lastName, enabled = true, password, requiredActions = [] }) {
+export async function createUser({ username, email, firstName, lastName, enabled = true, password, requiredActions = [], emailVerified = !!email }) {
   const credentials = [];
   if (password?.bcrypt) {
     credentials.push({
@@ -83,7 +85,7 @@ export async function createUser({ username, email, firstName, lastName, enabled
   }
   const res = await call("POST", `${admin}/users`, {
     username, email: email ?? undefined, firstName, lastName, enabled,
-    emailVerified: !!email, requiredActions, credentials,
+    emailVerified: Boolean(email && emailVerified), requiredActions, credentials,
   });
   if (res.status !== 201) throw new Error(`keycloak create user ${username}: ${res.status}`);
   return res.headers.get("location").split("/").pop();
@@ -133,6 +135,23 @@ export async function deleteSession(sessionId) {
 export async function setNames(userId, { firstName, lastName }) {
   const res = await call("PUT", `${admin}/users/${userId}`, { firstName, lastName });
   if (res.status !== 204) throw new Error(`keycloak set names: ${res.status}`);
+}
+
+/**
+ * Puts an email address on a user, or takes it off (null). Keycloak sends
+ * "Forgot your password?" links only to this address. It counts as confirmed:
+ * the realm would otherwise stop the user signing in until they open a link.
+ */
+export async function setEmail(userId, email) {
+  const user = await (await call("GET", `${admin}/users/${userId}`)).json();
+  const res = await call("PUT", `${admin}/users/${userId}`, { ...user, email: email ?? "", emailVerified: Boolean(email) });
+  if (res.status !== 204) throw new Error(`keycloak set email: ${res.status}`);
+}
+
+/** One Keycloak user by id, or null. */
+export async function getUser(userId) {
+  const res = await call("GET", `${admin}/users/${userId}`);
+  return res.status === 404 ? null : res.json();
 }
 
 /** Emails the user Keycloak's "choose a new password" link (uses the realm's SMTP settings). */

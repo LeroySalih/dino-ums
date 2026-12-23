@@ -26,7 +26,7 @@ export async function planRemoval(db, personId, { adminAccountId } = {}) {
   const p = (await db.query(
     `select p.id, p.account_id, p.group_id, p.status, short_name(p.given_name, p.family_name) as name,
             g.kind as group_kind, acc.keycloak_sub, acc.is_platform_admin,
-            case when acc.username is not null and acc.email is null then 'pin' else 'email' end as sign_in
+            case when acc.username is not null then 'pin' else 'email' end as sign_in
        from person p join "group" g on g.id = p.group_id join account acc on acc.id = p.account_id
       where p.id = $1 for update of p`, [personId])).rows[0];
   if (!p) throw fail(404, "not_found", "No such person");

@@ -52,17 +52,18 @@ k update "users/$id/reset-password" -r "$REALM" -f "$f" >/dev/null
 k update "users/$id" -r "$REALM" -s enabled=true >/dev/null
 echo "Keycloak: password for $ADMIN_EMAIL set from the secrets file"
 
-# 4. The realm's email (verification and password emails), the same server UMS uses.
+# 4. The realm's email (verification and password emails), the same server UMS uses, and
+#    "Forgot your password?", which needs it.
 if [[ -n "${SMTP_HOST:-}" ]]; then
   ssl=false; tls=true; [[ "$SMTP_PORT" == 465 ]] && { ssl=true; tls=false; }
   f="$work/realm.json"
   cat >"$f" <<JSON
-{"smtpServer":{"host":"$(json "$SMTP_HOST")","port":"$(json "$SMTP_PORT")","from":"$(json "$SMTP_FROM_ADDR")",
+{"resetPasswordAllowed":true,"smtpServer":{"host":"$(json "$SMTP_HOST")","port":"$(json "$SMTP_PORT")","from":"$(json "$SMTP_FROM_ADDR")",
  "fromDisplayName":"$(json "$SMTP_FROM_NAME")","auth":"$([[ -n "$SMTP_USER" ]] && echo true || echo false)",
  "user":"$(json "$SMTP_USER")","password":"$(json "$SMTP_PW")","ssl":"$ssl","starttls":"$tls"}}
 JSON
   k update "realms/$REALM" -f "$f" >/dev/null
-  echo "Keycloak: realm email set to $SMTP_HOST, from $SMTP_FROM_ADDR"
+  echo "Keycloak: realm email set to $SMTP_HOST, from $SMTP_FROM_ADDR; \"Forgot your password?\" is on"
 else
   echo "Keycloak: no UMS_SMTP_HOST in UMS's .env, realm email left as it is"
 fi

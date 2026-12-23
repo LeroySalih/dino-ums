@@ -10,7 +10,7 @@
 //
 //   /signup/self              age question (month and year of birth, neutral:
 //                             no hint of the age needed, nothing chosen first)
-//   /signup/self/account      first name, username, password, Terms box
+//   /signup/self/account      first name, email, username, password, Terms box
 //   /account/school           (signed in, src/web.js) pick, change or remove a school
 //
 // UMS keeps no age and no date of birth (rule 2): the answer is checked and
@@ -29,7 +29,7 @@ import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
 import { installation } from "./installation.js";
 import { agreeBox, parseAgree, recordAcceptance } from "./legal.js";
-import { esc, findApp, grantAppAccess, hidden, loginFree, messagePage, normaliseLogin, page, qs, safeReturnTo, tooMany, USERNAME } from "./signup.js";
+import { EMAIL, esc, findApp, grantAppAccess, hidden, loginFree, messagePage, normaliseLogin, page, qs, safeReturnTo, tooMany, USERNAME } from "./signup.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const COOKIE = "ums_self";      // the session between the age check and the form
@@ -60,13 +60,18 @@ export function oldEnough({ year, month }, minAge, today = new Date()) {
 export const AGE_CHECK_METHOD = "self_declared_month_year";
 export const AGE_CHECK_TEXT = "The pupil says the month and year they were born. UMS checks it against the minimum age and forgets it. An answer under the age blocks that browser for a day.";
 
-/** The problem with the account form, or null. A first name is optional (GDPR rule 2). */
-export function checkSelfForm({ given, login, password, password2 }) {
+/**
+ * The problem with the account form, or null. A first name is optional (GDPR
+ * rule 2); the pupil's own email address is required (rule 10, Leroy Dec 22 2026).
+ */
+export function checkSelfForm({ given, email, login, password, password2 }) {
   if (given && given.trim().length > 60) return "That first name is too long.";
+  if (!email) return "Type your email address.";
+  if (!EMAIL.test(email) || email.length > 254) return "That email address doesn't look right.";
   if (!USERNAME.test(login)) return "Usernames are 3 to 30 letters, numbers, - or _ (no spaces, no email).";
   if (String(password ?? "").length < 8) return "Your password needs at least 8 characters.";
   if (password !== password2) return "The two passwords are different.";
-  if (password.toLowerCase() === login) return "Your password can't be your username.";
+  if ([login, email, email.split("@")[0]].includes(password.toLowerCase())) return "Your password can't be your username or email.";
   return null;
 }
 
@@ -79,7 +84,8 @@ export async function selfSignupApp(db, appParam) {
 }
 
 /**
- * Makes a self-signed-up pupil: Keycloak user (username, first name, password),
+ * Makes a self-signed-up pupil: Keycloak user (username, email, first name,
+ * password; Keycloak checks the address with a link at the first sign-in),
  * account, a 'home' group of their own and one person in it, their Terms
  * acceptance, and app access when they came from an app that takes them.
  * If anything after the Keycloak user fails, the Keycloak user is removed.
@@ -88,19 +94,22 @@ let kcClient = keycloak;
 /** Tests only: a stand-in Keycloak for the pages (null puts the real one back). */
 export const _setKeycloak = (k) => { kcClient = k ?? keycloak; };
 
-export async function createSelfSignedUpPupil({ given, login, password, legalVersions, appCode = null, ip = null, kc = kcClient }) {
+export async function createSelfSignedUpPupil({ given, email, login, password, legalVersions, appCode = null, ip = null, kc = kcClient }) {
   const inst = installation();
   if (!inst.selfSignup) throw fail(404, "self_signup_off", "Pupils can't sign up on their own here");
   if (!legalVersions) throw fail(400, "agree_required", "Tick the box to agree to the Terms");
   if (!(await loginFree(pool, login, kc))) throw fail(409, "login_taken", "That username is already used. Pick another, or sign in if it's yours.");
+  email = normaliseLogin(email);
+  if (!EMAIL.test(email)) throw fail(400, "email_required", "Type your email address.");
+  if (!(await loginFree(pool, email, kc))) throw fail(409, "email_taken", "That email address already has an account. Sign in with it, or choose \"Forgot your password?\" on the sign-in page. If it belongs to someone else, use your own.");
   given = String(given ?? "").trim() || null;
-  const kcId = await kc.createUser({ username: login, firstName: given ?? undefined, password: { value: password } });
+  const kcId = await kc.createUser({ username: login, email, emailVerified: false, firstName: given ?? undefined, password: { value: password } });
   try {
     return await tx(async (db) => {
       const account = (await db.query(
-        `insert into account (keycloak_sub, username, display_name, country_code, self_signed_up_at, age_check_method, age_check_min_age, age_check_at)
-         values ($1,$2,$3,$4, now(), $5, $6, now()) returning *`,
-        [kcId, login, given, inst.dataRegion, AGE_CHECK_METHOD, inst.minSignupAge])).rows[0];
+        `insert into account (keycloak_sub, username, email, display_name, country_code, self_signed_up_at, age_check_method, age_check_min_age, age_check_at)
+         values ($1,$2,$3,$4,$5, now(), $6, $7, now()) returning *`,
+        [kcId, login, email, given, inst.dataRegion, AGE_CHECK_METHOD, inst.minSignupAge])).rows[0];
       const group = (await db.query(
         `insert into "group" (kind, name, country_code, created_by_account) values ('home', 'Home', $1, $2) returning id`,
         [inst.dataRegion, account.id])).rows[0];
@@ -309,11 +318,13 @@ ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : 
 <form class="kp-form" method="post" action="/signup/self/account">${hidden(app, returnTo)}
 <div class="kp-field"><label class="kp-label" for="given">First name (you don't have to)</label><input class="kp-input" id="given" name="given_name" maxlength="60" autocomplete="given-name" value="${esc(form.given_name)}">
 <span class="kp-hint">Only your first name, if you want apps to show it to you.</span></div>
+<div class="kp-field"><label class="kp-label" for="email">Your email</label><input class="kp-input kp-email" id="email" name="email" type="email" required maxlength="254" autocapitalize="none" spellcheck="false" autocomplete="email" value="${esc(form.email)}">
+<span class="kp-hint">We send a link to check it is yours. We use it only for your account: to choose a new password, or to tell you something important about your account. No adverts.</span></div>
 <div class="kp-field"><label class="kp-label" for="login">Username</label><input class="kp-input" id="login" name="login" required maxlength="30" autocapitalize="none" spellcheck="false" autocomplete="username" value="${esc(form.login)}">
 <span class="kp-hint">3 to 30 letters, numbers, - or _. Don't use your real name or your email.</span></div>
 <div class="kp-field"><label class="kp-label" for="pw">Password</label><input class="kp-input" id="pw" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
 <div class="kp-field"><label class="kp-label" for="pw2">Type it again</label><input class="kp-input" id="pw2" name="password2" type="password" required minlength="8" autocomplete="new-password">
-<span class="kp-hint">We don't keep an email for you, so we can't send a new password. Keep yours safe.</span></div>
+<span class="kp-hint">If you forget it, we can email you a link to choose a new one.</span></div>
 ${agreeBox()}
 <button class="kp-btn kp-primary" type="submit">Make my account</button></form>
 <p class="kp-hint">Your account starts private: nothing you do is shown to other people.</p>` }, res);
@@ -363,17 +374,17 @@ selfSignup.post("/account", async (req, res) => {
   const app = s.app_code ? await selfSignupApp(pool, s.app_code) : null;
   const returnTo = s.return_to;
   const b = req.body ?? {};
-  const form = { given_name: String(b.given_name ?? "").trim().slice(0, 60), login: normaliseLogin(b.login) };
-  const problem = checkSelfForm({ given: form.given_name, login: form.login, password: b.password, password2: b.password2 });
+  const form = { given_name: String(b.given_name ?? "").trim().slice(0, 60), email: normaliseLogin(b.email), login: normaliseLogin(b.login) };
+  const problem = checkSelfForm({ given: form.given_name, email: form.email, login: form.login, password: b.password, password2: b.password2 });
   if (problem) return accountPage(res, { app, returnTo, error: problem, form });
   const legalVersions = parseAgree(b.agree);
   if (!legalVersions) return accountPage(res, { app, returnTo, error: "Tick the box to agree to the Terms and Conditions and the Privacy Statement.", form });
   if (tooMany(req.ip)) return accountPage(res, { app, returnTo, error: "Too many new accounts from here just now. Try again in a while.", form });
   let made;
   try {
-    made = await createSelfSignedUpPupil({ given: form.given_name, login: form.login, password: b.password, legalVersions, appCode: app?.code ?? null, ip: req.ip ?? null });
+    made = await createSelfSignedUpPupil({ given: form.given_name, email: form.email, login: form.login, password: b.password, legalVersions, appCode: app?.code ?? null, ip: req.ip ?? null });
   } catch (e) {
-    if (e.code === "login_taken") return accountPage(res, { app, returnTo, error: e.message, form });
+    if (["login_taken", "email_taken", "password_refused"].includes(e.code)) return accountPage(res, { app, returnTo, error: e.message, form });
     if (/keycloak create user .*: 400/.test(e.message)) return accountPage(res, { app, returnTo, error: "That password isn't allowed. Try a longer one.", form });
     throw e;
   }
@@ -384,6 +395,7 @@ selfSignup.post("/account", async (req, res) => {
   const pick = installation().schoolPickList
     ? `<p class="kp-hint">If you like, you can tell us your school, so we can tell your school about the apps. It's up to you, and you can remove it any time: <a class="kp-textlink" href="/account/school">My school (optional)</a></p>` : "";
   page({ title: "Your account is ready", app, body: `<p class="kp-lead">Sign in with the username <strong>${esc(made.login)}</strong> and your password.</p>
+<p>The first time, we send a link to <strong>${esc(form.email)}</strong>. Open it to show the address is yours.</p>
 ${target ? `<a class="kp-btn kp-primary kp-linkbtn" href="${esc(target)}">Go to ${esc(app?.name ?? "the app")}</a>` : ""}
 ${pick}` }, res);
 });
