@@ -35,7 +35,10 @@ import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedcl
 import { decideJoin } from "./classes.js";
 import { capacityForClass } from "./caps.js";
 import { SETTINGS, breachContact, breachContactChoices, schoolSettings, setBreachContact, setSchoolSettings } from "./schoolsettings.js";
-import { ACTIONS, approveAppScopes, schoolAccess as accessSettings, setAccessMode } from "./access.js";
+import { ACTIONS, ADDITIONAL, addFieldGroup, approveAppScopes, changeAccessRules, removeFieldGroup, schoolAccess as accessSettings, setAccessMode, setFieldGroup } from "./access.js";
+import { ACTION_WORD, REACH_TEXT, fieldsSection, groupsSection, rulesSection, yearLeadersSection } from "./accesspages.js";
+import { addPupilField, additionalFields, changePupilField, fieldRoles, removePreview, removePupilField, schoolSubjects, setFieldMatrix } from "./pupilfields.js";
+import { setYearLeader, yearLeaderChoices, yearLeaders } from "./yearleaders.js";
 import { isSelfSignedUp, myPick, pickSchool, removePick, searchDirectory } from "./selfsignup.js";
 import { installation } from "./installation.js";
 import { RELATIONSHIPS, cancelParentCode, CODE_DAYS, createParentCode, findPupils, isPupilAccount, myChildren, redeemWithLimit, removeParentLink, schoolParentLinks } from "./parents.js";
@@ -53,7 +56,7 @@ const riyadhToday = () => new Date(Date.now() + 3 * 3600_000).toISOString().slic
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const web = express.Router();
-web.use(["/account", "/school", "/school-check", "/export"], express.urlencoded({ extended: false, limit: "8kb" }));
+web.use(["/account", "/school", "/school-check", "/export"], express.urlencoded({ extended: false, limit: "64kb" }));
 
 // Icon buttons (~32px, Leroy Dec 11 2026), the same line icons as site admin.
 const icon = (d) => `<svg class="sa-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${d}</svg>`;
@@ -444,9 +447,9 @@ const STATE_TEXT = {
 // The school admin page is in sections (Leroy, Dec 19 2026): ?section=<key>, listed
 // in the left menu under the school. Each section is its own page load, so it
 // works without scripts, and each change comes back to its section.
-const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["settings", "Privacy and parents"], ["parents", "Parents"], ["breach", "Breach contact"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
+const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["pupil-rules", "Rules for each role"], ["pupil-groups", "Field groups"], ["pupil-fields", "Additional fields"], ["year-leaders", "Year leaders"], ["settings", "Privacy and parents"], ["parents", "Parents"], ["breach", "Breach contact"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
 /** Which section a "done" message belongs to, for links that name only the message. */
-const DONE_SECTION = { export_sent: "export", signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data", settings: "settings", breach: "breach", link_removed: "parents", code_cancelled: "parents" };
+const DONE_SECTION = { export_sent: "export", signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data", access_rules: "pupil-rules", access_groups: "pupil-groups", field_saved: "pupil-fields", field_matrix: "pupil-fields", field_removed: "pupil-fields", year_leader: "year-leaders", settings: "settings", breach: "breach", link_removed: "parents", code_cancelled: "parents" };
 const schoolHref = (school, section, done) => `/school/${school.id}?section=${section}${done ? `&done=${done}` : ""}`;
 
 web.get("/school/:id", signedIn, async (req, res) => {
@@ -471,6 +474,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const done = { export_sent: `We emailed a link to ${String(req.query.to ?? "your school address").slice(0, 80)}. It works once, for 24 hours, after you sign in with your authenticator app code.`,
     signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", role_added: "Role added.", role_renamed: "Role renamed.", role_archived: "Role archived.", role_restored: "Role restored.", classes: "Saved. The app picks up the change within a few minutes.",
     access_mode: "Saved. Apps follow the new setting from their next call.", access_app: "Saved. The app gets only what you approved from its next call.",
+    access_rules: "Rules saved. Apps follow them from their next call.", access_groups: "Field groups saved.", field_saved: "Field saved.", field_matrix: "Saved. Apps follow it from their next call.", field_removed: "Field removed, with every pupil's value of it.", year_leader: "Year leaders saved.",
     settings: "Saved. Apps follow the new settings from their next call.", breach: "Saved.",
     link_removed: "Link removed. That parent no longer sees the child.", code_cancelled: "Code cancelled. It no longer works.",
     }[req.query.done];
@@ -523,7 +527,12 @@ ${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Save apps</button>
 <a href="/school/${school.id}/apps.csv">Download the list (CSV)</a></form>`,
 
-    "pupil-data": () => pupilDataSection(school, rules, csrf),
+    "pupil-data": async () => pupilDataSection(school, rules, csrf, await additionalFields(pool, school.id)),
+    "pupil-rules": () => rulesSection(school, rules, roleList, csrf),
+    "pupil-groups": () => groupsSection(school, rules, csrf, ICON),
+    "pupil-fields": async () => fieldsSection(school, rules, { fields: await additionalFields(pool, school.id), roles: await fieldRoles(pool, school.id), subjects: await schoolSubjects(pool, school.id) }, csrf, ICON),
+    "year-leaders": async () => yearLeadersSection(school, { leaders: await yearLeaders(pool, school.id), choices: await yearLeaderChoices(pool, school.id),
+      inUse: roleList.some((x) => x.role === "year_leader" && !x.archived) }, csrf),
 
     settings: () => settingsSection(school, settings.values, csrf),
 
@@ -618,12 +627,22 @@ ${school.email_domain ? `<p class="lg-small">It must be an address on ${esc(scho
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Save</button></form>`;
 }
 
+/** A confirm page before something is deleted. Returns "asked", so schoolChange leaves the answer to it. */
+function askFirst(req, res, { title, lines, action, button, back }) {
+  page(res, { title, body: `<article class="lg-doc"><h1 class="lg-h1">${esc(title)}</h1>
+${lines.map((l) => `<p>${esc(l)}</p>`).join("")}
+<form method="post" action="${esc(action)}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}"><input type="hidden" name="confirm" value="yes">
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">${esc(button)}</button>
+<a class="kp-btn kp-secondary lg-inline-btn" href="${esc(back)}">Cancel</a></form></article>` });
+  return "asked";
+}
+
 async function schoolChange(req, res, section, run, done) {
   const acc = await schoolPageAccess(req, res);
   if (!acc) return;
   const actor = { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" };
   try {
-    await tx((db) => run(db, acc.school, actor));
+    if ((await tx((db) => run(db, acc.school, actor))) === "asked") return;
   } catch (e) {
     if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: { href: schoolHref(acc.school, section), label: "Back" } });
     throw e;
@@ -650,14 +669,13 @@ const MODE_TEXT = {
   shadow: "Trying out: apps get pupils' details as before, and UMS notes (ids only) where the rules would give less.",
   on: "On: apps get only what the rules below and your approval for the app allow. Everything else shows as restricted.",
 };
-const ACTION_WORD = { create: "add", read: "see", update: "change", delete: "clear" };
-const REACH_TEXT = { own_classes: "pupils in their own classes", school: "every pupil at the school" };
 
 /** The school page's "Pupil data" section: the switch, each app's request and approval, the rules. */
-export function pupilDataSection(school, a, csrf) {
+export function pupilDataSection(school, a, csrf, additional = []) {
   const groupLabel = new Map(a.field_groups.map((g) => [g.key, g.label]));
   const fieldLabel = new Map(a.fields.map((f) => [f.key, f.label]));
-  const fieldsOf = (k) => (a.field_groups.find((g) => g.key === k)?.fields ?? []).map((f) => fieldLabel.get(f) ?? f).join(", ") || "no fields yet";
+  const own = (secure) => additional.filter((f) => f.secure === secure).map((f) => f.label).join(", ");
+  const fieldsOf = (k) => (k === ADDITIONAL ? own(false) || "none added yet" : [(a.field_groups.find((g) => g.key === k)?.fields ?? []).map((f) => fieldLabel.get(f) ?? f).join(", "), k === "sensitive" && own(true)].filter(Boolean).join(", ") || "no fields yet");
   const acts = (list) => list.map((x) => ACTION_WORD[x]).join(", ");
   const asking = a.apps.filter((x) => x.requested.length);
   return `<h2 id="pupil-data">Pupil data</h2>
@@ -683,7 +701,7 @@ ${r.actions.map((act) => `<label class="kp-check"><input type="checkbox" name="a
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Role</th><th scope="col">Which pupils</th><th scope="col">Details</th><th scope="col">Can</th></tr></thead><tbody>
 ${a.rules.map((r) => `<tr><td>${esc(r.role_label)}</td><td>${esc(REACH_TEXT[r.reach] ?? r.reach)}</td><td>${esc(groupLabel.get(r.field_group) ?? r.field_group)} <span class="lg-small">(${esc(fieldsOf(r.field_group))})</span></td><td>${esc(acts(r.actions))}</td></tr>`).join("") || `<tr><td colspan="4">No rules: nobody gets any pupil details while the rules are on.</td></tr>`}
 </tbody></table></div>
-<p class="lg-small">Details in no rule are restricted for everyone. Ask mr-salih.org to change the rules for now.</p></details>`;
+<p class="lg-small">Details in no rule are restricted for everyone. Change them under <a href="${schoolHref(school, "pupil-rules")}">Rules for each role</a>.</p></details>`;
 }
 
 async function accessChange(req, res, run, done) {
@@ -713,6 +731,84 @@ web.post("/school/:id/access/apps/:code", signedIn, (req, res) => accessChange(r
   }
   return approveAppScopes(db, { schoolId: school.id, appCode: req.params.code, scopes: [...by].map(([field_group, actions]) => ({ field_group, actions })), actor });
 }, "access_app"));
+
+const list = (v) => [v ?? []].flat().map(String);
+
+/** One role's rules: `row` names the lines on the form ("<reach>|<group>"), `act` the ticks. Other rules stay as they are. */
+web.post("/school/:id/access/rules/:role", signedIn, (req, res) => schoolChange(req, res, "pupil-rules", (db, school, actor) => changeAccessRules(db, { schoolId: school.id, actor,
+  change: (rules) => {
+    const shown = new Set(list(req.body?.row)), on = new Set(list(req.body?.act));
+    return rules.map((r) => {
+      const k = `${r.reach}|${r.field_group}`;
+      return r.role === req.params.role && shown.has(k) ? { ...r, actions: ACTIONS.filter((a) => on.has(`${k}|${a}`)) } : r;
+    }).filter((r) => r.actions.length);
+  } }), "access_rules"));
+
+/** Adds a rule, or adds these ticks to the same role's rule for the same pupils and details. */
+web.post("/school/:id/access/rules", signedIn, (req, res) => schoolChange(req, res, "pupil-rules", (db, school, actor) => {
+  const b = req.body ?? {}, actions = ACTIONS.filter((a) => list(b.act).includes(a));
+  if (!actions.length) throw Object.assign(new Error("Tick at least one thing this role can do"), { status: 400 });
+  return changeAccessRules(db, { schoolId: school.id, actor, change: (rules) => {
+    const same = rules.find((r) => r.role === b.role && r.reach === b.reach && r.field_group === b.group);
+    if (!same) return [...rules, { role: b.role, reach: b.reach, field_group: b.group, actions }];
+    return rules.map((r) => (r === same ? { ...r, actions: [...new Set([...r.actions, ...actions])] } : r));
+  } });
+}, "access_rules"));
+
+web.post("/school/:id/access/groups", signedIn, (req, res) => schoolChange(req, res, "pupil-groups",
+  (db, school, actor) => addFieldGroup(db, { schoolId: school.id, label: req.body?.label, actor }), "access_groups"));
+web.post("/school/:id/access/groups/:key", signedIn, (req, res) => schoolChange(req, res, "pupil-groups", async (db, school, actor) => {
+  if (!(await accessSettings(db, school.id)).field_groups.some((g) => g.key === req.params.key)) throw Object.assign(new Error("No such field group"), { status: 404 });
+  return setFieldGroup(db, { schoolId: school.id, key: req.params.key, label: req.body?.label, fields: list(req.body?.field), actor });
+}, "access_groups"));
+web.post("/school/:id/access/groups/:key/remove", signedIn, (req, res) => schoolChange(req, res, "pupil-groups", async (db, school, actor) => {
+  const a = await accessSettings(db, school.id);
+  const g = a.field_groups.find((x) => x.key === req.params.key);
+  if (g && !g.standard && req.body?.confirm !== "yes") {
+    const n = a.rules.filter((r) => r.field_group === g.key).length;
+    return askFirst(req, res, { title: `Remove ${g.label}?`, lines: [`${n} rule${n === 1 ? "" : "s"} and any app approval for this group go with it. The details themselves stay.`],
+      action: `/school/${school.id}/access/groups/${g.key}/remove`, button: "Remove it", back: schoolHref(school, "pupil-groups") });
+  }
+  return removeFieldGroup(db, { schoolId: school.id, key: req.params.key, actor });
+}, "access_groups"));
+
+/** The matrix on the form: cells named "<field key>:<role>" (new for a field being added), each none, read or write. */
+export function readMatrix(body) {
+  const out = {};
+  for (const [name, v] of Object.entries(body ?? {})) {
+    const m = /^(new|own_[0-9a-f]{12}):([a-z0-9_]+)$/.exec(name);
+    if (!m) continue;
+    out[m[1]] ??= [];
+    if (v === "read" || v === "write") out[m[1]].push({ role: m[2], write: v === "write" });
+  }
+  return out;
+}
+const fieldBody = (b) => ({ label: b?.label, purpose: b?.purpose, subject: b?.subject });
+web.post("/school/:id/access/fields", signedIn, (req, res) => schoolChange(req, res, "pupil-fields",
+  (db, school, actor) => addPupilField(db, { schoolId: school.id, kind: String(req.body?.kind ?? ""), secure: req.body?.secure === "yes",
+    ...fieldBody(req.body), roles: readMatrix(req.body).new, actor }), "field_saved"));
+web.post("/school/:id/access/fields/matrix", signedIn, (req, res) => schoolChange(req, res, "pupil-fields", (db, school, actor) => {
+  const { new: _, ...matrix } = readMatrix(req.body);
+  return setFieldMatrix(db, { schoolId: school.id, matrix, actor });
+}, "field_matrix"));
+web.post("/school/:id/access/fields/:key", signedIn, (req, res) => schoolChange(req, res, "pupil-fields",
+  (db, school, actor) => changePupilField(db, { schoolId: school.id, key: req.params.key, ...fieldBody(req.body), actor }), "field_saved"));
+web.post("/school/:id/access/fields/:key/remove", signedIn, (req, res) => schoolChange(req, res, "pupil-fields", async (db, school, actor) => {
+  const p = await removePreview(db, { schoolId: school.id, key: req.params.key });
+  if (req.body?.confirm !== "yes") {
+    return askFirst(req, res, { title: `Remove ${p.label}?`, lines: [`${p.pupils} pupil${p.pupils === 1 ? " has" : "s have"} a value for this field. Removing it deletes ${p.pupils === 1 ? "that value" : "those values"} for good.`],
+      action: `/school/${school.id}/access/fields/${p.key}/remove`, button: "Remove it", back: schoolHref(school, "pupil-fields") });
+  }
+  return removePupilField(db, { schoolId: school.id, key: p.key, actor });
+}, "field_removed"));
+
+web.post("/school/:id/year-leaders", signedIn, (req, res) => schoolChange(req, res, "year-leaders", async (db, school, actor) => {
+  const personId = String(req.body?.person_id ?? "");
+  if (!UUID.test(personId)) throw Object.assign(new Error("Choose a member of staff"), { status: 400 });
+  const years = list(req.body?.year);
+  if (!years.length && !(await yearLeaders(db, school.id)).some((l) => l.person_id === personId)) throw Object.assign(new Error("Tick at least one year"), { status: 400 });
+  return setYearLeader(db, { schoolId: school.id, personId, years, actor });
+}, "year_leader"));
 
 web.post("/school/:id/agreement", signedIn, async (req, res) => {
   const acc = await schoolPageAccess(req, res);

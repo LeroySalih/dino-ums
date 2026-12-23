@@ -334,6 +334,10 @@ database on start too, but the extension uses Keycloak internals that can
 change between versions: test a new Keycloak version on the testbed before
 changing the version in `../testbed/keycloak/Dockerfile`.
 
+Migration 040 (pupils' additional fields) saves every additional value encrypted, so set `UMS_FIELD_KEYS` in
+`deploy/.env` first (see `.env.example`) and keep a copy outside the server. Without it everything else works,
+but saving an additional field answers `503 field_key_missing`.
+
 To go back after a bad upgrade: `git checkout <previous commit>`,
 `docker compose build && docker compose up -d`, and if the database was
 changed, restore the backup taken before the upgrade.

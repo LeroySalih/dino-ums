@@ -199,9 +199,13 @@ async function dashboard(s) {
       break;
     }
   }
+  if (c.caps.some((x) => x.r === "year_leader")) {
+    const { classes } = await ums("/v1/me/year-classes", s.context);
+    parts.push(`<div class="card"><h3>Classes in the years you lead</h3>${classes.length ? `<ul>${classes.map((x) => `<li><a href="/classes/${esc(x.id)}">${esc(x.code ?? x.name)}</a> <span class="muted">Year ${esc(x.year_group)}</span></li>`).join("")}</ul>` : '<p class="muted">None.</p>'}</div>`);
+  }
   if (c.caps.some((x) => x.r === "pupil")) {
     const { classes } = await ums("/v1/me/classes", s.context);
-    parts.push(`<div class="card"><h3>Your classes</h3><ul>${classes.filter((x) => x.role === "pupil").map((x) => `<li><code>${esc(x.code)}</code> ${esc(x.subject ?? "")}</li>`).join("")}</ul></div>`);
+    parts.push(`<div class="card"><h3>Your classes</h3><ul>${classes.filter((x) => x.role === "pupil").map((x) => `<li><code>${esc(x.code)}</code> ${esc(x.subject ?? "")}</li>`).join("")}</ul>${await ownFields(s, c.sub)}</div>`);
   }
   if (!c.caps.some((x) => x.r === "teacher" || x.r === "school_admin")) {
     parts.push(`<div class="card"><h3>Join a class</h3><form method="post" action="/join"><input name="join_code" placeholder="Code from your teacher" required> <button class="btn">Join</button></form>${s.flash ?? ""}</div>`);
@@ -209,7 +213,9 @@ async function dashboard(s) {
   }
   if (c.caps.some((x) => x.r === "guardian")) {
     const { children } = await ums("/v1/me/children", s.context);
-    parts.push(`<div class="card"><h3>Your children</h3><table><tr><th>Name</th><th>Relationship</th><th>Classes</th></tr>${children.map((k) => `<tr><td>${esc(k.given_name)} ${esc(k.family_name)}</td><td>${esc(k.relationship)}</td><td>${k.classes.map((x) => `<code>${esc(x.code)}</code>`).join(" ")}</td></tr>`).join("")}</table></div>`);
+    const details = new Map();
+    for (const k of children) details.set(k.person_id, await ownFields(s, k.person_id));
+    parts.push(`<div class="card"><h3>Your children</h3><table><tr><th>Name</th><th>Relationship</th><th>Classes</th><th>From the school</th></tr>${children.map((k) => `<tr><td>${esc(k.given_name)} ${esc(k.family_name)}</td><td>${esc(k.relationship)}</td><td>${k.classes.map((x) => `<code>${esc(x.code)}</code>`).join(" ")}</td><td>${details.get(k.person_id)}</td></tr>`).join("")}</table></div>`);
   }
   parts.push(`<details class="card"><summary>Context token claims (from UMS)</summary><pre>${esc(JSON.stringify(c, null, 2))}</pre></details>`);
   return parts.join("");
@@ -228,7 +234,7 @@ app.get("/classes/:id", async (req, res, next) => {
     res.send(page(r.class.code, `<div class="card"><h2><code>${esc(r.class.code)}</code> ${esc(r.class.name !== r.class.code ? r.class.name : "")}</h2>
       <p class="muted">Allowed as <code>${esc(r.capacity)}</code></p>${flash ?? ""}
       <p class="muted">Pupil data access rules at this school: <strong>${esc(r.access_rules ?? "off")}</strong>. Anything shown as <em>restricted</em> is held back by UMS.</p>
-      ${roster(req.params.id, r.members)}</div>
+      ${roster(req.params.id, r.members, r.additional_fields)}</div>
       <div class="card"><h3>Add a pupil with a PIN login</h3><form method="post" action="/classes/${esc(req.params.id)}/pupils">
       <input name="given_name" placeholder="First name" required> <input name="family_name" placeholder="Last name"> <input name="pupil_id" placeholder="Pupil ID (optional)" size="14">
       <button class="btn">Create</button></form></div>`));
@@ -239,25 +245,42 @@ app.get("/classes/:id", async (req, res, next) => {
 const R = "restricted";
 const shown = (v) => (v === R ? '<span class="muted"><em>restricted</em></span>' : esc(v ?? ""));
 const nameOf = (m) => `${shown(m.given_name)} ${m.family_name && m.family_name !== R ? esc(m.family_name) : m.family_initial && m.family_initial !== R ? `${esc(m.family_initial)}.` : shown(m.family_name)}`;
-const LSP = "learning_support_plan";
+// Fields UMS keeps that the app can set: this standard one, and the school's own (additional_fields).
+const LSP = { key: "learning_support_plan", label: "On Learning Support Plan", kind: "yes_no" };
+const valueOf = (f, v) => (v === R ? shown(R) : v == null ? '<span class="muted">not set</span>' : f.kind === "yes_no" ? (v ? "Yes" : "No") : esc(v));
+const fieldForm = (classId, personId, f, v) => `<form method="post" action="/classes/${esc(classId)}/fields" style="white-space:nowrap">
+        <input type="hidden" name="person_id" value="${esc(personId)}"><input type="hidden" name="field" value="${esc(f.key)}"><input type="hidden" name="kind" value="${esc(f.kind)}">${f.kind === "yes_no"
+    ? '<button class="btn alt" name="value" value="true">Yes</button> <button class="btn alt" name="value" value="false">No</button> <button class="btn alt" name="value" value="">Clear</button>'
+    : `<input name="value" size="8" aria-label="${esc(f.label)}" value="${esc(v ?? "")}"${f.kind === "number" ? ' type="number" step="any"' : ""}> <button class="btn alt">Save</button>`}</form>`;
 
-function roster(classId, members) {
-  const lsp = members.some((m) => LSP in m);
-  return `<table><tr><th>Name</th><th>Role</th><th>Sign-in</th>${lsp ? "<th>On Learning Support Plan</th>" : ""}<th></th></tr>${members.map((m) => `<tr><td>${nameOf(m)}</td><td>${esc(m.role)}</td>
+function roster(classId, members, additional = []) {
+  const fields = [...(members.some((m) => LSP.key in m) ? [LSP] : []), ...additional];
+  return `<div style="overflow-x:auto"><table><tr><th>Name</th><th>Role</th><th>Sign-in</th>${fields.map((f) => `<th>${esc(f.label)}</th>`).join("")}<th></th></tr>${members.map((m) => `<tr><td>${nameOf(m)}</td><td>${esc(m.role)}</td>
       <td>${m.email && m.email !== R ? esc(m.email) : m.username && m.username !== R ? `<code>${esc(m.username)}</code>` : m.role === "pupil" ? shown(m.username ?? m.email) : ""}</td>
-      ${lsp ? `<td>${m.role !== "pupil" ? "" : m[LSP] === R ? shown(R) : `${m[LSP] === true ? "Yes" : m[LSP] === false ? "No" : '<span class="muted">not set</span>'}
-        <form method="post" action="/classes/${esc(classId)}/lsp" style="display:inline"><input type="hidden" name="person_id" value="${esc(m.person_id)}">
-        <button class="btn alt" name="value" value="true">Yes</button> <button class="btn alt" name="value" value="false">No</button> <button class="btn alt" name="value" value="">Clear</button></form>`}</td>` : ""}
-      <td>${m.role === "pupil" && m.username && m.username !== R ? `<form method="post" action="/classes/${esc(classId)}/reset-pin"><input type="hidden" name="person_id" value="${esc(m.person_id)}"><button class="btn alt">Reset PIN</button></form>` : ""}</td></tr>`).join("")}</table>`;
+      ${fields.map((f) => `<td>${m.role !== "pupil" ? "" : `${valueOf(f, m[f.key])}${m[f.key] === R ? "" : fieldForm(classId, m.person_id, f, m[f.key])}`}</td>`).join("")}
+      <td>${m.role === "pupil" && m.username && m.username !== R ? `<form method="post" action="/classes/${esc(classId)}/reset-pin"><input type="hidden" name="person_id" value="${esc(m.person_id)}"><button class="btn alt">Reset PIN</button></form>` : ""}</td></tr>`).join("")}</table></div>`;
 }
 
-/** Sets On Learning Support Plan through UMS; UMS checks the school's rules and its approval for this app. */
-app.post("/classes/:id/lsp", async (req, res, next) => {
+/** What a pupil sees of themselves, or a parent of their child: the school's additional fields UMS lets them read. */
+async function ownFields(s, personId) {
+  try {
+    const { schools } = await ums(`/v1/persons/${encodeURIComponent(personId)}/fields`, s.context);
+    const items = schools.flatMap((x) => x.additional_fields.map((f) => `<li>${esc(f.label)}: ${valueOf(f, x.fields[f.key])}</li>`));
+    return items.length ? `<ul>${items.join("")}</ul>` : "";
+  } catch (e) {
+    if (e.ums) return ""; // nothing opened to them, or the school's rules aren't on
+    throw e;
+  }
+}
+
+/** Sets a pupil's field through UMS; UMS checks the school's rules and its approval for this app. */
+app.post("/classes/:id/fields", async (req, res, next) => {
   try {
     const s = session(req, res);
-    const value = req.body.value === "true" ? true : req.body.value === "false" ? false : null;
+    const raw = String(req.body.value ?? "").trim();
+    const value = raw === "" ? null : req.body.kind === "yes_no" ? raw === "true" : req.body.kind === "number" ? Number(raw) : raw;
     try {
-      await ums(`/v1/persons/${encodeURIComponent(req.body.person_id)}/fields/${LSP}`, s.context, { method: "PUT", body: { value } });
+      await ums(`/v1/persons/${encodeURIComponent(req.body.person_id)}/fields/${encodeURIComponent(req.body.field)}`, s.context, { method: "PUT", body: { value } });
       s.flash = `<p class="ok">Saved in UMS.</p>`;
     } catch (e) {
       if (!e.ums) throw e;

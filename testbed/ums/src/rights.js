@@ -8,7 +8,8 @@
 //   export   sendDataLink: emails the person's own address a link to sign in
 //            and download their data (/account/my-data.json); the email holds
 //            no data. Pupils without an email get it from their school admin.
-//   correct  admin.person.update (names), admin.membership.change (roles)
+//   correct  admin.person.update (names), admin.membership.change (roles);
+//            details the school keeps are corrected at the school
 //   delete   admin.person.remove with reason rights_request: everything goes,
 //            and the feed tells every app that may hold a copy to delete it
 //
@@ -45,7 +46,8 @@ export async function rightsSummary(db, personId) {
     how: {
       export: p.has_email ? "send_data_link emails them a link to sign in and download their data."
         : "They have no email login: their school admin exports it from the school page.",
-      correct: "Change names on their page in site admin; change roles with change_membership.",
+      export_all_details: "A pupil's own download has only the details their school lets pupils see. The school export has every detail, by person id.",
+      correct: "Change names on their page in site admin; change roles with change_membership. Details the school keeps (pupil_fields) are corrected by the school, by a role it lets change them.",
       delete: "remove_person with reason rights_request: preview first. Every app in apps_that_may_hold_a_copy is told through the feed.",
       audit: "Audit rows keep ids and counts only and stay for 6 years.",
     },

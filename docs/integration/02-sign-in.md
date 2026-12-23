@@ -157,7 +157,7 @@ For pupils, the `POST /v1/context` answer (and `GET /v1/me`) also has `pupil_not
 
 ```json
 "pupil_notice": {
-  "applies": true, "key_stage": "ks2", "version": "2026-12-20-draft+apps.2026-12-20-draft",
+  "applies": true, "key_stage": "ks2", "version": "2026-12-22-draft+apps.2026-12-20-draft",
   "title": "How we look after your data",
   "url": "https://ums.mr-salih.org/legal/pupils/ks2", "sheet_url": "https://ums.mr-salih.org/legal/pupils/ks2/sheet",
   "parent_can_see": false,
@@ -168,7 +168,8 @@ For pupils, the `POST /v1/context` answer (and `GET /v1/me`) also has `pupil_not
 
 When `needs_showing` is true, show the notice before the pupil starts: the easy way is to
 send the browser to `https://ums.mr-salih.org/account/pupil-notice?app=<your app code>&return_to=<a URL under your return URLs>`.
-UMS shows the right version, says whether a parent or carer can see their progress, and
+UMS shows the right version, says whether a parent or carer can see their progress or details the
+school keeps (it is shown again when that changes), and
 sends the pupil back after "I've read it". Or show it yourself: `parent_text` at the top and
 a link to `url`, then
 

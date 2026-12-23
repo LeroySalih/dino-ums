@@ -1,6 +1,6 @@
 // Roles per school (Leroy, Dec 14-15 2026; migrations/023_school_roles.sql).
 //
-// Each school has its own list of roles: the five standard ones, which every
+// Each school has its own list of roles: the standard ones, which every
 // school starts with, plus any the school adds. At school level a role can be
 // added, renamed, archived and restored:
 //   - an added role has the key custom_<name>; it is a staff role with no
@@ -18,8 +18,8 @@ import { audit } from "./people.js";
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
 /** The standard roles, in the order pages show them. */
-export const SCHOOL_ROLES = ["school_admin", "teacher", "technician", "librarian", "pupil"];
-export const ROLE_LABEL = { school_admin: "School admin", teacher: "Teacher", technician: "Technician", librarian: "Librarian", pupil: "Pupil" };
+export const SCHOOL_ROLES = ["school_admin", "teacher", "year_leader", "technician", "librarian", "pupil"];
+export const ROLE_LABEL = { school_admin: "School admin", teacher: "Teacher", year_leader: "Year leader", technician: "Technician", librarian: "Librarian", pupil: "Pupil" };
 /** Roles a school can't archive. */
 export const ALWAYS_ON = ["school_admin"];
 const LIVE = ["pending", "invited", "active", "suspended"];

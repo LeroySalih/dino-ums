@@ -111,3 +111,19 @@ export async function resetPin(db, personId, kc = keycloak) {
   await kc.setPin(row.keycloak_sub, pin);
   return { username: row.username, pin };
 }
+
+/**
+ * Changes a person's name. The login's own name (Keycloak, display name)
+ * follows when this is its only person.
+ */
+export async function renamePerson(db, { personId, given, family, kc = keycloak }) {
+  const p = (await db.query(
+    `update person p set given_name = $2, family_name = $3 from account a where p.id = $1 and a.id = p.account_id
+     returning p.account_id, a.keycloak_sub, short_name(p.given_name, p.family_name) as name,
+               (select count(*) from person o where o.account_id = p.account_id)::int as people`, [personId, given, family])).rows[0];
+  if (p.people === 1) {
+    await db.query(`update account set display_name = $2 where id = $1`, [p.account_id, [given, family].filter(Boolean).join(" ")]);
+    if (p.keycloak_sub) await kc.setNames(p.keycloak_sub, { firstName: given, lastName: family ?? "" });
+  }
+  return { person_id: personId, name: p.name };
+}

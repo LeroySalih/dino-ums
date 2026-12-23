@@ -61,7 +61,7 @@ test("DINO-lite (dino) asks for the sensitive group on the preview, and nothing 
   await run();
   await run(); // again: the same request, no duplicates
   const asked = (await pool.query(`select group_key, actions from app_scope where app_code = 'dino' order by group_key`)).rows;
-  assert.deepEqual(asked.map((r) => `${r.group_key}:${r.actions.join("+")}`), ["basic:read", "sensitive:create+read+update+delete", "sign_in:read"]);
+  assert.deepEqual(asked.map((r) => `${r.group_key}:${r.actions.join("+")}`), ["additional:create+read+update+delete", "basic:create+read", "sensitive:create+read+update+delete", "sign_in:read+update"]);
   const approved = (await pool.query(`select count(*)::int n from school_app_scope where app_code = 'dino' and group_key = 'sensitive'`)).rows[0].n;
   assert.equal(approved, 0, "each school admin approves it themselves");
 });
