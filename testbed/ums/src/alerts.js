@@ -4,7 +4,9 @@
 // Every audit row goes through flagFor() as it is written (src/people.js
 // audit()). A row can be flagged:
 //   warn  shown in site admin (Audit log, "Warning signs only"), no alert
-//   high  also sent at once to UMS_ALERT_EMAIL and/or UMS_ALERT_WEBHOOK
+//   high  also sent at once to every channel set up: ntfy (UMS_NTFY_*, the
+//         company's own server, design rule 26), UMS_ALERT_EMAIL and
+//         UMS_ALERT_WEBHOOK
 // The reason is short text with no names, emails or logins: alerts carry ids
 // only, like the rest of the audit log.
 //
@@ -19,6 +21,8 @@
 //     deletion sweeps, pupil data rules switched off, and any canary.* row
 //     (bait records and keys, GDPR day 2)
 //   - the audit log having been silent for 24 hours (the heartbeat, below)
+// A new school signing up is no warning sign and gets no flag, but is sent on
+// the same channels, because it waits for Leroy to verify it (Dec 22 2026).
 //
 // The heartbeat: the server writes a system.heartbeat row every hour, so a
 // gap means UMS was down or could not write its log. GET /health shows the
@@ -138,8 +142,11 @@ export async function flagFor(db, e) {
 
 // --- alerts ----------------------------------------------------------------------------
 
+const NEW_SCHOOL = "a new school signed up and waits for your check";
+const reasonOf = (r) => r.flag_reason ?? NEW_SCHOOL;
+
 /** One line per event, ids only. */
-const line = (r) => `#${r.id} ${new Date(r.occurred_at).toISOString()} ${r.action} (${r.outcome}): ${r.flag_reason}`
+const line = (r) => `#${r.id} ${new Date(r.occurred_at).toISOString()} ${r.action} (${r.outcome}): ${reasonOf(r)}`
   + `${r.group_id ? `; group ${r.group_id}` : ""}${r.actor_account_id ? `; by account ${r.actor_account_id}` : ""}`
   + `${r.target_type ? `; ${r.target_type} ${r.target_id ?? ""}` : ""}`;
 
@@ -150,32 +157,71 @@ async function postWebhook(url, body) {
 }
 
 /**
- * Sends every high flag not yet sent, as one email and/or one webhook post,
- * and marks them sent. With neither set up, they are written to the server
- * log and marked, so they are not sent again. If every channel that is set
- * up fails, they stay unsent and the next run tries again.
- * Returns the number sent.
+ * Whether ntfy can be used with these settings: { on, problem }. Off with no
+ * problem when nothing is set. Rule 26: only our own server, never a public
+ * one, and always with an access token.
  */
-export async function sendAlerts(db, { sendMail = send, webhook = postWebhook, to = config.alerts.email, url = config.alerts.webhook, max = 50 } = {}) {
+export function ntfyStatus({ url, topic, token } = config.alerts.ntfy) {
+  if (!url && !topic && !token) return { on: false, problem: null };
+  const missing = Object.entries({ UMS_NTFY_URL: url, UMS_NTFY_TOPIC: topic, UMS_NTFY_TOKEN: token }).filter(([, v]) => !v).map(([k]) => k);
+  if (missing.length) return { on: false, problem: `${missing.join(" and ")} not set` };
+  let u;
+  try { u = new URL(url); } catch { return { on: false, problem: "UMS_NTFY_URL is not a web address" }; }
+  if (/(^|\.)ntfy\.sh$/i.test(u.hostname)) return { on: false, problem: "UMS_NTFY_URL is the public ntfy server; use our own" };
+  // Plain http would show the token to the network: only for a container or this machine.
+  const local = !u.hostname.includes(".") || u.hostname === "127.0.0.1";
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return { on: false, problem: "UMS_NTFY_URL must start with https://" };
+  return { on: true, problem: null };
+}
+
+/** Publishes one message ({ title, message, priority, tags, click }) to our ntfy topic. */
+export async function postNtfy(msg, { url, topic, token } = config.alerts.ntfy) {
+  const r = await fetch(url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ topic, ...msg }) });
+  if (!r.ok) throw new Error(`ntfy answered ${r.status}`);
+  return true;
+}
+
+// ntfy turns a message over 4,096 bytes into an attachment, so only the first few events are listed.
+const NTFY_EVENTS = 8;
+
+/**
+ * Sends every high flag and new school not yet sent, as one message to each channel that is
+ * set up (ntfy, email, webhook), and marks them sent. With none set up, they
+ * are written to the server log and marked, so they are not sent again. If
+ * every channel that is set up fails, they stay unsent and the next run tries
+ * again. Returns the number sent.
+ */
+export async function sendAlerts(db, { sendMail = send, webhook = postWebhook, ntfy = postNtfy, to = config.alerts.email, url = config.alerts.webhook,
+  ntfyOn = ntfyStatus().on, max = 50 } = {}) {
   const c = await db.connect?.() ?? db;
   try {
     await c.query("begin");
     const rows = (await c.query(
       `select id, occurred_at, action, outcome, flag, flag_reason, group_id, actor_account_id, target_type, target_id
-         from audit_log where flag = 'high' and alerted_at is null order by id limit $1 for update skip locked`, [max])).rows;
+         from audit_log where alerted_at is null and (flag = 'high' or action = 'signup.school') order by id limit $1 for update skip locked`, [max])).rows;
     if (!rows.length) { await c.query("commit"); return 0; }
-    const text = `UMS (${config.publicUrl}) flagged ${rows.length} high-risk event${rows.length === 1 ? "" : "s"}:\n\n${rows.map(line).join("\n")}\n\n`
-      + `See them in site admin: ${config.publicUrl}/admin/audit?flag=high`;
+    // High ones first; a message with only new schools says so, at normal priority.
+    rows.sort((a, b) => (b.flag === "high") - (a.flag === "high"));
+    const high = rows.filter((r) => r.flag === "high").length;
+    const subject = `UMS${high ? " alert" : ""}: ${reasonOf(rows[0])}${rows.length > 1 ? ` (+${rows.length - 1} more)` : ""}`;
+    const link = high ? `${config.publicUrl}/admin/audit?flag=high`
+      : rows.length === 1 ? `${config.publicUrl}/admin/schools/${rows[0].target_id}` : `${config.publicUrl}/admin?verification=unverified`;
+    const what = [high && `${high} high-risk event${high === 1 ? "" : "s"}`, rows.length > high && `${rows.length - high} new school${rows.length - high === 1 ? "" : "s"}`].filter(Boolean).join(" and ");
+    const text = `UMS (${config.publicUrl}) has ${what} to tell you about:\n\n${rows.map(line).join("\n")}\n\n`
+      + `See them in site admin: ${link}`;
+    const channels = {
+      ntfy: ntfyOn && (() => ntfy({ title: subject, priority: high ? 4 : 3, tags: [high ? "rotating_light" : "school"], click: link,
+        message: [`From ${new URL(config.publicUrl).host}`, ...rows.slice(0, NTFY_EVENTS).map(line),
+          ...(rows.length > NTFY_EVENTS ? [`...and ${rows.length - NTFY_EVENTS} more`] : [])].join("\n") })),
+      email: to && (() => sendMail({ to, subject, text })),
+      webhook: url && (() => webhook(url, { source: "ums", url: config.publicUrl, events: rows.map((r) => ({ ...r, reason: reasonOf(r) })) })),
+    };
     let ok = false, tried = false;
-    if (to) {
+    for (const [name, go] of Object.entries(channels)) {
+      if (!go) continue;
       tried = true;
-      ok = (await sendMail({ to, subject: `UMS alert: ${rows[0].flag_reason}${rows.length > 1 ? ` (+${rows.length - 1} more)` : ""}`, text })
-        .catch((e) => { console.error("[alerts] email:", e.message); return false; })) || ok;
-    }
-    if (url) {
-      tried = true;
-      ok = (await webhook(url, { source: "ums", url: config.publicUrl, events: rows.map((r) => ({ ...r, reason: r.flag_reason })) })
-        .catch((e) => { console.error("[alerts] webhook:", e.message); return false; })) || ok;
+      try { ok = (await go()) || ok; } catch (e) { console.error(`[alerts] ${name}:`, e.message); }
     }
     if (!tried) for (const r of rows) console.error(`[alerts] ${line(r)}`);
     if (ok || !tried) await c.query(`update audit_log set alerted_at = now() where id = any($1)`, [rows.map((r) => r.id)]);
@@ -187,6 +233,27 @@ export async function sendAlerts(db, { sendMail = send, webhook = postWebhook, t
   } finally {
     if (c !== db) c.release();
   }
+}
+
+/**
+ * A test message on every channel that is set up, to prove each one works
+ * (scripts/test-alert.js). Returns [{ channel, ok, error }].
+ */
+export async function sendTest({ sendMail = send, webhook = postWebhook, ntfy = postNtfy, to = config.alerts.email, url = config.alerts.webhook,
+  ntfySettings = config.alerts.ntfy } = {}) {
+  const host = new URL(config.publicUrl).host;
+  const title = "UMS test alert", message = `A test from ${host}. Nothing is wrong.`;
+  const out = [];
+  const attempt = async (channel, go) => {
+    try { out.push(await go() ? { channel, ok: true, error: null } : { channel, ok: false, error: "not set up to send" }); }
+    catch (e) { out.push({ channel, ok: false, error: e.message }); }
+  };
+  const n = ntfyStatus(ntfySettings);
+  if (n.on) await attempt("ntfy", () => ntfy({ title, message, priority: 4, tags: ["white_check_mark"], click: `${config.publicUrl}/admin/audit` }, ntfySettings));
+  else if (n.problem) out.push({ channel: "ntfy", ok: false, error: n.problem });
+  if (to) await attempt("email", () => sendMail({ to, subject: title, text: message }));
+  if (url) await attempt("webhook", () => webhook(url, { source: "ums", url: config.publicUrl, test: true, events: [] }));
+  return out;
 }
 
 // --- heartbeat -------------------------------------------------------------------------
@@ -214,6 +281,8 @@ export async function beat(db) {
 
 /** Starts the hourly heartbeat and the alert sender (every 30 seconds). */
 export function startAlerts(pool) {
+  const { problem } = ntfyStatus();
+  if (problem) console.error(`[alerts] ntfy is off: ${problem}`);
   const run = (what, fn) => fn().catch((e) => console.error(`[alerts] ${what}:`, e.message));
   run("heartbeat", () => beat(pool));
   setInterval(() => run("heartbeat", () => beat(pool)), 3600_000).unref();

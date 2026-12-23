@@ -219,6 +219,17 @@ picks the preset: `sa` (the default, and what this server has always done) or
   `UMS_BACKUP_REGION` set to the data region (`GB`), or UMS won't start and the
   deploy rolls back.
 
+## Alerts through ntfy (GDPR rule 26, Dec 22 2026)
+
+UMS pushes its high alerts to our own ntfy, beside the alert email and webhook. The ntfy server is set
+up by `ntfy/install.sh`, which also writes `UMS_NTFY_URL`, `UMS_NTFY_TOPIC` and `UMS_NTFY_TOKEN` into
+`deploy/.env` here: see [ntfy/README.md](ntfy/README.md), also for the preview. After the next deploy,
+`docker compose exec ums node scripts/test-alert.js` sends a test on every channel and prints which
+worked.
+
+Messages hold ids, counts and event codes only. UMS refuses to use the public ntfy.sh, plain http to
+another machine, or a server without a token; Site admin > Audit log says which channels are on.
+
 ## Security basics (GDPR day 2, Dec 20 2026)
 
 Once, after the deploy that brings them (each script is safe to run again):
@@ -231,7 +242,7 @@ Once, after the deploy that brings them (each script is safe to run again):
 2. **Canaries.** `docker compose exec ums node scripts/plant-canaries.js --email <unused address on
    your domain>` plants a bait key and a bait login. Add `--decoy "where"` for a key to put in a
    decoy file (for example `deploy/.env.old`). Any use is refused and logged as `canary.tripped`;
-   set `UMS_ALERT_EMAIL` to be emailed too. Site admin > Installation lists them.
+   set `UMS_ALERT_EMAIL` or ntfy (above) to be told at once. Site admin > Installation lists them.
 3. **Site admin sign-in.** `scripts/set-admin-two-step.sh` adds the one-time code step to the
    sign-in flow (for anyone who has set one up) and the `amr` token mapper. Then:
    - make a **separate admin login** on an address used for nothing else:

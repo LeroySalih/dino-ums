@@ -109,6 +109,25 @@ test("signing in as the bait login is refused and raises the alert", async () =>
   await canary.checkLogin(randomUUID(), "someone else"); // no throw
 });
 
+test("a canary that emails also pushes to ntfy, once an hour, without the address it came from", async () => {
+  const { config } = await import("../src/config.js");
+  const mailer = await import("../src/mailer.js");
+  const was = config.alertEmail, mails = [], pushes = [];
+  config.alertEmail = "alerts@example.test";
+  mailer._setSender(async (m) => { mails.push(m); return true; });
+  try {
+    const how = { ntfyOn: true, ntfy: async (m) => { pushes.push(m); return true; } };
+    for (let i = 0; i < 2; i++) await canary.trip({ kind: "key", label: "ntfy test", where: "GET /v1/ping", ip: "203.0.113.9" }, pool, how);
+    assert.equal(mails.length, 1);
+    assert.equal(pushes.length, 1);
+    assert.match(pushes[0].message, /canary\.tripped \(refused\): ntfy test/);
+    assert.doesNotMatch(JSON.stringify(pushes[0]), /203\.0\.113\.9/);
+  } finally {
+    config.alertEmail = was;
+    mailer._setSender(null);
+  }
+});
+
 test("site admin's Installation page lists the canaries and whether they were used", async () => {
   const html = await (await fetch(`${base}/admin/installation`, { headers: { cookie: await session(await siteAdminAccount()) } })).text();
   assert.match(html, /<h2 id="canaries">Canaries<\/h2>/);

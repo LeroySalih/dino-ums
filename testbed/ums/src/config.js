@@ -77,11 +77,13 @@ export const config = {
     from: env("UMS_SMTP_FROM", "mr-salih.org <no-reply@mr-salih.org>"),
   },
   // Warning signs in the audit log (src/alerts.js, GDPR day 4). High-risk
-  // events go at once to this email address and/or are POSTed as JSON to this
-  // URL (ids only, no names). With neither set, they go to the server log.
+  // events go at once to our own ntfy server (rule 26: server, topic and access
+  // token, all three needed), to this email address and/or are POSTed as JSON to
+  // this URL (ids only, no names). With none set, they go to the server log.
   alerts: {
     email: env("UMS_ALERT_EMAIL", ""),
     webhook: env("UMS_ALERT_WEBHOOK", ""),
+    ntfy: { url: env("UMS_NTFY_URL", ""), topic: env("UMS_NTFY_TOPIC", ""), token: env("UMS_NTFY_TOKEN", "") },
     sendSeconds: Number(env("UMS_ALERT_SEND_SECONDS", 30)),
   },
   // Bulk exports (src/exports.js, GDPR day 4). Opening an export link needs a

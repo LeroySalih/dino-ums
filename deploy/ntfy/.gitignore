@@ -1,0 +1,4 @@
+# Written on the server by install.sh (holds the access tokens).
+server.yml
+server.yml.tmp
+data/

@@ -53,10 +53,23 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | Retention deletes, clean-up scripts, pupil data rules switched off, a canary used | high |
 | The audit log was silent for 24 hours or more (heartbeat gap) | high |
 
-- **Alerts.** Every 30 seconds the server sends any high flags not yet sent, as one email to
-  `UMS_ALERT_EMAIL` and/or one JSON POST to `UMS_ALERT_WEBHOOK`: ids, times, actions and
-  reasons only, never names or emails. With neither set they go to the server log. If every
-  channel that is set fails, they are kept and tried again.
+- **Alerts.** Every 30 seconds the server sends any high flags not yet sent to every channel that
+  is set up: ntfy (rule 26, below), one email to `UMS_ALERT_EMAIL` and/or one JSON POST to
+  `UMS_ALERT_WEBHOOK`: ids, times, actions and reasons only, never names or emails. With none set
+  they go to the server log. If every channel that is set fails, they are kept and tried again;
+  if one works, the others' failures are only logged.
+- **ntfy (rule 26, 22 Dec 2026).** `UMS_NTFY_URL`, `UMS_NTFY_TOPIC` and `UMS_NTFY_TOKEN` point at our
+  own ntfy on the dashboard server. UMS refuses the public ntfy.sh, a server without a token, and
+  plain http to another machine. A message lists at most 8 events and links to the audit log, which
+  needs sign-in. The heartbeat gap and canaries go the same way. `scripts/test-alert.js` sends a
+  test on every channel. The ntfy server itself is `deploy/ntfy/`: its own container on prod-uk for
+  now, to move to a separate dashboard server before real pupil data goes in (Leroy, 22 Dec 2026).
+- **Straight to ntfy (Leroy, 22 Dec 2026).** UMS publishes to ntfy itself. This differs on purpose
+  from the breach detection spec (UMS-2, DASH-4), where UMS tells the dashboard and only its notify
+  service publishes. So UMS holds its own write-only token for its own topic.
+- **New schools (Leroy, 22 Dec 2026).** A school signing up (`signup.school`) is sent on the same
+  channels at normal priority, with its id and a link to its site admin page, because it can't do
+  much until it is verified. It is not a warning sign, so it has no flag in the audit log.
 - **Heartbeat.** The server writes a `system.heartbeat` row when it starts and every hour, so a
   gap means UMS was down or could not write its log. `GET /health` shows
   `audit.last_event_at` and `audit.quiet_hours` for the dashboard app to watch (alert at 24

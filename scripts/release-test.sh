@@ -10,6 +10,7 @@
 #    then a smoke test (health, schema, Keycloak's realm and sign-in page, refusals without a token,
 #    the admin connector, the first site admin from .env).
 # 4. The UK set-up steps (deploy/uk/lib-setup.sh) run twice on that stack and checked.
+# 5. Our ntfy server (deploy/ntfy/install.sh) set up twice behind a throwaway Caddy and checked.
 #
 # Needs Docker with the compose plugin; no secrets and no Node on the machine itself. Runs as its
 # own compose project (ums-release-test, images tagged :release-test, no published ports), so it can
@@ -219,6 +220,12 @@ out="$(post "$kc/mrsalih/protocol/openid-connect/token" "grant_type=password&cli
 out="$(post "$token" "grant_type=password&client_id=admin-cli&username=$KC_ADMIN_USER&password=$KC_ADMIN_PW")"
 [[ "$out" == *"not fully set up"* ]] || fail "the console admin's password is not the one in the secrets ($out)"
 ok "site admin and console admin have the passwords from the secrets, one-time code set-up due"
+
+# ---------------------------------------------------------------- 5. our ntfy server
+step "ntfy (deploy/ntfy/install.sh), twice, behind a throwaway Caddy"
+if [[ $EUID -ne 0 ]] && ! sudo -n true 2>/dev/null; then echo "SKIPPED  needs root or sudo without a password (GitHub's runner has it)"
+elif docker inspect ntfy >/dev/null 2>&1; then echo "SKIPPED  an ntfy container already runs on this machine"
+else CADDY_IMAGE="$CADDY_IMAGE" bash deploy/ntfy/test.sh || fail "deploy/ntfy/test.sh"; fi
 
 echo
 echo "OK: release test passed at commit $(git rev-parse --short HEAD 2>/dev/null || echo '?')"

@@ -111,6 +111,105 @@ test("high flags are sent at once, by email and webhook, ids only, and only once
   assert.equal(await al.sendAlerts(pool, { to: "", url: "https://hooks.example.test/ums", webhook: async () => true }), 1);
 });
 
+// A pretend ntfy server: keeps what it is sent, and wants the right token.
+const { createServer } = await import("node:http");
+async function fakeNtfy(t) {
+  const got = [];
+  const srv = createServer((req, res) => {
+    let b = "";
+    req.on("data", (d) => { b += d; }).on("end", () => {
+      const ok = req.headers.authorization === "Bearer tk_test";
+      if (ok) got.push({ path: req.url, bytes: Buffer.byteLength(b), ...JSON.parse(b) });
+      res.writeHead(ok ? 200 : 403).end("{}");
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  t.after(() => srv.close());
+  return { got, settings: { url: `http://127.0.0.1:${srv.address().port}`, topic: "ums-test", token: "tk_test" } };
+}
+const NONE = { to: "", url: "", ntfyOn: false };
+
+test("ntfy: off unless server, topic and token are all set; never the public server or plain http", () => {
+  const good = { url: "https://ntfy.example.test", topic: "ums", token: "tk_x" };
+  assert.deepEqual(al.ntfyStatus({ url: "", topic: "", token: "" }), { on: false, problem: null });
+  assert.deepEqual(al.ntfyStatus(good), { on: true, problem: null });
+  assert.match(al.ntfyStatus({ ...good, token: "" }).problem, /UMS_NTFY_TOKEN not set/);
+  assert.match(al.ntfyStatus({ ...good, url: "https://ntfy.sh" }).problem, /public ntfy server/);
+  assert.match(al.ntfyStatus({ ...good, url: "http://ntfy.example.test" }).problem, /https/);
+  assert.match(al.ntfyStatus({ ...good, url: "nonsense" }).problem, /not a web address/);
+  assert.equal(al.ntfyStatus({ ...good, url: "http://ntfy" }).on, true, "a container on the same machine");
+});
+
+test("high flags and the heartbeat gap reach ntfy with the token, ids only, and fit in one message", async (t) => {
+  await al.sendAlerts(pool, NONE);
+  const { got, settings } = await fakeNtfy(t);
+  const ntfy = (m) => al.postNtfy(m, settings);
+  const g = await group(), me = await account({ days: 1 });
+  await audit(pool, { actorAccount: me, groupId: g, action: "export.download", targetType: "data_export", targetId: randomUUID() });
+  assert.equal(await al.sendAlerts(pool, { ...NONE, ntfyOn: true, ntfy }), 1);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].path, "/");
+  assert.equal(got[0].topic, "ums-test");
+  assert.equal(got[0].priority, 4);
+  assert.match(got[0].title, /^UMS alert: bulk export downloaded/);
+  assert.match(got[0].message, new RegExp(`group ${g}; by account ${me}`));
+  assert.match(got[0].click, /\/admin\/audit\?flag=high$/);
+  assert.doesNotMatch(JSON.stringify(got[0]), /@/, "no addresses");
+  assert.ok((await last("export.download")).alerted_at);
+
+  // The row beat() writes after a silent day (its own test is below).
+  await audit(pool, { action: "system.heartbeat", flag: "high", flagReason: "audit log was silent for 30 hours" });
+  await al.sendAlerts(pool, { ...NONE, ntfyOn: true, ntfy });
+  assert.match(got[1].title, /audit log was silent for 30 hours/);
+
+  for (let i = 0; i < 20; i++) await audit(pool, { actorAccount: me, groupId: g, action: "export.download", targetType: "data_export", targetId: randomUUID() });
+  assert.equal(await al.sendAlerts(pool, { ...NONE, ntfyOn: true, ntfy }), 20);
+  assert.match(got[2].message, /\.\.\.and 12 more$/);
+  assert.ok(got[2].bytes < 4096, `${got[2].bytes} bytes`);
+});
+
+test("ntfy failing: another channel still sends; alone, the alert is kept for the next run", async (t) => {
+  const { got, settings } = await fakeNtfy(t);
+  const bad = (m) => al.postNtfy(m, { ...settings, token: "tk_wrong" });
+  await audit(pool, { action: "cleanup.schools_only" });
+  assert.equal(await al.sendAlerts(pool, { ...NONE, ntfyOn: true, ntfy: bad }), 0);
+  assert.equal((await last("cleanup.schools_only")).alerted_at, null);
+  assert.equal(got.length, 0);
+  assert.equal(await al.sendAlerts(pool, { ...NONE, to: "alerts@example.test", sendMail: async () => true, ntfyOn: true, ntfy: bad }), 1);
+});
+
+test("a new school signing up is sent at normal priority with its id and page, not flagged; high ones lead", async () => {
+  const school = randomUUID(), sent = [], mails = [];
+  const opts = { ...NONE, to: "alerts@example.test", sendMail: async (m) => { mails.push(m); return true; }, ntfyOn: true, ntfy: async (m) => { sent.push(m); return true; } };
+  const signUp = () => audit(pool, { actorAccount: null, groupId: null, action: "signup.school", targetType: "school", targetId: school, after: { domain: "westfield.example" } });
+  assert.equal(await signUp(), null, "not a warning sign");
+  assert.equal(await al.sendAlerts(pool, opts), 1);
+  assert.equal(sent[0].title, "UMS: a new school signed up and waits for your check");
+  assert.equal(sent[0].priority, 3);
+  assert.ok(sent[0].click.endsWith(`/admin/schools/${school}`));
+  assert.match(sent[0].message, new RegExp(school));
+  assert.doesNotMatch(sent[0].message, /westfield/);
+  assert.match(mails[0].text, /has 1 new school to tell you about/);
+  assert.equal(await al.sendAlerts(pool, opts), 0, "once");
+
+  await signUp();
+  await audit(pool, { action: "cleanup.schools_only" });
+  assert.equal(await al.sendAlerts(pool, opts), 2);
+  assert.equal(sent[1].title, "UMS alert: school data deleted (+1 more)");
+  assert.equal(sent[1].priority, 4);
+});
+
+test("the test alert tries every channel that is set up and says which worked", async (t) => {
+  const { got, settings } = await fakeNtfy(t);
+  const none = { to: "", url: "", ntfySettings: { url: "", topic: "", token: "" } };
+  assert.deepEqual(await al.sendTest(none), []);
+  assert.deepEqual(await al.sendTest({ ...none, ntfySettings: settings, to: "a@example.test", sendMail: async () => false }),
+    [{ channel: "ntfy", ok: true, error: null }, { channel: "email", ok: false, error: "not set up to send" }]);
+  assert.equal(got[0].title, "UMS test alert");
+  assert.deepEqual(await al.sendTest({ ...none, ntfySettings: { ...settings, token: "tk_wrong" } }), [{ channel: "ntfy", ok: false, error: "ntfy answered 403" }]);
+  assert.match((await al.sendTest({ ...none, ntfySettings: { ...settings, token: "" } }))[0].error, /UMS_NTFY_TOKEN not set/);
+});
+
 test("heartbeat: hourly rows, /health-style status, and a gap of 24 hours is a high alert", async () => {
   const ok = await al.beat(pool);
   assert.equal(ok.silent, false);

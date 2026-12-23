@@ -74,7 +74,8 @@ The first build takes several minutes.
    with `GITHUB_WEBHOOK_SECRET`.
 5. Backups: `cd /opt/dino-ums/deploy && sudo -u deploy scripts/backup-now.sh && sudo -u deploy scripts/verify-backup.sh`.
 6. Delete TCP 22 from the Fasthosts policy. Ask Fasthosts about disk encryption at rest.
-7. Audit: `sudo env SSH_PORT=2224 /opt/dino-ums/deploy/harden/audit.sh`, then the dashboard's
+7. Phone alerts: set up ntfy, [../ntfy/README.md](../ntfy/README.md).
+8. Audit: `sudo env SSH_PORT=2224 /opt/dino-ums/deploy/harden/audit.sh`, then the dashboard's
    Cyber Essentials page.
 
 The Keycloak console stays closed (`KC_ADMIN_ALLOW_IPS=127.0.0.1/32`). To open it: add your IP

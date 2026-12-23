@@ -124,6 +124,10 @@ services:
       PADDLE_ENV: sandbox        # no Paddle keys: billing is off on the preview
       UMS_FIELD_KEYS: ${PREVIEW_FIELD_KEYS:-}   # preview-only key for encrypted pupil fields (scripts/preview.sh)
       UMS_ALERT_EMAIL: alerts@mr-salih.test       # high-risk alerts land in Mailpit (/mail)
+      # Optional, added by hand to .env.preview: the preview's own ntfy topic and token, never live's.
+      UMS_NTFY_URL: ${PREVIEW_NTFY_URL:-}
+      UMS_NTFY_TOPIC: ${PREVIEW_NTFY_TOPIC:-}
+      UMS_NTFY_TOKEN: ${PREVIEW_NTFY_TOKEN:-}
     volumes:
       - ums-data:/app/data       # the preview's own context-token signing key
       - ums-out:/app/out         # PIN cards from the made-up import

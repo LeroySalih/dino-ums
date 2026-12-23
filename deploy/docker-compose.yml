@@ -124,6 +124,9 @@ services:
       # Warning signs in the audit log: where high-risk alerts go (GDPR day 4).
       UMS_ALERT_EMAIL: ${UMS_ALERT_EMAIL:-}
       UMS_ALERT_WEBHOOK: ${UMS_ALERT_WEBHOOK:-}
+      UMS_NTFY_URL: ${UMS_NTFY_URL:-}
+      UMS_NTFY_TOPIC: ${UMS_NTFY_TOPIC:-}
+      UMS_NTFY_TOKEN: ${UMS_NTFY_TOKEN:-}
       UMS_EXPORT_MFA: ${UMS_EXPORT_MFA:-on}
       # Per-installation switches (testbed/ums/src/installation.js); unset = Saudi.
       UMS_INSTALLATION: ${UMS_INSTALLATION:-sa}

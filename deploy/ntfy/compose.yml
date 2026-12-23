@@ -1,0 +1,36 @@
+# Our own ntfy server: phone alerts from UMS (GDPR design rule 26; guide: README.md).
+# Its own Compose project in /opt/ntfy, apart from UMS's, so it can move to a separate dashboard
+# server later: copy this folder, run install.sh there and point the DNS record at it.
+#
+# No published port: the server's Caddy reaches it as ntfy:8080 over the dino-app network, which
+# Postgres, Keycloak and UMS are not on. install.sh writes server.yml (never committed: it holds
+# the access tokens). Nothing to back up: data/ only keeps 12 hours of messages.
+name: ntfy
+
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.3
+    container_name: ntfy
+    command: serve
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./server.yml:/etc/ntfy/server.yml:ro
+      - ./data:/var/lib/ntfy
+    networks: [dino-app]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/v1/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }
+
+networks:
+  dino-app:
+    external: true
