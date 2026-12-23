@@ -22,6 +22,11 @@ stops it starting, rather than quietly falling back.
 | Data region | `UMS_DATA_REGION` | SA | GB | 9 |
 | Where the server is / where backups go (declared) | `UMS_HOSTING_REGION`, `UMS_BACKUP_REGION` | unset | must be GB | 9 |
 
+`UMS_FOOTER_TEXT` sets the message in the footer of UMS's own pages (plain
+text). Unset, the footer says "mr-salih.org · data kept in" and the data
+region's country, so it is right for each installation. The sign-in pages are
+Keycloak's and keep their own footer.
+
 With no settings at all an installation is `sa`, which is exactly what UMS did
 before the switches.
 

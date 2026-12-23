@@ -136,6 +136,7 @@ services:
       UMS_DATA_REGION: ${UMS_DATA_REGION:-}
       UMS_HOSTING_REGION: ${UMS_HOSTING_REGION:-}
       UMS_BACKUP_REGION: ${UMS_BACKUP_REGION:-}
+      UMS_FOOTER_TEXT: ${UMS_FOOTER_TEXT:-}   # the footer message on UMS's pages; unset = names the data region
       # Retention jobs (GDPR rule 13, testbed/ums/src/retentionjobs.js): preview until set to delete.
       UMS_RETENTION_JOBS: ${UMS_RETENTION_JOBS:-preview}
       UMS_PRIVACY_EMAIL: ${UMS_PRIVACY_EMAIL:-privacy@mr-salih.org}

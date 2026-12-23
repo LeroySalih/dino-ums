@@ -31,7 +31,7 @@ export const KEY_STAGES = {
   "ks3-5": { file: "pupils-ks3-5", label: "Key Stages 3 to 5", who: "Years 7 to 13" },
 };
 
-const REGIONS = { SA: "Saudi Arabia", GB: "the United Kingdom" };
+export const REGIONS = { SA: "Saudi Arabia", GB: "the United Kingdom" };
 const REGULATORS = {
   SA: "the Saudi Data and AI Authority (SDAIA)",
   GB: "the Information Commissioner's Office (ICO), at ico.org.uk",

@@ -119,6 +119,7 @@ services:
       UMS_SMTP_PORT: "1025"
       UMS_SMTP_FROM: mr-salih.org (preview) <no-reply@mr-salih.test>
       UMS_APPS: dino=dino
+      UMS_FOOTER_TEXT: mr-salih.org · preview, made-up data only
       UMS_ADMIN_AUDIENCE: ${PREVIEW_URL}/mcp
       PADDLE_ENV: sandbox        # no Paddle keys: billing is off on the preview
       UMS_FIELD_KEYS: ${PREVIEW_FIELD_KEYS:-}   # preview-only key for encrypted pupil fields (scripts/preview.sh)
