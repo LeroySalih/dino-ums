@@ -8,7 +8,7 @@
 # 3. The live images (deploy/docker-compose.yml) built from this commit and started on an empty
 #    database with made-up secrets: Keycloak imports the live realm, UMS applies every migration,
 #    then a smoke test (health, schema, Keycloak's realm and sign-in page, refusals without a token,
-#    the admin connector).
+#    the admin connector, the first site admin from .env).
 # 4. The UK set-up steps (deploy/uk/lib-setup.sh) run twice on that stack and checked.
 #
 # Needs Docker with the compose plugin; no secrets and no Node on the machine itself. Runs as its
@@ -63,6 +63,8 @@ UMS_BACKEND_CLIENT_SECRET=$(rnd)
 DINO_CLIENT_SECRET=$(rnd)
 CLAUDE_MCP_CLIENT_SECRET=$(rnd)
 UMS_SIGNUP_CLIENT_SECRET=$(rnd)
+UMS_BOOTSTRAP_ADMIN_EMAIL=first-admin@release-test.invalid
+UMS_BOOTSTRAP_ADMIN_PASSWORD=$(rnd)
 BACKUP_DIR=$work/backups
 ${KEYCLOAK_IMAGE:+KEYCLOAK_IMAGE=$KEYCLOAK_IMAGE}
 EOF
@@ -153,16 +155,33 @@ expect http://127.0.0.1:4000/health 200 '"audit":{"last_event_at":"'
 expect http://ums-mcp:4100/health 200 '"ok":true'
 expect http://ums-mcp:4100/mcp 401
 
-# ---------------------------------------------------------------- 4. the UK set-up scripts
-# deploy/uk/2-install.sh's Keycloak and UMS steps (deploy/uk/lib-setup.sh), run twice on this
-# stack as on a new server: the dashboard's client, the admins, email, the app. Checks the
-# result and that nothing printed a secret.
-step "UK set-up scripts (deploy/uk/lib-setup.sh), twice"
 post() { # url form-body -> "<status> <error_description or ->"
   compose exec -T ums node -e '
     fetch(process.argv[1], { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: process.argv[2] })
       .then(async (r) => { const j = await r.json().catch(() => ({})); console.log(r.status, j.error_description ?? "-"); }, () => console.log(0, "-"));' "$1" "$2"
 }
+# The first site admin from .env (UMS_BOOTSTRAP_ADMIN_*, testbed/ums/src/platformadmin.js).
+site_admins() { compose exec -T postgres psql -U postgres -d ums -tAc "select coalesce(string_agg(email, ','), '') from account where is_platform_admin" | tr -d '[:space:]'; }
+first_admin=first-admin@release-test.invalid
+first_pw="$(grep '^UMS_BOOTSTRAP_ADMIN_PASSWORD=' "$work/.env" | cut -d= -f2-)"
+for _ in $(seq 60); do [[ "$(site_admins)" == "$first_admin" ]] && break; sleep 2; done
+[[ "$(site_admins)" == "$first_admin" ]] || fail "the site admin is '$(site_admins)', not the one in .env"
+# The right password answers "not fully set up" (new password and one-time code still due).
+out="$(post http://keycloak:8080/realms/mrsalih/protocol/openid-connect/token "grant_type=password&client_id=admin-cli&username=$first_admin&password=$first_pw")"
+[[ "$out" == *"not fully set up"* ]] || fail "the first site admin's password is not the one in .env ($out)"
+compose restart ums >/dev/null
+compose up -d --wait --wait-timeout 120 ums
+for _ in $(seq 30); do compose logs ums | grep -q 'there is a site admin already' && break; sleep 1; done
+logs="$(compose logs ums)"
+grep -q 'there is a site admin already' <<<"$logs" || fail "a second start does not leave the site admin alone"
+if grep -qF -e "$first_pw" -e "$first_admin" <<<"$logs"; then fail "the UMS log shows the first site admin's address or password"; fi
+ok "first site admin made from .env, set-up due at first sign-in, left alone on the next start"
+
+# ---------------------------------------------------------------- 4. the UK set-up scripts
+# deploy/uk/2-install.sh's Keycloak and UMS steps (deploy/uk/lib-setup.sh), run twice on this
+# stack as on a new server: the dashboard's client, the admins, email, the app. Checks the
+# result and that nothing printed a secret.
+step "UK set-up scripts (deploy/uk/lib-setup.sh), twice"
 # shellcheck source=deploy/uk/lib-setup.sh
 . deploy/uk/lib-setup.sh
 dc() { compose "$@"; }
