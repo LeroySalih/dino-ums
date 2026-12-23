@@ -16,8 +16,8 @@ day 6 (parent codes and records, PR 76) and day 7 (self sign-up, PR 74).
 | Who | Route | What UMS keeps | Switch |
 |---|---|---|---|
 | Guest | none: apps keep work in the browser | nothing (rule 27) | none |
-| School pupil | class link `/join/<code>` or code at `/signup/join` | id, username (or school ID), password, the class; names only if the school asks, email only if the school offers it | school settings "Ask for names", "Offer email sign-in" (both off for new schools) |
-| Pupil 13+ alone | `/signup/self` | id, username, password, first name if they want, the age check passed (method, age, time; never the answer), optional pick-list choice | `UMS_SELF_SIGNUP` (sa off, uk on) |
+| School pupil | class link `/join/<code>` or code at `/signup/join` | id, username (or school ID), password, the class; names only if the school asks, email only if the school records them and the pupil gives one | school settings "Ask for names", "Record pupils' email addresses" (both off for new schools) |
+| Pupil 13+ alone | `/signup/self` | id, username, password, their own email address, first name if they want, the age check passed (method, age, time; never the answer), optional pick-list choice | `UMS_SELF_SIGNUP` (sa off, uk on) |
 | Parent | `/signup/parent` (Keycloak registration, email always verified) | email, name, verified time, Terms acceptance | none |
 | Parent of a school pupil | `/account/link-child` with the school's single-use code, one per child | guardian link, parent acceptance record | school "Parent access" (on) |
 | Child under 13 at home | `/account/children/new` from a verified parent account | child: id, username, password, first name if the parent wants; one home group, guardian link, settings and acceptance record per child | `UMS_PARENT_HOME_ACCOUNTS` (sa off, uk on) |
@@ -28,13 +28,35 @@ day 6 (parent codes and records, PR 76) and day 7 (self sign-up, PR 74).
 
 Two school settings, in the school admin's "Privacy and parents" section,
 part "Joining a class": **Ask for names** (`school.join_ask_names`) and
-**Offer email sign-in** (`school.join_ask_email`). Both start off for new
+**Record pupils' email addresses** (`school.join_ask_email`). Both start off for new
 schools: the join page asks only for a username (or school ID) and a password,
 and UMS drops names or refuses an email (`400 email_not_offered`) even if a
 form sends them. Schools already in UMS keep asking for names (what their join
 page did before) but stop offering email until an admin switches it on.
 Apps see both under `join` in `GET /v1/me/school-settings`. A pupil with no
 name shows to the teacher on Join requests as "Username: ...".
+
+With email addresses on, the join page has an optional email box (an email may
+still be typed as the login instead), and the school page has a **Pupil emails**
+section where a school admin adds, changes or removes one pupil's address
+(`src/pupilemail.js`; audited as `person.email`, never with the address). It
+refuses a login that is also staff, a parent or in another group, because
+whoever reads the mailbox can choose the password. Pupils are not asked to
+confirm the address, so a lesson never stops on it; UMS doesn't count it as
+verified.
+
+### Forgotten passwords (Leroy, Dec 23 2026)
+
+Any account whose email address we hold can get a link to choose a new password.
+
+| Account | "Forgot your password?" |
+|---|---|
+| Staff, parents, pupils 13+ who signed up alone, school pupils with an email (as the login or beside it) | Keycloak emails them a link; they can type the username or the email |
+| Child under 13 set up by a parent | "Did a parent make your account?" (`/signup/child-password`) emails the parent, who signs in and chooses the new password on the child's page. The page never says whether a username exists; one email in 15 minutes |
+| School pupil with no email | Their teacher or school sets a new one |
+
+Keycloak sends links only to the address on its own user, so UMS puts every
+address there. `scripts/link-reset-emails.js` does it for older accounts.
 
 ## 2. Pupil self sign-up (rules 10, 18)
 

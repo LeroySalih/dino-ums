@@ -83,7 +83,7 @@ function signInSection(l, { isPlatformAdmin = false, groups = 1 } = {}) {
     ["Signs in with", l.methods.length ? esc(l.methods.join("; ")) : "<strong>No way to sign in yet</strong> (no password, PIN or linked account)"],
     l.email ? ["Email", `<a href="mailto:${esc(l.email)}">${esc(l.email)}</a>${k ? (k.email_verified ? " · confirmed" : " · <strong>not confirmed</strong>") : ""}`] : null,
     l.username ? ["Username", `<code>${esc(l.username)}</code>`] : null,
-    !l.login_shown ? ["Login", `${l.login_kind === "email" ? "an email address" : "a username"}${k && l.login_kind === "email" ? (k.email_verified ? ", confirmed" : ", <strong>not confirmed</strong>") : ""} (shown for staff only, on their school page)`] : null,
+    !l.login_shown ? ["Login", `${l.login_kind === "email" ? "an email address" : `a username${l.has_email ? ", with an email address" : ""}`}${k && l.login_kind === "email" ? (k.email_verified ? ", confirmed" : ", <strong>not confirmed</strong>") : ""} (shown for staff only, on their school page)`] : null,
     ["Login in UMS", `${esc(STATUS_WORD[l.account_status] ?? l.account_status)}${isPlatformAdmin ? " · <strong>site admin</strong>" : ""}${groups > 1 ? ` · this login has ${groups} people in different groups` : ""}`],
     k ? ["Login in Keycloak", k.enabled ? "on" : "<strong>switched off</strong>"] : null,
     k?.required_actions.length ? ["At their next sign-in they must", esc(k.required_actions.map((x) => ACTION[x] ?? x).join(", "))] : null,
@@ -101,8 +101,8 @@ ${rows.map(([k2, v]) => `<tr><th scope="row">${k2}</th><td>${v}</td></tr>`).join
 }
 /** Which password help fits: an email link, a new PIN (pupil card), or neither. */
 const passwordHelp = (l) => {
-  const email = l.login_shown ? Boolean(l.email) : l.login_kind === "email";
-  return { email, pin: !email && (l.keycloak ? l.keycloak.credentials.some((c) => c.type === "pupil-pin") : l.methods.some((m) => m.startsWith("Pupil card"))) };
+  const email = l.login_shown ? Boolean(l.email) : l.has_email;
+  return { email, pin: (l.keycloak ? l.keycloak.credentials.some((c) => c.type === "pupil-pin") : l.methods.some((m) => m.startsWith("Pupil card"))) };
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ROLE = { school_admin: "School admin", teacher: "Teacher", year_leader: "Year leader", technician: "Technician", librarian: "Librarian", pupil: "Pupil", guardian: "Guardian" };

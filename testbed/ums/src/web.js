@@ -39,6 +39,7 @@ import { ACTIONS, ADDITIONAL, addFieldGroup, approveAppScopes, changeAccessRules
 import { ACTION_WORD, REACH_TEXT, fieldsSection, groupsSection, rulesSection, yearLeadersSection } from "./accesspages.js";
 import { addPupilField, additionalFields, changePupilField, fieldRoles, removePreview, removePupilField, schoolSubjects, setFieldMatrix } from "./pupilfields.js";
 import { setYearLeader, yearLeaderChoices, yearLeaders } from "./yearleaders.js";
+import { findPupilEmails, setChildPassword, setPupilEmail } from "./pupilemail.js";
 import { isSelfSignedUp, myPick, pickSchool, removePick, searchDirectory } from "./selfsignup.js";
 import { installation } from "./installation.js";
 import { RELATIONSHIPS, cancelParentCode, CODE_DAYS, createParentCode, findPupils, isPupilAccount, myChildren, redeemWithLimit, removeParentLink, schoolParentLinks } from "./parents.js";
@@ -175,7 +176,7 @@ web.get("/account", signedIn, async (req, res) => {
   for (const s of schools) s.data = await agreementState(pool, s.group_id);
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const done = { export_sent: `We emailed a link to ${req.query.to ?? "your school address"}. It works once, for 24 hours, after you sign in with your authenticator app code.`,
-    parent: "Your parent account is ready.", home_child: "Your child's account is ready. They sign in with the username and password you chose.",
+    parent: "Your parent account is ready.", home_child: "Your child's account is ready. They sign in with the username and password you chose. If they forget the password, you can choose a new one from their page below.",
     home_settings: "Saved." }[req.query.done];
   const teaching = schools.filter((s) => s.roles.includes("teacher"));
   const staffAt = schools.filter((s) => s.roles.includes("teacher") || s.roles.includes("school_admin"));
@@ -447,9 +448,9 @@ const STATE_TEXT = {
 // The school admin page is in sections (Leroy, Dec 19 2026): ?section=<key>, listed
 // in the left menu under the school. Each section is its own page load, so it
 // works without scripts, and each change comes back to its section.
-const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["pupil-rules", "Rules for each role"], ["pupil-groups", "Field groups"], ["pupil-fields", "Additional fields"], ["year-leaders", "Year leaders"], ["settings", "Privacy and parents"], ["parents", "Parents"], ["breach", "Breach contact"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
+const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["pupil-rules", "Rules for each role"], ["pupil-groups", "Field groups"], ["pupil-fields", "Additional fields"], ["year-leaders", "Year leaders"], ["settings", "Privacy and parents"], ["parents", "Parents"], ["emails", "Pupil emails"], ["breach", "Breach contact"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
 /** Which section a "done" message belongs to, for links that name only the message. */
-const DONE_SECTION = { export_sent: "export", signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data", access_rules: "pupil-rules", access_groups: "pupil-groups", field_saved: "pupil-fields", field_matrix: "pupil-fields", field_removed: "pupil-fields", year_leader: "year-leaders", settings: "settings", breach: "breach", link_removed: "parents", code_cancelled: "parents" };
+const DONE_SECTION = { export_sent: "export", signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data", access_rules: "pupil-rules", access_groups: "pupil-groups", field_saved: "pupil-fields", field_matrix: "pupil-fields", field_removed: "pupil-fields", year_leader: "year-leaders", settings: "settings", breach: "breach", link_removed: "parents", code_cancelled: "parents", email: "emails" };
 const schoolHref = (school, section, done) => `/school/${school.id}?section=${section}${done ? `&done=${done}` : ""}`;
 
 web.get("/school/:id", signedIn, async (req, res) => {
@@ -465,7 +466,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const rules = await accessSettings(pool, school.id);
   const settings = await schoolSettings(pool, school.id);
   const breach = await breachContact(pool, school.id);
-  const sections = SCHOOL_SECTIONS.filter(([k]) => k !== "classes" || limited.length);
+  const sections = SCHOOL_SECTIONS.filter(([k]) => (k !== "classes" || limited.length) && (k !== "emails" || settings.values.join_ask_email));
   const keys = new Set(sections.map(([k]) => k));
   const wanted = String(req.query.section ?? DONE_SECTION[req.query.done] ?? "overview");
   const section = keys.has(wanted) ? wanted : "overview";
@@ -476,7 +477,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
     access_mode: "Saved. Apps follow the new setting from their next call.", access_app: "Saved. The app gets only what you approved from its next call.",
     access_rules: "Rules saved. Apps follow them from their next call.", access_groups: "Field groups saved.", field_saved: "Field saved.", field_matrix: "Saved. Apps follow it from their next call.", field_removed: "Field removed, with every pupil's value of it.", year_leader: "Year leaders saved.",
     settings: "Saved. Apps follow the new settings from their next call.", breach: "Saved.",
-    link_removed: "Link removed. That parent no longer sees the child.", code_cancelled: "Code cancelled. It no longer works.",
+    link_removed: "Link removed. That parent no longer sees the child.", code_cancelled: "Code cancelled. It no longer works.", email: "Saved. The pupil's email address is up to date.",
     }[req.query.done];
   const status = schoolStatus({ ...school, data: await agreementState(pool, school.group_id) });
   const on = apps.filter((a) => a.enabled);
@@ -538,6 +539,7 @@ ${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)
 
     breach: async () => breachSection(school, breach, await breachContactChoices(pool, school.id), csrf),
     parents: () => parentsSection(school, parents, csrf),
+    emails: async () => emailsSection(school, { q: String(req.query.q ?? ""), found: await findPupilEmails(pool, school.id, req.query.q) }, csrf),
 
     classes: () => classChoiceSection(school, limited, classes, csrf),
 
@@ -1102,6 +1104,27 @@ ${p.codes.map((c) => `<tr><td>${esc(c.pupil_name)}</td><td>${day(c.created_at)}<
 </tbody></table></div>` : "<p>None.</p>"}`;
 }
 
+/** The school page's "Pupil emails" section: only where the school records them. */
+export function emailsSection(school, p, csrf) {
+  return `<h2>Pupil emails</h2>
+<p>You can record an email address for a pupil. It is optional, and used only for their account: with one, a pupil who forgets their password can get a link to choose a new one. Whoever reads that mailbox can choose the pupil's password, so check the address.</p>
+<form class="sa-filter" method="get" action="/school/${school.id}"><input type="hidden" name="section" value="emails">
+<label class="kp-label" for="eq">Find a pupil</label><input class="kp-input" id="eq" name="q" value="${esc(p.q)}" placeholder="Name, pupil ID or username" maxlength="60">
+<button class="kp-btn kp-secondary" type="submit">Find</button></form>
+${!p.q ? "" : !p.found.length ? `<p>No pupil at ${esc(school.name)} matches that.</p>` : `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Email (blank for none)</th></tr></thead><tbody>
+${p.found.map((x) => { const who = x.name ?? x.username ?? "this pupil"; return `<tr><td>${esc(who)}${x.pupil_code || (x.name && x.username) ? ` <span class="lg-small">${esc(x.pupil_code ?? x.username)}</span>` : ""}</td>
+<td>${x.username ? `<form class="sa-rename" method="post" action="/school/${school.id}/pupil-email">${csrf}<input type="hidden" name="pupil" value="${x.id}">
+<label class="sa-sr" for="em_${x.id}">Email for ${esc(who)}</label><input class="kp-input" id="em_${x.id}" name="email" type="email" value="${esc(x.email ?? "")}" maxlength="254" autocomplete="off">
+<button class="kp-btn kp-secondary sa-icon-btn" type="submit" aria-label="Save the email for ${esc(who)}" title="Save the email">${ICON.check}</button></form>` : `${esc(x.email)} <span class="lg-small">(they sign in with it)</span>`}</td></tr>`; }).join("")}
+</tbody></table></div>`}`;
+}
+
+web.post("/school/:id/pupil-email", signedIn, (req, res) => schoolChange(req, res, "emails", (db, school, actor) => {
+  const pupil = String(req.body?.pupil ?? "");
+  if (!UUID.test(pupil)) throw Object.assign(new Error("No such pupil"), { status: 404 });
+  return setPupilEmail(db, { schoolId: school.id, personId: pupil, email: req.body?.email, actor });
+}, "email"));
+
 const back = (school) => ({ href: schoolHref(school, "parents"), label: "Back" });
 
 web.post("/school/:id/parent-codes", signedIn, async (req, res) => {
@@ -1254,10 +1277,17 @@ web.get("/account/children/:gid", signedIn, async (req, res) => {
 <p class="lg-small"><a href="/account">My account</a></p>
 <h1 class="lg-h1">${esc(h.given_name ?? h.username)}: home account</h1>
 ${req.query.done === "saved" ? `<p class="kp-alert kp-alert-success" role="status">Saved.</p>` : ""}
+${req.query.done === "password" ? `<p class="kp-alert kp-alert-success" role="status">The new password is set. Give it to your child.</p>` : ""}
 ${h.delete_after ? `<p class="kp-alert kp-alert-warning" role="status">The paid plan has ended. Renew it, or download the data, before ${day(h.delete_after)}.</p>` : ""}
 <p>Signs in with the username <strong>${esc(h.username)}</strong>. Set up ${day(h.linked_at)}.</p>
 <h2>Privacy</h2>
 ${settingsForm(`/account/children/${h.group_id}/settings`, values, csrf, "Only you")}
+<h2 id="password">New password</h2>
+<p>Has your child forgotten their password? Choose a new one here and give it to them.</p>
+<form class="kp-form" method="post" action="/account/children/${h.group_id}/password" autocomplete="off">${csrf}
+<div class="kp-field"><label class="kp-label" for="pw">New password for your child</label><input class="kp-input" id="pw" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
+<div class="kp-field"><label class="kp-label" for="pw2">Type it again</label><input class="kp-input" id="pw2" name="password2" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Set the password</button></form>
 <h2>Plan</h2>
 <p>${h.paid ? "A paid plan." : "The free plan."} Only you can buy a plan for this account: your child's account can't start a payment.</p>
 ${h.paid ? "" : `<form method="post" action="/account/children/${h.group_id}/checkout">${csrf}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Buy a plan</button></form>`}
@@ -1273,6 +1303,18 @@ web.post("/account/children/:gid/settings", signedIn, async (req, res) => {
   const on = new Set([req.body?.on ?? []].flat().map(String));
   await tx((db) => setHomeSettings(db, { accountId: req.web.account.id, groupId: h.group_id, values: Object.fromEntries(HOME_SETTINGS.map((s) => [s.key, on.has(s.key)])) }));
   res.redirect(303, `/account/children/${h.group_id}?done=saved`);
+});
+
+web.post("/account/children/:gid/password", signedIn, async (req, res) => {
+  const h = await myHomeChild(req);
+  if (!h) return message(res, { status: 404, title: "Not found", text: "No such home account." });
+  try {
+    await tx((db) => setChildPassword(db, { parentAccountId: req.web.account.id, groupId: h.group_id, password: req.body?.password, password2: req.body?.password2 }));
+  } catch (e) {
+    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not saved", text: e.message, link: { href: `/account/children/${h.group_id}#password`, label: "Back" } });
+    throw e;
+  }
+  res.redirect(303, `/account/children/${h.group_id}?done=password`);
 });
 
 web.post("/account/children/:gid/checkout", signedIn, async (req, res) => {

@@ -63,6 +63,7 @@ const post = (path, form, cookie) => fetch(base + path, { method: "POST", redire
   headers: { "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) }, body: new URLSearchParams(form) });
 const cookieFrom = (res) => (res.headers.get("set-cookie") ?? "").split(";")[0];
 const agree = () => { const v = currentVersions(); return `terms:${v.terms};privacy:${v.privacy}`; };
+const mailOf = () => `self${++n}-${Date.now()}@example.test`;
 const uname = () => `pupil_${++n}_${Date.now() % 100000}`;
 const today = new Date(Date.UTC(2026, 11, 20));   // 20 December 2026
 
@@ -81,14 +82,14 @@ test("Saudi installation (default): no self sign-up pages, no link to them, rule
   assert.equal((await post("/signup/self", { month: "1", year: "2000" })).status, 404);
   assert.equal((await post("/signup/self/account", { login: "x" })).status, 404);
   assert.doesNotMatch(await (await get("/signup")).text(), /signup\/self/);
-  await assert.rejects(ss.createSelfSignedUpPupil({ given: "Ann", login: uname(), password: "long-enough", legalVersions: currentVersions(), kc: fakeKeycloak() }),
+  await assert.rejects(ss.createSelfSignedUpPupil({ given: "Ann", email: mailOf(), login: uname(), password: "long-enough", legalVersions: currentVersions(), kc: fakeKeycloak() }),
     { code: "self_signup_off" });
   assert.equal(ss.homeGroups(), "");
 });
 
 test("self sign-up on but pick-list off: /account/school is not there", async () => {
   inst._setInstallation(inst.readInstallation({ UMS_SELF_SIGNUP: "on" }));
-  const made = await ss.createSelfSignedUpPupil({ given: "Ann", login: uname(), password: "long-enough", legalVersions: currentVersions() });
+  const made = await ss.createSelfSignedUpPupil({ given: "Ann", email: mailOf(), login: uname(), password: "long-enough", legalVersions: currentVersions() });
   const { cookie } = await webCookie(made.account_id);
   assert.equal((await get("/account/school", cookie)).status, 404);
   assert.doesNotMatch(await (await get("/account", cookie)).text(), /My school \(optional\)/);
@@ -141,7 +142,7 @@ test("the account form needs a passed age check first", async () => {
   const r = await get("/signup/self/account");
   assert.equal(r.status, 303);
   assert.equal(r.headers.get("location"), "/signup/self");
-  const p = await post("/signup/self/account", { given_name: "Ann", login: uname(), password: "long-enough", password2: "long-enough", agree: agree() });
+  const p = await post("/signup/self/account", { given_name: "Ann", email: mailOf(), login: uname(), password: "long-enough", password2: "long-enough", agree: agree() });
   assert.equal(p.status, 303);
 });
 
@@ -158,11 +159,18 @@ test("old enough: makes a private home account with no school, class or membersh
 
   assert.equal((await get("/signup/self/account", cookie)).status, 200);
   const login = uname();
-  const bad = await post("/signup/self/account", { given_name: "Ann", login, password: "long-enough", password2: "long-enough" }, cookie);
+  const form = await (await get("/signup/self/account", cookie)).text();
+  assert.match(form, /name="email" type="email" required/);
+  assert.match(form, /only for your account/, "says what the address is for");
+  const email = mailOf();
+  const none = await post("/signup/self/account", { given_name: "Ann", login, password: "long-enough", password2: "long-enough", agree: agree() }, cookie);
+  assert.equal(none.status, 400, "no account without an email address");
+  assert.match(await none.text(), /Type your email address/);
+  const bad = await post("/signup/self/account", { given_name: "Ann", email, login, password: "long-enough", password2: "long-enough" }, cookie);
   assert.equal(bad.status, 400);
   assert.match(await bad.text(), /Tick the box/);
 
-  const ok = await post("/signup/self/account", { given_name: "Ann", login, password: "long-enough", password2: "long-enough", agree: agree() }, cookie);
+  const ok = await post("/signup/self/account", { given_name: "Ann", email, login, password: "long-enough", password2: "long-enough", agree: agree() }, cookie);
   assert.equal(ok.status, 200);
   const html = await ok.text();
   assert.match(html, new RegExp(login));
@@ -170,7 +178,8 @@ test("old enough: makes a private home account with no school, class or membersh
 
   const acc = await one(`select * from account where username = $1`, [login]);
   assert.ok(acc.self_signed_up_at);
-  assert.equal(acc.email, null);
+  assert.equal(acc.email, email);
+  assert.equal(acc.email_verified_at, null, "not confirmed until they open the link");
   assert.equal(acc.country_code, "GB");
   assert.equal("birth_year_month" in acc, false);
   const people = (await pool.query(`select p.id, p.given_name, p.family_name, g.kind from person p join "group" g on g.id = p.group_id where p.account_id = $1`, [acc.id])).rows;
@@ -182,21 +191,25 @@ test("old enough: makes a private home account with no school, class or membersh
   assert.deepEqual(await capsFor(pool, people[0].id), [{ r: "home_pupil" }]);
   assert.equal((await one(`select count(*)::int as c from legal_acceptance where account_id = $1 and context = 'self_signup'`, [acc.id])).c, 2);
   // The form can't be sent twice with the same age check.
-  assert.equal((await post("/signup/self/account", { given_name: "Ann", login: uname(), password: "long-enough", password2: "long-enough", agree: agree() }, cookie)).status, 303);
-  // Keycloak got the username and first name only.
+  assert.equal((await post("/signup/self/account", { given_name: "Ann", email: mailOf(), login: uname(), password: "long-enough", password2: "long-enough", agree: agree() }, cookie)).status, 303);
+  // Keycloak got the username, email and first name, and still has to check the address.
   const kcu = kc.users.get(acc.keycloak_sub);
   assert.equal(kcu.username, login);
-  assert.equal(kcu.email, undefined);
+  assert.equal(kcu.email, email);
+  assert.equal(kcu.emailVerified, false);
   assert.equal(kcu.lastName, undefined);
 });
 
 test("account form checks: first name optional (GDPR rule 2), username (no email), password", () => {
-  const ok = { given: "Ann", login: "ann_k", password: "long-enough", password2: "long-enough" };
+  const ok = { given: "Ann", email: "ann@example.test", login: "ann_k", password: "long-enough", password2: "long-enough" };
   assert.equal(ss.checkSelfForm(ok), null);
   assert.equal(ss.checkSelfForm({ ...ok, given: " " }), null);
   assert.equal(ss.checkSelfForm({ ...ok, given: "" }), null);
   assert.match(ss.checkSelfForm({ ...ok, given: "x".repeat(61) }), /first name/);
   assert.match(ss.checkSelfForm({ ...ok, login: "ann@example.test" }), /no email/);
+  assert.match(ss.checkSelfForm({ ...ok, email: "" }), /Type your email/);
+  assert.match(ss.checkSelfForm({ ...ok, email: "ann@nowhere" }), /doesn't look right/);
+  assert.match(ss.checkSelfForm({ ...ok, password: "ann@example.test", password2: "ann@example.test" }), /username or email/);
   assert.match(ss.checkSelfForm({ ...ok, password2: "different!" }), /different/);
   assert.match(ss.checkSelfForm({ ...ok, password: "ann_kxyz", password2: "ann_kxyz", login: "ann_kxyz" }), /username/);
 });
@@ -204,9 +217,19 @@ test("account form checks: first name optional (GDPR rule 2), username (no email
 test("a username already used anywhere is refused and no Keycloak user is left behind", async () => {
   inst._setInstallation(UK);
   const login = uname();
-  await ss.createSelfSignedUpPupil({ given: "Ann", login, password: "long-enough", legalVersions: currentVersions() });
+  await ss.createSelfSignedUpPupil({ given: "Ann", email: mailOf(), login, password: "long-enough", legalVersions: currentVersions() });
   const size = kc.users.size;
-  await assert.rejects(ss.createSelfSignedUpPupil({ given: "Bo", login, password: "long-enough", legalVersions: currentVersions() }), { code: "login_taken" });
+  await assert.rejects(ss.createSelfSignedUpPupil({ given: "Bo", email: mailOf(), login, password: "long-enough", legalVersions: currentVersions() }), { code: "login_taken" });
+  assert.equal(kc.users.size, size);
+});
+
+test("an email address that already has an account is refused, with the way back in", async () => {
+  inst._setInstallation(UK);
+  const email = mailOf();
+  await ss.createSelfSignedUpPupil({ given: "", email, login: uname(), password: "long-enough", legalVersions: currentVersions() });
+  const size = kc.users.size;
+  await assert.rejects(ss.createSelfSignedUpPupil({ given: "", email: email.toUpperCase(), login: uname(), password: "long-enough", legalVersions: currentVersions() }),
+    (e) => e.code === "email_taken" && /Forgot your password/.test(e.message));
   assert.equal(kc.users.size, size);
 });
 
@@ -249,7 +272,7 @@ test("a self-signed-up pupil picks a school from the list, sees it, changes or r
   const tag = `d${Date.now()}`;
   const dirId = await directory(tag);
   const closedId = (await one(`select id from school_directory where ref = $1`, [`${tag}-2`])).id;
-  const made = await ss.createSelfSignedUpPupil({ given: "Ann", login: uname(), password: "long-enough", legalVersions: currentVersions() });
+  const made = await ss.createSelfSignedUpPupil({ given: "Ann", email: mailOf(), login: uname(), password: "long-enough", legalVersions: currentVersions() });
   const { cookie, csrf } = await webCookie(made.account_id);
   // They see the pupil privacy notice (KS3 to KS5) at their first sign-in to /account; seen here.
   const st = await pn.pupilNoticeStatus(pool, made.account_id);
@@ -288,7 +311,7 @@ test("school pupils and staff can't pick a school (only self-signed-up pupils)",
   const { cookie } = await webCookie(acc);
   assert.equal((await get("/account/school", cookie)).status, 404);
   inst._setInstallation(inst.readInstallation({ UMS_SELF_SIGNUP: "on" }));
-  const made = await ss.createSelfSignedUpPupil({ given: "Ann", login: uname(), password: "long-enough", legalVersions: currentVersions() });
+  const made = await ss.createSelfSignedUpPupil({ given: "Ann", email: mailOf(), login: uname(), password: "long-enough", legalVersions: currentVersions() });
   await assert.rejects(tx((db) => ss.pickSchool(db, made.account_id, dirId)), { code: "pick_list_off" });
 });
 
@@ -299,10 +322,10 @@ test("site admin report: counts only, only for schools 10 or more pupils chose",
   const big = (await one(`select id from school_directory where ref = $1`, [`${tag}-big`])).id;
   const small = (await one(`select id from school_directory where ref = $1`, [`${tag}-small`])).id;
   for (let i = 0; i < 10; i++) {
-    const m = await ss.createSelfSignedUpPupil({ given: "P", login: uname(), password: "long-enough", legalVersions: currentVersions() });
+    const m = await ss.createSelfSignedUpPupil({ given: "P", email: mailOf(), login: uname(), password: "long-enough", legalVersions: currentVersions() });
     await tx((db) => ss.pickSchool(db, m.account_id, big));
     if (i < 9) {
-      const m2 = await ss.createSelfSignedUpPupil({ given: "Q", login: uname(), password: "long-enough", legalVersions: currentVersions() });
+      const m2 = await ss.createSelfSignedUpPupil({ given: "Q", email: mailOf(), login: uname(), password: "long-enough", legalVersions: currentVersions() });
       await tx((db) => ss.pickSchool(db, m2.account_id, small));
     }
   }

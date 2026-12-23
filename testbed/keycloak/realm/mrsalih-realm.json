@@ -8,7 +8,7 @@
   "registrationAllowed": true,
   "loginWithEmailAllowed": true,
   "duplicateEmailsAllowed": false,
-  "resetPasswordAllowed": false,
+  "resetPasswordAllowed": true,
   "rememberMe": false,
   "passwordPolicy": "length(8) and notUsername and notEmail and pwnedPasswords(1)",
   "bruteForceProtected": true,
