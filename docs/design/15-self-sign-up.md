@@ -23,9 +23,12 @@ no app takes home accounts. The UK preset has both on.
    or carer, or your teacher." The browser gets a cookie (`ums_self_no`, one
    day, holds only `1`) so it can't simply go back and pick another year.
 3. **Account** (`/signup/self/account`): first name only, a username (3 to 30
-   letters, numbers, - or _, never an email), a password, and the Terms and
+   letters, numbers, - or _, never an email), **their own email address** (required, rule 10, Leroy Dec 22 2026), a password, and the Terms and
    Privacy box (recorded with context `self_signup`). Keycloak gets the username,
-   first name and password; no email, so UMS can't send a new password.
+   email, first name and password, and emails a link to confirm the address at
+   the first sign-in. The address is only for the account: setting it up,
+   a new password, a security warning, the warning before an unused account is
+   deleted. An address that already has an account is refused (`email_taken`).
 4. UMS makes the account (`self_signed_up_at` set, `country_code` = the
    installation's data region), a **`home` group** of their own and one person in
    it. No school, class, membership or guardian: self-signed-up accounts hold no

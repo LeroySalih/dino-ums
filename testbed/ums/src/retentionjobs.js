@@ -236,7 +236,9 @@ async function tellSchoolAdmins(db, accountIds, deleteAfter, mail) {
   const homes = (await db.query(
     `select g.id, count(distinct p.account_id)::int as n,
             array(select distinct a.email::text from person op join group_role r on r.person_id = op.id and r.role in ('owner','billing')
-                    join account a on a.id = op.account_id where op.group_id = g.id and a.email is not null and a.status = 'active') as parents
+                    join account a on a.id = op.account_id where op.group_id = g.id and a.email is not null and a.status = 'active') as parents,
+            array(select a.email::text from person op join account a on a.id = op.account_id
+                   where op.group_id = g.id and a.id = any($1::uuid[]) and a.self_signed_up_at is not null and a.email is not null and a.status = 'active') as pupils
        from person p join "group" g on g.id = p.group_id and g.kind = 'home'
       where p.account_id = any($1::uuid[]) group by g.id`, [accountIds])).rows;
   for (const h of homes) {
@@ -246,6 +248,13 @@ async function tellSchoolAdmins(db, accountIds, deleteAfter, mail) {
         text: `${h.n === 1 ? "An account" : `${h.n} accounts`} in a home account you set up on mr-salih.org ${h.n === 1 ? "has" : "have"} not signed in for ${R().inactiveMonths / 12} years.\n\n`
           + `Under our data rules, ${h.n === 1 ? "it" : "they"} will be deleted on ${date} unless ${h.n === 1 ? "it signs" : "they sign"} in before then. `
           + `You can download the work first.\n\nSign in to see it: ${config.publicUrl}/account\n\nThis is a service email about your account.\n` }).catch(() => false)) || sent;
+    }
+    // A pupil who signed up alone is told themselves (rules 10 and 13), in simple words (rule 1).
+    for (const to of h.pupils) {
+      sent = (await mail({ to, subject: "Your mr-salih.org account will be deleted unless you use it",
+        text: `You have not used your mr-salih.org account for ${R().inactiveMonths / 12} years.\n\n`
+          + `If you want to keep it, sign in before ${date}. If you don't sign in, we will delete the account and everything in it on that day.\n\n`
+          + `Sign in here: ${config.publicUrl}/account\n\nWe sent this email because it is about your account.\n` }).catch(() => false)) || sent;
     }
     if (sent) told++;
   }

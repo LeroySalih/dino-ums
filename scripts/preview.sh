@@ -52,7 +52,7 @@ compose up -d --remove-orphans --wait --wait-timeout 600
 # Keycloak sends its emails (sign-up checks, password resets) to Mailpit. Safe to run again.
 kcadm() { compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config; }
 kcadm config credentials --server http://localhost:8080/auth --realm master --user admin --password "$PREVIEW_KC_ADMIN_PASSWORD" >/dev/null
-kcadm update realms/mrsalih -s smtpServer.host=mailpit -s smtpServer.port=1025 \
+kcadm update realms/mrsalih -s resetPasswordAllowed=true -s smtpServer.host=mailpit -s smtpServer.port=1025 \
   -s smtpServer.from=no-reply@mr-salih.test -s 'smtpServer.fromDisplayName=mr-salih.org (preview)'
 echo "OK  Keycloak emails go to Mailpit"
 # The dino client signs in DINO-lite at /dino (an existing realm was imported with another address).

@@ -230,11 +230,11 @@ const GROUP_LABEL = `case when g.kind in ('solo_teacher','personal')
 const SCHOOL_LABEL = `case when s.is_personal then 'Personal school' else s.name end`;
 
 // How a login signs in, from the login alone (no Keycloak call): email and
-// password; a username and password (pupils who joined by class link); or a
+// password when it has no username (a username can have an email beside it); a username and password (pupils who joined by class link); or a
 // pupil card, whose username is "<school code>.<pupil id>" (the dot never
 // appears in a chosen username) and which signs in with a PIN. The site admin
 // person page asks Keycloak for the exact methods.
-const SIGN_IN = `case when acc.email is not null then 'email'
+const SIGN_IN = `case when acc.username is null then 'email'
   when acc.username like '%.%' then 'pin' else 'username' end`;
 
 const inviteView = (i) => ({ id: i.id, role: i.role, email: maskEmail(i.email), sent: Boolean(i.sent_at), expires_at: i.expires_at,
@@ -891,15 +891,15 @@ async function passwordHelp(db, req, a, methods) {
     return { ok: true, method };
   }
   if (method === "pin") {
-    if (p.email || !p.username) throw fail(409, "not_pin_pupil", "Only pupils who sign in with a pupil card have a PIN");
+    if (!p.username) throw fail(409, "not_pin_pupil", "Only pupils who sign in with a pupil card have a PIN");
     const r = await resetPin(db, id, kcUsers);
     a.after = { method };
     return { ok: true, method, username: r.username, pin: r.pin };
   }
   const pw = String(req.body?.password ?? "");
   if (pw.length < 8 || pw.length > 128) throw fail(400, "bad_request", "The new password needs 8 to 128 characters.");
-  const login = String(p.email ?? p.username ?? "").toLowerCase();
-  if (pw.toLowerCase() === login || pw.toLowerCase() === login.split("@")[0]) throw fail(400, "bad_request", "The password can't be the login.");
+  const logins = [p.email, p.username].filter(Boolean).map((x) => String(x).toLowerCase());
+  if (logins.some((l) => pw.toLowerCase() === l || pw.toLowerCase() === l.split("@")[0])) throw fail(400, "bad_request", "The password can't be the login.");
   const temporary = req.body?.temporary !== false;
   await kcUsers.setPassword(p.keycloak_sub, pw, { temporary });
   a.after = { method, temporary };
@@ -939,13 +939,14 @@ const CREDENTIAL = { "pupil-pin": "Pupil card (username and PIN)", otp: "Authent
 
 /** The ways a login can sign in, in words. Keycloak's credentials win; without them, the login's shape. */
 export function signInMethods({ email, username, keycloak }) {
+  const password = !username ? "Email and password" : email ? "Username or email, and password" : "Username and password";
   if (!keycloak) {
-    if (email) return ["Email and password"];
-    return [String(username ?? "").includes(".") ? CREDENTIAL["pupil-pin"] : "Username and password"];
+    if (!username) return [password];
+    return [String(username ?? "").includes(".") ? CREDENTIAL["pupil-pin"] : password];
   }
   const out = [];
   for (const type of new Set(keycloak.credentials.map((c) => c.type))) {
-    out.push(type === "password" ? (email ? "Email and password" : "Username and password") : CREDENTIAL[type] ?? type);
+    out.push(type === "password" ? password : CREDENTIAL[type] ?? type);
   }
   for (const idp of keycloak.identity_providers) out.push(PROVIDER[idp] ?? idp);
   return out;
@@ -975,7 +976,8 @@ webOnly("admin.read.person_login", async (db, req, a) => {
   const methods = signInMethods({ email: p.email, username: p.username, keycloak });
   const { keycloak_sub, group_id, staff, ...login } = p;
   if (!shown) {
-    login.login_kind = p.email ? "email" : "username";
+    login.login_kind = p.username ? "username" : "email";
+    login.has_email = Boolean(p.email);
     login.email = null;
     login.username = null;
     if (keycloak) { keycloak.email = null; keycloak.username = null; }

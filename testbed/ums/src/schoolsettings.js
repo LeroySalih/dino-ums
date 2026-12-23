@@ -36,7 +36,7 @@ export const SETTINGS = [
   { key: "join_ask_names", column: "join_ask_names", default: false, part: "join",
     label: "Ask for names", help: "Pupils type their first and last name when they join a class. Off: only a username and a password." },
   { key: "join_ask_email", column: "join_ask_email", default: false, part: "join",
-    label: "Offer email sign-in", help: "Pupils may use an email address instead of a username when they join a class." },
+    label: "Record pupils' email addresses", help: "Pupils may give an email address when they join a class (it is optional), and school admins can add one for a pupil. It is used only for the pupil's account, for example to choose a new password." },
 ];
 const BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]));
 const COLUMNS = SETTINGS.map((s) => s.column).join(", ");

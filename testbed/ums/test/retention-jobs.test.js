@@ -265,6 +265,19 @@ test("inactive login in a home account: the parent who set it up is emailed", as
   assert.doesNotMatch(sent[0].text, /Kit/);
 });
 
+test("inactive login of a pupil who signed up alone: they are emailed themselves", async () => {
+  const g = (await one(`insert into "group" (kind, name, country_code) values ('home',$1,'GB') returning id`, [`Rj self ${uniq()}`])).id;
+  const pupil = await acct({ lastLogin: new Date(Date.now() - 800 * 86400_000) });
+  await pool.query(`update account set self_signed_up_at = now() - interval '900 days' where id = $1`, [pupil.id]);
+  await pool.query(`insert into person (account_id, group_id) values ($1,$2)`, [pupil.id, g]);
+  const { email } = await one(`select email from account where id = $1`, [pupil.id]);
+  mailbox.length = 0;
+  await rj.runJobs({ tx, mode: "delete", deleteLogin, mail });
+  const sent = mailbox.filter((m) => m.to === email);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /If you want to keep it, sign in before/);
+});
+
 // --- rights requests -------------------------------------------------------------
 
 test("rights: summary shows counts and apps without names, a data link goes to their own email, delete reaches the feed", async () => {

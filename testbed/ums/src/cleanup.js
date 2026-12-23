@@ -47,7 +47,7 @@ export async function planCleanup(db, { paddleEnv = null } = {}) {
   // Logins: every account with a person in these groups.
   const accounts = (await db.query(
     `select a.id, a.is_platform_admin,
-            case when a.username is not null and a.email is null then 'username' else 'email' end as sign_in,
+            case when a.username is not null then 'username' else 'email' end as sign_in,
             (select count(*) from person p2 join "group" g2 on g2.id = p2.group_id where p2.account_id = a.id and not g2.${LEFTOVER})::int as other_people,
             (select string_agg(distinct short_name(p.given_name, p.family_name), ', ') from person p where p.account_id = a.id) as name
        from account a where a.id in (select account_id from person where group_id = any($1::uuid[]))

@@ -127,9 +127,18 @@ the admin console (Clients, `dino`). If you change `UMS_BACKEND_CLIENT_SECRET`,
 change the `ums-backend` client's secret to match, then
 `docker compose up -d ums`.
 
-"Forgot password" is off, because Keycloak would need an email server. Before
-turning it on (Realm settings, Login), set up SMTP under Realm settings, Email
-with a mail provider that keeps data in Saudi Arabia.
+"Forgot your password?" is off in a new realm, because Keycloak needs an email
+server for it. Set up SMTP under Realm settings, Email first, then turn it on
+(Realm settings, Login). The UK set-up (`uk/keycloak-setup.sh`) does both.
+
+It sends a link to the address on the person's Keycloak login. UMS puts every
+address it holds there. Pupils who joined with an email before 23 December 2026
+may not have it yet; run this once (it only reports until `--confirm`):
+
+```sh
+docker compose exec ums node scripts/link-reset-emails.js
+docker compose exec ums node scripts/link-reset-emails.js --confirm
+```
 
 ### Sign-in pages in DINO's look
 
