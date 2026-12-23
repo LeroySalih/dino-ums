@@ -60,7 +60,7 @@ in [docs/runbooks/dino-migration.md](../docs/runbooks/dino-migration.md):
 git clone https://github.com/LeroySalih/dino-ums.git /opt/dino-ums
 cd /opt/dino-ums/deploy
 scripts/gen-secrets.sh        # makes .env with random passwords and secrets
-nano .env                     # set AUTH_DOMAIN, UMS_DOMAIN, ACME_EMAIL, DINO_URL
+nano .env                     # set AUTH_DOMAIN, UMS_DOMAIN, ACME_EMAIL, DINO_URL, UMS_BOOTSTRAP_ADMIN_EMAIL
 docker compose up -d --build  # first build takes 5 to 10 minutes
 docker compose ps             # wait until all five say "healthy" (or "Up" for caddy)
 ```
@@ -76,6 +76,23 @@ Check it from your own computer:
 **Keep a copy of `.env`** somewhere safe off the server (a password manager).
 It holds the database passwords and client secrets, and a restore on a new
 server needs the same file.
+
+### The first site admin
+
+Set `UMS_BOOTSTRAP_ADMIN_EMAIL` in `.env` to an address used for admin work only (GDPR rule 24);
+`gen-secrets.sh` has already made `UMS_BOOTSTRAP_ADMIN_PASSWORD`. When UMS starts and has no
+active site admin, it makes that login and makes it site admin.
+
+1. Sign in at `https://<UMS_DOMAIN>/admin` with the two values from `.env`. Keycloak asks for a
+   new password and a one-time code set-up, so the password in `.env` stops working.
+2. Remove both lines from `.env`, then `docker compose up -d ums`.
+
+While there is a site admin the settings do nothing: they never reset a password, and never give
+site admin back to a login it was taken from. If that login already exists, it becomes site admin
+only if its email address was checked and it is in no school, and it keeps its own password.
+`docker compose logs ums | grep bootstrap` says what happened. A server set up with
+[`uk/2-install.sh`](uk/README.md) needs none of this: its site admin is `ADMIN_EMAIL` in
+`settings.env`. This is UMS's site admin, not Keycloak's console admin (next).
 
 ### Keycloak admin console
 

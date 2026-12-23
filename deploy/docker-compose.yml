@@ -143,6 +143,9 @@ services:
       # Security (GDPR rules 17 and 24): the site admin sign-in rules (UMS_ALERT_EMAIL above also gets canary alerts).
       UMS_ADMIN_TWO_STEP: ${UMS_ADMIN_TWO_STEP:-off}
       UMS_ADMIN_SEPARATE_LOGIN: ${UMS_ADMIN_SEPARATE_LOGIN:-off}
+      # The first site admin, made at start only while there is none (testbed/ums/src/platformadmin.js).
+      UMS_BOOTSTRAP_ADMIN_EMAIL: ${UMS_BOOTSTRAP_ADMIN_EMAIL:-}
+      UMS_BOOTSTRAP_ADMIN_PASSWORD: ${UMS_BOOTSTRAP_ADMIN_PASSWORD:-}
     volumes:
       - ums-data:/app/data          # the context-token signing key; backed up nightly
     depends_on:
