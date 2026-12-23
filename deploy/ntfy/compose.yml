@@ -9,7 +9,7 @@ name: ntfy
 
 services:
   ntfy:
-    image: binwiederhier/ntfy:v2.38.3
+    image: binwiederhier/ntfy:v2.38.4
     container_name: ntfy
     command: serve
     restart: unless-stopped
