@@ -45,6 +45,11 @@ using a copied database or file, not someone who has also read this page and the
   `otp` (Keycloak's AMR mapper on `ums-signup` and `claude-ums-mcp`).
 - `make-platform-admin.js` asks a new or existing platform admin to set up a one-time code at
   the next sign-in, and warns when the login is also in a school.
+- `UMS_BOOTSTRAP_ADMIN_EMAIL` and `UMS_BOOTSTRAP_ADMIN_PASSWORD` in `.env` (Leroy, 23 Dec 2026):
+  a new installation's first site admin, made as UMS starts while there is no active one
+  (`src/platformadmin.js`). The password works once; the first sign-in sets a new one and the
+  one-time code. Refused for an unchecked address, a login in a school, or one that had site
+  admin taken away. Ignored once there is a site admin.
 - `UMS_ADMIN_TWO_STEP=on`: site admin pages need a web session whose sign-in used the code
   (`web_session.two_step`), and `/v1/admin` needs a token whose `amr` shows it.
 - `UMS_ADMIN_SEPARATE_LOGIN=on`: a platform admin account that is also in a school is refused

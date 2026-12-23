@@ -43,6 +43,7 @@ import { yearCapacity, yearClasses } from "./yearleaders.js";
 import { parseKeys } from "./fieldcrypt.js";
 import { describe, installation, publicView, regionProblems } from "./installation.js";
 import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
+import { runBootstrap } from "./platformadmin.js";
 import { homeAccountsOn, homeGroups, selfSignup } from "./selfsignup.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
@@ -640,4 +641,5 @@ startHomeLapseSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", e.message)), 3600_000).unref();
 startAlerts(pool);
+runBootstrap(pool, config.admin.bootstrap); // not awaited: it waits for Keycloak and never stops UMS
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));
