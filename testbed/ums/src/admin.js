@@ -19,7 +19,7 @@ import { Router } from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { config } from "./config.js";
 import { pool, query } from "./db.js";
-import { audit, resetPin } from "./people.js";
+import { audit, renamePerson, resetPin } from "./people.js";
 import * as keycloak from "./keycloak.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { rightsSummary, sendDataLink } from "./rights.js";
@@ -865,13 +865,7 @@ webOnly("admin.person.update", async (db, req, a) => {
   const given = String(req.body?.given_name ?? "").trim().slice(0, 80) || p.given_name;
   const family = String(req.body?.family_name ?? "").trim().slice(0, 80) || p.family_name;
   if (given === p.given_name && family === p.family_name) return { person: { person_id: id, changed: false } };
-  const r = (await db.query(`update person set given_name = $2, family_name = $3 where id = $1
-                             returning id as person_id, short_name(given_name, family_name) as name`, [id, given, family])).rows[0];
-  // The login's own name (Keycloak, display name) follows when this is its only person.
-  if (p.people === 1) {
-    await db.query(`update account set display_name = $2 where id = $1`, [p.account_id, `${given} ${family}`]);
-    if (p.keycloak_sub) await kcUsers.setNames(p.keycloak_sub, { firstName: given, lastName: family });
-  }
+  const r = await renamePerson(db, { personId: id, given, family, kc: kcUsers });
   a.after = { given_changed: given !== p.given_name, family_changed: family !== p.family_name };
   return { person: { ...r, changed: true } };
 });

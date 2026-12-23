@@ -32,11 +32,12 @@ export async function setPreviewLogins(db, { password, ensureAccount = ensureEma
     `update membership m set status = 'left', ended_at = now()
        from person p join account a on a.id = p.account_id
       where p.id = m.person_id and m.school_id = $1 and m.status = 'active' and a.email = any($2)`, [school.id, OLD_SCHOOL_ADMINS]);
-  // DINO-lite (app code dino, at /dino on the preview) asks for the sensitive group as well, to try
-  // an app asking for sensitive pupil data (Leroy, 19-12-2026). Asking only: each school admin
+  // DINO-lite (app code dino, at /dino on the preview) asks for the sensitive group and the school's
+  // additional fields as well, to try them out (Leroy, 19-12-2026 and 22-12-2026). Asking only: each school admin
   // approves it on their school page (Pupil data). Re-running puts the request back as it was.
   await db.query(`delete from app_scope where app_code = 'dino'`);
   await db.query(`insert into app_scope (app_code, group_key, actions) values
-    ('dino', 'basic', '{read}'), ('dino', 'sign_in', '{read}'), ('dino', 'sensitive', '{create,read,update,delete}')`);
+    ('dino', 'basic', '{create,read}'), ('dino', 'sign_in', '{read,update}'), ('dino', 'sensitive', '{create,read,update,delete}'),
+    ('dino', 'additional', '{create,read,update,delete}')`);
   return { siteAdminId: site.id, schoolId: school.id };
 }

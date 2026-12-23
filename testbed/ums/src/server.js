@@ -4,7 +4,7 @@ import express from "express";
 import { createRemoteJWKSet, jwtVerify, SignJWT } from "jose";
 import { randomUUID } from "node:crypto";
 import { config } from "./config.js";
-import { pool, query, tx } from "./db.js";
+import { asViewer, pool, query, tx } from "./db.js";
 import { migrate } from "./migrate.js";
 import { pages } from "./pages.js";
 import { signingKey } from "./keys.js";
@@ -38,10 +38,12 @@ import { auditContextRefusal, contextFor, SCHOOL_GROUP as CONTEXT_SCHOOL_GROUP }
 import { settingsForPerson } from "./schoolsettings.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
-import { myAccess, rosterThroughRules, setPupilField } from "./access.js";
+import { myAccess, onePupil, requireAddPupils, requireReset, rosterThroughRules, setPupilField } from "./access.js";
+import { yearCapacity, yearClasses } from "./yearleaders.js";
 import { parseKeys } from "./fieldcrypt.js";
 import { describe, installation, publicView, regionProblems } from "./installation.js";
 import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
+import { runBootstrap } from "./platformadmin.js";
 import { homeAccountsOn, homeGroups, selfSignup } from "./selfsignup.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
@@ -362,6 +364,11 @@ app.get("/v1/me/classes", contextAuth, async (req, res) => {
   res.json({ classes: rows.map((r) => ({ ...r, licensed: lic.has(r.id) ? lic.get(r.id) : null })) });
 });
 
+/** The classes in the years a year leader leads (rosters only where the school's access rules are on). */
+app.get("/v1/me/year-classes", contextAuth, async (req, res) => {
+  res.json({ classes: await yearClasses(pool, req.ctx.sub) });
+});
+
 /** Which classes the school licence for an app (default: the calling app) covers, per school of the person. */
 app.get("/v1/me/licensed-classes", contextAuth, async (req, res) => {
   const appCode = typeof req.query.app === "string" && req.query.app ? req.query.app : req.ctx.aud;
@@ -386,14 +393,14 @@ app.get("/v1/me/school-settings", contextAuth, async (req, res) => {
 });
 
 app.get("/v1/me/children", contextAuth, async (req, res) => {
-  const rows = (await query(
+  const rows = (await asViewer(req.ctx.sub, (db) => db.query(
     `select p.id as person_id, p.given_name, p.family_name, g.relationship, g.can_view_progress,
             coalesce((select json_agg(json_build_object('code', c.code, 'name', c.name) order by c.code)
                         from class_member cm join class c on c.id = cm.class_id
                        where cm.person_id = p.id and cm.role = 'pupil' and cm.status = 'active' and c.status = 'active'), '[]') as classes
        from guardianship g join person p on p.id = g.pupil_person_id
       where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and parent_access_allowed(p.id)
-      order by p.given_name`, [req.ctx.sub])).rows;
+      order by p.given_name`, [req.ctx.sub]))).rows;
   res.json({ children: rows });
 });
 
@@ -406,16 +413,20 @@ async function loadClass(id) {
 app.get("/v1/classes/:id/members", contextAuth, async (req, res) => {
   const cls = await loadClass(req.params.id);
   if (cls.group_id !== req.ctx.grp) throw fail(404, "not_found", "No such class");
-  const capacity = capacityForClass(req.ctx.caps, cls);
-  if (!capacity) throw fail(403, "forbidden", "Only the class's teachers or a school admin can see its roster");
-  const members = (await query(
-    `select p.id as person_id, p.given_name, p.family_name, cm.role, a.email, a.username, m.pupil_code
-       from class_member cm join person p on p.id = cm.person_id join account a on a.id = p.account_id
-       left join membership m on m.person_id = p.id and m.school_id = $2 and m.role = 'pupil' and m.status = 'active'
-      where cm.class_id = $1 and cm.status = 'active' order by cm.role desc, p.family_name, p.given_name`, [cls.id, cls.school_id])).rows;
-  // Pupil data access rules (src/access.js): off, shadow or on per school.
-  const r = await rosterThroughRules(pool, { ctx: req.ctx, schoolId: cls.school_id, members });
-  res.json({ class: { id: cls.id, code: cls.code, name: cls.name }, capacity, access_rules: r.mode, members: r.members });
+  const capacity = capacityForClass(req.ctx.caps, cls) ?? await yearCapacity(pool, req.ctx.sub, cls);
+  if (!capacity) throw fail(403, "forbidden", "Only the class's teachers, its year leader or a school admin can see its roster");
+  // As the person asking (row level security), then through the pupil data
+  // access rules (src/access.js): off, shadow or on per school.
+  const r = await asViewer(req.ctx.sub, async (db) => {
+    const members = (await db.query(
+      `select p.id as person_id, p.given_name, p.family_name, cm.role, a.email, a.username, m.pupil_code
+         from class_member cm join person p on p.id = cm.person_id join account a on a.id = p.account_id
+         left join membership m on m.person_id = p.id and m.school_id = $2 and m.role = 'pupil' and m.status = 'active'
+        where cm.class_id = $1 and cm.status = 'active' order by cm.role desc, p.family_name, p.given_name`, [cls.id, cls.school_id])).rows;
+    return rosterThroughRules(db, { ctx: req.ctx, schoolId: cls.school_id, members });
+  });
+  res.json({ class: { id: cls.id, code: cls.code, name: cls.name }, capacity, access_rules: r.mode,
+    ...(r.additional_fields ? { additional_fields: r.additional_fields } : {}), members: r.members });
 });
 
 // --- writes with a context token ------------------------------------------
@@ -423,9 +434,8 @@ app.get("/v1/classes/:id/members", contextAuth, async (req, res) => {
 app.post("/v1/classes/:id/pupils", contextAuth, async (req, res) => {
   const cls = await loadClass(req.params.id);
   if (cls.group_id !== req.ctx.grp) throw fail(404, "not_found", "No such class");
-  const capacity = capacityForClass(req.ctx.caps, cls);
-  if (!capacity) throw fail(403, "forbidden", "Only the class's teachers or a school admin can add pupils");
   const list = Array.isArray(req.body) ? req.body : [req.body];
+  const capacity = await requireAddPupils(pool, { ctx: req.ctx, cls, capacity: capacityForClass(req.ctx.caps, cls), withFamilyName: list.some((p) => p?.family_name) });
   if (!list.length || list.length > 60) throw fail(400, "bad_request", "Send 1 to 60 pupils");
   const school = (await query(`select * from school where id = $1`, [cls.school_id])).rows[0];
   await requirePupilData(pool, cls.group_id);
@@ -444,11 +454,7 @@ app.post("/v1/classes/:id/pupils", contextAuth, async (req, res) => {
 });
 
 app.post("/v1/persons/:id/pin", contextAuth, async (req, res) => {
-  const classes = (await query(
-    `select c.* from class_member cm join class c on c.id = cm.class_id
-      where cm.person_id = $1 and cm.role = 'pupil' and cm.status = 'active' and c.group_id = $2`, [req.params.id, req.ctx.grp])).rows;
-  const capacity = classes.map((c) => capacityForClass(req.ctx.caps, c)).find(Boolean);
-  if (!capacity) throw fail(403, "forbidden", "Only a teacher of one of the pupil's classes, or a school admin, can reset a PIN");
+  const capacity = await requireReset(pool, { ctx: req.ctx, personId: req.params.id, what: "PIN" });
   const r = await tx((db) => resetPupilPin(db, { personId: req.params.id,
     actor: { accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud, groupId: req.ctx.grp } }));
   res.json({ ...r, note: "Shown once. The pupil is told about the reset when they next sign in." });
@@ -460,25 +466,31 @@ app.post("/v1/persons/:id/pin", contextAuth, async (req, res) => {
  * at the next sign-in, and is told who reset it (logged, Leroy Dec 5 2026).
  */
 app.post("/v1/persons/:id/password", contextAuth, async (req, res) => {
-  const classes = (await query(
-    `select c.* from class_member cm join class c on c.id = cm.class_id
-      where cm.person_id = $1 and cm.role = 'pupil' and cm.status = 'active' and c.group_id = $2`, [req.params.id, req.ctx.grp])).rows;
-  const capacity = classes.map((c) => capacityForClass(req.ctx.caps, c)).find(Boolean);
-  if (!capacity) throw fail(403, "forbidden", "Only a teacher of one of the pupil's classes, or a school admin, can reset a password");
+  const capacity = await requireReset(pool, { ctx: req.ctx, personId: req.params.id, what: "password" });
   const r = await tx((db) => resetPupilPassword(db, { personId: req.params.id,
     actor: { accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud, groupId: req.ctx.grp } }));
   res.json(r);
 });
 
 /**
- * Sets one of a pupil's fields kept by UMS (e.g. On Learning Support Plan),
- * through the access rules: body { value } (null clears it). Only when the
+ * One pupil's fields as the caller may see them: staff through the school's
+ * rules, and the pupil or a linked parent for additional fields the school
+ * opened to them. Fields held back are "restricted".
+ */
+app.get("/v1/persons/:id/fields", contextAuth, async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw fail(404, "not_found", "No such pupil");
+  res.set("Cache-Control", "no-store").json(await asViewer(req.ctx.sub, (db) => onePupil(db, { ctx: req.ctx, personId: req.params.id })));
+});
+
+/**
+ * Sets one of a pupil's fields: a name, On Learning Support Plan or one of the
+ * school's additional fields, through the access rules: body { value } (null clears it). Only when the
  * pupil's school has its access rules on.
  */
 app.put("/v1/persons/:id/fields/:field", contextAuth, async (req, res) => {
   if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw fail(404, "not_found", "No such pupil");
   if (!req.body || !("value" in req.body)) throw fail(400, "bad_request", "Send { value }, or { value: null } to clear it");
-  res.json(await tx((db) => setPupilField(db, { ctx: req.ctx, personId: req.params.id, field: req.params.field, value: req.body.value, auditDb: pool })));
+  res.json(await asViewer(req.ctx.sub, (db) => setPupilField(db, { ctx: req.ctx, personId: req.params.id, field: req.params.field, value: req.body.value, auditDb: pool })));
 });
 
 /** Notices for the signed-in account (e.g. "your teacher reset your password"). Apps show them, then mark them seen. */
@@ -629,4 +641,5 @@ startHomeLapseSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", e.message)), 3600_000).unref();
 startAlerts(pool);
+runBootstrap(pool, config.admin.bootstrap); // not awaited: it waits for Keycloak and never stops UMS
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));

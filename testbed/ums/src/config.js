@@ -39,6 +39,8 @@ export const config = {
     // Platform admin sign-in rules (src/adminlogin.js, GDPR rule 24).
     twoStep: env("UMS_ADMIN_TWO_STEP", "off") === "on",
     separateLogin: env("UMS_ADMIN_SEPARATE_LOGIN", "off") === "on",
+    // The first site admin, made at start when there is none (src/platformadmin.js).
+    bootstrap: { email: env("UMS_BOOTSTRAP_ADMIN_EMAIL", ""), password: env("UMS_BOOTSTRAP_ADMIN_PASSWORD", "") },
   },
   // Billing (docs/design/07-billing.md). Trials run in UMS; Paddle is only
   // used for checkout and paid subscriptions. Without PADDLE_API_KEY and

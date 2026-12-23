@@ -3,7 +3,7 @@
 import { z } from "zod";
 
 const id = (what) => z.string().uuid().describe(`${what} id (uuid)`);
-const ROLEKEY = z.string().regex(/^(school_admin|teacher|technician|librarian|pupil|custom_[a-z0-9_]{1,40})$/).describe("A role key: a standard role, or a school's own (custom_...) from list_school_roles");
+const ROLEKEY = z.string().regex(/^(school_admin|teacher|year_leader|technician|librarian|pupil|custom_[a-z0-9_]{1,40})$/).describe("A role key: a standard role, or a school's own (custom_...) from list_school_roles");
 const page = {
   limit: z.number().int().min(1).max(200).optional().describe("Max rows, default 50"),
   offset: z.number().int().min(0).optional().describe("Rows to skip, for paging"),
@@ -186,11 +186,11 @@ export function registerTools(server, ums) {
   // --- pupil data access rules (Leroy, Dec 17 2026) ----------------------------------
 
   const ACTIONS = z.array(z.enum(["create", "read", "update", "delete"])).min(1).max(4);
-  const GROUP = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).describe("A field group key, e.g. basic, academic, sensitive");
+  const GROUP = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).describe("A field group key, e.g. basic, academic, sensitive. additional stands for the school's own additional fields: use it only in app scopes, not in rules or set_field_group");
   const SCOPES = z.array(z.object({ field_group: GROUP, actions: ACTIONS })).max(40);
 
   tool("get_access_rules", "A school's pupil data access rules",
-    "The school's access rules switch (off = today's behaviour, shadow = UMS logs where the rules would differ but answers as today, on = rules apply), the pupil fields UMS holds, the school's field groups and their fields, its rules (role + reach own_classes/school + field group + actions; deny by default), and for each app the scopes it asked for, what the school approved, and whether a request is waiting.",
+    "The school's access rules switch (off = today's behaviour, shadow = UMS logs where the rules would differ but answers as today, on = rules apply), the pupil fields UMS holds, the school's field groups and their fields, its rules (role + reach own_classes/year_group/school + field group + actions; deny by default), and for each app the scopes it asked for, what the school approved, and whether a request is waiting. A school's additional fields, and who may see and change them, are managed by its school admin on the school page, not here.",
     { school_id: id("School") }, READ, (a) => ums("GET", `/schools/${a.school_id}/access`));
 
   tool("set_access_mode", "Switch a school's access rules off, shadow or on",
@@ -199,8 +199,8 @@ export function registerTools(server, ums) {
     WRITE, (a) => ums("PUT", `/schools/${a.school_id}/access/mode`, { body: { mode: a.mode } }));
 
   tool("set_access_rules", "Replace a school's access rules",
-    "Replaces ALL the school's rules with the list given (read get_access_rules first and send the whole list back with your change). Each rule: a role the school has, reach (own_classes = pupils in classes the person is in; school = every pupil there), a field group, and actions. Several rules for one person add together. An empty list means nobody gets any pupil fields once the school is on. Confirm with the user first.",
-    { school_id: id("School"), rules: z.array(z.object({ role: ROLEKEY, reach: z.enum(["own_classes", "school"]), field_group: GROUP, actions: ACTIONS })).max(200) },
+    "Replaces ALL the school's rules with the list given (read get_access_rules first and send the whole list back with your change). Each rule: a role the school has, reach (own_classes = pupils in classes the person is in; year_group = pupils in the years the person leads, for the year_leader role only; school = every pupil there), a field group, and actions. Several rules for one person add together. An empty list means nobody gets any pupil fields once the school is on. Confirm with the user first.",
+    { school_id: id("School"), rules: z.array(z.object({ role: ROLEKEY, reach: z.enum(["own_classes", "year_group", "school"]), field_group: GROUP, actions: ACTIONS })).max(200) },
     WRITE, (a) => ums("PUT", `/schools/${a.school_id}/access/rules`, { body: { rules: a.rules } }));
 
   tool("set_field_group", "Create or change a school's field group",
@@ -209,7 +209,7 @@ export function registerTools(server, ums) {
     WRITE, (a) => ums("PUT", `/schools/${a.school_id}/access/field-groups/${a.key}`, { body: { label: a.label, fields: a.fields } }));
 
   tool("remove_field_group", "Remove a school's own field group",
-    "Removes a field group the school added, with the rules and app approvals that name it. The standard groups (basic, academic, sensitive) can't be removed. Confirm with the user first.",
+    "Removes a field group the school added, with the rules and app approvals that name it. The standard groups (basic, academic, sign_in, identity, sensitive, additional) can't be removed. Confirm with the user first.",
     { school_id: id("School"), key: GROUP }, DESTRUCTIVE, (a) => ums("DELETE", `/schools/${a.school_id}/access/field-groups/${a.key}`));
 
   tool("set_app_scopes", "Set the scopes an app asks for",

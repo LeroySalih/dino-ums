@@ -113,3 +113,22 @@ test("Report a concern: a public page in plain words, linked from every page's f
     server.close();
   }
 });
+
+test("the page footer: UMS_FOOTER_TEXT when set, else this installation's own country", async () => {
+  const { _setInstallation } = await import("../src/installation.js");
+  const uk = { UMS_INSTALLATION: "uk" };
+  const was = _setInstallation({});
+  try {
+    assert.match(lg.footer(), /<span>mr-salih\.org · data kept in Saudi Arabia<\/span>/);
+    // Docker Compose passes an unset setting as "".
+    _setInstallation({ ...uk, UMS_FOOTER_TEXT: "" });
+    assert.match(lg.footer(), /<span>mr-salih\.org · data kept in the United Kingdom<\/span>/);
+    assert.doesNotMatch(lg.footer(), /Saudi/);
+    _setInstallation({ ...uk, UMS_FOOTER_TEXT: " Kept safe & <b>sound</b> " });
+    assert.match(lg.footer(), /<span>Kept safe &amp; &lt;b&gt;sound&lt;\/b&gt;<\/span>/);
+    assert.doesNotMatch(lg.footer(), /data kept in/);
+    assert.match(lg.footer(), /href="\/legal\/privacy"/);
+  } finally {
+    _setInstallation(was);
+  }
+});

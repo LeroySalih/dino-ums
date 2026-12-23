@@ -139,12 +139,16 @@ services:
       UMS_DATA_REGION: ${UMS_DATA_REGION:-}
       UMS_HOSTING_REGION: ${UMS_HOSTING_REGION:-}
       UMS_BACKUP_REGION: ${UMS_BACKUP_REGION:-}
+      UMS_FOOTER_TEXT: ${UMS_FOOTER_TEXT:-}   # the footer message on UMS's pages; unset = names the data region
       # Retention jobs (GDPR rule 13, testbed/ums/src/retentionjobs.js): preview until set to delete.
       UMS_RETENTION_JOBS: ${UMS_RETENTION_JOBS:-preview}
       UMS_PRIVACY_EMAIL: ${UMS_PRIVACY_EMAIL:-privacy@mr-salih.org}
       # Security (GDPR rules 17 and 24): the site admin sign-in rules (UMS_ALERT_EMAIL above also gets canary alerts).
       UMS_ADMIN_TWO_STEP: ${UMS_ADMIN_TWO_STEP:-off}
       UMS_ADMIN_SEPARATE_LOGIN: ${UMS_ADMIN_SEPARATE_LOGIN:-off}
+      # The first site admin, made at start only while there is none (testbed/ums/src/platformadmin.js).
+      UMS_BOOTSTRAP_ADMIN_EMAIL: ${UMS_BOOTSTRAP_ADMIN_EMAIL:-}
+      UMS_BOOTSTRAP_ADMIN_PASSWORD: ${UMS_BOOTSTRAP_ADMIN_PASSWORD:-}
     volumes:
       - ums-data:/app/data          # the context-token signing key; backed up nightly
     depends_on:

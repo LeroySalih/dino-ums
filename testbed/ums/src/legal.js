@@ -15,7 +15,8 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { config } from "./config.js";
 import { audit } from "./people.js";
-import { pupilNoticeVersions } from "./pupilnotice.js";
+import { installation } from "./installation.js";
+import { REGIONS, pupilNoticeVersions } from "./pupilnotice.js";
 
 export const DOCS = ["terms", "privacy"];
 const dir = new URL("../legal/", import.meta.url);
@@ -204,7 +205,15 @@ ${footer()}
 </div></body></html>`);
 }
 
-export const footer = () => `<footer class="dino-foot"><div class="dino-foot-inner"><span>mr-salih.org · data kept in Saudi Arabia</span>
+/**
+ * The footer message: UMS_FOOTER_TEXT from this installation's .env, as plain
+ * text. Unset, it names the country this installation keeps its data in.
+ */
+export function footerText(inst = installation()) {
+  return inst.footerText || `mr-salih.org · data kept in ${REGIONS[inst.dataRegion] ?? inst.dataRegion}`;
+}
+
+export const footer = () => `<footer class="dino-foot"><div class="dino-foot-inner"><span>${esc(footerText())}</span>
 <span class="lg-footlinks"><a href="/legal/terms">Terms and Conditions</a><a href="/legal/privacy">Privacy Statement</a><a href="/legal/pupils">For pupils</a><a href="/concern">Report a concern</a><a href="mailto:leroy@mr-salih.org">Contact</a></span></div></footer>`;
 
 function homePage(res) {

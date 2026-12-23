@@ -17,7 +17,7 @@
 //
 // UMS holds rosters and activity summaries. Work kept in an app (lessons,
 // files, marks) is exported from that app.
-import { exportDetails } from "./access.js";
+import { exportDetails, ownDetails } from "./access.js";
 import { createHash, randomBytes } from "node:crypto";
 import { config } from "./config.js";
 import { audit } from "./people.js";
@@ -49,6 +49,10 @@ export async function schoolExport(db, groupId) {
     people: await rows(db, `select p.id, p.given_name, p.family_name, p.external_ref, p.status, p.created_at, a.email, a.username
                               from person p join account a on a.id = p.account_id where p.group_id = $1 order by p.family_name, p.given_name`, [groupId]),
     memberships: await rows(db, `select person_id, school_id, role, status, year_group, pupil_code, started_at, ended_at from membership where person_id in (${people})`, [groupId]),
+    additional_fields: await rows(db, `select f.school_id, f.key, f.label, f.kind, f.subject, f.secure, f.purpose,
+        coalesce((select json_agg(json_build_object('role', r.role, 'write', r.can_write) order by r.role) from pupil_field_role r where r.field_key = f.key), '[]') as roles
+      from pupil_field f join school s on s.id = f.school_id where s.group_id = $1 order by f.label`, [groupId]),
+    year_leaders: await rows(db, `select y.school_id, y.person_id, y.year_group from staff_year y join school s on s.id = y.school_id where s.group_id = $1 order by y.year_group`, [groupId]),
     pupil_details: await exportDetails(db, groupId),
     group_roles: await rows(db, `select person_id, role from group_role where person_id in (${people})`, [groupId]),
     classes: await rows(db, `select id, school_id, name, code, subject, year_group, academic_year, status from class where group_id = $1 order by code, name`, [groupId]),
@@ -89,6 +93,9 @@ export async function selfExport(db, accountId) {
     activity: await rows(db, `select app_code, person_id, class_id, event_type, occurred_at, object_type, object_title, score, max_score, duration_seconds
                                 from activity_event where person_id in (${mine}) order by occurred_at`, [accountId]),
     apps: await rows(db, `select app_code, status, granted_at from app_access where account_id = $1`, [accountId]),
+    // Details their school keeps and lets pupils see. The rest comes from the school (rule 21).
+    pupil_details: await ownDetails(db, accountId),
+    pupil_details_note: "Only the details your school lets pupils see are here. Your school may keep others. Ask your school for a full copy.",
     legal_acceptances: await rows(db, `select document, version, accepted_at from legal_acceptance where account_id = $1 order by accepted_at`, [accountId]),
     pupil_notices_seen: await rows(db, `select key_stage, version, parent_can_see, seen_at from pupil_notice_seen where account_id = $1 order by seen_at`, [accountId]),
     // A self-signed-up pupil's optional school (GDPR rule 18).

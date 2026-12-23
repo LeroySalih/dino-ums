@@ -31,7 +31,7 @@ export const KEY_STAGES = {
   "ks3-5": { file: "pupils-ks3-5", label: "Key Stages 3 to 5", who: "Years 7 to 13" },
 };
 
-const REGIONS = { SA: "Saudi Arabia", GB: "the United Kingdom" };
+export const REGIONS = { SA: "Saudi Arabia", GB: "the United Kingdom" };
 const REGULATORS = {
   SA: "the Saudi Data and AI Authority (SDAIA)",
   GB: "the Information Commissioner's Office (ICO), at ico.org.uk",
@@ -109,16 +109,25 @@ export function keyStageFor(yearGroup) {
   return Number.isInteger(yearGroup) && yearGroup >= 7 ? "ks3-5" : "ks2";
 }
 
+// What a parent can see: progress, details the school keeps and has opened to
+// parents (additional fields, src/pupilfields.js), both or nothing.
 const PARENT_TEXT = {
-  ks2: { yes: "Your parent or carer can see how you are getting on in the apps.", no: "No parent or carer can see your work yet. If your school links one, we will tell you." },
+  ks2: { yes: "Your parent or carer can see how you are getting on in the apps.",
+    both: "Your parent or carer can see how you are getting on in the apps. They can also see some details your school keeps about you.",
+    details: "Your parent or carer can see some details your school keeps about you.",
+    no: "No parent or carer can see your work yet. If your school links one, we will tell you." },
   "ks3-5": { yes: "A parent or carer is linked to your account. They can see your progress and activity in the apps.",
+    both: "A parent or carer is linked to your account. They can see your progress and activity in the apps. They can also see some details your school keeps about you.",
+    details: "A parent or carer is linked to your account. They can see some details your school keeps about you.",
     no: "No parent or carer can see your progress now. If your school links one, we will tell you here first." },
 };
 
 /**
  * The notice a signed-in account should see, or { applies: false } for anyone
  * who is not a pupil. needs_showing is true until the pupil has seen this
- * version with the same parent situation.
+ * version with the same parent situation. The version ends in "+details" while a
+ * parent can see details the school keeps, so opening one to parents shows the
+ * notice again.
  */
 export async function pupilNoticeStatus(db, accountId) {
   const r = (await db.query(
@@ -139,15 +148,25 @@ export async function pupilNoticeStatus(db, accountId) {
   const acc = (await db.query(`select self_signed_up_at is not null as self, home_parent_account_id is not null as home_child from account where id = $1`, [accountId])).rows[0];
   if (!isSchoolPupil && !acc?.self && !acc?.home_child) return { applies: false };
   const ks = isSchoolPupil ? keyStageFor(r.year_group ?? r.class_year ?? null) : acc.home_child ? "ks2" : "ks3-5";
-  const parentCanSee = Boolean(r.parent) || Boolean(acc?.home_child);
+  const progress = Boolean(r.parent) || Boolean(acc?.home_child);
+  const details = (await db.query(
+    `select 1 from person p
+       join membership m on m.person_id = p.id and m.role = 'pupil' and m.status = 'active'
+       join school s on s.id = m.school_id and s.access_rules = 'on' and s.parent_access
+       join guardianship g on g.pupil_person_id = p.id and g.status = 'active' and parent_access_allowed(p.id)
+       join pupil_field f on f.school_id = s.id
+       join pupil_field_role fr on fr.field_key = f.key and fr.role = 'guardian'
+      where p.account_id = $1 and p.status = 'active' limit 1`, [accountId])).rowCount > 0;
+  const parentCanSee = progress || details;
   const n = notice(ks);
+  const version = details ? `${n.version}+details` : n.version;
   const seen = (await db.query(
     `select seen_at from pupil_notice_seen where account_id = $1 and key_stage = $2 and version = $3 and parent_can_see = $4`,
-    [accountId, ks, n.version, parentCanSee])).rows[0];
+    [accountId, ks, version, parentCanSee])).rows[0];
   return {
-    applies: true, key_stage: ks, version: n.version, title: n.title,
+    applies: true, key_stage: ks, version, title: n.title,
     url: noticeUrl(ks), sheet_url: `${noticeUrl(ks)}/sheet`,
-    parent_can_see: parentCanSee, parent_text: PARENT_TEXT[ks][parentCanSee ? "yes" : "no"],
+    parent_can_see: parentCanSee, parent_text: PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"],
     needs_showing: !seen, seen_at: seen?.seen_at ?? null,
   };
 }
