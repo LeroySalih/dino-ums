@@ -71,6 +71,10 @@ ${KEYCLOAK_IMAGE:+KEYCLOAK_IMAGE=$KEYCLOAK_IMAGE}
 EOF
 
 # ---------------------------------------------------------------- 1. unit tests
+step "UK server scripts (deploy/uk) parse"
+for f in deploy/uk/*.sh; do bash -n "$f" || fail "$f"; done
+ok "$(ls deploy/uk/*.sh | wc -l) scripts"
+
 step "UMS tests (testbed/ums) on a throwaway PostgreSQL"
 docker rm -f "$project-pg" >/dev/null 2>&1 || true
 docker network create "$net" >/dev/null 2>&1 || true
