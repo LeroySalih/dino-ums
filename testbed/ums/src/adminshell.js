@@ -1,7 +1,8 @@
 // The admin-style frame for UMS's signed-in pages (Leroy, Dec 19 2026): a left
 // menu with every place the signed-in person may go, and the page on the right.
 //
-//   Site admin    Schools, Apps, People, Audit log   (site admins only)
+//   Site admin    Schools, Apps, People, Audit log, Retention, Installation,
+//                 What's new   (site admins only)
 //   My schools    each school the person is a school admin of
 //   Me            My account, Pupils waiting to join (staff)
 //
@@ -28,6 +29,7 @@ const NAV_ICONS = {
   signout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
   retention: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   installation: '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+  whatsnew: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   menu: '<path d="M4 12h16"/><path d="M4 6h16"/><path d="M4 18h16"/>',
 };
 const navIcon = (name) => `<svg class="adm-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${NAV_ICONS[name]}</svg>`;
@@ -59,6 +61,7 @@ export function activeItem(path) {
   if (p.startsWith("/admin/audit")) return "admin:audit";
   if (p.startsWith("/admin/installation")) return "admin:installation";
   if (p.startsWith("/admin/retention")) return "admin:retention";
+  if (p.startsWith("/admin/whats-new")) return "admin:whatsnew";
   const school = /^\/school\/([0-9a-f-]{36})/i.exec(p);
   if (school) return `school:${school[1].toLowerCase()}`;
   if (p.startsWith("/account/join-requests")) return "me:join";
@@ -82,7 +85,8 @@ export function sideMenu(menu, { path, sub = null, subLabel = "Sections", subTit
     groups.push(["Site admin", [item("admin:schools", "/admin", "schools", "Schools"), item("admin:apps", "/admin/apps", "apps", "Apps"),
       item("admin:people", "/admin/people", "people", "People"), item("admin:audit", "/admin/audit", "audit", "Audit log"),
       item("admin:retention", "/admin/retention", "retention", "Retention"),
-      item("admin:installation", "/admin/installation", "installation", "Installation")]]);
+      item("admin:installation", "/admin/installation", "installation", "Installation"),
+      item("admin:whatsnew", "/admin/whats-new", "whatsnew", "What's new")]]);
   }
   if (menu?.adminOf?.length) {
     groups.push(["My schools", menu.adminOf.map((s) => item(`school:${String(s.id).toLowerCase()}`, `/school/${s.id}`, "school", s.name))]);

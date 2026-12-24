@@ -1,0 +1,1 @@
+The package UMS sends its emails with was updated to fix a serious security warning.

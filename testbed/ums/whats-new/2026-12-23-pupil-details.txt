@@ -1,0 +1,1 @@
+Schools can add their own pupil details and choose, role by role, who can see and change each one. Adding details needs an encryption key on the server.

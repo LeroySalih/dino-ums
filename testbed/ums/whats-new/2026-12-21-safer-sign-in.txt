@@ -1,0 +1,1 @@
+Passwords known from data leaks can be refused, and site admin can be made to need a one-time code. Both need switching on for each server.

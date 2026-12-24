@@ -1,0 +1,1 @@
+A new server can make its first site admin from its settings file. The password works once, then has to be changed.

@@ -42,6 +42,11 @@ that way (the release test checks it names no live address).
    on a new branch and PR.
 
 - Add or update tests with every change: a fix gets a test that failed before it.
+- **Add a What's new line with every pull request** that changes what UMS does, for its users or for
+  whoever runs a server (Leroy, 23-12-2026): one file `testbed/ums/whats-new/<year-month-day>-<topic>.txt`
+  with one plain sentence or two, at most 200 characters, saying what people will notice, not how it was built. Say so
+  if it needs switching on. No names of people or schools. It shows on Site admin > What's new once a
+  server has the change. Skip it for changes only to tests or docs, and for Dependabot's pull requests.
 - Work is not finished until it is committed and pushed. Never end a turn with uncommitted changes.
 - If your branch falls behind main, merge `origin/main` into it (no rebase) and push.
 - Run `scripts/release-test.sh` (or at least the UMS tests) before you tell Leroy something is ready,

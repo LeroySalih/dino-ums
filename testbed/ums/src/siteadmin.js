@@ -33,6 +33,7 @@ import { adminLoginProblem } from "./adminlogin.js";
 import { pickReport } from "./selfsignup.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
+import { whatsNew } from "./whatsnew.js";
 import { adminOp, WEB_VIA } from "./admin.js";
 import { audit } from "./people.js";
 import { classChoiceSection, coverPlan, coverStatus, coverToggle, schoolStatus } from "./web.js";
@@ -1325,6 +1326,17 @@ ${canaries.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col"
 ${canaries.map((c) => `<tr><td>${esc(c.kind)}</td><td>${esc(c.label)}</td><td>${when(c.created_at)}</td><td>${c.seen_count ? `<strong>${c.seen_count} times, last ${when(c.last_seen_at)}</strong>` : "Never"}</td></tr>`).join("")}
 </tbody></table></div>` : `<p><strong>None planted yet.</strong></p>`}` });
 
+}));
+
+// --- what's new -----------------------------------------------------------------
+
+// A line for each change to UMS, from the files in whats-new/ (src/whatsnew.js).
+const longDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+siteAdmin.get("/admin/whats-new", handle(async (_req, res) => {
+  page(res, { title: "What's new", body: `<h1 class="lg-h1">What&#39;s new</h1>
+<p>Changes to UMS, newest first. This server has every change listed here. The date is when the change was finished, so this server may have got it later.</p>
+${whatsNew.map((d) => `<h2>${esc(longDay(d.date))}</h2>
+<ul>${d.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`).join("\n")}` });
 }));
 
 // --- audit log ------------------------------------------------------------------
