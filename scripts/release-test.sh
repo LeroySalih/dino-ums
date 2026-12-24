@@ -11,6 +11,7 @@
 #    the admin connector, the first site admin from .env).
 # 4. The UK set-up steps (deploy/uk/lib-setup.sh) run twice on that stack and checked.
 # 5. Our ntfy server (deploy/ntfy/install.sh) set up twice behind a throwaway Caddy and checked.
+# 6. The Caddy and ntfy update script for prod-uk (deploy/uk/update-images.sh): a good update, and bad ones undone.
 #
 # Needs Docker with the compose plugin; no secrets and no Node on the machine itself. Runs as its
 # own compose project (ums-release-test, images tagged :release-test, no published ports), so it can
@@ -23,7 +24,7 @@ root="$PWD"
 project=ums-release-test
 PG_IMAGE="${PG_IMAGE:-postgres:16-alpine}"
 NODE_IMAGE="${NODE_IMAGE:-node:22-alpine}"
-CADDY_IMAGE="${CADDY_IMAGE:-caddy:2.10-alpine}"
+CADDY_IMAGE="${CADDY_IMAGE:-caddy:2.11-alpine}"
 
 work="$(mktemp -d)"
 net="$project-net"
@@ -230,6 +231,12 @@ step "ntfy (deploy/ntfy/install.sh), twice, behind a throwaway Caddy"
 if [[ $EUID -ne 0 ]] && ! sudo -n true 2>/dev/null; then echo "SKIPPED  needs root or sudo without a password (GitHub's runner has it)"
 elif docker inspect ntfy >/dev/null 2>&1; then echo "SKIPPED  an ntfy container already runs on this machine"
 else CADDY_IMAGE="$CADDY_IMAGE" bash deploy/ntfy/test.sh || fail "deploy/ntfy/test.sh"; fi
+
+# ---------------------------------------------------------------- 6. updating Caddy and ntfy on prod-uk
+step "Caddy and ntfy updates on prod-uk (deploy/uk/update-images.sh), on a throwaway stack"
+if [[ $EUID -ne 0 ]] && ! sudo -n true 2>/dev/null; then echo "SKIPPED  needs root or sudo without a password (GitHub's runner has it)"
+elif docker inspect ntfy >/dev/null 2>&1; then echo "SKIPPED  an ntfy container already runs on this machine"
+else CADDY_IMAGE="$CADDY_IMAGE" bash deploy/uk/update-images-test.sh || fail "deploy/uk/update-images-test.sh"; fi
 
 echo
 echo "OK: release test passed at commit $(git rev-parse --short HEAD 2>/dev/null || echo '?')"

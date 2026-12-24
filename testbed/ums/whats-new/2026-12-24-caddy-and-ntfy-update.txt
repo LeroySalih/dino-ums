@@ -1,0 +1,1 @@
+Caddy, the web server in front of UMS, and the phone alert server were updated for security fixes. On the UK server one script now updates and checks both.

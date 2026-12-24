@@ -46,8 +46,10 @@ terminals only: `PREVIEW_NTFY_URL=https://ntfy.<DOMAIN>`, `PREVIEW_NTFY_TOPIC=um
 
 ## Later
 
-- **Update ntfy:** Dependabot opens a pull request with the new version. After the merge, run the
-  commands in step 2 again.
+- **Update ntfy:** Dependabot opens a pull request with the new version. After the merge and the
+  Approve on the UK dashboard, run `sudo /opt/dino-ums/deploy/uk/update-images.sh` on prod-uk. It
+  updates Caddy and ntfy, checks them, and puts the old version back if a check fails (`check` at the
+  end only lists how old every image is).
 - **Change a token or the phone's password:** delete its line in `ntfy.env` (`sudoedit`), run
   `install.sh`, then redeploy UMS or change the phone's login.
 - **Move it:** copy `/etc/dino-server/ntfy.env` and `/opt/ntfy` to the new server, point the DNS record
