@@ -10,6 +10,8 @@ file is dino-webhook's `servers/prod-uk/compose.yml`).
   installs Node.js (for the dashboard's agent), writes UMS's `.env` and the dashboard's settings from it, starts everything, and sets up
   Keycloak (the dashboard's sign-in client, your console admin, realm email), your UMS site
   admin and the dashboard's UMS app, then checks it all answers. Safe to run again.
+- `amazon-setup.sh`, `3-offsite.sh`: the nightly off-server copy (below).
+- `restore-server.sh`: brings a lost server back from that copy (below).
 - `settings.example`: the only file you fill in. Nothing secret goes in it.
 - `lib-setup.sh`, `keycloak-setup.sh`: the Keycloak and UMS steps. `scripts/release-test.sh` runs
   them twice on its own stack, so the "Tests" check proves them on every change.
@@ -85,3 +87,56 @@ there (`sudoedit /opt/dino-ums/deploy/.env`), then
 your IP isn't on the list (a VPN changes it).
 
 **Never `docker compose down -v`** on this server: the volumes hold the schools' data.
+
+## The off-server copy
+
+Every night the dashboard's agent sends an encrypted copy of everything a new server needs to
+Amazon S3 in London: settings and secrets, certificates, the dashboard's data and the newest UMS
+and app backups. Amazon gets only encrypted files (and a list of their names and checksums), each
+locked for 14 days, so nobody holding the server can delete them. Set it up once:
+
+1. Dashboard: agent version 11 or later on this server (Agents, make a new install command, run it).
+2. Amazon: sign in to the AWS console as the account's admin (with two-step sign-in on), choose
+   **Europe (London)** at the top right, open **CloudShell** and run:
+   ```sh
+   curl -fsSLO https://raw.githubusercontent.com/LeroySalih/dino-ums/main/deploy/uk/amazon-setup.sh
+   bash amazon-setup.sh
+   ```
+   It shows two keys, once. Save the **restore key** in Apple Passwords; it never goes on the server.
+3. The server: run this, put in the three values for the server when it says so, and run it again.
+   ```sh
+   sudo /opt/dino-ums/deploy/uk/3-offsite.sh
+   sudoedit /etc/dino-server/offsite.env
+   sudo /opt/dino-ums/deploy/uk/3-offsite.sh
+   ```
+   It sends the first copy. From then on look at the dashboard's Backups page.
+
+## Restoring a lost server
+
+First try the quick way: if only the login is lost, allow TCP 2224 again in the Fasthosts firewall
+policy and log in with the emergency key. If the server itself is gone or can't be trusted, rebuild
+it. You lose what changed since the last nightly copy. Have ready, from Apple Passwords: the Amazon
+restore key and the backup's private key (`AGE-SECRET-KEY-...`).
+
+1. Fasthosts: reinstall with **Ubuntu 26.04** and allow TCP 22 and 2224 in the firewall policy. If
+   it is a new server with another IP, change the DNS A records too.
+2. Tailscale admin console: delete the old machine. Remove its old host key in Blink.
+3. As root over SSH:
+   ```sh
+   apt-get update && apt-get install -y git
+   git clone https://github.com/LeroySalih/dino-ums.git /opt/dino-ums
+   /opt/dino-ums/deploy/uk/restore-server.sh
+   ```
+   Paste the keys when asked, only into that terminal. It checks the copy, puts the settings back
+   and goes on into `1-harden.sh`.
+4. Log in from a new session as your admin user with your key, then:
+   ```sh
+   sudo /opt/dino-ums/deploy/uk/1-harden.sh
+   sudo /var/lib/dino-restore/restore-server.sh
+   ```
+   (That is a copy of the script: the code goes back to the version that was running.)
+5. Do what it lists at the end. If the old server may have been broken into, also change every
+   secret in `/etc/dino-server/secrets.env` and choose a copy from before the break-in in step 3.
+
+The GitHub webhooks, deploy keys and the agent's token all come back, so nothing needs making again.
+Practise this once before real schools rely on it.
