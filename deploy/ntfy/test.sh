@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ $EUID -eq 0 ]] || exec sudo -n --preserve-env=CADDY_IMAGE "$PWD/test.sh"
-CADDY_IMAGE="${CADDY_IMAGE:-caddy:2.10-alpine}"
+CADDY_IMAGE="${CADDY_IMAGE:-caddy:2.11-alpine}"
 if docker inspect ntfy >/dev/null 2>&1; then echo "an ntfy container already runs here: not testing" >&2; exit 1; fi
 t="$(mktemp -d)"; made_net=""
 cleanup() {
