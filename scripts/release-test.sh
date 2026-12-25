@@ -107,6 +107,11 @@ docker compose -p ums-preview-check --env-file "$work/.env.preview" -f deploy/pr
 if grep -Eq '(ums|auth)\.mr-salih\.org' deploy/preview.compose.yml deploy/preview/Caddyfile; then fail "the preview names a live address"; fi
 if grep -Eq 'image: dino-ums/[a-z-]+:local' deploy/preview.compose.yml; then fail "the preview uses the live image tags (:local)"; fi
 ok "the preview has its own image tags and no live address"
+# A backup made with a newer Postgres than the database's can't be restored into it.
+db_pg="$(grep -oE 'image: postgres:[0-9]+' deploy/docker-compose.yml | grep -oE '[0-9]+$' || true)"
+backup_pg="$(grep -oE '^FROM postgres:[0-9]+' deploy/backup/Dockerfile | grep -oE '[0-9]+$' || true)"
+[[ -n "$db_pg" && "$db_pg" == "$backup_pg" ]] || fail "the backup tool is on Postgres ${backup_pg:-?}, the database on ${db_pg:-?}: move both together"
+ok "the backup tool and the database are both on Postgres $db_pg"
 docker run --rm -e AUTH_DOMAIN=auth.release-test.invalid -e UMS_DOMAIN=ums.release-test.invalid \
   -e ACME_EMAIL=release-test@example.invalid -e KC_ADMIN_ALLOW_IPS=127.0.0.1/32 \
   -v "$root/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" "$CADDY_IMAGE" caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 \
