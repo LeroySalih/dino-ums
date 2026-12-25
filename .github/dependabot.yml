@@ -16,6 +16,11 @@ updates:
     directories: ["/testbed/ums", "/testbed/ums-mcp", "/testbed/keycloak", "/deploy/backup"]
     schedule: { interval: weekly }
     open-pull-requests-limit: 3
+    # The backup tool stays on the database's own major version (deploy/docker-compose.yml): a backup
+    # made with a newer one can't be restored into the older database. Move both together, by hand.
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker-compose
     directory: /deploy/ntfy
     schedule: { interval: weekly }
