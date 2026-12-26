@@ -6,16 +6,16 @@
 #   bash amazon-setup.sh --new-keys   also replace both access keys (the old ones stop working)
 #
 # It makes:
-#   - one private bucket in London. Every file in it is locked for 14 days (Object Lock, compliance
+#   - one private bucket in London. Every file in it is locked for 12 days (Object Lock, compliance
 #     mode: nobody can delete or change it early, not even the account's owner) and removed by
-#     Amazon a day or so after that
+#     Amazon on the 13th, so it is gone within the 14 days the GDPR documents promise
 #   - a user for the server, which can ONLY ADD files under <server>/: not read, list or delete
 #   - a user for restoring, which can only read
 # What arrives there is already encrypted with your backup key, which Amazon never sees.
 set -euo pipefail
 export AWS_DEFAULT_REGION=eu-west-2 AWS_PAGER=""
 SERVER="${SERVER:-prod-uk}"
-DAYS=14
+DAYS=12
 
 say() { printf '\n== %s\n' "$*"; }
 ok()  { printf '   ok: %s\n' "$*"; }
@@ -42,9 +42,11 @@ ok "never public"
 aws s3api put-object-lock-configuration --bucket "$bucket" --object-lock-configuration \
   "{\"ObjectLockEnabled\":\"Enabled\",\"Rule\":{\"DefaultRetention\":{\"Mode\":\"COMPLIANCE\",\"Days\":$DAYS}}}" >/dev/null
 ok "each file is locked for $DAYS days"
-# Hidden the day before the lock ends, then deleted for good as soon as the lock allows it.
+# Amazon rounds each step up to the next midnight (UTC). A copy made on day 0 is hidden on day
+# DAYS-1, and that version is deleted for good from midnight at the start of day DAYS+1, just after
+# its lock ends on day DAYS. That leaves a day to spare before 14, as Amazon can run a little late.
 aws s3api put-bucket-lifecycle-configuration --bucket "$bucket" --lifecycle-configuration "{\"Rules\":[
-  {\"ID\":\"remove-old-copies\",\"Status\":\"Enabled\",\"Filter\":{\"Prefix\":\"\"},\"Expiration\":{\"Days\":$((DAYS - 1))},
+  {\"ID\":\"remove-old-copies\",\"Status\":\"Enabled\",\"Filter\":{\"Prefix\":\"\"},\"Expiration\":{\"Days\":$((DAYS - 2))},
    \"NoncurrentVersionExpiration\":{\"NoncurrentDays\":1},\"AbortIncompleteMultipartUpload\":{\"DaysAfterInitiation\":1}},
   {\"ID\":\"remove-empty-markers\",\"Status\":\"Enabled\",\"Filter\":{\"Prefix\":\"\"},\"Expiration\":{\"ExpiredObjectDeleteMarker\":true}}]}" >/dev/null
 ok "and removed after that"
