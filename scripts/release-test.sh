@@ -10,6 +10,7 @@
 #    then a smoke test (health, schema, Keycloak's realm and sign-in page, refusals without a token,
 #    the admin connector, the first site admin from .env).
 # 4. The UK set-up steps (deploy/uk/lib-setup.sh) run twice on that stack and checked.
+#    Then deploy/uk/add-app.sh, twice, for two made-up apps.
 # 5. Our ntfy server (deploy/ntfy/install.sh) set up twice behind a throwaway Caddy and checked.
 # 6. The Caddy and ntfy update script for prod-uk (deploy/uk/update-images.sh): a good update, and bad ones undone.
 #
@@ -230,6 +231,56 @@ out="$(post "$kc/mrsalih/protocol/openid-connect/token" "grant_type=password&cli
 out="$(post "$token" "grant_type=password&client_id=admin-cli&username=$KC_ADMIN_USER&password=$KC_ADMIN_PW")"
 [[ "$out" == *"not fully set up"* ]] || fail "the console admin's password is not the one in the secrets ($out)"
 ok "site admin and console admin have the passwords from the secrets, one-time code set-up due"
+
+# deploy/uk/add-app.sh itself, on this stack, for two made-up apps put in place as Add repo does.
+step "Connecting apps to sign-in (deploy/uk/add-app.sh), twice"
+as_root=(); [[ $EUID -eq 0 ]] || as_root=(sudo -n)
+if ! "${as_root[@]}" true 2>/dev/null || ! "${as_root[@]}" node -v >/dev/null 2>&1; then echo "SKIPPED  needs root (or sudo without a password) and Node (GitHub's runner has both)"
+else
+  app_secrets=()
+  for app in app-one app-two; do
+    mkdir -p "$work/opt/$app/deploy"
+    cat >"$work/opt/$app/deploy/dino-app.json" <<EOF
+{ "name": "$app", "installations": { "uk": { "hostname": "$app.release-test.invalid",
+  "ums": { "name": "The \"$app\" app", "purpose": "Made up for the release test.", "dataUsed": "Nothing; it's made up." } } } }
+EOF
+    app_secrets+=("$(rnd)$(rnd)"); printf 'APP_BASE_URL=x\nKEYCLOAK_CLIENT_SECRET=%s\n' "${app_secrets[-1]}" >"$work/opt/$app/.env"
+  done
+  # The made-up addresses can't be opened, so the script's own last check gets a stand-in for curl.
+  printf '#!/bin/sh\necho kc-form-login\n' >"$work/curl"; chmod +x "$work/curl"
+  add_app() {
+    "${as_root[@]}" env STACK="$work" APPS_DIR="$work/opt" SITE_CURL="$work/curl" COMPOSE_PROJECT_NAME="$project" \
+      COMPOSE_ENV_FILES="$work/.env" COMPOSE_FILE="$root/deploy/docker-compose.yml:$root/deploy/release-test.compose.yml" \
+      ${KEYCLOAK_IMAGE:+KEYCLOAK_IMAGE="$KEYCLOAK_IMAGE"} bash deploy/uk/add-app.sh "$@"
+  }
+  if add_app app-one app-missing >"$work/add-app-0.log" 2>&1; then fail "add-app.sh accepts an app that is not on the server"; fi
+  grep -q "run Add repo" "$work/add-app-0.log" || { cat "$work/add-app-0.log"; fail "add-app.sh does not say to run Add repo first"; }
+  for run in 1 2; do
+    log="$work/add-app-$run.log"
+    add_app app-one app-two >"$log" 2>&1 || { cat "$log"; fail "add-app.sh, run $run"; }
+    sed 's/^/   /' "$log"
+    for secret in "${app_secrets[@]}"; do if grep -qF -- "$secret" "$log"; then fail "add-app.sh run $run printed a secret"; fi; done
+    grep -q "temporary setup client removed" "$log" || fail "add-app.sh left its temporary Keycloak client"
+    ok "add-app.sh run $run, no secret printed"
+  done
+  grep -q "app-two already registered" "$work/add-app-2.log" || fail "the second run registered the app again"
+  n=0
+  for app in app-one app-two; do
+    auth="$kc/mrsalih/protocol/openid-connect/auth?client_id=$app&response_type=code&scope=openid&redirect_uri=https%3A%2F%2F$app.release-test.invalid%2Fauth%2Fcallback"
+    expect "$auth&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256" 200 'kc-form-login'
+    # Its own secret gets as far as "Code not valid"; a wrong one is refused as a client.
+    code="grant_type=authorization_code&code=x&redirect_uri=x&client_id=$app&client_secret="
+    out="$(post "$kc/mrsalih/protocol/openid-connect/token" "$code${app_secrets[n]}")"
+    [[ "$out" == *"Code not valid"* ]] || fail "$app: Keycloak does not know the secret in its .env ($out)"
+    out="$(post "$kc/mrsalih/protocol/openid-connect/token" "${code}wrong")"
+    [[ "$out" == 401* ]] || fail "$app: a wrong secret is accepted ($out)"
+    n=$((n + 1))
+  done
+  got="$(compose exec -T postgres psql -U postgres -d ums -tAc "select string_agg(a.code || ':' || a.approved || ':' || a.return_urls[1] || ':' || (select string_agg(s.group_key || array_to_string(s.actions, ','), '+' order by s.group_key) from app_scope s where s.app_code = a.code), ' ' order by a.code) from app a where a.code like 'app-%'")"
+  want="app-one:true:https://app-one.release-test.invalid/:basicread+sign_inread app-two:true:https://app-two.release-test.invalid/:basicread+sign_inread"
+  [[ "$got" == "$want" ]] || fail "UMS has '$got' for the apps, not '$want'"
+  ok "UMS: both apps approved, asking to read basic and sign-in details only"
+fi
 
 # ---------------------------------------------------------------- 5. our ntfy server
 step "ntfy (deploy/ntfy/install.sh), twice, behind a throwaway Caddy"
