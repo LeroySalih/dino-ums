@@ -128,7 +128,9 @@ locked for 14 days, so nobody holding the server can delete them. Set it up once
 First try the quick way: if only the login is lost, allow TCP 2224 again in the Fasthosts firewall
 policy and log in with the emergency key. If the server itself is gone or can't be trusted, rebuild
 it. You lose what changed since the last nightly copy. Have ready, from Apple Passwords: the Amazon
-restore key and the backup's private key (`AGE-SECRET-KEY-...`).
+restore key and the backup's private key (`AGE-SECRET-KEY-...`). If a private app (such as Maths
+Ranger) is on the server, also make a fine-grained GitHub token that can only read those repos
+(Contents: read-only, 1 day): the script asks for it and doesn't keep it.
 
 1. Fasthosts: reinstall with **Ubuntu 26.04** and allow TCP 22 and 2224 in the firewall policy. If
    it is a new server with another IP, change the DNS A records too.
@@ -150,5 +152,6 @@ restore key and the backup's private key (`AGE-SECRET-KEY-...`).
 5. Do what it lists at the end. If the old server may have been broken into, also change every
    secret in `/etc/dino-server/secrets.env` and choose a copy from before the break-in in step 3.
 
-The GitHub webhooks, deploy keys and the agent's token all come back, so nothing needs making again.
+The GitHub webhooks, deploy keys and the agent's token all come back. The dashboard's GitHub
+connection does not (its key is left out of the copy): connect it again under Add repo.
 Practise this once before real schools rely on it.
