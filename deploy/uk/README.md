@@ -13,7 +13,8 @@ file is dino-webhook's `servers/prod-uk/compose.yml`).
 - `amazon-setup.sh`, `3-offsite.sh`: the nightly off-server copy (below).
 - `restore-server.sh`: brings a lost server back from that copy (below).
 - `settings.example`: the only file you fill in. Nothing secret goes in it.
-- `lib-setup.sh`, `keycloak-setup.sh`: the Keycloak and UMS steps. `scripts/release-test.sh` runs
+- `add-app.sh`: connects an app to its sign-in after Add repo has put it on the server (below).
+- `lib-setup.sh`, `keycloak-setup.sh`, `keycloak-app.sh`: the Keycloak and UMS steps. `scripts/release-test.sh` runs
   them twice on its own stack, so the "Tests" check proves them on every change.
 
 **No secret is ever typed, printed or pasted into a chat.** The one you add yourself is the email
@@ -87,6 +88,17 @@ there (`sudoedit /opt/dino-ums/deploy/.env`), then
 your IP isn't on the list (a VPN changes it).
 
 **Never `docker compose down -v`** on this server: the volumes hold the schools' data.
+
+## Adding an app that signs in through UMS
+
+1. The app's `deploy/dino-app.json` needs an `installations.uk` place with `"generate":
+   { "KEYCLOAK_CLIENT_SECRET": "secret" }` (the server makes the secret itself) and
+   `"ums": { "name", "purpose", "dataUsed" }`, which schools read on UMS's list of apps.
+2. Dashboard, Add repo: run all steps. The app is up, but nobody can sign in to it yet.
+3. `sudo /opt/dino-ums/deploy/uk/add-app.sh <app>` (several names at once is fine). It makes the
+   Keycloak client and the approved UMS app from that file and the app's own `.env`, and checks the
+   sign-in page opens. Keycloak restarts once, so nobody can sign in anywhere for about a minute.
+4. A school admin switches the app on for their school in UMS.
 
 ## The off-server copy
 

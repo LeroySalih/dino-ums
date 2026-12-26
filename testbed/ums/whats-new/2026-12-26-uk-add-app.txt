@@ -1,0 +1,1 @@
+On the UK server, one script now connects a new app to sign-in and adds it to the list of apps schools can switch on. No passwords are typed.
