@@ -41,3 +41,4 @@ echo "== Sending the first copy"
 node "$TOOL" run | tail -n 1 | grep -q '"ok":true' || die "the copy was not sent; see above, or run: sudo node $TOOL run"
 echo
 echo "Set up. The dashboard sends one every night (Backups page), after the daily backups."
+echo "It doesn't know about this first one: press Copy now there, so the page shows it works."

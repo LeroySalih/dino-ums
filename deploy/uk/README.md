@@ -105,7 +105,8 @@ your IP isn't on the list (a VPN changes it).
 Every night the dashboard's agent sends an encrypted copy of everything a new server needs to
 Amazon S3 in London: settings and secrets, certificates, the dashboard's data and the newest UMS
 and app backups. Amazon gets only encrypted files (and a list of their names and checksums), each
-locked for 14 days, so nobody holding the server can delete them. Set it up once:
+locked for 12 days, so nobody holding the server can delete them, and removed by Amazon within 14.
+Set it up once:
 
 1. Dashboard: agent version 11 or later on this server (Agents, make a new install command, run it).
 2. Amazon: sign in to the AWS console as the account's admin (with two-step sign-in on), choose
@@ -154,4 +155,22 @@ Ranger) is on the server, also make a fine-grained GitHub token that can only re
 
 The GitHub webhooks, deploy keys and the agent's token all come back. The dashboard's GitHub
 connection does not (its key is left out of the copy): connect it again under Add repo.
-Practise this once before real schools rely on it.
+Practise this once before real schools rely on it (below).
+
+### Practising it
+
+On a separate, temporary UK server, never on prod-uk. Everything comes back there, but it can't act as
+the real server: its containers can't reach the internet (no emails, payments, notifications or
+webhooks), the agent stays off, it sends no copies, and it calls itself `prod-uk-practice`.
+
+1. Fasthosts: make a new server with **Ubuntu 26.04** and the same size as prod-uk. Its firewall
+   policy needs only TCP 22 and 2224. Leave 80 and 443 closed. **Don't change any DNS.**
+2. Follow steps 3 and 4 above on the new server, but start the script with `--practice`:
+   ```sh
+   /opt/dino-ums/deploy/uk/restore-server.sh --practice
+   ```
+   The second run remembers that it is a practice. In Tailscale, leave the real prod-uk alone.
+3. Read the checks at the end: they look at this server, not at the live one, and say how many people
+   and schools came back and how long it took.
+4. The same day, delete the server in Fasthosts and `prod-uk-practice` in Tailscale. It holds real
+   people's data.

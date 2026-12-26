@@ -77,6 +77,9 @@ step "UK server scripts (deploy/uk) parse"
 for f in deploy/uk/*.sh; do bash -n "$f" || fail "$f"; done
 ok "$(ls deploy/uk/*.sh | wc -l) scripts"
 
+step "The off-server copy's 14 days, and the practice restore's block (deploy/uk/restore-test.sh)"
+bash deploy/uk/restore-test.sh || fail "deploy/uk/restore-test.sh"
+
 step "UMS tests (testbed/ums) on a throwaway PostgreSQL"
 docker rm -f "$project-pg" >/dev/null 2>&1 || true
 docker network create "$net" >/dev/null 2>&1 || true
