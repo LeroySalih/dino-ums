@@ -11,6 +11,8 @@
 # key (both runs). Paste them only into this terminal: nothing is shown, and the private key is kept
 # in memory (/dev/shm) and removed when the script ends.
 #
+# For a private app it also asks for a read-only GitHub token (Enter skips that app). It is not kept.
+#
 # It refuses to run on a server where UMS is already running.
 set -euo pipefail
 WORK="${WORK:-/var/lib/dino-restore}"
@@ -125,19 +127,47 @@ open server.tar.age | tar -C / -xp "${skip[@]}"
 ok "in place"
 
 say "Code, at the versions that were running"
-while IFS=$'\t' read -r name dir remote branch sha ssh; do
-  [[ -d "$dir/.git" ]] || { install -d -o deploy -g deploy "$dir"
-    sudo -u deploy ${ssh:+env GIT_SSH_COMMAND="$ssh"} git clone -q "$remote" "$dir" || die "could not download $name from $remote."; }
+# git as deploy. A private repo's token goes in on stdin and to git from the environment, as in
+# dino-app: never an argument, never on disk.
+token=""
+as_deploy() {
+  if [[ -n "$token" ]]; then
+    printf 'AUTHORIZATION: basic %s\n' "$(printf 'x-access-token:%s' "$token" | base64 -w0)" | sudo -u deploy sh -c \
+      'IFS= read -r H; export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$H"; unset H; exec "$@" </dev/null' sh "$@"
+  else sudo -u deploy env GIT_TERMINAL_PROMPT=0 "$@" </dev/null; fi
+}
+clone() { # name dir remote ssh
+  as_deploy ${4:+env GIT_SSH_COMMAND="$4"} git clone -q "$3" "$2" 2>"$WORK/clone.log" && return 0
+  [[ -z "$token" && -z "$4" && "$3" == https://github.com/* ]] || return 1
+  echo "   $1 is not public. Paste a GitHub token that can read it (fine-grained, Contents: read-only,"
+  read -r -s -p "   from github.com/settings/personal-access-tokens), or press Enter to leave it out: " token; echo
+  [[ "$token" =~ ^[A-Za-z0-9_]{20,}$ ]] || { token=""; return 1; }
+  as_deploy git clone -q "$3" "$2" 2>"$WORK/clone.log" || { token=""; return 1; }
+}
+skipped=" "
+while IFS=$'\t' read -r -u 3 name dir remote branch sha ssh; do
+  if [[ ! -d "$dir/.git" ]]; then
+    install -d -o deploy -g deploy "$dir"
+    if ! clone "$name" "$dir" "$remote" "$ssh"; then
+      [[ "$name" != ums && "$name" != dino-webhook ]] || die "could not download $name from $remote: $(tail -n 1 "$WORK/clone.log")"
+      rmdir "$dir" 2>/dev/null || true
+      skipped+="$name "
+      install -d -m 700 "$WORK/left-out"
+      ! grep -q "^${dir#/}/" "$WORK/names" || open server.tar.age | tar -C "$WORK/left-out" -xp --wildcards "${dir#/}/*"
+      warn "$name was left out: its code could not be downloaded. Set it up with Add repo, put its settings back from $WORK/left-out$dir, then restore its database on the Backups page"
+      continue
+    fi
+  fi
   chown -R deploy:deploy "$dir"
   [[ -z "$ssh" ]] || sudo -u deploy git -C "$dir" config core.sshCommand "$ssh"
   sudo -u deploy git -C "$dir" remote set-url origin "$remote"
-  sudo -u deploy git -C "$dir" fetch -q origin
+  as_deploy git -C "$dir" fetch -q origin 2>"$WORK/clone.log" || die "$name: could not reach $remote: $(tail -n 1 "$WORK/clone.log")"
   [[ "$branch" != HEAD ]] || branch=main
   sudo -u deploy git -C "$dir" checkout -q -f -B "$branch" "$sha" || die "$name: GitHub does not have ${sha:0:7} any more."
   sudo -u deploy git -C "$dir" branch -q --set-upstream-to="origin/$branch" "$branch" 2>/dev/null || true
   ok "$name ${sha:0:7}"
-done < <(field 'Object.entries(m.apps).map(([n,a])=>[n,a.dir,a.remote,a.branch,a.sha,a.ssh??""].join("\t"))')
-inside=(); for d in "${dirs[@]}"; do grep -q "^${d#/}/" "$WORK/names" && inside+=("${d#/}/*"); done
+done 3< <(field 'Object.entries(m.apps).map(([n,a])=>[n,a.dir,a.remote,a.branch,a.sha,a.ssh??""].join("\t"))')
+inside=(); for d in "${dirs[@]}"; do [[ -d "$d/.git" ]] && grep -q "^${d#/}/" "$WORK/names" && inside+=("${d#/}/*"); done
 (( ! ${#inside[@]} )) || open server.tar.age | tar -C / -xp --wildcards "${inside[@]}"
 ok "each app's own settings (.env)"
 
@@ -190,9 +220,9 @@ else warn "the agent expects Node.js at ${node:-an unknown place}: make a new in
 
 say "Apps"
 while IFS=$'\t' read -r name branch sha; do
-  [[ "$name" != ums && "$name" != dino-webhook ]] || continue
+  [[ "$name" != ums && "$name" != dino-webhook && "$skipped" != *" $name "* ]] || continue
   # The app's own deploy, held to the version that was running (never something newer and unapproved).
-  if sudo -u deploy "${node:-node}" "$AGENT/agent.mjs" --run "$name" DEPLOY_BRANCH="$branch" DEPLOY_SHA="$sha" > "$WORK/$name.log" 2>&1; then ok "$name is running"
+  if printf '%s\n' "$token" | sudo -u deploy "${node:-node}" "$AGENT/agent.mjs" --run "$name" DEPLOY_BRANCH="$branch" DEPLOY_SHA="$sha" ${token:+DEPLOY_GIT_STDIN=1} > "$WORK/$name.log" 2>&1; then ok "$name is running"
   else warn "$name did not start by itself (log: $WORK/$name.log): press Redeploy now for it on the dashboard"; fi
 done < <(field 'Object.entries(m.apps).map(([n,a])=>[n,a.branch,a.sha].join("\t"))')
 while IFS=$'\t' read -r name id; do
@@ -200,7 +230,8 @@ while IFS=$'\t' read -r name id; do
   install -d -m 700 -o deploy -g deploy "$backup_dir/$name"
   open "app-$name.tar.age" | tar -C "$backup_dir/$name" -xp
   chown -R deploy:deploy "$backup_dir/$name"
-  if sudo -u deploy "${node:-node}" "$AGENT/dino-backup.mjs" restore "$name" "$id" >/dev/null 2>"$WORK/$name-data.log"; then ok "$name: its database from $id"
+  [[ "$skipped" != *" $name "* ]] || continue
+  if sudo -u deploy "${node:-node}" "$AGENT/dino-backup.mjs" restore "$name" "$id" </dev/null >/dev/null 2>"$WORK/$name-data.log"; then ok "$name: its database from $id"
   else warn "$name: its database is NOT back yet: $(tail -n 1 "$WORK/$name-data.log"). Once the app runs, restore $id on the dashboard's Backups page"; fi
 done < <(field 'm.backups.filter(b=>b.kind!=="ums").map(b=>b.app+"\t"+b.backup)')
 if [[ -x /opt/ntfy/install.sh ]]; then /opt/ntfy/install.sh > "$WORK/ntfy.log" 2>&1 && ok "ntfy" || warn "ntfy did not start (log: $WORK/ntfy.log)"; fi
@@ -218,6 +249,7 @@ else printf '\nRestored, from the copy of %s.\n' "$(basename "$copy")"; fi
 cat <<EOF
 
 Next: sign in to the dashboard and look at the apps and the Backups page. Then:
+  - Add repo, Connect GitHub:       the dashboard's GitHub key is not in the copy
   - delete the downloaded copy:     sudo rm -r $WORK
   - Fasthosts firewall panel:       remove TCP 22 and 2224 again; in ufw: sudo ufw delete allow 22/tcp
   - Tailscale admin console:        delete the old machine, and disable key expiry on the new one
