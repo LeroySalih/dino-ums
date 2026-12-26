@@ -14,6 +14,12 @@
 # For a private app it also asks for a read-only GitHub token (Enter skips that app). It is not kept.
 #
 # It refuses to run on a server where UMS is already running.
+#
+# To PRACTISE, on a separate temporary server: restore-server.sh --practice (1st run only; the 2nd run
+# remembers). Everything comes back, but this second copy can't act as the real server: it has its own
+# name, its containers can't reach the internet (no emails, payments, notifications or webhooks), the
+# agent stays off and without its token, and no off-server copies are sent. The checks at the end look
+# at this server, not at the live one. Delete the server afterwards: it holds real people's data.
 set -euo pipefail
 WORK="${WORK:-/var/lib/dino-restore}"
 SERVER="${SERVER:-prod-uk}"
@@ -28,6 +34,15 @@ notes=()
 warn() { printf '   \033[33mwarning:\033[0m %s\n' "$*"; notes+=("$*"); }
 die()  { printf '\n\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "run with sudo (or as root)."
+
+practice=""
+case "${1:-}" in "") ;; --practice) practice=1 ;; *) die "usage: restore-server.sh [--practice]" ;; esac
+if [[ -f "$WORK/copy" ]]; then
+  [[ -z "$practice" || -f "$WORK/practice" ]] || die "the first run here was a real restore, not a practice."
+  [[ ! -f "$WORK/practice" ]] || practice=1
+elif [[ -n "$practice" && -e /etc/dino-server/secrets.env ]]; then
+  die "this server has been set up before. Practise only on a new, temporary one."
+fi
 
 if command -v docker >/dev/null && [[ -n "$(docker ps -q --filter label=com.docker.compose.service=ums)" ]]; then
   die "UMS is running on this server. This script is only for a freshly installed one; to go back to an older backup, use the dashboard's Backups page."
@@ -97,6 +112,14 @@ if [[ ! -f "$WORK/copy" ]]; then
   open server.tar.age | tar -C / -xp etc/dino-server
   rm -f /etc/dino-server/.hardened-*
   ok "/etc/dino-server is back (settings and secrets)"
+  if [[ -n "$practice" ]]; then
+    sed -i "s/^SERVER_NAME=.*/SERVER_NAME=$SERVER-practice/" /etc/dino-server/settings.env
+    grep -qx "SERVER_NAME=$SERVER-practice" /etc/dino-server/settings.env || die "could not give this server its own name."
+    rm -f /etc/dino-server/offsite.env
+    touch "$WORK/practice"
+    ok "practice: this server is $SERVER-practice, and sends no copies"
+  fi
+  date +%s > "$WORK/started"
   cp "$0" "$WORK/restore-server.sh"   # the code may go back to a commit without this script
   echo "$copy" > "$WORK/copy"
   rm -f "$keyfile"
@@ -112,6 +135,31 @@ say "Restoring the copy $(basename "$copy")"
 ask_key
 open server.tar.age | tar -t > "$WORK/names" || die "that key does not open this copy. Nothing was changed."
 
+if [[ -n "$practice" ]]; then
+  say "Practice: keep this copy away from the internet"
+  # Before any container starts, and at every boot before Docker: what a container starts towards
+  # anywhere but another container is dropped. Images are fetched and built outside these networks.
+  cat > /usr/local/sbin/dino-practice-block <<'EOF'
+#!/bin/sh
+# Written by restore-server.sh --practice: containers here can't reach the internet.
+set -e
+for t in iptables ip6tables; do
+  $t -S >/dev/null 2>&1 || { [ $t = ip6tables ] && continue; exit 1; }
+  $t -N DOCKER-USER 2>/dev/null || true
+  $t -C DOCKER-USER -i br-+ ! -o br-+ -m conntrack --ctstate NEW -j DROP 2>/dev/null ||
+    $t -I DOCKER-USER -i br-+ ! -o br-+ -m conntrack --ctstate NEW -j DROP
+done
+EOF
+  chmod 755 /usr/local/sbin/dino-practice-block
+  /usr/local/sbin/dino-practice-block
+  iptables -C FORWARD -j DOCKER-USER 2>/dev/null || die "Docker's firewall is not the usual one here, so the containers can't be kept off the internet. Nothing was started."
+  if [[ -z "${SKIP_SYSTEMD:-}" ]]; then
+    printf '[Unit]\nDescription=Practice restore: containers can not reach the internet\nBefore=docker.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/usr/local/sbin/dino-practice-block\n[Install]\nWantedBy=multi-user.target\nRequiredBy=docker.service\n' > /etc/systemd/system/dino-practice-block.service
+    systemctl daemon-reload; systemctl enable --now dino-practice-block >/dev/null 2>&1 || die "the block would not survive a restart. Nothing was started."
+  fi
+  ok "no emails, payments, notifications or webhooks can leave"
+fi
+
 say "Users"
 id deploy >/dev/null 2>&1 || useradd --system --create-home --shell /bin/bash deploy
 id dino-agent >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin dino-agent
@@ -123,6 +171,7 @@ say "Settings, secrets and keys"
 # Everything outside the apps' own folders; those are cloned first, below.
 mapfile -t dirs < <(field 'Object.values(m.apps).map(a=>a.dir)')
 skip=(--exclude='etc/dino-server/.hardened-*'); for d in "${dirs[@]}"; do skip+=(--exclude="${d#/}"); done
+[[ -z "$practice" ]] || skip+=(--exclude=etc/dino-server --exclude=etc/dino-webhook-agent/token)
 open server.tar.age | tar -C / -xp "${skip[@]}"
 ok "in place"
 
@@ -186,6 +235,9 @@ say "UMS and Keycloak (the first build takes several minutes)"
 compose_all() { (cd "$STACK" && sudo -u deploy docker compose "$@"); }
 compose_all build --quiet
 compose_all up -d --wait --wait-timeout 300 postgres
+if [[ -n "$practice" ]] && compose_all exec -T postgres nc -z -w 5 1.1.1.1 443 >/dev/null 2>&1; then
+  compose_all stop postgres; die "a container can still reach the internet, so the practice stops here."
+fi
 compose_all up -d --no-deps backup
 backups="$(grep -E '^BACKUP_DIR=' "$UMS_DIR/deploy/.env" | cut -d= -f2- | tr -d '"' || true)"
 backups="$(cd "$UMS_DIR/deploy" && realpath -m "${backups:-backups}")"
@@ -214,8 +266,9 @@ node="$(sed -n 's/^ExecStart=\([^ ]*\) .*/\1/p' "$unit" 2>/dev/null || true)"
 backup_dir="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("/etc/dino-webhook-agent/agent.json","utf8")).backupDir ?? "/var/backups/dino")')"
 install -d -m 700 -o deploy -g deploy "$backup_dir"
 if [[ -n "$node" && -x "$node" ]]; then
-  chown -R root:root "$AGENT"; chown dino-agent:dino-agent /etc/dino-webhook-agent/token
-  if [[ -z "${SKIP_SYSTEMD:-}" ]]; then systemctl daemon-reload; systemctl enable --now dino-webhook-agent >/dev/null 2>&1 && ok "the agent is running" || warn "the agent did not start: journalctl -u dino-webhook-agent"; fi
+  chown -R root:root "$AGENT"; [[ -n "$practice" ]] || chown dino-agent:dino-agent /etc/dino-webhook-agent/token
+  if [[ -n "$practice" ]]; then rm -f "$unit"; ok "practice: the agent is not started, so the live dashboard only talks to the live server"
+  elif [[ -z "${SKIP_SYSTEMD:-}" ]]; then systemctl daemon-reload; systemctl enable --now dino-webhook-agent >/dev/null 2>&1 && ok "the agent is running" || warn "the agent did not start: journalctl -u dino-webhook-agent"; fi
 else warn "the agent expects Node.js at ${node:-an unknown place}: make a new install command on the dashboard (Agents) and run it here"; fi
 
 say "Apps"
@@ -237,17 +290,39 @@ done < <(field 'm.backups.filter(b=>b.kind!=="ums").map(b=>b.app+"\t"+b.backup)'
 if [[ -x /opt/ntfy/install.sh ]]; then /opt/ntfy/install.sh > "$WORK/ntfy.log" 2>&1 && ok "ntfy" || warn "ntfy did not start (log: $WORK/ntfy.log)"; fi
 
 say "Checks"
+counts="$(compose_all exec -T postgres psql -U postgres -d ums -tAc "select (select count(*) from person)||' people and '||(select count(*) from school)||' schools'" 2>/dev/null || true)"
+[[ -n "$counts" ]] && ok "UMS has $counts" || warn "could not count the people and schools in UMS"
 if [[ -z "${SKIP_CHECKS:-}" ]]; then
+  mapfile -t sites < <(cat /etc/dino-caddy/apps/*.caddy 2>/dev/null | grep -oE '^[a-z0-9-]+(\.[a-z0-9-]+)+' | sort -u)
+  # In a practice the real addresses lead to the live server, which would answer and prove nothing.
+  if [[ -n "$practice" ]] && ! grep -q '# dino practice' /etc/hosts; then
+    echo "127.0.0.1 $(grep -hE '^(UMS|AUTH|DASHBOARD)_DOMAIN=' "$UMS_DIR/deploy/.env" | cut -d= -f2 | paste -sd' ') ${sites[*]} # dino practice" >> /etc/hosts
+  fi
   for key in UMS_DOMAIN AUTH_DOMAIN DASHBOARD_DOMAIN; do
     h="$(grep -E "^$key=" "$UMS_DIR/deploy/.env" | cut -d= -f2)"; p=/health; [[ $key == AUTH_DOMAIN ]] && p=/realms/mrsalih/.well-known/openid-configuration
     if curl -fsS --retry 5 --retry-all-errors --max-time 15 -o /dev/null "https://$h$p"; then ok "https://$h answers"; else warn "https://$h does not answer yet"; fi
+  done
+  for h in "${sites[@]}"; do
+    if curl -fsS --retry 5 --retry-all-errors --max-time 15 -o /dev/null "https://$h/"; then ok "https://$h answers"; else warn "https://$h does not answer yet"; fi
   done
 fi
 if (( ${#notes[@]} )); then
   printf '\nRestored, but look at these:\n'; printf '  - %s\n' "${notes[@]}"
 else printf '\nRestored, from the copy of %s.\n' "$(basename "$copy")"; fi
+mins=$(( ($(date +%s) - $(cat "$WORK/started" 2>/dev/null || date +%s)) / 60 ))
+if [[ -n "$practice" ]]; then
+  cat <<EOF
+
+The practice is done, $mins minutes after the copy arrived. This server holds real people's data, so now:
+  - Fasthosts panel:            delete this server (not $SERVER)
+  - Tailscale admin console:    delete $SERVER-practice (not $SERVER)
+  - GitHub, if you made one:    delete the token
+EOF
+  exit 0
+fi
 cat <<EOF
 
+It took $mins minutes from when the copy arrived.
 Next: sign in to the dashboard and look at the apps and the Backups page. Then:
   - Add repo, Connect GitHub:       the dashboard's GitHub key is not in the copy
   - delete the downloaded copy:     sudo rm -r $WORK

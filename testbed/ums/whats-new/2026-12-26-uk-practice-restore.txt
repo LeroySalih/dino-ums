@@ -1,0 +1,1 @@
+Rebuilding the UK server from its off-server copy can now be practised safely on a temporary server. Copies in London are now gone within 14 days, once the Amazon set-up is run again.
