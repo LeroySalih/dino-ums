@@ -19,7 +19,7 @@ const { pool } = await import("../src/db.js");
 
 const HOME_ON = { selfSignup: true, parentHomeAccounts: true, schoolPickList: true, school: true };
 const uk = { ...readInstallation({ UMS_INSTALLATION: "uk" }), ...HOME_ON };
-const sa = readInstallation({ UMS_INSTALLATION: "sa" });
+const sa = { ...readInstallation({ UMS_INSTALLATION: "sa" }), guest: true, teacher: true, school: true };
 let base, server, was;
 
 before(async () => {
