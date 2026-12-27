@@ -27,10 +27,10 @@ import express from "express";
 import { pool } from "./db.js";
 import { heartbeatStatus, ntfyStatus } from "./alerts.js";
 import { config } from "./config.js";
-import { describe, installation } from "./installation.js";
+import { describe, installation, loadInstallation } from "./installation.js";
 import { list as listCanaries } from "./canary.js";
 import { adminLoginProblem } from "./adminlogin.js";
-import { pickReport } from "./selfsignup.js";
+import { homeAccountsOn, pickReport } from "./selfsignup.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
 import { whatsNew } from "./whatsnew.js";
@@ -185,7 +185,7 @@ const handle = (fn) => async (req, res, next) => {
         : m ? (/^users\/[0-9a-f-]{36}\//i.test(m[2] ?? "") ? `/admin/schools/${m[1]}/${m[2].split("/").slice(0, 2).join("/")}`
           : /^classes\/[0-9a-f-]{36}/i.test(m[2] ?? "") ? `/admin/schools/${m[1]}/${m[2].split("/").slice(0, 2).join("/")}`
           : `/admin/schools/${m[1]}?tab=${tabForPath(m[2])}`)
-        : req.originalUrl.match(/^\/admin\/apps/) ? "/admin/apps" : "/admin";
+        : /^\/admin\/(apps|installation)/.exec(req.originalUrl)?.[0] ?? "/admin";
       return problem(res, { status: e.status, text: e.message, back });
     }
     next(e);
@@ -1091,7 +1091,7 @@ ${apps.map((a) => `<section class="sa-app"><h2>${esc(a.name)} <span class="lg-sm
 <p>${a.approved ? "<strong>Approved</strong>" : "Not approved"} · ${a.data_mode === "school_agreement" ? "keeps personal data under a school agreement" : "keeps no personal data"} · ${esc(a.status)} · switched on at ${a.schools_on} school${a.schools_on === 1 ? "" : "s"}</p>
 ${a.data_mode === "school_agreement" ? `<form class="kp-form" method="post" action="/admin/apps/${encodeURIComponent(a.code)}">${csrf}
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"${a.approved ? " checked" : ""}><span>Approved for schools</span></label>
-${installation().selfSignup ? `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="self_signup" value="yes"${a.self_signup ? " checked" : ""}><span>Takes pupils who signed up on their own (no school)</span></label>` : ""}
+${homeAccountsOn() ? `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="self_signup" value="yes"${a.self_signup ? " checked" : ""}><span>Takes accounts made at home: Pupil and Pupil + Parent (no school)</span></label>` : ""}
 <div class="kp-field"><label class="kp-label" for="purpose-${esc(a.code)}">Purpose</label><textarea class="kp-input" id="purpose-${esc(a.code)}" name="purpose" maxlength="500" rows="2">${esc(a.purpose ?? "")}</textarea></div>
 <div class="kp-field"><label class="kp-label" for="data-${esc(a.code)}">Data used</label><textarea class="kp-input" id="data-${esc(a.code)}" name="data_used" maxlength="1000" rows="3">${esc(a.data_used ?? "")}</textarea></div>
 ${pupilSignupField(a.code, a.pupil_signup)}
@@ -1133,7 +1133,7 @@ siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
   if (cur?.approved && !approved && confirmFirst(req, res, { title: "Take the app off the approved list?", back: "/admin/apps", button: "Take it off",
     lines: [`Schools can no longer switch on ${cur.name}.`] })) return;
   const body = { approved, purpose: req.body.purpose ?? "", data_used: req.body.data_used ?? "" };
-  if (installation().selfSignup) body.self_signup = req.body.self_signup === "yes";
+  if (homeAccountsOn()) body.self_signup = req.body.self_signup === "yes";
   if (typeof req.body.pupil_signup === "string") body.pupil_signup = req.body.pupil_signup;
   if (typeof req.body.keycloak_client_id === "string") body.keycloak_client_id = req.body.keycloak_client_id;
   if (typeof req.body.return_urls === "string") body.return_urls = req.body.return_urls.split(/\s+/).filter(Boolean);
@@ -1297,20 +1297,39 @@ ${r.recent_runs.map((x) => `<tr><td>${when(x.ran_at)}</td><td>${esc(x.mode)}</td
 
 // --- installation ---------------------------------------------------------------
 
-// This installation's switches (src/installation.js). Read-only: they are set
-// in the server's deploy/.env, per country, not from a page.
+// This installation's switches (src/installation.js). The ways to sign up are
+// changed here (Leroy, Dec 27 2026) and apply at once; the ones that protect
+// the data itself are shown, but set only in the server's deploy/.env.
 siteAdmin.get("/admin/installation", handle(async (req, res) => {
   const inst = installation();
+  const { saved_at: savedAt } = await op(req, "admin.read.installation");
   const canaries = await listCanaries(pool);
   const report = inst.schoolPickList ? await pickReport(pool) : null;
+  const tick = (name, on, label, hint) => `<div class="kp-field"><label class="kp-check"><input class="kp-checkbox" type="checkbox" name="${name}" value="yes"${on ? " checked" : ""} aria-describedby="${name}-hint"><span><strong>${label}</strong></span></label>
+<p class="kp-hint" id="${name}-hint">${hint}</p></div>`;
   page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
-<p>UMS runs once per country. Where a company-wide GDPR rule clashes with a country's installation, it is switched on or off here for the whole installation, never per school.
-These are set in the server's settings file (<code>deploy/.env</code>), so changing one is a redeploy.</p>
+${notice(req.query.done === "saved" ? "Saved. The change is already working." : "")}
+<p>UMS runs once per country. These settings are for the whole installation, never for one school.</p>
 ${facts([["Installation", esc(inst.name === "uk" ? "United Kingdom (uk)" : inst.name === "sa" ? "Saudi Arabia (sa)" : inst.name)], ["Data region", esc(inst.dataRegion)]])}
+<h2 id="ways-in">Ways in</h2>
+<p class="lg-small">${savedAt ? `Last saved on this page ${when(savedAt)}. The server's settings file no longer decides these.`
+    : "Nobody has saved this page yet, so these come from the server's settings file. Once you save, this page decides."}</p>
+<form class="kp-form" method="post" action="/admin/installation">${csrfField(req)}
+${tick("self_signup", inst.selfSignup, "Pupil", "A pupil makes an account on their own.")}
+<div class="kp-field"><label class="kp-label" for="min-age">Youngest age for Pupil</label><select class="kp-input" id="min-age" name="self_signup_min_age">
+${[13, 14, 15, 16, 17, 18].map((n) => `<option value="${n}"${n === inst.minSignupAge ? " selected" : ""}>${n}</option>`).join("")}</select></div>
+${tick("school_pick_list", inst.schoolPickList, "School pick-list for Pupil accounts", "The pupil may choose their school from a list. You see only counts, for schools with 10 or more. Does nothing while Pupil is off.")}
+${tick("parent_home_accounts", inst.parentHomeAccounts, "Pupil + Parent", "A parent sets up an account at home for a child under 13.")}
+<button class="kp-btn kp-primary" type="submit">Save</button></form>
+<p class="lg-small">An app takes these accounts only once it is ticked on the <a href="/admin/apps">Apps</a> page.</p>
+<h3>Not switched here</h3>
+${facts([["Guest", "No UMS account. Each app decides whether it allows guests."], ["Teacher", "Always on: pupils join with a teacher's class link, class code or pupil card."],
+    ["School", "Always on: the school sets up its pupils' accounts."]])}
+<h2 id="server-settings">Set on the server only</h2>
+<p>These protect the data, so they are changed only in the server's settings file (<code>deploy/.env</code>), followed by a redeploy.</p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Switch</th><th scope="col">Here</th><th scope="col">GDPR rule</th><th scope="col">Setting</th></tr></thead><tbody>
-${describe(inst).map(([label, value, keys, rule]) => `<tr><td>${esc(label)}</td><td>${esc(value)}</td><td>${esc(rule)}</td><td><code>${esc(keys)}</code></td></tr>`).join("")}
+${describe(inst).filter(([, , , , editable]) => !editable).map(([label, value, keys, rule]) => `<tr><td>${esc(label)}</td><td>${esc(value)}</td><td>${esc(rule)}</td><td><code>${esc(keys)}</code></td></tr>`).join("")}
 </tbody></table></div>
-<p class="lg-small">Pupil self sign-up and parent home accounts open the sign-up wizard at <code>/signup</code>; apps take home accounts only once ticked on the <a href="/admin/apps">Apps</a> page.</p>
 ${report ? `<h2 id="school-picks">Schools chosen by pupils who signed up alone</h2>
 <p>Only counts, and only for schools that ${report.min} or more pupils chose (GDPR rule 18). Nothing here says who chose them. We contact the school, never the pupils.</p>
 ${report.schools.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">School</th><th scope="col">Town</th><th scope="col">List id</th><th scope="col">Pupils</th></tr></thead><tbody>
@@ -1325,7 +1344,25 @@ ${facts([["One-time code needed", config.admin.twoStep ? "On" : "Off (UMS_ADMIN_
 ${canaries.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Kind</th><th scope="col">Label</th><th scope="col">Planted</th><th scope="col">Used</th></tr></thead><tbody>
 ${canaries.map((c) => `<tr><td>${esc(c.kind)}</td><td>${esc(c.label)}</td><td>${when(c.created_at)}</td><td>${c.seen_count ? `<strong>${c.seen_count} times, last ${when(c.last_seen_at)}</strong>` : "Never"}</td></tr>`).join("")}
 </tbody></table></div>` : `<p><strong>None planted yet.</strong></p>`}` });
+}));
 
+siteAdmin.post("/admin/installation", handle(async (req, res) => {
+  const b = req.body, inst = installation();
+  const want = { selfSignup: b.self_signup === "yes", minSignupAge: Number(b.self_signup_min_age), parentHomeAccounts: b.parent_home_accounts === "yes", schoolPickList: b.school_pick_list === "yes" };
+  const lines = [];
+  if (want.selfSignup !== inst.selfSignup || want.parentHomeAccounts !== inst.parentHomeAccounts) {
+    const { accounts } = await op(req, "admin.read.installation");
+    const stop = (n) => (n ? ` ${plural(n, "account")} already made this way can't sign in to apps until it is on again.` : "");
+    if (want.selfSignup !== inst.selfSignup) lines.push(want.selfSignup ? `Pupil goes on: anyone who says they are ${want.minSignupAge} or over can make an account on their own.`
+      : `Pupil goes off: nobody can make an account on their own.${stop(accounts.pupil)}`);
+    if (want.parentHomeAccounts !== inst.parentHomeAccounts) lines.push(want.parentHomeAccounts ? "Pupil + Parent goes on: any parent can set up an account at home for a child under 13."
+      : `Pupil + Parent goes off: parents can't set up accounts at home.${stop(accounts.pupil_parent)}`);
+    lines.push("This works at once, for the whole installation.");
+  }
+  if (lines.length && confirmFirst(req, res, { title: "Change who can sign up?", lines, back: "/admin/installation", button: "Yes, change it" })) return;
+  await op(req, "admin.installation.update", { body: want });
+  await loadInstallation(pool);
+  res.redirect(303, "/admin/installation?done=saved");
 }));
 
 // --- what's new -----------------------------------------------------------------

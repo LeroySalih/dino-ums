@@ -20,6 +20,7 @@
 //     clearing them for more than 30 in 10 minutes (high), data
 //     deletion sweeps, pupil data rules switched off, and any canary.* row
 //     (bait records and keys, GDPR day 2)
+//   - who can sign up being changed for the whole installation (warn)
 //   - the audit log having been silent for 24 hours (the heartbeat, below)
 // A new school signing up is no warning sign and gets no flag, but is sent on
 // the same channels, because it waits for Leroy to verify it (Dec 22 2026).
@@ -128,6 +129,7 @@ export async function flagFor(db, e) {
     }
     return null;
   }
+  if (a === "admin.installation.update") return { flag: "warn", reason: "who can sign up was changed for the whole installation" };
   if (a.startsWith("canary.")) return { flag: "high", reason: "a canary record or key was used" };
   if (a === "retention.delete" || a.startsWith("cleanup.")) return { flag: "high", reason: "school data deleted" };
   if ((a === "access.mode" || a === "admin.access.mode") && e.after?.mode === "off") return { flag: "high", reason: "pupil data rules switched off" };

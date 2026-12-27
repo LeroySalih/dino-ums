@@ -35,7 +35,7 @@ import { newJoinCode, settleJoin } from "./classes.js";
 import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { addSchoolRole, isRoleKey, renameSchoolRole, requireSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles, SCHOOL_ROLES } from "./schoolroles.js";
 import { approveAppScopes, removeFieldGroup, schoolAccess, setAccessMode, setAccessRules, setAppScopes, setFieldGroup } from "./access.js";
-import { installation } from "./installation.js";
+import { installation, savedSettings, saveSettings } from "./installation.js";
 import { checkLogin } from "./canary.js";
 import { adminLoginProblem, usedTwoStep } from "./adminlogin.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
@@ -1382,9 +1382,9 @@ admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
   const code = need(req.params.code, "app code");
   const b = req.body ?? {};
   const before = await one(db, `select code, name, approved, self_signup, purpose, data_used, data_mode, keycloak_client_id, return_urls, pupil_signup from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
-  // Pupils who signed up alone (GDPR day 7): only where this installation has self sign-up on.
-  if (typeof b.self_signup === "boolean" && b.self_signup !== before.self_signup && !installation().selfSignup)
-    throw fail(409, "self_signup_off", "Pupil self sign-up is off on this installation");
+  // Accounts made at home (GDPR day 7 and Dec 21): only where this installation has Pupil or Pupil + Parent on.
+  if (typeof b.self_signup === "boolean" && b.self_signup !== before.self_signup && !installation().selfSignup && !installation().parentHomeAccounts)
+    throw fail(409, "self_signup_off", "Pupil and Pupil + Parent are both off on this installation");
   const selfSignup = typeof b.self_signup === "boolean" ? b.self_signup : before.self_signup;
   const approved = typeof b.approved === "boolean" ? b.approved : before.approved;
   if (approved && before.data_mode !== "school_agreement") throw fail(409, "no_personal_data_app", "Apps that hold no personal data are not on the school list");
@@ -1412,6 +1412,22 @@ admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
     after: { app: code, approved, self_signup: selfSignup, client: clientId, pupil_signup: row.pupil_signup } });
   return { app: row };
 }));
+
+// The Installation page's settings. Web only: Claude can't open sign-up to children.
+webOnly("admin.read.installation", async (db, _req, a) => {
+  a.targetType = "installation";
+  const n = (await db.query(`select count(*) filter (where self_signed_up_at is not null)::int as pupil,
+      count(*) filter (where home_parent_account_id is not null)::int as pupil_parent from account where status = 'active'`)).rows[0];
+  return { saved_at: (await savedSettings(db))?.updated_at ?? null, accounts: n };
+});
+
+webOnly("admin.installation.update", async (db, req, a) => {
+  const pick = ({ selfSignup, minSignupAge, parentHomeAccounts, schoolPickList }) => ({ selfSignup, minSignupAge, parentHomeAccounts, schoolPickList });
+  const want = pick(req.body);
+  Object.assign(a, { targetType: "installation", before: pick(installation()), after: want });
+  await saveSettings(db, want, req.adminAccountId);
+  return { saved: true };
+});
 
 admin.get("/schools/:id/apps", route("admin.read.school_apps", async (db, req, a) => {
   const id = uuid(req.params.id, "school id");

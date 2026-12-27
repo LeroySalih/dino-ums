@@ -1,0 +1,1 @@
+Site admin > Installation: switch Pupil and Pupil + Parent sign-up on or off from the page, with no redeploy. Until you save there, the server's settings file still decides.

@@ -120,7 +120,7 @@ export function registerTools(server, ums) {
     {}, READ, () => ums("GET", "/apps"));
 
   tool("set_app_approval", "Approve an app for schools",
-    "Puts an app on (or takes it off) the approved list schools choose from, with its purpose and the data it uses (shown on the school's downloadable list). Can also change its name, Keycloak client id and return URL prefixes, whether pupil sign-up is free or paid, and (only where this installation has pupil self sign-up on) whether it takes pupils who signed up on their own.",
+    "Puts an app on (or takes it off) the approved list schools choose from, with its purpose and the data it uses (shown on the school's downloadable list). Can also change its name, Keycloak client id and return URL prefixes, whether pupil sign-up is free or paid, and (only where this installation has Pupil or Pupil + Parent on) whether it takes accounts made at home.",
     { app_code: z.string().max(50), approved: z.boolean().optional(), self_signup: z.boolean().optional(), purpose: z.string().max(500).optional(), data_used: z.string().max(1000).optional(),
       name: z.string().max(80).optional(), keycloak_client_id: z.string().max(80).optional(), return_urls: z.array(z.string().url().max(200)).max(10).optional(),
       pupil_signup: z.enum(["free", "paid"]).optional().describe("Whether pupils sign up free, or it is paid for by a parent or the school (never by a pupil)") },

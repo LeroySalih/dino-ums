@@ -41,7 +41,7 @@ import * as keycloakAdmin from "./keycloak.js";
 import { myAccess, onePupil, requireAddPupils, requireReset, rosterThroughRules, setPupilField } from "./access.js";
 import { yearCapacity, yearClasses } from "./yearleaders.js";
 import { parseKeys } from "./fieldcrypt.js";
-import { describe, installation, publicView, regionProblems } from "./installation.js";
+import { describe, installation, loadInstallation, publicView, regionProblems } from "./installation.js";
 import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
 import { runBootstrap } from "./platformadmin.js";
 import { homeAccountsOn, homeGroups } from "./selfsignup.js";
@@ -629,8 +629,9 @@ if (regionTrouble.length) {
   console.error("[installation] UMS will not start until the hosting and backup regions match (UMS_REGION_CHECKS=off turns the check off).");
   process.exit(1);
 }
-console.log(`[installation] ${installation().name}: ${describe(installation()).map(([k, v]) => `${k}: ${v}`).join("; ")}`);
 await migrate({ log: (m) => console.log(`[migrate] ${m}`) });
+await loadInstallation(pool); // what a site admin saved at /admin/installation
+console.log(`[installation] ${installation().name}: ${describe(installation()).map(([k, v]) => `${k}: ${v}`).join("; ")}`);
 for (const p of await checkAppsConfig(pool)) console.warn(`[apps] ${p}`);
 await reloadCanaries();
 await signingKey();

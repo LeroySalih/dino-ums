@@ -8,9 +8,9 @@ routes), `src/selfsignup.js` and `src/homeaccounts.js` (the accounts),
 
 **Only where the installation switches home accounts on**
 ([13-installations.md](13-installations.md)): `UMS_SELF_SIGNUP` opens Pupil,
-`UMS_PARENT_HOME_ACCOUNTS` opens Pupil + Parent. With both off (the Saudi
+`UMS_PARENT_HOME_ACCOUNTS` opens Pupil + Parent, or a site admin switches them at `/admin/installation`. With both off (the Saudi
 installation) `/signup` stays the page it was. An app gets the new account only
-if the site admin ticked "Takes pupils who signed up on their own"; for any other
+if the site admin ticked "Takes accounts made at home"; for any other
 app the first screen says it doesn't take accounts made at home yet.
 
 People still come through the app's **Sign in**, then "Create an account" on the

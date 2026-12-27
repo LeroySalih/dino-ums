@@ -211,7 +211,8 @@ UMS runs once per country (Leroy, Dec 20 2026). `UMS_INSTALLATION` in `.env`
 picks the preset: `sa` (the default, and what this server has always done) or
 `uk`. Any single switch can be set on its own; see `.env.example` and
 `docs/design/13-installations.md`. Site admin shows them at
-`/admin/installation`.
+`/admin/installation`, and can change Pupil, Pupil + Parent and the school
+pick-list there. Once that page has been saved, those lines in `.env` are ignored.
 
 - `UMS_ADMIN_CONNECTOR=off` makes UMS refuse every connector call
   (`403 admin_connector_off`). The UK preset has it off.
