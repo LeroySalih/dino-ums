@@ -69,6 +69,7 @@ test("all five are off in code, in every country, and the environment has no say
   for (const UMS_INSTALLATION of ["sa", "uk"]) {
     const s = inst.readInstallation({ UMS_INSTALLATION, UMS_GUEST: "on", UMS_TEACHER: "on", UMS_SCHOOL: "on", UMS_SELF_SIGNUP: "on" });
     assert.deepEqual(FLOW_KEYS.map((k) => s[k]), [false, false, false, false, false]);
+    assert.equal(s.teacherNoSchool, false);
   }
 });
 
@@ -159,9 +160,9 @@ test("the sign-up and home pages offer only what is on", async () => {
   assert.match(home, /as a guest/);
 });
 
-test("apps read all five from GET /v1/installation's view", () => {
+test("apps read every way in from GET /v1/installation's view", () => {
   on("guest", "school");
-  assert.deepEqual(inst.publicView(inst.installation()).flows, { guest: true, pupil: false, pupil_parent: false, teacher: false, school: true });
+  assert.deepEqual(inst.publicView(inst.installation()).flows, { guest: true, pupil: false, pupil_parent: false, teacher: false, school: true, teacher_no_school: false });
 });
 
 test("all off: people who already have an account still sign in to apps, whichever way they came", async () => {

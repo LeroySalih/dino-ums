@@ -84,7 +84,7 @@ test("feed: leaving a school, archiving and unarchiving it, and a login switched
   f = await feedFor(q.personId);
   assert.deepEqual(f.slice(2).map((r) => [r.change, r.reason]), [["archived", "login_suspended"], ["restored", "login_active"]]);
   const cols = Object.keys((await pool.query(`select * from account_change limit 1`)).rows[0]).sort();
-  assert.deepEqual(cols, ["apps", "change", "group_id", "id", "occurred_at", "person_id", "reason", "role", "school_id"], "no names or logins in the feed");
+  assert.deepEqual(cols, ["apps", "change", "class_id", "group_id", "id", "occurred_at", "person_id", "reason", "role", "school_id"], "no names or logins in the feed");
 });
 
 test("feed: a removed person, and a school's whole group deleted, write 'removed' with the school's apps", async () => {

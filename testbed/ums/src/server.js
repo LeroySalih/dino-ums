@@ -45,6 +45,7 @@ import { describe, installation, loadInstallation, publicView, regionProblems } 
 import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
 import { runBootstrap } from "./platformadmin.js";
 import { homeGroups } from "./selfsignup.js";
+import { NO_SCHOOL, deleteOn, manageUrl, noSchoolAppAllowed, noSchoolGroups, refuseNoSchoolWrites, startClassSweep, touchClasses, usedByPupil } from "./noschool.js";
 import { sweepWizards, wizard } from "./wizard.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
@@ -254,7 +255,10 @@ app.get("/v1/me/apps", keycloakAuth, async (req, res) => {
                      where p.account_id = x.account_id and p.status = 'active' and a.approved)
              -- Or, for a pupil who signed up alone, apps that take them (GDPR day 7).
              or (a.self_signup and a.approved and exists (select 1 from person p join "group" g on g.id = p.group_id
-                      where p.account_id = x.account_id and p.status = 'active' and g.kind = 'home')))
+                      where p.account_id = x.account_id and p.status = 'active' and g.kind = 'home'))
+             -- Or, for classes without a school, apps that take them (src/noschool.js).
+             or (a.no_school_classes and a.approved and exists (select 1 from person p join "group" g on g.id = p.group_id
+                      where p.account_id = x.account_id and p.status = 'active' and g.kind = 'no_school')))
       order by x.granted_at`, [req.account.id])).rows;
   res.json({ apps: rows });
 });
@@ -263,9 +267,15 @@ app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
   const persons = (await query(
     `select p.id as person_id, g.id as group_id, g.name, g.kind
        from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}) and not ${cutOffByArchive("p")} order by g.name`, [req.account.id])).rows;
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}${noSchoolGroups()}) and not ${cutOffByArchive("p")} order by g.name`, [req.account.id])).rows;
   const groups = [];
+  const takesNoSchool = await noSchoolAppAllowed(pool, req.app_code);
   for (const p of persons) {
+    if (p.kind === NO_SCHOOL) {
+      if (takesNoSchool) groups.push({ group_id: p.group_id, name: p.name, kind: p.kind, person_id: p.person_id, schools: [], caps: await capsFor(pool, p.person_id),
+        data_state: NO_SCHOOL, read_only_until: null });
+      continue;
+    }
     if (p.kind === "home") {
       groups.push({ group_id: p.group_id, name: p.name, kind: p.kind, person_id: p.person_id, schools: [], caps: await capsFor(pool, p.person_id),
         data_state: "home", read_only_until: null });
@@ -329,6 +339,7 @@ app.post("/v1/context", (req, res, next) => keycloakAuth(req, res, (err) => {
 
   // One login event per context issued (design: logins are activity events).
   await query(`update account set last_login_at = now() where id = $1`, [req.account.id]);
+  if (dataState.state === NO_SCHOOL) await usedByPupil(pool, caps);
   await query(
     `insert into activity_event (app_code, idempotency_key, group_id, person_id, event_type, occurred_at)
      values ($1, $2, $3, $4, 'login', now())`, [req.app_code, `ums:context:${randomUUID()}`, groupId, person.id]);
@@ -354,7 +365,7 @@ app.get("/v1/me/person", contextAuth, async (req, res) => {
 app.get("/v1/me/classes", contextAuth, async (req, res) => {
   const rows = (await query(
     `select c.id, c.code, c.name, c.subject, c.year_group, c.academic_year, cm.role, s.name as school_name, s.id as school_id,
-            s.rollout, s.pilot_until,
+            s.rollout, s.pilot_until, c.last_used_at,
             case when cm.role = 'teacher' then c.join_code end as join_code,
             case when cm.role = 'teacher' and c.join_code is not null then $2 || '/join/' || c.join_code end as join_url
        from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id
@@ -362,7 +373,10 @@ app.get("/v1/me/classes", contextAuth, async (req, res) => {
   // `licensed`: does the school's licence for the calling app cover this class?
   // null = the school hasn't chosen (src/licensedclasses.js).
   const lic = await licensedMap(pool, rows.map((r) => r.id), req.ctx.aud);
-  res.json({ classes: rows.map((r) => ({ ...r, licensed: lic.has(r.id) ? lic.get(r.id) : null })) });
+  // A class without a school (src/noschool.js) shows none, and says when it goes if nobody uses it.
+  res.json({ classes: rows.map(({ last_used_at: used, ...r }) => ({ ...r, ...(used ? { school_name: null, school_id: null, rollout: null } : {}),
+    licensed: lic.has(r.id) ? lic.get(r.id) : null, no_school: Boolean(used), delete_on: used ? deleteOn(used) : null,
+    manage_url: used && r.role === "teacher" ? manageUrl(r.id) : null })) });
 });
 
 /** The classes in the years a year leader leads (rosters only where the school's access rules are on). */
@@ -387,8 +401,10 @@ app.get("/v1/me/school-settings", contextAuth, async (req, res) => {
   // A home account (no school) has no leaderboards, rankings or sharing, always
   // (GDPR rule 5, src/homeaccounts.js).
   const kind = (await query(`select kind from "group" where id = $1`, [req.ctx.grp])).rows[0]?.kind;
-  res.set("Cache-Control", "no-store").json({ schools: kind === "home" ? [] : await settingsForPerson(pool, { personId: req.ctx.sub, groupId: req.ctx.grp }),
+  res.set("Cache-Control", "no-store").json({ schools: kind === "home" || kind === NO_SCHOOL ? [] : await settingsForPerson(pool, { personId: req.ctx.sub, groupId: req.ctx.grp }),
     home: kind === "home" ? { pupils: HOME_PRIVACY } : null,
+    // Nor has a class without a school, and its teacher can't write to pupils (rule 25).
+    no_school: kind === NO_SCHOOL ? { pupils: HOME_PRIVACY, teacher_messages: false } : null,
     // Rule 10: the older-pupil notice and self-managed settings only from Year 9 (or 13+ self sign-up).
     pupil: { older: await isOlderPupil(pool, req.ctx.sub), older_from_year: OLDER_PUPIL_FROM_YEAR } });
 });
@@ -416,6 +432,7 @@ app.get("/v1/classes/:id/members", contextAuth, async (req, res) => {
   if (cls.group_id !== req.ctx.grp) throw fail(404, "not_found", "No such class");
   const capacity = capacityForClass(req.ctx.caps, cls) ?? await yearCapacity(pool, req.ctx.sub, cls);
   if (!capacity) throw fail(403, "forbidden", "Only the class's teachers, its year leader or a school admin can see its roster");
+  await touchClasses(pool, [cls.id]); // the teacher opened it (src/noschool.js)
   // As the person asking (row level security), then through the pupil data
   // access rules (src/access.js): off, shadow or on per school.
   const r = await asViewer(req.ctx.sub, async (db) => {
@@ -433,6 +450,7 @@ app.get("/v1/classes/:id/members", contextAuth, async (req, res) => {
 // --- writes with a context token ------------------------------------------
 
 app.post("/v1/classes/:id/pupils", contextAuth, async (req, res) => {
+  refuseNoSchoolWrites(req.ctx);
   const cls = await loadClass(req.params.id);
   if (cls.group_id !== req.ctx.grp) throw fail(404, "not_found", "No such class");
   const list = Array.isArray(req.body) ? req.body : [req.body];
@@ -455,6 +473,7 @@ app.post("/v1/classes/:id/pupils", contextAuth, async (req, res) => {
 });
 
 app.post("/v1/persons/:id/pin", contextAuth, async (req, res) => {
+  refuseNoSchoolWrites(req.ctx);
   const capacity = await requireReset(pool, { ctx: req.ctx, personId: req.params.id, what: "PIN" });
   const r = await tx((db) => resetPupilPin(db, { personId: req.params.id,
     actor: { accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud, groupId: req.ctx.grp } }));
@@ -467,6 +486,7 @@ app.post("/v1/persons/:id/pin", contextAuth, async (req, res) => {
  * at the next sign-in, and is told who reset it (logged, Leroy Dec 5 2026).
  */
 app.post("/v1/persons/:id/password", contextAuth, async (req, res) => {
+  refuseNoSchoolWrites(req.ctx);
   const capacity = await requireReset(pool, { ctx: req.ctx, personId: req.params.id, what: "password" });
   const r = await tx((db) => resetPupilPassword(db, { personId: req.params.id,
     actor: { accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud, groupId: req.ctx.grp } }));
@@ -640,6 +660,7 @@ setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup]
 startRetentionSweep({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startRetentionJobs({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startHomeLapseSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
+startClassSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 setInterval(() => sweepWizards(pool).catch((e) => console.error("[wizard] sweep:", e.message)), 600_000).unref();
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", e.message)), 3600_000).unref();

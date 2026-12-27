@@ -158,7 +158,7 @@ scripts/set-realm-theme.sh            # asks for the Keycloak admin password
 `scripts/set-realm-theme.sh keycloak` switches back to Keycloak's own look.
 The same is in the admin console: Realm settings, Themes, Login theme and Email
 theme. Pupils with a PIN see the pupil card page when the app sends
-`pupil_login=pin`; everyone else sees email or username and password.
+`pupil_login=pin`, or the class code page with `pupil_login=class`; everyone else sees email or username and password.
 
 ### Sign-up (school staff and pupils)
 
@@ -211,8 +211,8 @@ UMS runs once per country (Leroy, Dec 20 2026). `UMS_INSTALLATION` in `.env`
 picks the preset: `sa` (the default, and what this server has always done) or
 `uk`. Any single switch can be set on its own; see `.env.example` and
 `docs/design/13-installations.md`. Site admin shows them at
-`/admin/installation`. The ways in (Guest, Pupil, Pupil + Parent, Teacher, School)
-are not in `.env`: all five are off until a site admin switches them on at that
+`/admin/installation`. The ways in (Guest, Pupil, Pupil + Parent, Teacher, School
+and Teacher without a school) are not in `.env`: they are all off until a site admin switches them on at that
 page. After the first deploy with this change, also on a server schools already
 use, switch on Teacher and School there, or class links and staff invitations stop.
 

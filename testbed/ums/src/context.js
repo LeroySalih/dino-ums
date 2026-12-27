@@ -13,6 +13,7 @@ import { audit } from "./people.js";
 import { archivedOnly, cutOffByArchive } from "./archive.js";
 import { homeAppAllowed, homeGroups } from "./selfsignup.js";
 import { parentAccessBlocked } from "./schoolsettings.js";
+import { NO_SCHOOL, noSchoolAppAllowed, noSchoolGroups } from "./noschool.js";
 
 const fail = (status, code, message, details) => Object.assign(new Error(message), { status, code }, details ? { details } : {});
 
@@ -27,10 +28,14 @@ export async function contextFor(db, { account, appCode, groupId }) {
   // An app that handles no personal data never gets a person from UMS.
   const appRow = (await db.query(`select data_mode from app where code = $1`, [appCode])).rows[0];
   if (appRow?.data_mode === "no_personal_data") throw fail(403, "app_holds_no_personal_data", "This app does not sign people in through UMS");
-  const persons = (await db.query(
+  let persons = (await db.query(
     `select p.*, g.kind as group_kind from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}) and not ${cutOffByArchive("p")}`,
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}${noSchoolGroups()}) and not ${cutOffByArchive("p")}`,
     [account.id])).rows;
+  // A teacher's own classes without a school count only for apps that take them;
+  // with nothing else to sign in to, the refusal below says so.
+  const takesNoSchool = await noSchoolAppAllowed(db, appCode);
+  if (!takesNoSchool && !groupId && persons.some((p) => p.group_kind !== NO_SCHOOL)) persons = persons.filter((p) => p.group_kind !== NO_SCHOOL);
   // Archived school (Leroy, Dec 11 2026): its people have nothing to sign in to,
   // unless they are also in another school.
   if (!persons.length || (groupId && !persons.some((p) => p.group_id === groupId))) {
@@ -53,7 +58,10 @@ export async function contextFor(db, { account, appCode, groupId }) {
   // school agreement; only apps that take pupils who signed up alone.
   const home = person.group_kind === "home";
   if (home && !(await homeAppAllowed(db, appCode))) throw refuse(fail(403, "app_not_for_self_signup", "This app doesn't take pupils who signed up on their own"));
-  const dataState = home ? { state: "home" } : await agreementState(db, groupId);
+  // Classes without a school (src/noschool.js): the teacher accepted the class agreement instead.
+  const noSchool = person.group_kind === NO_SCHOOL;
+  if (noSchool && !takesNoSchool) throw refuse(fail(403, "app_not_for_no_school", "This app doesn't take classes without a school"));
+  const dataState = home ? { state: "home" } : noSchool ? { state: NO_SCHOOL } : await agreementState(db, groupId);
   if (dataState.state === "expired") throw refuse(fail(403, "school_data_expired", "This school's data agreement ended over a year ago"));
   const staff = (await db.query(
     `select 1 from membership where person_id = $1 and status = 'active' and role <> 'pupil'
@@ -66,7 +74,7 @@ export async function contextFor(db, { account, appCode, groupId }) {
   if (!staff && await parentAccessBlocked(db, person.id)) throw refuse(fail(403, "parent_access_off", "Your child's school has switched parent access off"));
   // Only apps the school has switched on (Leroy, Dec 5 2026). The app code is
   // in the message so a refusal says which app UMS took the client to be.
-  if (!home && !(await appEnabledFor(db, person.id, appCode))) {
+  if (!home && !noSchool && !(await appEnabledFor(db, person.id, appCode))) {
     throw refuse(fail(403, "app_not_enabled", `Your school has not switched this app (${appCode}) on`, { app: appCode }));
   }
   return { person, groupId, dataState };

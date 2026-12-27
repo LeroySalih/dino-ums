@@ -1,0 +1,1 @@
+A teacher without a school can make a class of made-up names and PINs, and print it. Starts off: switch it on at Site admin > Installation and tick each app that takes it.

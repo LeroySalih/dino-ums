@@ -13,7 +13,8 @@
 //
 // Shown on the Retention page but run elsewhere: agreement records 6 years after
 // they end (src/records.js, GDPR day 6) and home accounts 90 days after their plan
-// lapses (src/homeaccounts.js, UMS_HOME_LAPSE_JOBS, GDPR day 7).
+// lapses (src/homeaccounts.js, UMS_HOME_LAPSE_JOBS, GDPR day 7), and classes
+// without a school 90 days after their last use (src/noschool.js).
 //
 // UMS_RETENTION_JOBS=preview (the default) only works out what is due and
 // records the counts (table retention_run); nothing is deleted, flagged or
@@ -27,6 +28,7 @@ import { deleteGroupsAndAccounts } from "./cleanup.js";
 import { planRetention } from "./retention.js";
 import { RECORD_TABLES, RECORD_YEARS } from "./records.js";
 import { planHomeLapses } from "./homeaccounts.js";
+import { UNUSED_DAYS, unusedClasses } from "./noschool.js";
 import { send as sendMail } from "./mailer.js";
 
 const R = () => config.retention;
@@ -103,6 +105,8 @@ export async function planJobs(db, now = new Date()) {
       { key: "home_data", label: "Home accounts after their plan lapses", rule: "90 days, after a reminder",
         due: (await planHomeLapses(db, now)).filter((h) => h.due !== "wait").length,
         note: `Run by the home accounts sweep (UMS_HOME_LAPSE_JOBS=${config.homeLapseJobs ?? "preview"}).` },
+      { key: "no_school_classes", label: "Classes without a school, with their pupils", rule: `${UNUSED_DAYS} days after the class was last used`,
+        due: await unusedClasses(db, now), note: "Always on (src/noschool.js)." },
     ],
     _cut: cut, _leavers: leavers, _toFlag: toFlag, _inactiveDue: inactiveDue,
   };
@@ -257,6 +261,17 @@ async function tellSchoolAdmins(db, accountIds, deleteAfter, mail) {
           + `Sign in here: ${config.publicUrl}/account\n\nWe sent this email because it is about your account.\n` }).catch(() => false)) || sent;
     }
     if (sent) told++;
+  }
+  // A teacher with classes and no school (src/noschool.js) is told themselves. Their pupils have no email.
+  const teachers = (await db.query(
+    `select distinct a.email::text as email from person p join "group" g on g.id = p.group_id and g.kind = 'no_school'
+       join membership m on m.person_id = p.id and m.role = 'teacher' join account a on a.id = p.account_id
+      where a.id = any($1::uuid[]) and a.email is not null and a.status = 'active'`, [accountIds])).rows;
+  for (const { email } of teachers) {
+    if (await mail({ to: email, subject: "Your mr-salih.org account will be deleted unless you use it",
+      text: `You have not signed in to your mr-salih.org account for ${R().inactiveMonths / 12} years.\n\n`
+        + `Under our data rules, we will delete the account and any classes you made on ${date}, unless you sign in before then.\n\n`
+        + `Sign in here: ${config.publicUrl}/account/classes\n\nThis is a service email about your account.\n` }).catch(() => false)) told++;
   }
   return told;
 }

@@ -6,13 +6,15 @@
 //
 // with an app token: a Keycloak client-credentials token for the app's own
 // client (service account on). The rows come from triggers (migration 036) and
-// hold ids only: person_id, group_id, school_id, role, change and reason.
+// hold ids only: person_id, group_id, school_id, role, class_id, change and reason.
 //
 //   archived  the person can no longer use the app at that school (left it, the
 //             school was archived, or their login was switched off): archive
 //             your copy; keep their work only as long as the school asks.
 //   restored  back again: un-archive.
 //   removed   the person is deleted from UMS: delete everything you hold about them.
+//             class_id is set when they went with their whole class (src/noschool.js):
+//             delete what you hold for the class too.
 //
 // An app sees only rows for people whose school had the app switched on, or
 // whose login used the app.
@@ -34,7 +36,7 @@ export async function appChanges(db, appCode, { after = 0, since = null, limit =
     if (Number.isNaN(from.getTime())) throw fail(400, "bad_request", "since must be a date and time, e.g. 2026-12-20T00:00:00Z");
   }
   const rows = (await db.query(
-    `select id, occurred_at, person_id, group_id, school_id, role, change, reason from account_change
+    `select id, occurred_at, person_id, group_id, school_id, role, class_id, change, reason from account_change
       where $1 = any(apps) and id > $2 and ($3::timestamptz is null or occurred_at >= $3)
       order by id limit $4`, [appCode, a, from, lim + 1])).rows;
   const more = rows.length > lim;

@@ -122,6 +122,11 @@ const PARENT_TEXT = {
     no: "No parent or carer can see your progress now. If your school links one, we will tell you here first." },
 };
 
+// A pupil in a class without a school (src/noschool.js). Always the KS2 notice:
+// nobody knows their age, so each one counts as a young child (rule 25).
+const NO_SCHOOL_TEXT = "Your teacher made this account for you, with a made-up name. Your teacher can see your work. No parent or carer can see it here. "
+  + "Work in this class is deleted 90 days after the class was last used.";
+
 /**
  * The notice a signed-in account should see, or { applies: false } for anyone
  * who is not a pupil. needs_showing is true until the pupil has seen this
@@ -133,8 +138,9 @@ export async function pupilNoticeStatus(db, accountId) {
   const r = (await db.query(
     `select max(m.year_group)::int as year_group,
             max(c.year_group)::int as class_year,
-            bool_or(g.id is not null) as parent
-       from person p
+            bool_or(g.id is not null) as parent,
+            bool_or(gr.kind = 'no_school') as no_school
+       from person p join "group" gr on gr.id = p.group_id
        join membership m on m.person_id = p.id and m.role = 'pupil' and m.status in ('active','pending')
        left join class_member cm on cm.person_id = p.id and cm.role = 'pupil' and cm.status = 'active'
        left join class c on c.id = cm.class_id
@@ -147,7 +153,7 @@ export async function pupilNoticeStatus(db, accountId) {
   // under-13s a parent set up at home (the parent sees their progress).
   const acc = (await db.query(`select self_signed_up_at is not null as self, home_parent_account_id is not null as home_child from account where id = $1`, [accountId])).rows[0];
   if (!isSchoolPupil && !acc?.self && !acc?.home_child) return { applies: false };
-  const ks = isSchoolPupil ? keyStageFor(r.year_group ?? r.class_year ?? null) : acc.home_child ? "ks2" : "ks3-5";
+  const ks = r.no_school ? "ks2" : isSchoolPupil ? keyStageFor(r.year_group ?? r.class_year ?? null) : acc.home_child ? "ks2" : "ks3-5";
   const progress = Boolean(r.parent) || Boolean(acc?.home_child);
   const details = (await db.query(
     `select 1 from person p
@@ -166,7 +172,7 @@ export async function pupilNoticeStatus(db, accountId) {
   return {
     applies: true, key_stage: ks, version, title: n.title,
     url: noticeUrl(ks), sheet_url: `${noticeUrl(ks)}/sheet`,
-    parent_can_see: parentCanSee, parent_text: PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"],
+    parent_can_see: parentCanSee, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"],
     needs_showing: !seen, seen_at: seen?.seen_at ?? null,
   };
 }

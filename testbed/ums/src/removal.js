@@ -6,7 +6,7 @@
 // What goes: the person, their memberships, class places, group roles,
 // guardian links, invitations for them and their activity events. Their
 // group goes too, but only a solo teacher's or personal group that nobody
-// else is in. Their login (account + Keycloak user) goes only when that
+// else is in, or a teacher's own classes without a school (with their pupils). Their login (account + Keycloak user) goes only when that
 // account has no other person; otherwise it is left exactly as it is, so a
 // login shared with another group (e.g. Leroy's main person) keeps working.
 //
@@ -17,6 +17,8 @@
 // It refuses, with reasons ("blockers"), when removal could lose something
 // that matters: billing history or licences on the group, a group left with
 // people but no owner, a platform admin's login, or the caller's own login.
+
+import { deleteTeachersClasses } from "./noschool.js";
 
 const fail = (status, code, message, extra = {}) => Object.assign(new Error(message), { status, code, ...extra });
 const count = async (db, sql, params) => (await db.query(sql, params)).rows[0].n;
@@ -36,7 +38,9 @@ export async function planRemoval(db, personId, { adminAccountId } = {}) {
   const otherPeopleInGroup = await count(db, `select count(*)::int n from person where group_id = $1 and id <> $2`, [p.group_id, p.id]);
   const groupRoles = (await db.query(`select role from group_role where person_id = $1 order by role`, [p.id])).rows.map((r) => r.role);
 
-  const deleteGroup = ["solo_teacher", "personal"].includes(p.group_kind) && otherPeopleInGroup === 0;
+  // A teacher without a school (src/noschool.js) takes their classes and pupils with them.
+  const ownClasses = p.group_kind === "no_school" && (await count(db, `select count(*)::int n from membership where person_id = $1 and role = 'teacher'`, [p.id])) > 0;
+  const deleteGroup = ownClasses || (["solo_teacher", "personal"].includes(p.group_kind) && otherPeopleInGroup === 0);
   const deleteAccount = otherPeopleInAccount === 0;
 
   if (adminAccountId && p.account_id === adminAccountId) {
@@ -108,6 +112,7 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin, 
   const gid = plan.group.id;
   const aid = plan.account.id;
   const q = (sql, params) => db.query(sql, params);
+  const pupilSubs = plan.group.kind === "no_school" && plan.group.action === "delete" ? await deleteTeachersClasses(db, pid) : [];
   // Why, for the apps' feed of removed people (migration 036's trigger reads it).
   await q(`select set_config('ums.removal_reason', $1, true)`, [reason]);
 
@@ -162,6 +167,7 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin, 
     await q(`delete from account where id = $1`, [aid]);
     await deleteLogin(plan._keycloakSub);
   }
+  if (deleteLogin) for (const sub of pupilSubs) await deleteLogin(sub);
 
   const { _keycloakSub, ...shown } = plan;
   return { ...shown, removed: true };

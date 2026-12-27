@@ -97,6 +97,7 @@ export async function selfExport(db, accountId) {
     pupil_details: await ownDetails(db, accountId),
     pupil_details_note: "Only the details your school lets pupils see are here. Your school may keep others. Ask your school for a full copy.",
     legal_acceptances: await rows(db, `select document, version, accepted_at from legal_acceptance where account_id = $1 order by accepted_at`, [accountId]),
+    class_agreements: await rows(db, `select signer_name, version, accepted_at from class_agreement where account_id = $1 order by accepted_at`, [accountId]),
     pupil_notices_seen: await rows(db, `select key_stage, version, parent_can_see, seen_at from pupil_notice_seen where account_id = $1 order by seen_at`, [accountId]),
     // A self-signed-up pupil's optional school (GDPR rule 18).
     school_pick: (await rows(db, `select d.name, d.town, p.picked_at from school_pick p join school_directory d on d.id = p.directory_id where p.account_id = $1`, [accountId]))[0] ?? null,
