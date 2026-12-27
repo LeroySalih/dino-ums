@@ -23,8 +23,13 @@ export function safeNext(p) {
  *   - the admin of exactly one school lands on that school's page;
  *   - everyone else (and admins of several schools) on /account, which lists them.
  */
-export function landingAfterSignIn(nextPath, { isPlatformAdmin = false, adminSchoolIds = [], hasNotices = false } = {}) {
+export function landingAfterSignIn(nextPath, { isPlatformAdmin = false, adminSchoolIds = [], hasNotices = false, termsDue = false } = {}) {
   const next = safeNext(nextPath);
+  // A parent, or a pupil on their own, agrees to a new version of the Terms
+  // first, then carries on. Closing the account needs no agreement.
+  if (termsDue && !/^\/account\/(terms|close)\b/.test(next)) {
+    return `/account/terms?next=${encodeURIComponent(landingAfterSignIn(nextPath, { isPlatformAdmin, adminSchoolIds, hasNotices }))}`;
+  }
   if (next !== "/account" || hasNotices) return next;
   if (isPlatformAdmin) return "/admin";
   if (adminSchoolIds.length === 1) return `/school/${adminSchoolIds[0]}`;

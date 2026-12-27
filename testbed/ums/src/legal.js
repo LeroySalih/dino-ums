@@ -11,7 +11,8 @@
 //   effective: "[date to be set]"
 //   ---
 // Change the version whenever the meaning changes: accounts that accepted an
-// older version then show needs_acceptance in GET /v1/me.
+// older version then show needs_acceptance in GET /v1/me. Parents and pupils
+// who signed up alone are asked at their next sign-in (/account/terms).
 import express from "express";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -146,6 +147,23 @@ export async function recordAcceptance(db, { accountId, versions, via = "ums", c
   return rows;
 }
 
+/**
+ * Someone who agreed to the documents for themselves, not through a school: a
+ * parent (their own sign-up, or linked to a child), or a pupil who signed up
+ * alone. Never a child a parent set up: the parent agreed for them.
+ */
+export async function isHomeUser(db, accountId) {
+  return (await db.query(
+    `select 1 from account a where a.id = $1 and a.home_parent_account_id is null
+        and (a.self_signed_up_at is not null or a.parent_signed_up_at is not null
+          or exists (select 1 from person p join guardianship g on g.guardian_person_id = p.id and g.status = 'active' where p.account_id = a.id))`, [accountId])).rowCount > 0;
+}
+
+/** Must a parent or a self-signed-up pupil agree to a new version first (/account/terms)? */
+export async function homeTermsDue(db, accountId) {
+  return (await isHomeUser(db, accountId)) && (await acceptanceStatus(db, accountId)).needs_acceptance;
+}
+
 /** What an account accepted last, against the current versions. */
 export async function acceptanceStatus(db, accountId) {
   const last = (await db.query(
@@ -158,12 +176,18 @@ export async function acceptanceStatus(db, accountId) {
     accepted_at: byDoc[d]?.accepted_at ?? null,
     url: `${config.publicUrl}/legal/${d}`,
   }]));
-  // Only teachers and school staff accept the documents; pupils do not.
+  // School staff and people at home accept the documents; school pupils and
+  // children a parent set up do not.
   const staff = (await db.query(
     `select 1 from person p join membership m on m.person_id = p.id
       where p.account_id = $1 and m.role <> 'pupil' and m.status in ('active','pending','invited') limit 1`, [accountId])).rowCount > 0;
-  const outdated = DOCS.some((d) => docs[d].accepted_version !== docs[d].current_version);
-  return { ...docs, applies: staff, needs_acceptance: staff && outdated };
+  const applies = staff || (await isHomeUser(db, accountId));
+  // Any row with the current version counts, also when a different one was accepted later.
+  const current = (await db.query(
+    `select count(*)::int as n from legal_acceptance where account_id = $1
+        and ((document = 'terms' and version = $2) or (document = 'privacy' and version = $3))`,
+    [accountId, docs.terms.current_version, docs.privacy.current_version])).rows[0].n;
+  return { ...docs, applies, needs_acceptance: applies && current < DOCS.length, accept_url: `${config.publicUrl}/account/terms` };
 }
 
 /** The tick box that teacher and school forms show. Its value carries the versions shown. */

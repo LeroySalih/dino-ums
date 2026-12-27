@@ -90,9 +90,9 @@ older from **Year 9** (their year group, else their class's; unknown = no), a
   (`confirmed_via 'home_account'`), plus a `parent_acceptance` record
   (`confirmed_via 'home_account'`, locked like the others). The parent is emailed
   each time. (`home_settings` is no longer used: all off for everyone.) So one parent account holds several children, each separate.
-- **Paddle, parent only.** `/account/children/<group>` has "Buy a plan", which
-  opens the usual Paddle checkout for that home group. The child's account can
-  never start a payment (`billingCapacity` and `refusePupils`). Home groups can
+- **Nothing to buy in UMS** (Leroy, Dec 27 2026): home accounts are free, and prices come later, app by
+  app, so `/account/children/<group>` has no "Buy a plan" any more. `POST /v1/groups/{id}/checkout` is
+  unchanged for apps. The child's account can never start a payment (`billingCapacity` and `refusePupils`). Home groups can
   buy only where `UMS_PARENT_HOME_ACCOUNTS` is on.
 - **The parent ends their permission** (`/account/children/<group>/end`): the
   child's sign-in stops at once, the agreement record is ended, a paid plan is

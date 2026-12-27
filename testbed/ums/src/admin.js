@@ -20,6 +20,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { config } from "./config.js";
 import { pool, query } from "./db.js";
 import { audit, renamePerson, resetPin } from "./people.js";
+import { setLoginStatus } from "./closeaccount.js";
 import * as keycloak from "./keycloak.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { rightsSummary, sendDataLink } from "./rights.js";
@@ -1073,7 +1074,7 @@ admin.post("/accounts/:id/status", route("admin.account.change", async (db, req,
   if (acc.id === req.adminAccountId) throw fail(409, "self", "You cannot change your own account here");
   Object.assign(a, { targetType: "account", targetId: id, before: { status: acc.status }, after: { status } });
   if (!["active", "suspended"].includes(acc.status)) throw fail(409, "bad_state", `Account is ${acc.status}`);
-  await db.query(`update account set status = $2 where id = $1`, [id, status]);
+  await setLoginStatus(db, id, status);
   await keycloak.setEnabled(acc.keycloak_sub, status === "active");
   return { account: { id, status } };
 }));
