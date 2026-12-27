@@ -99,9 +99,9 @@ export function sideMenu(menu, { path, sub = null, subLabel = "Sections", subTit
  * A signed-in page in the admin frame. `menu` comes from menuFor(); without it
  * (a refusal before the account is known) the menu shows only "Me".
  */
-export function adminShell(res, { title, body, menu = null, path = "", sub = null, subLabel, subTitle, status = 200 }) {
+export function adminShell(res, { title, body, menu = null, path = "", sub = null, subLabel, subTitle, status = 200, formTo = null }) {
   const scripts = pageScripts(body);
-  pageHeaders(res, { status, signedIn: true }).send(`<!doctype html>
+  pageHeaders(res, { status, signedIn: true, formTo }).send(`<!doctype html>
 <html class="dino" lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · mr-salih.org</title>
 <meta name="robots" content="noindex, nofollow">

@@ -1310,7 +1310,7 @@ ${facts([["Installation", esc(inst.name === "uk" ? "United Kingdom (uk)" : inst.
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Switch</th><th scope="col">Here</th><th scope="col">GDPR rule</th><th scope="col">Setting</th></tr></thead><tbody>
 ${describe(inst).map(([label, value, keys, rule]) => `<tr><td>${esc(label)}</td><td>${esc(value)}</td><td>${esc(rule)}</td><td><code>${esc(keys)}</code></td></tr>`).join("")}
 </tbody></table></div>
-<p class="lg-small">Parent home accounts are a switch only for now: that part of UMS is still to be built. Pupil self sign-up (<code>/signup/self</code>) and the school pick-list work where switched on; apps take self-signed-up pupils only once ticked on the <a href="/admin/apps">Apps</a> page.</p>
+<p class="lg-small">Pupil self sign-up and parent home accounts open the sign-up wizard at <code>/signup</code>; apps take home accounts only once ticked on the <a href="/admin/apps">Apps</a> page.</p>
 ${report ? `<h2 id="school-picks">Schools chosen by pupils who signed up alone</h2>
 <p>Only counts, and only for schools that ${report.min} or more pupils chose (GDPR rule 18). Nothing here says who chose them. We contact the school, never the pupils.</p>
 ${report.schools.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">School</th><th scope="col">Town</th><th scope="col">List id</th><th scope="col">Pupils</th></tr></thead><tbody>

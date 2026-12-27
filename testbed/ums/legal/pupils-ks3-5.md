@@ -1,7 +1,7 @@
 ---
 title: How we look after your data
 audience: Pupils in Key Stages 3 to 5 (Years 7 to 13)
-version: 2026-12-22-draft
+version: 2026-12-27-draft
 effective: "[date to be set]"
 ---
 ## Who we are {icon=hello}
@@ -29,6 +29,16 @@ We never ask for your date of birth, your home address or your location.
 
 We do not use your data to build a profile of you, to guess things about you, or for advertising.
 
+We only email you about your account. We email you:
+
+- To set it up, or to help you choose a new password.
+- To warn you about a security problem.
+- Before we delete an account that has not been used.
+- When something important changes in this notice or in our terms.
+- To answer something you asked us.
+
+We never email you adverts, or reminders to come back.
+
 ## Who can see it {icon=eyes}
 
 - **You.**
@@ -43,7 +53,7 @@ We never sell your data and never share it for anyone else's purposes. There are
 <!-- if selfSignup -->
 ## If you signed up on your own {icon=school}
 
-If you are 13 or over and made an account yourself, it is not linked to a school, so it holds no school or class data. You are in charge of your own account.
+If you are 13 or over and made an account yourself, it is not linked to a school, so it holds no school or class data. You are in charge of your own account. We keep your username, your email address, your password and your work. We asked your age once, to check that you can have your own account. We did not keep your answer.
 
 <!-- end -->
 <!-- if schoolPickList -->

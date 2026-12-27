@@ -8,12 +8,14 @@
 //     (src/parents.js, /account/link-child), one code per child; and
 //   - where this installation has parent home accounts on
 //     (UMS_PARENT_HOME_ACCOUNTS), set up a home account for a child under 13
-//     (/account/children/new). Each child gets their own 'home' group: the
+//     (the last steps of the sign-up wizard, src/wizard.js). Each child gets their own 'home' group: the
 //     child is one person in it (capacity home_pupil, like a pupil who signed
 //     up alone), the parent another with the group's owner and billing roles
 //     and a guardian link, and the parent's acceptance is recorded for that
 //     child (parent_acceptance, confirmed_via 'home_account'). So each child
-//     has their own guardian link, settings and agreement record.
+//     has their own guardian link and agreement record. The parent gets an email
+//     each time, and can end their permission: the child's sign-in stops at once
+//     and the data goes 90 days later (endHomeChild, runEndedHomes).
 // Anything paid for a home account is bought by the parent through Paddle
 // (src/billing.js; the child's account can never start a payment).
 // Home data is deleted 90 days after a paid subscription lapses, after a
@@ -27,7 +29,9 @@ import { currentVersions, recordAcceptance } from "./legal.js";
 import { RELATIONSHIPS, isPupilAccount } from "./parents.js";
 import { deleteGroupsAndAccounts } from "./cleanup.js";
 import { send } from "./mailer.js";
-import { USERNAME, grantAppAccess, loginFree } from "./signup.js";
+import { grantAppAccess, loginFree } from "./signup.js";
+import { passwordProblem, usernameProblem } from "./selfsignup.js";
+import { paddleApi } from "./paddle.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -50,48 +54,60 @@ export async function verifiedParent(db, account) {
   return { ok: true };
 }
 
-/** The problem with the "set up my child" form, or null. */
-export function checkChildForm({ given, login, password, password2, relationship, responsibility }) {
-  if (given && given.trim().length > 60) return "That first name is too long.";
-  if (!USERNAME.test(login)) return "Usernames are 3 to 30 letters, numbers, - or _ (no spaces, no email).";
-  if (String(password ?? "").length < 8) return "The password needs at least 8 characters.";
-  if (password !== password2) return "The two passwords are different.";
-  if (password.toLowerCase() === login) return "The password can't be the username.";
+/** The problem with a child's account before it is made, or null. */
+export function checkChildForm({ login, password, relationship, responsibility }) {
+  const typed = usernameProblem(login) ?? passwordProblem(password, { login });
+  if (typed) return typed;
   if (!RELATIONSHIPS.includes(String(relationship ?? ""))) return "Choose how you are related to the child.";
   if (responsibility !== true && responsibility !== "yes") return "Tick the box to confirm you have parental responsibility for the child.";
   return null;
 }
 
 /**
- * A verified parent sets up a home account for their child. `versions` are the
- * Terms and Privacy versions the parent ticked (today's). Returns ids.
+ * The email a parent gets each time a child's account is made with their
+ * permission (rule 10), so nobody makes one in their name without them
+ * knowing. No username or name in it.
  */
-export async function createHomeChild({ parent, given = null, login, password, relationship, responsibility, versions, ip = null, appCode = null, kc = kcClient }) {
+function childMadeText(groupId) {
+  return `An account for your child was made on mr-salih.org from your parent account.\n\n`
+    + `You can see your child's progress. We tell your child that.\n\n`
+    + `To choose a new password for your child, or to end your permission, sign in here: ${config.publicUrl}/account/children/${groupId}\n`
+    + `If you end your permission, your child's sign-in stops at once and we delete their data ${HOME_END_DAYS} days later.\n\n`
+    + `If you did not do this, end the permission on that page, choose a new password for your own account, and tell us at privacy@mr-salih.org.\n\n`
+    + `This is a service email about your account.\n`;
+}
+
+/**
+ * A verified parent sets up a home account for their child. `versions` are the
+ * Terms and Privacy versions the parent ticked (today's). The parent gets an
+ * email about it (`emailed` says if it went). Returns ids.
+ */
+export async function createHomeChild({ parent, login, password, relationship, responsibility, versions, ip = null, appCode = null, kc = kcClient, sendMail = send }) {
   const inst = installation();
   if (!inst.parentHomeAccounts) throw fail(404, "parent_home_accounts_off", "Parents can't set up home accounts here");
   const v = await verifiedParent(pool, parent);
   if (!v.ok) throw fail(403, v.reason, v.reason === "email_not_verified"
     ? "Only a parent account with a verified email address can set up a child's account"
     : "Pupil accounts can't set up an account for a child. A parent signs in with their own account");
-  const problem = checkChildForm({ given, login, password, password2: password, relationship, responsibility });
+  const problem = checkChildForm({ login, password, relationship, responsibility });
   if (problem) throw fail(400, "bad_request", problem);
   const now = currentVersions();
   if (!versions || versions.terms !== now.terms || versions.privacy !== now.privacy) throw fail(409, "accept_current_terms", "Accept the current Terms and Privacy Statement");
   if (!(await loginFree(pool, login, kc))) throw fail(409, "login_taken", "That username is already used. Pick another.");
-  const childName = String(given ?? "").trim() || null;
-  const kcId = await kc.createUser({ username: login, firstName: childName ?? undefined, password: { value: password } });
+  const kcId = await kc.createUser({ username: login, password: { value: password } });
+  let made;
   try {
-    return await tx(async (db) => {
+    made = await tx(async (db) => {
       const child = (await db.query(
-        `insert into account (keycloak_sub, username, display_name, country_code, home_parent_account_id) values ($1,$2,$3,$4,$5) returning *`,
-        [kcId, login, childName, inst.dataRegion, parent.id])).rows[0];
+        `insert into account (keycloak_sub, username, country_code, home_parent_account_id) values ($1,$2,$3,$4) returning *`,
+        [kcId, login, inst.dataRegion, parent.id])).rows[0];
       const group = (await db.query(
         `insert into "group" (kind, name, country_code, created_by_account) values ('home', 'Home', $1, $2) returning id`,
         [inst.dataRegion, parent.id])).rows[0];
       await db.query(`insert into subscription (group_id, plan_code, status, created_by, source)
                       select $1, code, 'active', $2, 'default' from plan where is_default and active limit 1`, [group.id, parent.id]);
-      const childPerson = (await db.query(`insert into person (account_id, group_id, given_name) values ($1,$2,$3) returning id`,
-        [child.id, group.id, childName])).rows[0];
+      const childPerson = (await db.query(`insert into person (account_id, group_id) values ($1,$2) returning id`,
+        [child.id, group.id])).rows[0];
       const [first, ...rest] = String(parent.display_name ?? "").split(" ");
       const parentPerson = await ensurePerson(db, { accountId: parent.id, groupId: group.id, given: first || null, family: rest.join(" ") || null });
       for (const role of ["owner", "billing"]) await db.query(`insert into group_role (person_id, role) values ($1,$2)`, [parentPerson.id, role]);
@@ -104,11 +120,10 @@ export async function createHomeChild({ parent, given = null, login, password, r
          values ($1,$2,$3,$4,$5,$6,$7,$8,true,'home_account',$9,$10) returning id`,
         [parent.id, parentPerson.id, childPerson.id, group.id, g.id, relationship, versions.terms, versions.privacy, appCode ?? "ums", ip])).rows[0];
       await recordAcceptance(db, { accountId: parent.id, versions, via: appCode ?? "ums", context: "home_child", ip });
-      await db.query(`insert into home_settings (group_id, updated_by) values ($1,$2)`, [group.id, parent.id]);
       if (appCode) await grantAppAccess(db, child.id, appCode, "signup");
       await audit(db, { actorAccount: parent.id, actorPerson: parentPerson.id, capacity: "guardian", via: appCode ?? "ums", groupId: group.id,
         action: "signup.home_child", targetType: "account", targetId: child.id,
-        after: { guardianship: g.id, acceptance: rec.id, relationship, name_given: Boolean(childName) } });
+        after: { guardianship: g.id, acceptance: rec.id, relationship } });
       return { account_id: child.id, group_id: group.id, person_id: childPerson.id, guardian_person_id: parentPerson.id,
         guardianship_id: g.id, acceptance_id: rec.id, login };
     });
@@ -116,12 +131,15 @@ export async function createHomeChild({ parent, given = null, login, password, r
     await kc.deleteUser(kcId).catch(() => {});
     throw e;
   }
+  const emailed = await Promise.resolve(sendMail({ to: parent.email, subject: "An account for your child was made", text: childMadeText(made.group_id) }))
+    .catch((e) => { console.error("[home] email to parent:", e.message); return false; });
+  return { ...made, emailed: emailed !== false };
 }
 
 /** The home accounts this parent set up, one per child, with plan and settings. */
 export async function homeChildren(db, parentAccountId) {
   return (await db.query(
-    `select g.id as group_id, ca.username, ca.id as account_id, cp.given_name, gs.relationship, gs.linked_at,
+    `select g.id as group_id, ca.username, ca.id as account_id, gs.relationship, gs.linked_at,
             (select s.plan_code from subscription s where s.group_id = g.id and s.status = 'active' order by (s.scope = '*') desc, s.starts_at desc limit 1) as plan_code,
             (select s.source = 'paddle' from subscription s where s.group_id = g.id and s.status = 'active' and s.source = 'paddle' limit 1) as paid,
             g.delete_after
@@ -133,44 +151,98 @@ export async function homeChildren(db, parentAccountId) {
       order by gs.linked_at`, [parentAccountId])).rows;
 }
 
-// --- home settings (rule 5) -------------------------------------------------------
-
-export const HOME_SETTINGS = [
-  { key: "leaderboards", label: "Leaderboards", help: "Apps may show this account's name or scores on a leaderboard." },
-  { key: "rankings", label: "Rankings", help: "Apps may show where this account ranks against others." },
-  { key: "sharing", label: "Showing work to others", help: "Apps may show this account's work to other people." },
-];
+// --- no settings (rule 5) -------------------------------------------------------------
 
 /**
- * Who may change a home group's settings: the parent who set the child up, or
- * the pupil who signed up alone (their own). Returns the capacity or null.
+ * A home account has no leaderboards, rankings or sharing, and nobody can
+ * switch them on (rule 5; the settings went on Dec 27 2026). Apps still read
+ * the answer in GET /v1/me/school-settings.
  */
-export async function homeSettingsCapacity(db, accountId, groupId) {
-  const r = (await db.query(
-    `select g.kind, exists (select 1 from person p join group_role r on r.person_id = p.id and r.role = 'owner' where p.group_id = g.id and p.account_id = $1) as parent,
-            exists (select 1 from person p join account a on a.id = p.account_id where p.group_id = g.id and p.account_id = $1 and a.self_signed_up_at is not null) as self
-       from "group" g where g.id = $2`, [accountId, groupId])).rows[0];
-  if (!r || r.kind !== "home") return null;
-  return r.parent ? "guardian" : r.self ? "self" : null;
+export const HOME_PRIVACY = Object.freeze({ leaderboards: false, rankings: false, sharing: false });
+
+// --- the parent ends their permission (rule 10) ----------------------------------------
+
+/** Everything about the child goes this many days after the parent ends their permission. */
+export const HOME_END_DAYS = 90;
+
+/** Home accounts this parent ended that are not deleted yet. */
+export async function endedHomeChildren(db, parentAccountId) {
+  return (await db.query(
+    `select g.id as group_id, ca.username, ca.id as account_id, g.home_ended_at, g.delete_after
+       from "group" g join person cp on cp.group_id = g.id
+       join account ca on ca.id = cp.account_id and ca.home_parent_account_id = $1
+      where g.kind = 'home' and g.home_ended_at is not null order by g.home_ended_at`, [parentAccountId])).rows;
 }
 
-/** A home group's settings: all off unless the parent (or the pupil who signed up alone) turned them on. */
-export async function homeSettings(db, groupId) {
-  const r = (await db.query(`select leaderboards, rankings, sharing from home_settings where group_id = $1`, [groupId])).rows[0];
-  return { leaderboards: Boolean(r?.leaderboards), rankings: Boolean(r?.rankings), sharing: Boolean(r?.sharing) };
+/**
+ * The parent who set up a child's home account ends their permission: the
+ * child can't sign in from now on, here or in any app, the parent's agreement
+ * record ends, and the data is deleted HOME_END_DAYS later. A paid plan is
+ * cancelled at once; if Paddle can't be reached the permission still ends, and
+ * `plan` says "not_cancelled" so the page can tell the parent.
+ */
+export async function endHomeChild({ parentAccountId, groupId, ip = null, now = new Date(), kc = kcClient, sendMail = send,
+  cancelPlan = (id) => paddleApi("POST", `/subscriptions/${id}/cancel`, { effective_from: "immediately" }) }) {
+  const r = await tx(async (db) => {
+    const c = (await db.query(
+      `select g.id as group_id, ca.id as account_id, ca.keycloak_sub, pa.email::text as parent_email, pp.id as parent_person_id, cp.id as child_person_id
+         from "group" g join person cp on cp.group_id = g.id
+         join account ca on ca.id = cp.account_id and ca.home_parent_account_id = $1
+         join account pa on pa.id = $1 join person pp on pp.group_id = g.id and pp.account_id = pa.id
+        where g.id = $2 and g.kind = 'home' and g.status = 'active' for update of g, ca`, [parentAccountId, groupId])).rows[0];
+    if (!c) throw fail(404, "not_found", "No such home account");
+    const deleteAfter = new Date(now.getTime() + HOME_END_DAYS * 86_400_000);
+    await db.query(`update "group" set status = 'cancelled', cancelled_at = $2, home_ended_at = $2, delete_after = $3 where id = $1`, [c.group_id, now, deleteAfter]);
+    await db.query(`update account set status = 'suspended' where id = $1`, [c.account_id]);
+    await db.query(`delete from web_session where account_id = $1`, [c.account_id]);
+    await db.query(`update guardianship set status = 'revoked' where pupil_person_id = $1 and status <> 'revoked'`, [c.child_person_id]);
+    const paid = (await db.query(`select paddle_subscription_id as id from subscription where group_id = $1 and source = 'paddle' and status = 'active' and paddle_subscription_id is not null`, [c.group_id])).rows;
+    await audit(db, { actorAccount: parentAccountId, actorPerson: c.parent_person_id, capacity: "guardian", via: "ums", groupId: c.group_id, ip,
+      action: "home.end_permission", targetType: "account", targetId: c.account_id, after: { delete_after: deleteAfter.toISOString() } });
+    // Last, so that if Keycloak can't be reached nothing is half done and the parent sees an error.
+    await kc.setEnabled(c.keycloak_sub, false);
+    await kc.endUserSessions(c.keycloak_sub);
+    return { ...c, deleteAfter, paid: paid.map((x) => x.id) };
+  });
+  let plan = r.paid.length ? "cancelled" : "none";
+  for (const id of r.paid) {
+    try { await cancelPlan(id); } catch (e) { plan = "not_cancelled"; console.error(`[home] cancel plan for group ${r.group_id}:`, e.message); }
+  }
+  await Promise.resolve(sendMail({ to: r.parent_email, subject: "You ended your permission for your child's account",
+    text: `You ended your permission for a home account you set up for your child on mr-salih.org. Your child can't sign in to it any more.\n\n`
+      + `We delete the account and its data on ${r.deleteAfter.toISOString().slice(0, 10)}. Until then you can download the data: ${config.publicUrl}/account\n\n`
+      + `If you did not do this, tell us at privacy@mr-salih.org.\n\nThis is a service email about your account.\n` }))
+    .catch((e) => console.error("[home] email to parent:", e.message));
+  return { group_id: r.group_id, account_id: r.account_id, delete_after: r.deleteAfter, plan };
 }
 
-export async function setHomeSettings(db, { accountId, groupId, values, via = "ums" }) {
-  const capacity = await homeSettingsCapacity(db, accountId, groupId);
-  if (!capacity) throw fail(403, "forbidden", "Only the parent, or the pupil who made this account, can change its settings");
-  const before = await homeSettings(db, groupId);
-  const after = Object.fromEntries(HOME_SETTINGS.map((s) => [s.key, values?.[s.key] === true]));
-  await db.query(
-    `insert into home_settings (group_id, leaderboards, rankings, sharing, updated_at, updated_by) values ($1,$2,$3,$4, now(), $5)
-     on conflict (group_id) do update set leaderboards = $2, rankings = $3, sharing = $4, updated_at = now(), updated_by = $5`,
-    [groupId, after.leaderboards, after.rankings, after.sharing, accountId]);
-  await audit(db, { actorAccount: accountId, capacity, via, groupId, action: "home.settings", targetType: "group", targetId: groupId, before, after });
-  return after;
+/**
+ * Deletes home accounts whose parent ended their permission HOME_END_DAYS ago.
+ * Always on: the parent was told it happens (UMS_HOME_LAPSE_JOBS is only about
+ * lapsed plans).
+ */
+export async function runEndedHomes({ now = new Date(), deleteLogin = null, log = () => {} } = {}) {
+  const due = (await pool.query(`select id from "group" where kind = 'home' and home_ended_at is not null and delete_after <= $1`, [now])).rows;
+  const deleted = [];
+  for (const g of due) {
+    const subs = await tx(async (db) => {
+      const row = (await db.query(`select id, home_ended_at from "group" where id = $1 and home_ended_at is not null and delete_after <= $2 for update`, [g.id, now])).rows[0];
+      if (!row) return null;
+      const accounts = (await db.query(
+        `select a.id from person p join account a on a.id = p.account_id where p.group_id = $1 and a.home_parent_account_id is not null
+            and not exists (select 1 from person o where o.account_id = a.id and o.group_id <> $1)`, [g.id])).rows.map((x) => x.id);
+      await db.query(`select set_config('ums.removal_reason', 'parent_ended_permission', true)`);
+      const s = await deleteGroupsAndAccounts(db, [g.id], accounts);
+      await audit(db, { capacity: "system", via: "retention", groupId: g.id, action: "home.end_delete", targetType: "group", targetId: g.id,
+        after: { ended_at: row.home_ended_at, logins_deleted: accounts.length } });
+      return s;
+    });
+    if (!subs) continue;
+    if (deleteLogin) for (const sub of subs) await deleteLogin(sub).catch((e) => console.error("[home] delete login:", e.message));
+    deleted.push(g.id);
+    log(`home group ${g.id}: deleted ${HOME_END_DAYS} days after the parent ended their permission`);
+  }
+  return { deleted };
 }
 
 // --- 90 days after a paid subscription lapses (rule 13) -------------------------------
@@ -257,8 +329,11 @@ export async function runHomeLapses({ tx: run = tx, mode = config.homeLapseJobs 
   return { mode, reminded, deleted, waiting: plan.filter((p) => p.due === "wait").length };
 }
 
-/** Runs runHomeLapses with the retention sweep's timing. */
+/** Runs runEndedHomes and runHomeLapses with the retention sweep's timing. */
 export function startHomeLapseSweep({ deleteLogin }) {
+  const ended = () => runEndedHomes({ deleteLogin, log: (m) => console.log(`[home-end] ${m}`) }).catch((e) => console.error("[home-end] sweep failed:", e.message));
+  setTimeout(ended, 40_000).unref();
+  setInterval(ended, config.retention.sweepHours * 3600_000).unref();
   if ((config.homeLapseJobs ?? "preview") === "off") return;
   const go = () => runHomeLapses({ deleteLogin, log: (m) => console.log(`[home-lapse] ${m}`) })
     .then((r) => { if (r.mode === "preview" && (r.reminded.length || r.deleted.length)) console.log(`[home-lapse] preview: ${r.reminded.length} reminders and ${r.deleted.length} deletions are due (UMS_HOME_LAPSE_JOBS=on to do them)`); })

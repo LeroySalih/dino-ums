@@ -131,6 +131,12 @@ export async function deleteSession(sessionId) {
   if (res.status !== 204 && res.status !== 404) throw new Error(`keycloak delete session: ${res.status}`);
 }
 
+/** Ends every Keycloak sign-in session a user has. */
+export async function endUserSessions(userId) {
+  const res = await call("POST", `${admin}/users/${userId}/logout`);
+  if (res.status !== 204 && res.status !== 404) throw new Error(`keycloak end sessions: ${res.status}`);
+}
+
 /** Changes a user's first and last name (site admin "edit user"). */
 export async function setNames(userId, { firstName, lastName }) {
   const res = await call("PUT", `${admin}/users/${userId}`, { firstName, lastName });
@@ -141,10 +147,11 @@ export async function setNames(userId, { firstName, lastName }) {
  * Puts an email address on a user, or takes it off (null). Keycloak sends
  * "Forgot your password?" links only to this address. It counts as confirmed:
  * the realm would otherwise stop the user signing in until they open a link.
+ * verified: false for an address the person still has to confirm.
  */
-export async function setEmail(userId, email) {
+export async function setEmail(userId, email, { verified = true } = {}) {
   const user = await (await call("GET", `${admin}/users/${userId}`)).json();
-  const res = await call("PUT", `${admin}/users/${userId}`, { ...user, email: email ?? "", emailVerified: Boolean(email) });
+  const res = await call("PUT", `${admin}/users/${userId}`, { ...user, email: email ?? "", emailVerified: Boolean(email) && verified });
   if (res.status !== 204) throw new Error(`keycloak set email: ${res.status}`);
 }
 

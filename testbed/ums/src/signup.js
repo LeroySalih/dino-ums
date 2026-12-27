@@ -39,6 +39,7 @@ import { checkSchoolForm, createSignedUpSchool } from "./schoolsignup.js";
 import { currentAgreementVersion } from "./agreements.js";
 import { isPupilAccount } from "./parents.js";
 import { askParentForPassword } from "./pupilemail.js";
+import { continueParentWizard } from "./wizard.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -234,6 +235,8 @@ export const qs = (app, returnTo, extra = {}) => {
 };
 
 // No public teacher sign-up (Leroy, Dec 5, 2026): accounts come from schools.
+// Where home accounts are on, /signup opens the wizard instead (src/wizard.js)
+// and only someone who signed in with no school lands here.
 function startPage(res, { app, returnTo, via, note }) {
   const signedIn = via === "signin";
   page({ title: signedIn ? "Not part of a school yet" : "Accounts come from your school", app, body: `
@@ -241,10 +244,8 @@ ${note ? `<p class="kp-alert kp-alert-warning" role="status">${esc(note)}</p>` :
 <p class="kp-lead"><strong>Teachers:</strong> your school invites you. Ask your school's admin to send an invitation to your school email address, then use the link in that email.</p>
 <p class="kp-lead"><strong>Pupils:</strong> your teacher gives you a class link or a class code.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/join">I have a class code</a>
-${installation().selfSignup ? `<p class="kp-lead"><strong>Not with a school?</strong> You may be able to make an account on your own.</p>
-<a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/self${qs(app, returnTo)}">Make my own account</a>` : ""}
 <p class="kp-hint">Without an account you can still use the apps as a guest. Nothing about you is kept.</p>
-<p class="kp-lead"><strong>Parents:</strong> make your own parent account, then link to your child with the code from their school${installation().parentHomeAccounts ? ", or set up an account for your child at home" : ""}.</p>
+<p class="kp-lead"><strong>Parents:</strong> make your own parent account, then link to your child with the code from their school.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/parent${qs(app, returnTo)}">Make a parent account</a>
 <p class="kp-hint">Is your school new to mr-salih.org? A teacher who may sign for the school can <a class="kp-textlink" href="/signup/school">sign up the school</a>. We check every school by hand before it can invite teachers or take pupils.</p>
 ${signedIn ? "" : `<a class="kp-btn kp-primary kp-linkbtn" href="/signup/existing${qs(app, returnTo)}">Sign in</a>`}` }, res);
@@ -273,14 +274,14 @@ export async function signedInProblem(req, res, payload, page) {
 
 const b64url = (buf) => buf.toString("base64url");
 
-export async function startKeycloak(res, { kind, app, returnTo, country, via, invitation, joinCode, loginHint, legalVersions = null, ip = null, nextPath = null, schoolForm = null }) {
+export async function startKeycloak(res, { kind, app, returnTo, country, via, invitation, joinCode, loginHint, legalVersions = null, ip = null, nextPath = null, schoolForm = null, wizard = false }) {
   const verifier = b64url(randomBytes(32));
   const nonce = b64url(randomBytes(16));
   const s = (await pool.query(
     `insert into signup_session (kind, app_code, return_to, country_code, pkce_verifier, nonce, invitation_id, join_code, legal_versions, client_ip, next_path, school_form)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id`,
     [kind, app?.code ?? null, returnTo ?? null, country ?? null, verifier, nonce, invitation?.id ?? null, joinCode ?? null,
-     legalVersions ? JSON.stringify(legalVersions) : null, ip, kind === "web" || kind === "web_mfa" ? safeNext(nextPath) : null, schoolForm ? JSON.stringify(schoolForm) : null])).rows[0];
+     legalVersions ? JSON.stringify(legalVersions) : null, ip, kind === "web" || kind === "web_mfa" ? safeNext(nextPath) : wizard ? "wizard" : null, schoolForm ? JSON.stringify(schoolForm) : null])).rows[0];
   // Sign-ups use Keycloak's registration page; "sign in instead" (and finishing
   // for someone already signed in) uses the normal sign-in page.
   const endpoint = kind === "existing" || kind === "web" || kind === "web_mfa" || via === "signin" ? "auth" : "registrations";
@@ -373,13 +374,14 @@ ${agreeBox()}
 });
 
 // --- parents and new schools (Leroy, Dec 21 2026; GDPR rules 10, 11, 25) -------------
+// Where parents can set up home accounts, /signup/parent is the wizard's
+// (src/wizard.js); this page is for an installation with schools only.
 
 function parentPage(res, { app, returnTo, error }) {
   page({ title: "Make a parent account", app, status: error ? 400 : 200, body: `
 ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
 <p class="kp-lead">A parent account is for a parent or carer. With it you can:</p>
-<ul class="kp-list"><li>link to your child with the code their school gives you (one code for each child)</li>
-${installation().parentHomeAccounts ? "<li>set up an account for your child to use at home</li>" : ""}</ul>
+<ul class="kp-list"><li>link to your child with the code their school gives you (one code for each child)</li></ul>
 <p class="kp-hint">We check your email address before the account works. Your school never gives us your email: you give it to us here.</p>
 <form class="kp-form" method="post" action="/signup">${hidden(app, returnTo)}
 ${agreeBox()}
@@ -481,6 +483,9 @@ signup.get("/callback", async (req, res) => {
     const hasNotices = (await pool.query(`select 1 from account_notice where account_id = $1 and seen_at is null limit 1`, [acc.id])).rowCount > 0;
     return res.redirect(303, landingAfterSignIn(session.next_path, { isPlatformAdmin: acc.is_platform_admin === true, adminSchoolIds, hasNotices }));
   }
+
+  // "I already have a parent account" in the sign-up wizard: on to the child's steps.
+  if (session.kind === "parent" && session.next_path === "wizard") return continueParentWizard(req, res, { session, payload, app });
 
   let result;
   try {

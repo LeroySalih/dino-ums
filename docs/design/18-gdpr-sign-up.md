@@ -17,10 +17,10 @@ day 6 (parent codes and records, PR 76) and day 7 (self sign-up, PR 74).
 |---|---|---|---|
 | Guest | none: apps keep work in the browser | nothing (rule 27) | none |
 | School pupil | class link `/join/<code>` or code at `/signup/join` | id, username (or school ID), password, the class; names only if the school asks, email only if the school records them and the pupil gives one | school settings "Ask for names", "Record pupils' email addresses" (both off for new schools) |
-| Pupil 13+ alone | `/signup/self` | id, username, password, their own email address, first name if they want, the age check passed (method, age, time; never the answer), optional pick-list choice | `UMS_SELF_SIGNUP` (sa off, uk on) |
+| Pupil 13+ alone | `/signup/pupil` | id, username, password, their own email address, the age check passed (method, age, time; never the answer), optional pick-list choice | `UMS_SELF_SIGNUP` (sa off, uk on) |
 | Parent | `/signup/parent` (Keycloak registration, email always verified) | email, name, verified time, Terms acceptance | none |
 | Parent of a school pupil | `/account/link-child` with the school's single-use code, one per child | guardian link, parent acceptance record | school "Parent access" (on) |
-| Child under 13 at home | `/account/children/new` from a verified parent account | child: id, username, password, first name if the parent wants; one home group, guardian link, settings and acceptance record per child | `UMS_PARENT_HOME_ACCOUNTS` (sa off, uk on) |
+| Child under 13 at home | `/signup/parent`, or `/account/children/new` from a verified parent account | child: id, username, password; one home group, guardian link and acceptance record per child | `UMS_PARENT_HOME_ACCOUNTS` (sa off, uk on) |
 | Teacher, school already in UMS | school admin's invitation email | email, name, staff membership, Terms acceptance | school must be verified |
 | Teacher, new school | `/signup/school` | the school (unverified), the teacher as school admin, the data agreement record | none |
 
@@ -61,13 +61,15 @@ address there. `scripts/link-reset-emails.js` does it for older accounts.
 ## 2. Pupil self sign-up (rules 10, 18)
 
 As built on day 7, plus: the account records **which age check** was passed
-(`age_check_method = 'self_declared_month_year'`, `age_check_min_age`,
-`age_check_at`), never the month or year typed. The first name is optional.
+(`age_check_method = 'self_declared_age'`; `'self_declared_month_year'` before
+Dec 27 2026; `age_check_min_age`, `age_check_at`), never the age typed. No name
+is asked.
 Under the age, the page points to a parent account where the installation has
 parent home accounts on. Self-signed-up accounts have no school, class or
 membership; the pick-list stores one directory id (no school, no membership),
-removable at any time, counted only for schools with 10 or more. A pupil who
-signed up alone sets their own privacy at `/account/privacy` (all off to start).
+removable at any time, counted only for schools with 10 or more. A home
+account has no leaderboards, rankings or sharing, and nothing to switch them on
+(rule 5, Dec 24).
 
 Older pupils: UMS holds no ages, so `isOlderPupil` counts a school pupil as
 older from **Year 9** (their year group, else their class's; unknown = no), a
@@ -81,18 +83,21 @@ older from **Year 9** (their year group, else their class's; unknown = no), a
   `UMS_SIGNUP_REQUIRE_VERIFIED_EMAIL` says. `account.email_verified_at` is set,
   and kept up to date at every UMS sign-in.
 - From `/account`, a verified adult (not a pupil's account) sets up a child:
-  username, password, first name if they want, relationship, "I have parental
+  username, password, relationship, "I have parental
   responsibility", Terms and Privacy. Each child gets their **own home group**:
   the child is one person in it (`home_pupil`), the parent another with the
   `owner` and `billing` group roles and a guardian link
   (`confirmed_via 'home_account'`), plus a `parent_acceptance` record
-  (`confirmed_via 'home_account'`, locked like the others) and private
-  `home_settings` (leaderboards, rankings, sharing off; only the parent changes
-  them). So one parent account holds several children, each separate.
+  (`confirmed_via 'home_account'`, locked like the others). The parent is emailed
+  each time. (`home_settings` is no longer used: all off for everyone.) So one parent account holds several children, each separate.
 - **Paddle, parent only.** `/account/children/<group>` has "Buy a plan", which
   opens the usual Paddle checkout for that home group. The child's account can
   never start a payment (`billingCapacity` and `refusePupils`). Home groups can
   buy only where `UMS_PARENT_HOME_ACCOUNTS` is on.
+- **The parent ends their permission** (`/account/children/<group>/end`): the
+  child's sign-in stops at once, the agreement record is ended, a paid plan is
+  cancelled, the parent is emailed, and the account and its data are deleted 90
+  days later ([21-sign-up-wizard.md](21-sign-up-wizard.md)).
 - **90 days after a lapse.** When a home group's paid Paddle subscription has
   ended and none is active, the sweep emails the parent once (renew or
   download; no names or ids in it), then deletes the home group and the child's

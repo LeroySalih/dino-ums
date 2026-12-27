@@ -30,7 +30,7 @@ import { heartbeatStatus, startAlerts } from "./alerts.js";
 import { sweepExports } from "./exports.js";
 import { startRetentionJobs } from "./retentionjobs.js";
 import { changesRoutes } from "./changes.js";
-import { OLDER_PUPIL_FROM_YEAR, homeSettings, isOlderPupil, startHomeLapseSweep } from "./homeaccounts.js";
+import { HOME_PRIVACY, OLDER_PUPIL_FROM_YEAR, isOlderPupil, startHomeLapseSweep } from "./homeaccounts.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { cutOffByArchive } from "./archive.js";
 import { appForClient, checkAppsConfig } from "./apps.js";
@@ -44,7 +44,8 @@ import { parseKeys } from "./fieldcrypt.js";
 import { describe, installation, publicView, regionProblems } from "./installation.js";
 import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
 import { runBootstrap } from "./platformadmin.js";
-import { homeAccountsOn, homeGroups, selfSignup } from "./selfsignup.js";
+import { homeAccountsOn, homeGroups } from "./selfsignup.js";
+import { sweepWizards, wizard } from "./wizard.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
 parseKeys(config.fieldKeys);
@@ -96,9 +97,9 @@ app.use(pupilNoticeRoutes);
 
 // Sign-up pages (HTML, docs/design/08-sign-up.md). /join/<code> is the class
 // link teachers share.
-// Pupil self sign-up (GDPR day 7, src/selfsignup.js): only where the
-// installation switches it on; elsewhere these pages answer 404.
-app.use("/signup/self", selfSignup);
+// The sign-up wizard for home accounts comes first (src/wizard.js): only where
+// the installation switches those on; elsewhere the pages below answer.
+app.use("/signup", wizard);
 app.use("/signup", signup);
 app.get("/join", (req, res) => res.redirect(303, `/signup/join${req.url.slice("/join".length)}`));
 app.get("/join/:code", (req, res) => res.redirect(303, `/signup/join/${encodeURIComponent(req.params.code)}${req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : ""}`));
@@ -383,11 +384,11 @@ app.get("/v1/me/access", contextAuth, async (req, res) => {
 // The school's privacy, parent and data-use settings (GDPR rules 5, 8, 11;
 // src/schoolsettings.js). Apps must not offer what is off. Re-read at renewal.
 app.get("/v1/me/school-settings", contextAuth, async (req, res) => {
-  // A home account (no school): its own private settings, set by the parent or
-  // by the pupil who signed up alone (GDPR rule 5, src/homeaccounts.js).
+  // A home account (no school) has no leaderboards, rankings or sharing, always
+  // (GDPR rule 5, src/homeaccounts.js).
   const kind = (await query(`select kind from "group" where id = $1`, [req.ctx.grp])).rows[0]?.kind;
   res.set("Cache-Control", "no-store").json({ schools: kind === "home" ? [] : await settingsForPerson(pool, { personId: req.ctx.sub, groupId: req.ctx.grp }),
-    home: kind === "home" ? { pupils: await homeSettings(pool, req.ctx.grp) } : null,
+    home: kind === "home" ? { pupils: HOME_PRIVACY } : null,
     // Rule 10: the older-pupil notice and self-managed settings only from Year 9 (or 13+ self sign-up).
     pupil: { older: await isOlderPupil(pool, req.ctx.sub), older_from_year: OLDER_PUPIL_FROM_YEAR } });
 });
@@ -638,6 +639,7 @@ setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup]
 startRetentionSweep({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startRetentionJobs({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startHomeLapseSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
+setInterval(() => sweepWizards(pool).catch((e) => console.error("[wizard] sweep:", e.message)), 600_000).unref();
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", e.message)), 3600_000).unref();
 startAlerts(pool);
