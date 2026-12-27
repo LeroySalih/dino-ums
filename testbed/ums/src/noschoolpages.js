@@ -2,8 +2,9 @@
 //
 //   /account/classes                      the agreement, the classes, make a class
 //   /account/classes/agreement            the agreement, to read again
+//   /account/classes/delete-account       the teacher deletes their own account
 //   /account/classes/:id                  one class: its pupils, new PINs, add or
-//                                         remove pupils, delete the class
+//                                         remove pupils, close the code, delete the class
 //   /account/classes/:id/pins/:token      new PINs, for an hour after they are made
 //   /account/classes/:id/pins/:token.pdf  the same, to print
 //
@@ -14,8 +15,9 @@ import { pool, tx } from "./db.js";
 import { esc, findApp, hidden, qs, safeReturnTo, tooMany } from "./signup.js";
 import { installation } from "./installation.js";
 import { DELETE_NOTE, MAX_CLASSES, MAX_PUPILS, SHEET_MINUTES, WHY_NOT, acceptAgreement, addPupils, agreed, classAgreement, classPupils, createNoSchoolClass, deleteOn,
-  deleteOwnClass, mayRunClasses, myNoSchoolClasses, newPins, noSchoolAppAllowed, ownClass, readSheet, removePupil, touchClasses } from "./noschool.js";
+  deleteOwnAccount, deleteOwnClass, ownAccountPlan, setCodeOpen, mayRunClasses, myNoSchoolClasses, newPins, noSchoolAppAllowed, ownClass, readSheet, removePupil, touchClasses } from "./noschool.js";
 import { classPdf } from "./classpdf.js";
+import { endWebSession } from "./websession.js";
 import { facts } from "./adminshell.js";
 
 const longDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
@@ -61,11 +63,11 @@ ${lines.map((l) => `<p>${esc(l)}</p>`).join("")}
 <h1 class="lg-h1">Before you make a class</h1>
 ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
 <h2>${esc(classAgreement.title)}</h2>
-<p class="lg-meta">Version ${esc(classAgreement.version)}</p>
-${classAgreement.html.replaceAll("<h2", "<h3").replaceAll("</h2>", "</h3>")}
+<p class="lg-meta">Version ${esc(classAgreement.version)}${classAgreement.approved ? `, ${esc(classAgreement.approved)}` : ""}</p>
+${classAgreement.html.replaceAll(/<(\/?)h([23])/g, (_, end, n) => `<${end}h${Number(n) + 1}`)}
 <form class="kp-form" method="post" action="/account/classes/agree">${keep(req)}<input type="hidden" name="version" value="${esc(classAgreement.version)}">
 <div class="kp-field"><label class="kp-label" for="signer">Your full name</label><input class="kp-input" id="signer" name="signer" required maxlength="120" autocomplete="name" value="${esc(name ?? req.web.account.display_name ?? "")}"></div>
-<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="agree" value="yes" required><span>I have read this agreement and I accept it.</span></label>
+<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="agree" value="yes" required><span>${esc(classAgreement.accept)}</span></label>
 <button class="kp-btn kp-primary" type="submit">Accept and go on</button></form></article>` });
 
   const listPage = async (req, res, { error = null, form = {} } = {}) => {
@@ -84,14 +86,18 @@ ${classAgreement.html.replaceAll("<h2", "<h3").replaceAll("</h2>", "</h3>")}
 <div class="kp-field"><label class="kp-label" for="pupils">How many pupils?</label><input class="kp-input" id="pupils" name="pupils" type="number" inputmode="numeric" min="1" max="${MAX_PUPILS}" required value="${esc(form.pupils)}" aria-describedby="pupils-hint"><span class="kp-hint" id="pupils-hint">1 to ${MAX_PUPILS}. You can add more later.</span></div>
 <div class="kp-field"><label class="kp-label" for="year">Year group (optional)</label><select class="kp-input" id="year" name="year"><option value="">Not set</option>${Array.from({ length: 13 }, (_, i) => `<option value="${i + 1}"${year === String(i + 1) ? " selected" : ""}>Year ${i + 1}</option>`).join("")}</select></div>
 <button class="kp-btn kp-primary" type="submit">Make the class</button></form>`;
+    const plan = await ownAccountPlan(pool, a);
     page(res, { title: "My classes", status: error ? 400 : !classes.length && !ready ? 403 : 200, body: `<article class="lg-doc"><h1 class="lg-h1">My classes</h1>
 ${req.query.done === "deleted" ? `<p class="kp-alert kp-alert-success" role="status">The class and its pupil accounts are deleted.</p>` : ""}
 ${classes.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Class code</th><th scope="col">Pupils</th><th scope="col">Deleted if not used by</th></tr></thead><tbody>
-${classes.map((c) => `<tr><td><a href="${classUrl(c.id)}${esc(req.from.q)}">${esc(c.name)}</a></td><td><code>${esc(c.code)}</code></td><td>${c.pupils}</td><td>${longDay(deleteOn(c.last_used_at))}</td></tr>`).join("")}
+${classes.map((c) => `<tr><td><a href="${classUrl(c.id)}${esc(req.from.q)}">${esc(c.name)}</a></td><td><code>${esc(c.code)}</code>${c.code_closed_at ? " (closed)" : ""}</td><td>${c.pupils}</td><td>${longDay(deleteOn(c.last_used_at))}</td></tr>`).join("")}
 </tbody></table></div><p>${esc(DELETE_NOTE)} <a href="/account/classes/agreement${esc(req.from.q)}">Read the class agreement</a></p>` : ""}
 <h2 id="new">Make a class</h2>
 ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
 ${make}
+${plan ? `<h2>${plan.keepsLogin ? "Delete all my classes" : "Delete my account"}</h2>
+<p>You can do this at any time. Your classes, their pupils and all their work go with it.</p>
+<form method="post" action="/account/classes/delete-account">${keep(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">${plan.keepsLogin ? "Delete all my classes" : "Delete my account"}</button></form>` : ""}
 ${backToApp(req)}</article>` });
   };
 
@@ -101,7 +107,7 @@ ${backToApp(req)}</article>` });
     agreementPage(req, res);
   }));
   r.get("/agreement", go(async (req, res) => page(res, { title: classAgreement.title, body: `<article class="lg-doc"><h1 class="lg-h1">${esc(classAgreement.title)}</h1>
-<p class="lg-meta">Version ${esc(classAgreement.version)}</p>${classAgreement.html}
+<p class="lg-meta">Version ${esc(classAgreement.version)}${classAgreement.approved ? `, ${esc(classAgreement.approved)}` : ""}</p>${classAgreement.html}
 <p><a href="/account/classes${esc(req.from.q)}">All my classes</a></p></article>` })));
   r.post("/agree", go(async (req, res) => {
     const b = req.body;
@@ -126,15 +132,29 @@ ${backToApp(req)}</article>` });
     }
   }));
 
+  r.post("/delete-account", go(async (req, res) => {
+    const plan = await ownAccountPlan(pool, req.web.account);
+    if (!plan) throw Object.assign(new Error("We can't delete this account here. Write to privacy@mr-salih.org."), { status: 409, code: "cannot_delete_account" });
+    if (req.body.sure !== "yes") return sure(req, res, { title: plan.keepsLogin ? "Delete all your classes?" : "Delete your account?", action: "/account/classes/delete-account",
+      button: plan.keepsLogin ? "Delete my classes" : "Delete my account", back: `/account/classes${req.from.q}`,
+      lines: [`This deletes ${plan.classes ? `your ${plan.classes === 1 ? "class" : `${plan.classes} classes`}, every pupil account in ${plan.classes === 1 ? "it" : "them"} and all their work in every app` : "your place as a teacher without a school"}. We can't bring it back.`,
+        plan.keepsLogin ? "You can still sign in, because you also use this account for something else, such as a school or your child." : "You won't be able to sign in any more.",
+        "We keep the record that you accepted the class agreement for 6 years."] });
+    await deleteOwnAccount(by(req));
+    if (plan.keepsLogin) return res.redirect(303, "/account/classes");
+    await endWebSession(pool, req, res);
+    message(res, { title: "Your account is deleted", text: "Your account, your classes and your pupils' accounts are deleted. The apps delete the work they hold within a day or so.", link: { href: "/", label: "Home" } });
+  }));
+
   r.get("/:id", go(async (req, res) => {
     const c = await ownClass(pool, req.web.account.id, req.params.id);
     await touchClasses(pool, [c.id]);   // opening the class counts as using it
     const pupils = await classPupils(pool, c.id);
     const small = (action, label, icon) => `<form method="post" action="${classUrl(c.id, action)}">${keep(req)}<button class="kp-btn kp-secondary sa-icon-btn" type="submit" title="${esc(label)}" aria-label="${esc(label)}">${icon}</button></form>`;
-    const done = { removed: "The pupil's account is deleted." }[req.query.done];
+    const done = { removed: "The pupil's account is deleted.", closed: "The class code is closed. Pupils can't sign in until you open it.", opened: "The class code is open. Pupils can sign in again." }[req.query.done];
     page(res, { title: c.name, body: `<article class="lg-doc"><h1 class="lg-h1">${esc(c.name)}</h1>
 ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
-${facts([["Class code", `<strong>${esc(c.code)}</strong>`], c.year_group && ["Year group", esc(c.year_group)], ["Pupils", String(pupils.length)], ["Deleted if not used by", longDay(deleteOn(new Date()))]])}
+${facts([["Class code", `<strong>${esc(c.code)}</strong> (${c.code_closed_at ? "closed: pupils can't sign in" : "open"})`], c.year_group && ["Year group", esc(c.year_group)], ["Pupils", String(pupils.length)], ["Deleted if not used by", longDay(deleteOn(new Date()))]])}
 <p>${esc(DELETE_NOTE)} Opening the class here or in an app, or a pupil signing in, counts as using it.</p>
 <h2>Pupils</h2>
 <p>Pupils sign in with the class code, their made-up name and their PIN. We can't show a PIN again, but you can make a new one.</p>
@@ -144,9 +164,12 @@ ${pupils.map((p) => `<tr><td>${esc(p.name)}</td><td>${p.last_login_at ? "Yes" : 
 <h2>New PINs for everyone</h2>
 <p>Lost the paper list? Make a new PIN for every pupil and print the list again. The old PINs stop working.</p>
 <form method="post" action="${classUrl(c.id, "/pins")}">${keep(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">New PINs for everyone</button></form>
-${installation().teacherNoSchool && pupils.length < MAX_PUPILS ? `<h2>Add pupils</h2>
+${installation().teacherNoSchool && !c.code_closed_at && pupils.length < MAX_PUPILS ? `<h2>Add pupils</h2>
 <form class="kp-form" method="post" action="${classUrl(c.id, "/pupils")}">${keep(req)}<div class="kp-field"><label class="kp-label" for="more">How many more pupils?</label><input class="kp-input" id="more" name="pupils" type="number" inputmode="numeric" min="1" max="${MAX_PUPILS - pupils.length}" required value="1"></div>
 <button class="kp-btn kp-secondary" type="submit">Add pupils</button></form>` : ""}
+<h2>${c.code_closed_at ? "Open the class code" : "Close the class code"}</h2>
+<p>${c.code_closed_at ? "Pupils can't sign in while the code is closed. Open it to let them in with the same names and PINs." : "Keep the code open while you use the class: pupils need it every time they sign in. Close it when the class has finished. It never closes by itself."}</p>
+<form method="post" action="${classUrl(c.id, "/code")}">${keep(req)}<input type="hidden" name="open" value="${c.code_closed_at ? "yes" : "no"}"><button class="kp-btn kp-secondary lg-inline-btn" type="submit">${c.code_closed_at ? "Open the class code" : "Close the class code"}</button></form>
 <h2>Delete the class</h2>
 <form method="post" action="${classUrl(c.id, "/delete")}">${keep(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Delete the class</button></form>
 <p><a href="/account/classes${esc(req.from.q)}">All my classes</a></p>
@@ -164,6 +187,13 @@ ${backToApp(req)}</article>` });
       lines: [`All ${plural(c.pupils, "pupil")} in ${c.name} get a new PIN. Their old PINs stop working at once, and anyone signed in is signed out.`, "You will need to print the list and give the new PINs out."] });
     busy(req);
     showPins(req, res, await newPins({ ...by(req), classId: c.id }));
+  }));
+  // No "are you sure": it deletes nothing, and one click opens it again.
+  r.post("/:id/code", go(async (req, res) => {
+    busy(req);
+    const open = req.body.open === "yes";
+    await setCodeOpen({ ...by(req), classId: req.params.id, open });
+    res.redirect(303, `${classUrl(encodeURIComponent(req.params.id))}${qs(req.from.app, req.from.returnTo, { done: open ? "opened" : "closed" })}`);
   }));
   const pupilOf = async (req) => {
     const c = await ownClass(pool, req.web.account.id, req.params.id);

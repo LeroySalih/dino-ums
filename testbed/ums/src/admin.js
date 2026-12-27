@@ -1205,16 +1205,13 @@ admin.get("/billing/events", route("admin.read.billing_events", async (db, req) 
 
 // --- activity and audit ------------------------------------------------------
 
-admin.get("/activity/summary", route("admin.read.activity", async (db, req, a) => {
-  const q = req.query;
-  const groupId = uuid(q.group_id, "group_id");
-  const schoolId = uuid(q.school_id, "school_id");
-  const classId = uuid(q.class_id, "class_id");
-  const from = date(q.from, "from") ?? new Date(Date.now() - 30 * 864e5).toISOString();
-  const to = date(q.to, "to") ?? new Date().toISOString();
-  Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : groupId ? "group" : null, targetId: classId ?? schoolId ?? groupId });
+/** Counts and averages of activity, no people. Classes without a school are in no totals: the class agreement (4.2) says so. */
+export async function activityTotals(db, { groupId = null, schoolId = null, classId = null, from, to } = {}) {
+  from ??= new Date(Date.now() - 30 * 864e5).toISOString();
+  to ??= new Date().toISOString();
   const where = `occurred_at >= $1 and occurred_at < $2 and ($3::uuid is null or group_id = $3)
-                 and ($4::uuid is null or school_id = $4) and ($5::uuid is null or class_id = $5)`;
+                 and ($4::uuid is null or school_id = $4) and ($5::uuid is null or class_id = $5)
+                 and not exists (select 1 from "group" g where g.id = activity_event.group_id and g.kind = 'no_school')`;
   const params = [from, to, groupId, schoolId, classId];
   const totals = (await db.query(
     `select count(*)::int as events, count(distinct person_id)::int as people,
@@ -1226,6 +1223,15 @@ admin.get("/activity/summary", route("admin.read.activity", async (db, req, a) =
     `select (occurred_at at time zone 'Asia/Riyadh')::date as day, count(*)::int as events, count(distinct person_id)::int as people
        from activity_event where ${where} group by 1 order by 1`, params)).rows;
   return { from, to, ...totals, by_day };
+}
+
+admin.get("/activity/summary", route("admin.read.activity", async (db, req, a) => {
+  const q = req.query;
+  const groupId = uuid(q.group_id, "group_id");
+  const schoolId = uuid(q.school_id, "school_id");
+  const classId = uuid(q.class_id, "class_id");
+  Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : groupId ? "group" : null, targetId: classId ?? schoolId ?? groupId });
+  return activityTotals(db, { groupId, schoolId, classId, from: date(q.from, "from") ?? undefined, to: date(q.to, "to") ?? undefined });
 }));
 
 admin.get("/audit", route("admin.read.audit", async (db, req) => {

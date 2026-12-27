@@ -27,11 +27,20 @@ are not trusted with more than that.
    then Keycloak's registration page with a checked email address.
 2. `/account/classes`: the short data agreement. Accepting it is recorded in
    `class_agreement` (name, version, time, IP; it can't be changed, and is kept 6 years after the
-   account goes). A new version has to be accepted before the next class is made.
+   account goes). The text is version 1, approved Dec 27 2026, word for word. Its terms are for the UK. A new version has to be accepted before the next class is made.
 3. A class: name, optional year group, 1 to 40 pupils, at most 10 classes at a time.
 4. The PINs, on the page and as a PDF, for one hour. They are kept sealed with a key that
    is only in the page's address (`class_pin_sheet`), so the database never holds a
    readable PIN. After that a teacher can only make new ones.
+
+The teacher can also, at any time:
+
+- **close the class code** when the class has finished, and open it again (`class.code_closed_at`).
+  Closed: the pupils are signed out, their Keycloak logins are off, and `POST /v1/context` answers
+  `403 class_code_closed`. Nothing is deleted, and the 90 days go on counting. The code never
+  closes by itself, also when every slot is in use.
+- **delete their own account**, with their classes, pupils and logins (`deleteOwnAccount`). If they use
+  the account for something else too (a school, a child's account), it stays and only the classes go.
 
 Anyone with a pupil's account, an unchecked email address or a staff place at a school is
 refused. A school's teacher makes classes at the school, under the school's agreement.
@@ -44,8 +53,8 @@ refused. A school's teacher makes classes at the school, under the school's agre
   from it.
 - Capacities are the usual `teacher` and `pupil` with `school: null` and always a list of
   classes; the context token has `data: "no_school"`.
-- Each pupil counts as a young child, because nobody knows their age: the Key Stage 2
-  privacy notice, no leaderboards, rankings or sharing, `older: false`.
+- Each pupil counts as a young child, because nobody knows their age: a
+  privacy notice of their own (`legal/pupils-no-school.md`), no leaderboards, rankings or sharing, `older: false`.
 - Apps can't make classes or pupils or change PINs here (`403 use_ums_class_page`): the
   teacher does it on UMS's page, so no app handles a PIN.
 
@@ -55,6 +64,19 @@ refused. A school's teacher makes classes at the school, under the school's agre
 `<class code>.<made-up name>`, e.g. `k7mnp2.red-goose`. Capitals, spaces and hyphens don't
 matter. Wrong PINs lock the one account for a while, not the class. A 6-character class
 code has no vowels, so it can't spell a word.
+
+The page also shows the whole pupil notice, so a pupil can read it before the first sign-in.
+UMS and the page hold the same words (a test compares them).
+
+**Nobody can type a pupil's name or email address in Keycloak either.** By default every
+Keycloak user can change those on Keycloak's own account pages. UMS takes that right away
+from these pupils (`withoutAccountPages`), and `ProfileOnlyWhenAsked` in the extension stops
+anyone opening the "Update profile" page with `kc_action`.
+
+## No totals, no AI
+
+These pupils are left out of UMS's activity totals (`activityTotals`), and apps are told the same
+(`data_use` in `GET /v1/me/school-settings`; [06-rules.md](../integration/06-rules.md), 1a).
 
 ## Deletion
 
@@ -67,10 +89,18 @@ code has no vowels, so it can't spell a word.
 - Every one writes a `removed` row to the apps' feed, also for pupils who never signed in
   ([17-retention-and-rights.md](17-retention-and-rights.md)).
 
+Deleted data leaves UMS's own backups within 14 days: the nightly run deletes a backup on day 14.
+
+## Before real pupils
+
+The approved documents also ask for the legitimate interests assessment, a decision on
+DPIA risk 7, and the 90-day deletion working. Until then the switch stays off on live.
+
 ## Our choices, for Leroy to confirm
 
-- The text of the class agreement is a **draft** (version `2026-12-27-draft`).
-- 40 pupils, 10 classes, PINs shown for an hour, and what counts as use.
+- Keycloak locks a pupil's login for a while after 5 wrong PINs, as for every account.
+- Made-up names come from a fixed list; nobody can type one.
+- The teacher confirms their email address before they can make a class.
+- The PDF itself says to keep it safe.
+- 40 pupils, 10 classes, PINs shown for an hour.
 - School staff need another email address for a class of their own.
-- The Privacy Statement and pupil notices don't mention these classes yet. The pupil's
-  notice has one added line about the teacher and the 90 days.

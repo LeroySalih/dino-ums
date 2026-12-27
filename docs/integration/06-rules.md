@@ -32,6 +32,12 @@ Nobody has checked these teachers, and their pupils may be of any age. Check
 - DON'T let the teacher send pupils messages or written comments. Marks are fine.
 - DON'T have a box for a pupil's real name or email anywhere, or store the made-up name.
 - DON'T offer leaderboards, rankings or sharing.
+- DO show the sign-in notice every time a pupil signs in, before they can type an answer: "Answers may not
+  be monitored by humans. If you are worried or do not feel safe, talk to an adult you trust or contact
+  Childline." Link Childline to https://www.childline.org.uk, and don't record who opens it (GDPR rule 35).
+- DON'T count these pupils in any anonymous or combined totals, and never send their made-up name or any
+  id to AI marking.
+- DO show the message for `403 class_code_closed`: the teacher closed the class code.
 
 ## 2. Sign-up is UMS's; apps only sign in
 

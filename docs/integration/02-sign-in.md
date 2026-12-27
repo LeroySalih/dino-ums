@@ -168,6 +168,8 @@ For pupils, the `POST /v1/context` answer (and `GET /v1/me`) also has `pupil_not
 }
 ```
 
+`key_stage` is `ks2`, `ks3-5` or, for a pupil in a class without a school, `no-school`. Send back the one you got.
+
 When `needs_showing` is true, show the notice before the pupil starts: the easy way is to
 send the browser to `https://ums.mr-salih.org/account/pupil-notice?app=<your app code>&return_to=<a URL under your return URLs>`.
 UMS shows the right version, says whether a parent or carer can see their progress or details the

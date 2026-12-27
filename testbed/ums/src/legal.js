@@ -35,12 +35,13 @@ export function parseFrontMatter(text) {
   return { meta, body: text.slice(m[0].length) };
 }
 
-const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+  .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
 
 /**
  * Markdown to HTML for the small subset the legal files use: ## and ###
  * headings, paragraphs, numbered lists (with "   - " bullets inside an item),
- * "- " lists, tables and **bold**. Everything is escaped first.
+ * "- " lists, tables, **bold** and [links](https://…). Everything is escaped first.
  */
 export function renderMarkdown(md) {
   const out = [];

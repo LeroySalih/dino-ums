@@ -13,7 +13,7 @@ import { audit } from "./people.js";
 import { archivedOnly, cutOffByArchive } from "./archive.js";
 import { homeAppAllowed, homeGroups } from "./selfsignup.js";
 import { parentAccessBlocked } from "./schoolsettings.js";
-import { NO_SCHOOL, noSchoolAppAllowed, noSchoolGroups } from "./noschool.js";
+import { NO_SCHOOL, noSchoolAppAllowed, noSchoolGroups, requireOpenClass } from "./noschool.js";
 
 const fail = (status, code, message, details) => Object.assign(new Error(message), { status, code }, details ? { details } : {});
 
@@ -61,6 +61,7 @@ export async function contextFor(db, { account, appCode, groupId }) {
   // Classes without a school (src/noschool.js): the teacher accepted the class agreement instead.
   const noSchool = person.group_kind === NO_SCHOOL;
   if (noSchool && !takesNoSchool) throw refuse(fail(403, "app_not_for_no_school", "This app doesn't take classes without a school"));
+  if (noSchool) { try { await requireOpenClass(db, person.id); } catch (e) { throw refuse(e); } }
   const dataState = home ? { state: "home" } : noSchool ? { state: NO_SCHOOL } : await agreementState(db, groupId);
   if (dataState.state === "expired") throw refuse(fail(403, "school_data_expired", "This school's data agreement ended over a year ago"));
   const staff = (await db.query(

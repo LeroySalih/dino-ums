@@ -450,7 +450,7 @@ once a month and after changing keys.
 
 ### Keeping and copying
 
-Backups older than `BACKUP_KEEP_DAYS` (14) are deleted. `docker compose ps`
+No backup gets older than `BACKUP_KEEP_DAYS` (14): the nightly run deletes it on day 14. `docker compose ps`
 shows `backup` as unhealthy if the last good backup is more than 26 hours old.
 `docker compose logs backup` shows each run.
 

@@ -15,18 +15,21 @@
 // happens on UMS's pages, so an app never handles a PIN.
 //
 // A class nobody has used for 90 days is deleted with its pupils
-// (runUnusedClasses). Used means: a pupil gets or renews a context token, or the
+// (runUnusedClasses). The teacher can close the class code, so that no pupil signs
+// in, and can delete a pupil, a class or their own account at any time. Used means: a pupil gets or renews a context token, or the
 // teacher opens the class in an app (its members) or here.
 import { randomBytes, createHash, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { config } from "./config.js";
 import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
+import { removePerson } from "./removal.js";
 import { audit, ensureClassMember, ensureMembership, ensurePerson, newPin } from "./people.js";
 import { NO_SCHOOL_LIMITS, installation, requireFlow } from "./installation.js";
 import { parseFrontMatter, renderMarkdown } from "./legal.js";
 import { isPupilAccount } from "./parents.js";
 import { madeUpNames, nameKey } from "./madeupnames.js";
+import { notice } from "./pupilnotice.js";
 import { seal, unseal } from "./wizard.js";
 
 const fail = (status, code, message, details) => Object.assign(new Error(message), { status, code }, details ? { details } : {});
@@ -46,8 +49,11 @@ export const _setKeycloak = (k) => { kcClient = k ?? keycloak; };
 /** The short data agreement (legal/class-agreement.md). */
 export const classAgreement = (() => {
   const { meta, body } = parseFrontMatter(readFileSync(new URL("../legal/class-agreement.md", import.meta.url), "utf8"));
-  if (!meta.title || !meta.version) throw new Error("legal/class-agreement.md needs a title and a version");
-  return { title: meta.title, version: meta.version, html: renderMarkdown(body) };
+  if (!meta.title || !meta.version || !meta.accept) throw new Error("legal/class-agreement.md needs a title, a version and the words to accept");
+  // The teacher shows parents the pupils' notice "below" (3.5), so it comes with the agreement.
+  const pupils = notice("no-school").sections.map((x) => `<h3>${x.heading}</h3>\n${x.html}`).join("\n");
+  return { title: meta.title, version: meta.version, approved: meta.approved, accept: meta.accept,
+    html: `${renderMarkdown(body)}\n<h2>The notice pupils see before they sign in for the first time</h2>\n${pupils}` };
 })();
 
 /** The page where a teacher looks after one class. */
@@ -79,6 +85,14 @@ export async function touchClasses(db, classIds) {
 
 /** A pupil of such a class got or renewed a context token. */
 export const usedByPupil = (db, caps) => touchClasses(db, caps.filter((c) => c.r === "pupil").flatMap((c) => c.classes));
+
+/** Refuses a pupil whose class code the teacher has closed (their login is off too, setCodeOpen). */
+export async function requireOpenClass(db, personId) {
+  const closed = (await db.query(
+    `select 1 from class_member cm join class c on c.id = cm.class_id
+      where cm.person_id = $1 and cm.role = 'pupil' and cm.status = 'active' and c.code_closed_at is not null limit 1`, [personId])).rowCount > 0;
+  if (closed) throw fail(403, "class_code_closed", "Your teacher has closed this class. Ask your teacher.");
+}
 
 // --- the teacher ---------------------------------------------------------------------
 
@@ -152,7 +166,7 @@ export async function acceptAgreement(db, { account, name, version, ip = null, v
 
 // --- the teacher's classes --------------------------------------------------------------
 
-const CLASS = `select c.id, c.name, c.code, c.year_group, c.last_used_at, c.group_id, c.school_id, p.id as teacher_person_id,
+const CLASS = `select c.id, c.name, c.code, c.year_group, c.last_used_at, c.code_closed_at, c.group_id, c.school_id, p.id as teacher_person_id,
     (select count(*) from class_member x where x.class_id = c.id and x.role = 'pupil' and x.status = 'active')::int as pupils
   from class c join class_member cm on cm.class_id = c.id and cm.role = 'teacher' and cm.status = 'active'
   join person p on p.id = cm.person_id where p.account_id = $1 and c.status = 'active' and c.last_used_at is not null`;
@@ -212,6 +226,7 @@ async function withLogins(code, names, kc, work) {
       const sub = await kc.createUser({ username, firstName: name });
       const login = { name, username, pin, sub };
       logins.push(login);
+      await kc.withoutAccountPages(sub);
       await kc.setPin(sub, pin);
     });
     return { made: await tx((db) => work(db, logins)), logins };
@@ -274,10 +289,13 @@ export async function addPupils({ account, classId, pupils, ip = null, via = "um
   await requireTeacher(pool, account);
   if (!(await agreed(pool, account.id))) throw fail(403, "agreement_required", "Accept the class agreement first.");
   const cls = await ownClass(pool, account.id, classId);
+  const mustBeOpen = (c) => { if (c.code_closed_at) throw fail(409, "class_code_closed", "Open the class code first. Then you can add pupils."); };
+  mustBeOpen(cls);
   const count = pupilCount(pupils, MAX_PUPILS - cls.pupils);
   const names = madeUpNames(count, (await classPupils(pool, cls.id)).map((p) => p.name));
   const { logins } = await withLogins(cls.code, names, kc, async (db, ls) => {
     const now = await ownClass(db, account.id, classId, { lock: true });
+    mustBeOpen(now);
     pupilCount(count, MAX_PUPILS - now.pupils);
     await addPeople(db, now, ls);
     await touchClasses(db, [cls.id]);
@@ -313,6 +331,32 @@ export async function newPins({ account, classId, personId = null, ip = null, vi
       action: "noschool.pins_reset", targetType: personId ? "person" : "class", targetId: personId ?? cls.id, after: { pupils: who.length } });
   });
   return { class_id: cls.id, sheet: await newSheet({ classId: cls.id, accountId: account.id, logins, whole: !personId }) };
+}
+
+// --- the class code ------------------------------------------------------------------------
+
+/**
+ * Closes the class code when the class has finished, or opens it again. Closed:
+ * every pupil is signed out and can't sign in (their Keycloak login is off, and
+ * requireOpenClass refuses them), and nothing is deleted. Only the teacher closes
+ * it: it never closes because every slot is in use. Works while the switch is off.
+ */
+export async function setCodeOpen({ account, classId, open, ip = null, via = "ums", kc = kcClient }) {
+  const cls = await ownClass(pool, account.id, classId);
+  const logins = (on) => classPupils(pool, cls.id).then((all) => each(all, async (p) => {
+    await kc.setEnabled(p.keycloak_sub, on);
+    if (!on) await kc.endUserSessions(p.keycloak_sub);
+  }));
+  // The database decides who gets in, so it says "open" last and "closed" first:
+  // if Keycloak fails half way, the class counts as closed and the teacher tries again.
+  if (open) await logins(true);
+  await tx(async (db) => {
+    await db.query(`update class set code_closed_at = case when $2 then null else coalesce(code_closed_at, now()) end where id = $1`, [cls.id, open]);
+    await touchClasses(db, [cls.id]);
+    await audit(db, { actorAccount: account.id, actorPerson: cls.teacher_person_id, capacity: `teacher:class:${cls.id}`, via, groupId: cls.group_id, ip,
+      action: open ? "noschool.code_open" : "noschool.code_close", targetType: "class", targetId: cls.id });
+  });
+  if (!open) await logins(false);
 }
 
 // --- the PIN sheet -------------------------------------------------------------------------
@@ -402,6 +446,36 @@ export async function removePupil({ account, classId, personId, ip = null, via =
     return gone;
   });
   await dropLogins(subs, kc);
+}
+
+/**
+ * What deleting their own account means for this teacher, or null if they can't
+ * do it here. `keepsLogin`: the account is also used for something else, such as
+ * a child's account or a school, so only the classes and what belongs to them go.
+ */
+export async function ownAccountPlan(db, account) {
+  const place = await placeOf(db, account.id);
+  if (!place || account.is_platform_admin) return null;
+  const others = (await db.query(`select count(*)::int as n from person where account_id = $1 and id <> $2`, [account.id, place.person_id])).rows[0].n;
+  return { ...place, keepsLogin: others > 0, classes: (await myNoSchoolClasses(db, account.id)).length };
+}
+
+/** The teacher deletes their own account, with their classes, pupils and logins. The agreement record stays, ended. */
+export async function deleteOwnAccount({ account, ip = null, via = "ums", kc = kcClient }) {
+  const pupilLogins = [];
+  const done = await tx(async (db) => {
+    await db.query(`select 1 from account where id = $1 for update`, [account.id]);
+    const plan = await ownAccountPlan(db, account);
+    if (!plan) throw fail(409, "cannot_delete_account", "We can't delete this account here. Write to privacy@mr-salih.org.");
+    // The teacher's own login goes inside the transaction (a failure undoes it all), the pupils' after it.
+    await removePerson(db, plan.person_id, { reason: "account_closed", deleteLogin: (sub) => (sub === account.keycloak_sub ? kc.deleteUser(sub) : pupilLogins.push(sub)) });
+    await db.query(`update class_agreement set ended_at = now(), ended_reason = 'account closed' where account_id = $1 and ended_at is null`, [account.id]);
+    await audit(db, { actorAccount: account.id, capacity: "self", via, groupId: plan.group_id, ip, action: "noschool.account_close", targetType: "account", targetId: account.id,
+      after: { classes: plan.classes, pupils: pupilLogins.length, login_kept: plan.keepsLogin } });
+    return plan;
+  });
+  await dropLogins(pupilLogins, kc);
+  return done;
 }
 
 const UNUSED = `last_used_at < $1::timestamptz - make_interval(days => ${UNUSED_DAYS})`;

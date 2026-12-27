@@ -365,7 +365,7 @@ app.get("/v1/me/person", contextAuth, async (req, res) => {
 app.get("/v1/me/classes", contextAuth, async (req, res) => {
   const rows = (await query(
     `select c.id, c.code, c.name, c.subject, c.year_group, c.academic_year, cm.role, s.name as school_name, s.id as school_id,
-            s.rollout, s.pilot_until, c.last_used_at,
+            s.rollout, s.pilot_until, c.last_used_at, c.code_closed_at,
             case when cm.role = 'teacher' then c.join_code end as join_code,
             case when cm.role = 'teacher' and c.join_code is not null then $2 || '/join/' || c.join_code end as join_url
        from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id
@@ -374,8 +374,8 @@ app.get("/v1/me/classes", contextAuth, async (req, res) => {
   // null = the school hasn't chosen (src/licensedclasses.js).
   const lic = await licensedMap(pool, rows.map((r) => r.id), req.ctx.aud);
   // A class without a school (src/noschool.js) shows none, and says when it goes if nobody uses it.
-  res.json({ classes: rows.map(({ last_used_at: used, ...r }) => ({ ...r, ...(used ? { school_name: null, school_id: null, rollout: null } : {}),
-    licensed: lic.has(r.id) ? lic.get(r.id) : null, no_school: Boolean(used), delete_on: used ? deleteOn(used) : null,
+  res.json({ classes: rows.map(({ last_used_at: used, code_closed_at: closed, ...r }) => ({ ...r, ...(used ? { school_name: null, school_id: null, rollout: null } : {}),
+    licensed: lic.has(r.id) ? lic.get(r.id) : null, no_school: Boolean(used), delete_on: used ? deleteOn(used) : null, code_open: used ? !closed : null,
     manage_url: used && r.role === "teacher" ? manageUrl(r.id) : null })) });
 });
 
@@ -403,8 +403,8 @@ app.get("/v1/me/school-settings", contextAuth, async (req, res) => {
   const kind = (await query(`select kind from "group" where id = $1`, [req.ctx.grp])).rows[0]?.kind;
   res.set("Cache-Control", "no-store").json({ schools: kind === "home" || kind === NO_SCHOOL ? [] : await settingsForPerson(pool, { personId: req.ctx.sub, groupId: req.ctx.grp }),
     home: kind === "home" ? { pupils: HOME_PRIVACY } : null,
-    // Nor has a class without a school, and its teacher can't write to pupils (rule 25).
-    no_school: kind === NO_SCHOOL ? { pupils: HOME_PRIVACY, teacher_messages: false } : null,
+    // Nor has a class without a school, its teacher can't write to pupils, and its data goes in no totals (rule 25).
+    no_school: kind === NO_SCHOOL ? { pupils: HOME_PRIVACY, teacher_messages: false, data_use: { anonymised: false, identifiable: false } } : null,
     // Rule 10: the older-pupil notice and self-managed settings only from Year 9 (or 13+ self sign-up).
     pupil: { older: await isOlderPupil(pool, req.ctx.sub), older_from_year: OLDER_PUPIL_FROM_YEAR } });
 });

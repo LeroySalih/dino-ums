@@ -1,7 +1,8 @@
 // The pupil privacy notice (GDPR design rules 1 and 20, Leroy, Dec 20 2026).
 //
-// Two versions in simple words: Key Stage 2 (legal/pupils-ks2.md) and Key
-// Stages 3 to 5 (legal/pupils-ks3-5.md). One notice covers every app, with a
+// Three versions in simple words: Key Stage 2 (legal/pupils-ks2.md), Key Stages
+// 3 to 5 (legal/pupils-ks3-5.md) and the class of a teacher without a school
+// (legal/pupils-no-school.md, no app boxes). One notice covers every app, with a
 // short box per app (legal/pupils-apps.md). Each comes as a page in the app
 // (/legal/pupils/<ks>) and as a one-page illustrated sheet to print
 // (/legal/pupils/<ks>/sheet), with the same text.
@@ -29,6 +30,9 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 export const KEY_STAGES = {
   ks2: { file: "pupils-ks2", label: "Key Stage 2", who: "Years 3 to 6 (and younger)" },
   "ks3-5": { file: "pupils-ks3-5", label: "Key Stages 3 to 5", who: "Years 7 to 13" },
+  // Approved by Leroy, Dec 27 2026 (page 4 of the class agreement, version 1). The
+  // class sign-in page shows the same words (themes/dino/login/pupil-class.ftl).
+  "no-school": { file: "pupils-no-school", label: "Class of a teacher without a school", who: "You sign in with a class code, a made-up name and a PIN", alone: true },
 };
 
 export const REGIONS = { SA: "Saudi Arabia", GB: "the United Kingdom" };
@@ -93,9 +97,11 @@ export function notice(ks, inst = installation()) {
   const k = KEY_STAGES[ks];
   if (!k) return null;
   const { meta, body, raw } = load(k.file);
+  const about = { key_stage: ks, title: meta.title, audience: meta.audience ?? k.who, effective: meta.effective ?? null };
+  if (k.alone) return { ...about, version: meta.version, sections: sections(body), apps: [], source: raw };
   const apps = load("pupils-apps").meta;
   return {
-    key_stage: ks, title: meta.title, audience: meta.audience ?? k.who, effective: meta.effective ?? null,
+    ...about,
     // One version for the notice and its app boxes together: a change to either shows it again.
     version: `${meta.version}+apps.${apps.version}`,
     sections: sections(applyInstallation(body, inst)), apps: appBoxes(), source: applyInstallation(raw, inst),
@@ -122,10 +128,9 @@ const PARENT_TEXT = {
     no: "No parent or carer can see your progress now. If your school links one, we will tell you here first." },
 };
 
-// A pupil in a class without a school (src/noschool.js). Always the KS2 notice:
-// nobody knows their age, so each one counts as a young child (rule 25).
-const NO_SCHOOL_TEXT = "Your teacher made this account for you, with a made-up name. Your teacher can see your work. No parent or carer can see it here. "
-  + "Work in this class is deleted 90 days after the class was last used.";
+// A pupil in a class without a school (src/noschool.js) has a notice of their own,
+// whatever the class's year group: nobody knows their age (rule 25).
+const NO_SCHOOL_TEXT = "Work in this class is deleted 90 days after the class was last used.";
 
 /**
  * The notice a signed-in account should see, or { applies: false } for anyone
@@ -153,7 +158,7 @@ export async function pupilNoticeStatus(db, accountId) {
   // under-13s a parent set up at home (the parent sees their progress).
   const acc = (await db.query(`select self_signed_up_at is not null as self, home_parent_account_id is not null as home_child from account where id = $1`, [accountId])).rows[0];
   if (!isSchoolPupil && !acc?.self && !acc?.home_child) return { applies: false };
-  const ks = r.no_school ? "ks2" : isSchoolPupil ? keyStageFor(r.year_group ?? r.class_year ?? null) : acc.home_child ? "ks2" : "ks3-5";
+  const ks = r.no_school ? "no-school" : isSchoolPupil ? keyStageFor(r.year_group ?? r.class_year ?? null) : acc.home_child ? "ks2" : "ks3-5";
   const progress = Boolean(r.parent) || Boolean(acc?.home_child);
   const details = (await db.query(
     `select 1 from person p
@@ -204,7 +209,7 @@ export function noticeHtml(n, { parentText = null, headingTag = "h2" } = {}) {
 <${headingTag} class="pn-h">${iconSvg(s.icon)}<span>${esc(s.heading)}</span></${headingTag}>
 ${s.html}${parentText && s.icon === "eyes" ? `\n<p class="pn-parent" role="status"><strong>${esc(parentText)}</strong></p>` : ""}
 </section>`).join("\n");
-  const apps = `<section class="pn-section pn-apps" id="apps">
+  const apps = !n.apps.length ? "" : `<section class="pn-section pn-apps" id="apps">
 <${headingTag} class="pn-h">${iconSvg("apps")}<span>What each app keeps</span></${headingTag}>
 <div class="pn-boxes">${n.apps.map((a) => `<div class="pn-box" id="app-${esc(a.code)}"><strong>${esc(a.name)}</strong>${a.html}</div>`).join("")}</div>
 </section>`;
@@ -252,7 +257,7 @@ function choosePage(res) {
 <p class="lg-lead">One notice covers every mr-salih.org app. Pick the one for your year.</p>
 </section>
 <section class="lg-cards" aria-label="Versions">
-${Object.entries(KEY_STAGES).map(([ks, k]) => `<a class="lg-card" href="/legal/pupils/${ks}"><strong>${esc(k.label)}</strong><span>${esc(k.who)}. Also as a one-page sheet to print.</span></a>`).join("\n")}
+${Object.entries(KEY_STAGES).filter(([, k]) => !k.alone || installation().teacherNoSchool).map(([ks, k]) => `<a class="lg-card" href="/legal/pupils/${ks}"><strong>${esc(k.label)}</strong><span>${esc(k.who)}. Also as a one-page sheet to print.</span></a>`).join("\n")}
 </section>` });
 }
 

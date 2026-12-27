@@ -79,8 +79,9 @@ public class PupilPinAuthenticator implements Authenticator {
 
         if (!user.isEnabled()) {
             context.getEvent().error(Errors.USER_DISABLED);
+            // UMS disables a class's logins while the teacher has closed the class code.
             context.failureChallenge(AuthenticationFlowError.USER_DISABLED,
-                form(context, school, "pupilPinInvalid"));
+                form(context, school, byClass ? "pupilPinClosed" : "pupilPinInvalid"));
             return;
         }
 

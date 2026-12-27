@@ -120,6 +120,8 @@ In memory only, for the "Signed in as" line.
   readable and exportable. A pupil whose classes are all `false`: "Your school hasn't added
   your class to <app>. Ask your teacher."
 - Re-read at each renewal. Don't store it.
+- `code_open`: in a class without a school, `false` while the teacher has closed the class code (its pupils
+  can't sign in), else `true`. `null` on every other class.
 - `no_school`, `delete_on` and `manage_url` (added Dec 27 2026): `true`, the date (YYYY-MM-DD) the class
   goes if nobody uses it again, and its UMS page (teachers only) for a class without a school, which has
   `school_id`, `school_name`, `join_code`, `join_url` and `licensed` null and its class code in `code`.
@@ -168,7 +170,8 @@ children's schools). Only the school changes them, in UMS.
 - `join`: whether the school's class joins ask for names, and offer email sign-in (both off to start).
 - `home`: for a home account (no school), `{ "pupils": { leaderboards, rankings, sharing } }`,
   always all `false`: nobody can switch them on for a home account. `schools` is then `[]`.
-- `no_school`: in a class without a school, `{ "pupils": { … all false }, "teacher_messages": false }`, else
+- `no_school`: in a class without a school, `{ "pupils": { … all false }, "teacher_messages": false,
+  "data_use": { "anonymised": false, "identifiable": false } }`, else
   `null`. `schools` is then `[]`.
 - `pupil.older`: show the older-pupil notice, and any setting a pupil may change themselves, only
   when `true` (school pupils from Year 9; UMS holds no ages).

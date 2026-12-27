@@ -43,8 +43,12 @@ touch /backups/.last-success
 if [ -n "$recipients" ]; then how="encrypted to $(wc -l < "$recipients") key(s)"; else how="UNENCRYPTED"; fi
 echo "backup: wrote /backups/$ts ($(du -sh "/backups/$ts" | cut -f1), $how)"
 
-# Retention: delete backups older than BACKUP_KEEP_DAYS.
-find /backups -mindepth 1 -maxdepth 1 -type d -name '20*Z' -mtime +"${BACKUP_KEEP_DAYS:-14}" \
+# Retention: no backup gets older than BACKUP_KEEP_DAYS, because deleted data must
+# have left every backup by then (GDPR rules 9 and 13). The run that finds one half
+# a day short of the limit deletes it: the next run would be too late. (-mtime +14
+# would keep it until it is 15 days old.)
+keep_minutes=$(( ${BACKUP_KEEP_DAYS:-14} * 1440 - 720 ))
+find /backups -mindepth 1 -maxdepth 1 -type d -name '20*Z' -mmin +"$keep_minutes" \
   -exec sh -c 'echo "backup: removing old $1"; rm -rf "${1:?}"' _ {} \;
 
 # Optional second copy, e.g. user@backup.example.sa:/srv/ums-backups

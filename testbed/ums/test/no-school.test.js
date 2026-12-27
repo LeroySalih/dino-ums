@@ -6,7 +6,7 @@ import { test, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,8 @@ const { classPdf } = await import("../src/classpdf.js");
 const { createWebSession } = await import("../src/websession.js");
 const { currentVersions } = await import("../src/legal.js");
 const { completeSignup } = await import("../src/signup.js");
+const { notice } = await import("../src/pupilnotice.js");
+const { activityTotals } = await import("../src/admin.js");
 const { removePerson } = await import("../src/removal.js");
 
 const tag = Date.now().toString(36);
@@ -34,12 +36,14 @@ let n = 0, key, kcServer, kcUrl, ums, base, dir;
 
 // --- a stand-in Keycloak ---------------------------------------------------------
 const users = new Map(); // id -> { username, pin, loggedOut }
-let failPin = false;
+let failPin = false, failEnable = false;
 const kcFake = {
   createUser: async (u) => { const id = randomUUID(); users.set(id, { ...u }); return id; },
   setPin: async (id, pin) => { if (failPin) throw new Error("no pin today"); users.get(id).pin = pin; },
   deleteUser: async (id) => { users.delete(id); },
   endUserSessions: async (id) => { users.get(id).loggedOut = true; },
+  setEnabled: async (id, enabled) => { if (failEnable) throw new Error("not today"); users.get(id).enabled = enabled; },
+  withoutAccountPages: async (id) => { users.get(id).noAccountPages = true; },
 };
 async function keycloakServer(req, res) {
   let body = "";
@@ -54,6 +58,11 @@ async function keycloakServer(req, res) {
   }
   if (req.method === "POST" && url.pathname.endsWith("/users")) return json({}, 201, { location: `${kcUrl}/users/${await kcFake.createUser(JSON.parse(body))}` });
   if (url.pathname.endsWith("/pin")) { await kcFake.setPin(id, JSON.parse(body).pin); return res.writeHead(204).end(); }
+  if (url.pathname.endsWith("/role-mappings/realm")) {
+    if (req.method === "DELETE") { await kcFake.withoutAccountPages(id); return res.writeHead(204).end(); }
+    return json([{ id: "r", name: "default-roles-mrsalih" }]);
+  }
+  if (req.method === "PUT" && id && users.has(id)) { await kcFake.setEnabled(id, JSON.parse(body).enabled); return res.writeHead(204).end(); }
   if (url.pathname.endsWith("/logout")) { await kcFake.endUserSessions(id); return res.writeHead(204).end(); }
   if (req.method === "DELETE") { await kcFake.deleteUser(id); return res.writeHead(204).end(); }
   return json([]);
@@ -96,7 +105,7 @@ before(async () => {
   inst._setInstallation(ON);
   ns._setKeycloak(kcFake);
 });
-afterEach(() => { inst._setInstallation(ON); failPin = false; });
+afterEach(() => { inst._setInstallation(ON); failPin = false; failEnable = false; });
 after(async () => {
   ums?.child.removeAllListeners("exit");
   ums?.child.kill();
@@ -186,7 +195,7 @@ test("from sign-up to a printed class: account, agreement, class, PINs and PDF",
 
   // The agreement comes first.
   let page = await (await get(`/account/classes${FROM}`, me)).text();
-  assert.match(page, /Never type a pupil&#39;s real name|Never type a pupil's real name/);
+  assert.match(page, /Do not type a pupil’s real name/);
   me.csrf = /name="csrf" value="([^"]+)"/.exec(page)[1];
   assert.equal((await post("/account/classes", me, { name: "Set 2", pupils: "4" })).status, 403, "no class before the agreement");
   assert.equal((await post("/account/classes/agree", me, { signer: "Test Teacher", version: ns.classAgreement.version })).status, 400);
@@ -209,6 +218,7 @@ test("from sign-up to a printed class: account, agreement, class, PINs and PDF",
   const pins = [...page.matchAll(/<td>(\w+ \w+)<\/td><td><code>(\d+)<\/code>/g)].map((m) => [m[1], m[2]]);
   assert.equal(pins.length, 4);
   const code = /<strong>([B-Z2-9]{6})<\/strong>/.exec(page)[1];
+  assert.ok([...users.values()].filter((u) => u.username?.startsWith(code.toLowerCase())).every((u) => u.noAccountPages), "no pupil can open Keycloak's account pages");
   for (const [name, pin] of pins) assert.equal([...users.values()].find((u) => u.username === `${code.toLowerCase()}.${nameKey(name)}`)?.pin, pin, name);
   const pdf = await get(sheet.replace("?", ".pdf?"), me);
   assert.equal(pdf.headers.get("content-type"), "application/pdf");
@@ -343,7 +353,7 @@ test("the teacher in an app: group, token, classes, members, settings; the app c
 
   const settings = (await api("/v1/me/school-settings", c.token)).body;
   assert.deepEqual(settings.schools, []);
-  assert.deepEqual(settings.no_school, { pupils: { leaderboards: false, rankings: false, sharing: false }, teacher_messages: false });
+  assert.deepEqual(settings.no_school, { pupils: { leaderboards: false, rankings: false, sharing: false }, teacher_messages: false, data_use: { anonymised: false, identifiable: false } });
 
   for (const [path, body] of [["/v1/classes", { name: "x" }], [`/v1/classes/${cls.id}/pupils`, [{ given_name: "Real" }]], [`/v1/persons/${pupils[0].person_id}/pin`, {}], [`/v1/persons/${pupils[0].person_id}/password`, {}]]) {
     const r = await api(path, c.token, body);
@@ -418,6 +428,110 @@ test("removing the teacher takes their classes, pupils and logins with them, and
   assert.deepEqual(last, { person_id: place.id, change: "removed", reason: "class_teacher_removed", class_id: null, apps: [APP] });
   assert.deepEqual(rest.map((x) => [x.reason, x.class_id]), [["class_deleted", cls.id], ["class_deleted", cls.id]]);
   assert.ok((await one(`select ended_at from class_agreement where account_id = $1`, [t.id])).ended_at);
+});
+
+test("the teacher deletes their own account on the page: classes, pupils and logins go, the agreement record stays", async () => {
+  const { t, cls, pupils } = await classOf(2);
+  // The server deletes logins in the same stand-in Keycloak, so the teacher needs one there.
+  users.set(t.keycloak_sub, {});
+  assert.match(await (await get("/account/classes", t)).text(), /Delete my account/);
+  const ask = await (await post("/account/classes/delete-account", t)).text();
+  assert.match(ask, /Delete your account\?/);
+  assert.ok(await one(`select 1 from account where id = $1`, [t.id]), "nothing happens before the second click");
+  const done = await post("/account/classes/delete-account", t, { sure: "yes" });
+  assert.equal(done.status, 200);
+  assert.match(await done.text(), /Your account is deleted/);
+  assert.equal(await one(`select 1 from account where id = any($1::uuid[])`, [[t.id, ...pupils.map((p) => p.account_id)]]), undefined);
+  assert.equal(await one(`select 1 from class where id = $1`, [cls.id]), undefined);
+  for (const sub of [t.keycloak_sub, ...pupils.map((p) => p.keycloak_sub)]) assert.ok(!users.has(sub));
+  const record = await one(`select signer_name, version, ended_at from class_agreement where account_id = $1`, [t.id]);
+  assert.ok(record.ended_at && record.signer_name === "Test Teacher");
+  assert.equal((await get("/account/classes", t)).status, 303, "signed out");
+});
+
+test("a teacher who also uses the account for something else keeps the login and loses only the classes", async () => {
+  const { t, pupils } = await classOf(1);
+  users.set(t.keycloak_sub, {});
+  const g = (await one(`insert into "group" (kind, name, country_code) values ('school','S','GB') returning id`)).id;
+  await pool.query(`insert into person (account_id, group_id, given_name) values ($1,$2,'T')`, [t.id, g]);
+  assert.equal((await ns.deleteOwnAccount({ account: t })).keepsLogin, true);
+  assert.ok(await one(`select 1 from account where id = $1`, [t.id]));
+  assert.ok(users.has(t.keycloak_sub) && !users.has(pupils[0].keycloak_sub));
+  assert.ok((await one(`select ended_at from class_agreement where account_id = $1`, [t.id])).ended_at);
+});
+
+test("if the teacher's login can't be deleted, nothing is", async () => {
+  const { t, cls, pupils } = await classOf(1);
+  await assert.rejects(ns.deleteOwnAccount({ account: t, kc: { ...kcFake, deleteUser: async () => { throw new Error("Keycloak is down"); } } }));
+  assert.ok(await one(`select 1 from class where id = $1`, [cls.id]));
+  assert.ok(users.has(pupils[0].keycloak_sub));
+});
+
+// --- the class code -------------------------------------------------------------------------------------------
+
+test("the teacher closes the class code and opens it again; a full class stays open", async () => {
+  const { t, cls, pupils } = await classOf(ns.MAX_PUPILS);
+  const sub = pupils[0].keycloak_sub, teacherSub = t.keycloak_sub;
+  assert.equal((await context(sub)).status, 200, "every slot is in use and the code is open");
+  let page = await (await get(`/account/classes/${cls.id}`, t)).text();
+  assert.match(page, /Close the class code/);
+
+  assert.equal((await post(`/account/classes/${cls.id}/code`, t, { open: "no" })).status, 303);
+  assert.ok(pupils.every((p) => users.get(p.keycloak_sub).enabled === false && users.get(p.keycloak_sub).loggedOut));
+  const refused = await context(sub);
+  assert.deepEqual([refused.status, refused.body.error], [403, "class_code_closed"]);
+  const c = await context(teacherSub);
+  assert.equal(c.status, 200, "the teacher still sees the class");
+  assert.equal((await api("/v1/me/classes", c.token)).body.classes[0].code_open, false);
+  page = await (await get(`/account/classes/${cls.id}`, t)).text();
+  assert.match(page, /Open the class code/);
+  assert.doesNotMatch(page, /Add pupils/);
+
+  assert.equal((await post(`/account/classes/${cls.id}/code`, t, { open: "yes" })).status, 303);
+  assert.ok(pupils.every((p) => users.get(p.keycloak_sub).enabled));
+  assert.equal((await context(sub)).status, 200);
+  assert.equal((await api("/v1/me/classes", c.token)).body.classes[0].code_open, true);
+});
+
+test("a closed class takes no new pupils, another teacher can't open it, and it stays closed if Keycloak fails", async () => {
+  const { t, cls } = await classOf(1);
+  await ns.setCodeOpen({ account: t, classId: cls.id, open: false });
+  await assert.rejects(ns.addPupils({ account: t, classId: cls.id, pupils: 1 }), { code: "class_code_closed" });
+  await assert.rejects(ns.setCodeOpen({ account: await newTeacher(), classId: cls.id, open: true }), { code: "not_found" });
+  failEnable = true;
+  await assert.rejects(ns.setCodeOpen({ account: t, classId: cls.id, open: true }));
+  assert.ok((await ns.ownClass(pool, t.id, cls.id)).code_closed_at);
+});
+
+// --- the approved texts ------------------------------------------------------------------------------------------
+
+test("the agreement is version 1, with its own words beside the box, which is not ticked", async () => {
+  const t = await newTeacher();
+  const page = await (await get("/account/classes", t)).text();
+  assert.match(page, /Version 1, 27 December 2026/);
+  assert.match(page, /I will keep the printed class list safe\./);
+  assert.match(page, /<input class="kp-checkbox" type="checkbox" name="agree" value="yes" required>/);
+  assert.match(page, /<h4>Are you worried about something\?<\/h4>/, "with the pupils' notice, which the teacher shows parents (3.5)");
+  assert.doesNotMatch(page, /draft/i);
+});
+
+test("the class sign-in page shows the pupil notice, word for word", async () => {
+  const plain = (h) => h.replace(/<[^>]+>/g, " ").replace(/&(ldquo|rdquo|rsquo|quot|#39);/g, (_, k) => ({ ldquo: "“", rdquo: "”", rsquo: "’", quot: '"', "#39": "'" })[k]).replace(/\s+/g, " ").trim();
+  const ftl = readFileSync(new URL("../../keycloak/themes/dino/login/pupil-class.ftl", import.meta.url), "utf8");
+  const shown = plain(/<\/h2>([\s\S]*?)<\/section>/.exec(ftl)[1]);
+  assert.equal(shown, plain(notice("no-school").sections.map((s) => `${s.heading} ${s.html}`).join(" ")));
+  const page = await (await get("/legal/pupils/no-school")).text();
+  assert.match(page, /<a href="https:\/\/www\.childline\.org\.uk"/);
+  assert.doesNotMatch(page, /What each app keeps/);
+});
+
+test("these pupils are in no activity totals", async () => {
+  const { pupils } = await classOf(1);
+  assert.equal((await context(pupils[0].keycloak_sub)).status, 200);
+  const p = await one(`select group_id from person where id = $1`, [pupils[0].person_id]);
+  assert.equal((await one(`select count(*)::int as n from activity_event where group_id = $1`, [p.group_id])).n, 1);
+  const r = await activityTotals(pool, { groupId: p.group_id });
+  assert.deepEqual([r.events, r.people, r.by_day], [0, 0, []]);
 });
 
 // --- switched off -------------------------------------------------------------------------------------------
