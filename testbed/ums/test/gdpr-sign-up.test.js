@@ -182,6 +182,7 @@ test("home accounts for children: only with the switch on, only from a verified 
   inst._setInstallation(SA);
   await assert.rejects(ha.createHomeChild(args), { code: "parent_home_accounts_off" });
   inst._setInstallation(UK);
+  args.versions = versions(); // the UK's own documents
   await assert.rejects(ha.createHomeChild({ ...args, parent: await adult({ verified: false }) }), { code: "email_not_verified" });
   await assert.rejects(ha.createHomeChild({ ...args, responsibility: false }), { code: "bad_request" });
   const one1 = await ha.createHomeChild(args);

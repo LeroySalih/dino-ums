@@ -1,0 +1,110 @@
+// The UK's own legal pages (Dec 27 2026): the UK site shows the UK company and
+// the UK's rules, the Saudi site keeps its text, and UMS doesn't start when a
+// country's file is missing.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import express from "express";
+
+process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
+
+const lg = await import("../src/legal.js");
+const pn = await import("../src/pupilnotice.js");
+const { readInstallation, _setInstallation } = await import("../src/installation.js");
+const { pool } = await import("../src/db.js");
+
+const HOME_ON = { selfSignup: true, parentHomeAccounts: true, schoolPickList: true, school: true };
+const uk = { ...readInstallation({ UMS_INSTALLATION: "uk" }), ...HOME_ON };
+const sa = readInstallation({ UMS_INSTALLATION: "sa" });
+let base, server, was;
+
+before(async () => {
+  was = _setInstallation(uk);
+  const app = express();
+  app.use(lg.legalRoutes);
+  app.use(pn.pupilNoticeRoutes);
+  await new Promise((r) => { server = app.listen(0, r); });
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => { _setInstallation(was); server?.close(); await pool.end(); });
+
+const page = async (path) => { const r = await fetch(base + path); assert.equal(r.status, 200, path); return r.text(); };
+const PUPILS = ["/legal/pupils/ks2", "/legal/pupils/ks3-5", "/legal/pupils/ks2/sheet", "/legal/pupils/ks3-5/sheet"];
+
+test("UK pages name the UK company and nothing Saudi, unfinished or personal", async () => {
+  _setInstallation(uk);
+  for (const p of ["/legal/terms", "/legal/privacy"]) {
+    const html = await page(p);
+    assert.match(html, /MR-SALIH LTD/, p);
+    assert.match(html, /17645595/, p);
+  }
+  for (const p of PUPILS) assert.match(await page(p), /MR-SALIH LTD/, p);
+  for (const p of ["/", "/concern", "/legal/pupils", "/legal/terms", "/legal/privacy", "/legal/terms.md", "/legal/privacy.md", "/legal/pupils/ks2.md", "/legal/pupils/ks3-5.md", ...PUPILS]) {
+    assert.doesNotMatch(await page(p), /Saudi|PDPL|SDAIA|leroy@|\[|Draft/i, p);
+  }
+  // The school agreement is still a placeholder, but a UK one.
+  const dpa = await page("/legal/school-agreement");
+  assert.match(dpa, /All data stays in the United Kingdom/);
+  assert.doesNotMatch(dpa, /Saudi|leroy@/);
+  assert.match(lg.currentVersions().terms, /uk/);
+});
+
+test("the UK home page names each way to sign up only while it is on", async () => {
+  _setInstallation(uk);
+  const on = await page("/");
+  assert.match(on, /We keep the data in the United Kingdom/);
+  assert.match(on, /href="\/signup"/);
+  assert.match(on, /Pupils aged 13 or over/);
+  assert.match(on, /Parents and carers/);
+  assert.match(on, /mailto:privacy@mr-salih\.org/);
+  assert.doesNotMatch(on, /no public sign-up/);
+  _setInstallation({ ...uk, selfSignup: false, parentHomeAccounts: false });
+  const off = await page("/");
+  assert.doesNotMatch(off, /href="\/signup"|Pupils aged|Parents and carers/);
+  assert.match(off, /Schools:/);
+  _setInstallation({ ...uk, school: false });
+  assert.doesNotMatch(await page("/"), /Schools:/);
+});
+
+test("UK app boxes: Maths Ranger and Reading Ranger only", () => {
+  assert.deepEqual(pn.appBoxes(uk).map((a) => a.code), ["maths-ranger", "reading-ranger"]);
+  for (const ks of Object.keys(pn.KEY_STAGES)) {
+    const n = pn.notice(ks, uk);
+    for (const s of n.sections) assert.ok(s.icon, `${ks}: "${s.heading}" has a picture`);
+    assert.doesNotMatch(pn.noticeHtml(n), /\{\{|\{icon=|<!--/);
+  }
+});
+
+test("the Saudi site keeps its own text", async () => {
+  _setInstallation(sa);
+  // Changing these on purpose? Update the sums; a change for the UK must not touch them.
+  const sums = { terms: "23d0032f49fa15a8", privacy: "e8c9ba19fb468198", "pupils-ks2": "c4af5acf4d22361e", "pupils-ks3-5": "b037ac5038c8cc34", "pupils-apps": "e5efacd53ed1d645", "school-agreement": "0b8cfb6654e13702" };
+  for (const [f, sum] of Object.entries(sums)) assert.equal(createHash("sha256").update(lg.legalText(f, sa).raw).digest("hex").slice(0, 16), sum, f);
+  assert.match(await page("/"), /We keep the data in Saudi Arabia[\s\S]*no public sign-up[\s\S]*leroy@mr-salih\.org/);
+  assert.doesNotMatch(await page("/legal/terms"), /MR-SALIH LTD/);
+});
+
+test("a missing UK file stops UMS starting, even with the Saudi one there", () => {
+  lg.checkLegalFiles(uk);
+  lg.checkLegalFiles(sa);
+  const tmp = mkdtempSync(join(tmpdir(), "ums-legal-"));
+  try {
+    for (const f of lg.LEGAL_FILES) {
+      const dir = join(tmp, f);
+      cpSync(new URL("../legal/", import.meta.url), dir, { recursive: true });
+      rmSync(join(dir, "uk", `${f}.md`));
+      const root = pathToFileURL(`${dir}/`);
+      assert.throws(() => lg.checkLegalFiles(uk, root), new RegExp(`no legal/uk/${f}\\.md`));
+      lg.checkLegalFiles(sa, root);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true });
+  }
+  // And server.js asks before it does anything else.
+  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  assert.ok(src.indexOf("\ncheckLegalFiles();") > 0 && src.indexOf("\ncheckLegalFiles();") < src.indexOf("express()"));
+});

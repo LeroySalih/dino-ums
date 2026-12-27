@@ -1,6 +1,6 @@
 # Terms and Conditions, Privacy Statement and home page
 
-Status: **built, documents are drafts** (version 2026-12-05-draft-2, schools only). A lawyer must review the text before
+Status: **built**. The Saudi documents are drafts (version 2026-12-05-draft-2, schools only); the UK has its own (2026-12-27-uk-1), whose terms a solicitor has not checked yet. A lawyer must review the text before
 it is used for real (see "Points for a lawyer" below).
 
 Leroy, Dec 5 2026: teachers and schools agree to one UMS Terms and Conditions
@@ -12,12 +12,22 @@ Technical English.
 
 | What | Where |
 |---|---|
-| The documents (Markdown + front matter with `title`, `version`, `effective`) | `testbed/ums/legal/terms.md`, `testbed/ums/legal/privacy.md` |
+| The documents (Markdown + front matter with `title`, `version`, `effective`) | `testbed/ums/legal/<installation>/terms.md` and `privacy.md`, where the installation is `sa` or `uk` |
 | Pages, renderer, acceptance record | `testbed/ums/src/legal.js` |
 | Table | `legal_acceptance` (migration `009_legal.sql`) |
 | Home page | `GET /` |
 | Documents | `GET /legal/terms`, `GET /legal/privacy` (also `.md` for the source) |
 | Versions for apps | `GET /v1/legal` |
+
+## One set per installation (Dec 27 2026)
+
+`UMS_INSTALLATION` picks the folder: `legal/sa/` or `legal/uk/`. Each needs every file in
+`LEGAL_FILES` (`src/legal.js`). UMS doesn't start when one is missing, and never shows one country's
+text for another's. The UK's terms, privacy statement and pupil notices came word for word from
+the UK legal text Leroy sent on Dec 27 2026: don't reword them here. The UK also has its own home page (`ukHomePage`),
+which names each way to sign up only while it is switched on, and gives `UMS_PRIVACY_EMAIL` as the contact.
+
+The rest of this page describes the Saudi documents, unless it says otherwise.
 
 ## Who agrees, and when
 
@@ -52,7 +62,7 @@ One notice covers every app, with a short box per app.
 
 | What | Where |
 |---|---|
-| Text | `testbed/ums/legal/pupils-ks2.md`, `pupils-ks3-5.md`; app boxes `pupils-apps.md` |
+| Text | `testbed/ums/legal/<installation>/pupils-ks2.md`, `pupils-ks3-5.md`; app boxes `pupils-apps.md` |
 | Code | `testbed/ums/src/pupilnotice.js` |
 | Pages | `/legal/pupils` (pick a version), `/legal/pupils/<ks2 or ks3-5>`, `.../sheet` (one A4 page when printed), `.md` |
 | First sign-in screen | `/account/pupil-notice?app=&return_to=` (UMS); `pupil_notice` in `POST /v1/context` and `GET /v1/me` for apps |
