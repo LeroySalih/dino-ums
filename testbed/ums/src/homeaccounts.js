@@ -7,7 +7,7 @@
 //   - link to a child at a school with the school's single-use code
 //     (src/parents.js, /account/link-child), one code per child; and
 //   - where this installation has parent home accounts on
-//     (UMS_PARENT_HOME_ACCOUNTS), set up a home account for a child under 13
+//     (Pupil + Parent), set up a home account for a child under 13
 //     (the last steps of the sign-up wizard, src/wizard.js). Each child gets their own 'home' group: the
 //     child is one person in it (capacity home_pupil, like a pupil who signed
 //     up alone), the parent another with the group's owner and billing roles

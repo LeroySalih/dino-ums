@@ -2,9 +2,9 @@
 // GDPR day 7, Leroy Dec 20 2026; docs/design/15-self-sign-up.md).
 //
 // Only where the installation switches them on (src/installation.js):
-//   UMS_SELF_SIGNUP          pupils can sign up alone at all (sa: off, schools only)
-//   UMS_SELF_SIGNUP_MIN_AGE  how old a pupil must be to sign up alone (13 to 18)
-//   UMS_SCHOOL_PICK_LIST     a self-signed-up pupil may pick their school
+//   Pupil             pupils can sign up alone at all (off until switched on)
+//   Youngest age      how old a pupil must be to sign up alone (13 to 18)
+//   School pick-list  a self-signed-up pupil may pick their school
 // With a switch off, its pages answer 404 and its rules refuse, so the Saudi
 // installation behaves exactly as before.
 //
@@ -123,27 +123,16 @@ export async function createSelfSignedUpPupil({ email, login, password, legalVer
 
 /**
  * SQL to add to a "which groups can this person sign in to" filter (alias g):
- * home groups, only while this installation has self sign-up on.
+ * home groups. Not tied to the switches: one that is off stops new accounts,
+ * and accounts already made keep working (docs/design/13-installations.md).
  */
-export const homeGroups = () => (homeAccountsOn() ? ` or g.kind = 'home'` : "");
+export const homeGroups = () => ` or g.kind = 'home'`;
 
-/** Home accounts exist here: pupils who sign up alone, or children a parent sets up (GDPR day 7 and Dec 21). */
+/** New home accounts can be made: a pupil signing up alone, or a parent for a child (GDPR day 7 and Dec 21). */
 export const homeAccountsOn = () => installation().selfSignup || installation().parentHomeAccounts;
-
-/**
- * Why this home account can't sign in to apps on this installation now, or
- * null: a self-signed-up pupil needs self sign-up on, a child a parent set up
- * needs parent home accounts on.
- */
-export function homeAccountOff(account) {
-  if (account?.self_signed_up_at && !installation().selfSignup) return "self_signup_off";
-  if (account?.home_parent_account_id && !installation().parentHomeAccounts) return "parent_home_accounts_off";
-  return null;
-}
 
 /** May a home account use this app? Only one the site admin ticked, and approved. */
 export async function homeAppAllowed(db, appCode) {
-  if (!homeAccountsOn()) return false;
   return (await db.query(`select 1 from app where code = $1 and self_signup and approved and status = 'active'`, [appCode])).rowCount > 0;
 }
 

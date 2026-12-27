@@ -35,7 +35,7 @@ import { newJoinCode, settleJoin } from "./classes.js";
 import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { addSchoolRole, isRoleKey, renameSchoolRole, requireSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles, SCHOOL_ROLES } from "./schoolroles.js";
 import { approveAppScopes, removeFieldGroup, schoolAccess, setAccessMode, setAccessRules, setAppScopes, setFieldGroup } from "./access.js";
-import { installation, savedSettings, saveSettings } from "./installation.js";
+import { installation, requireFlow, savedSettings, saveSettings } from "./installation.js";
 import { checkLogin } from "./canary.js";
 import { adminLoginProblem, usedTwoStep } from "./adminlogin.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
@@ -818,6 +818,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * Keycloak user is removed again. The audit row keeps ids only, no names.
  */
 webOnly("admin.person.create", async (db, req, a) => {
+  requireFlow("school");
   const b = req.body ?? {};
   const schoolId = uuid(need(b.school_id, "school_id"), "school_id");
   const role = roleKey(b.role, "role", { required: true });
@@ -1382,9 +1383,6 @@ admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
   const code = need(req.params.code, "app code");
   const b = req.body ?? {};
   const before = await one(db, `select code, name, approved, self_signup, purpose, data_used, data_mode, keycloak_client_id, return_urls, pupil_signup from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
-  // Accounts made at home (GDPR day 7 and Dec 21): only where this installation has Pupil or Pupil + Parent on.
-  if (typeof b.self_signup === "boolean" && b.self_signup !== before.self_signup && !installation().selfSignup && !installation().parentHomeAccounts)
-    throw fail(409, "self_signup_off", "Pupil and Pupil + Parent are both off on this installation");
   const selfSignup = typeof b.self_signup === "boolean" ? b.self_signup : before.self_signup;
   const approved = typeof b.approved === "boolean" ? b.approved : before.approved;
   if (approved && before.data_mode !== "school_agreement") throw fail(409, "no_personal_data_app", "Apps that hold no personal data are not on the school list");
@@ -1416,13 +1414,11 @@ admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
 // The Installation page's settings. Web only: Claude can't open sign-up to children.
 webOnly("admin.read.installation", async (db, _req, a) => {
   a.targetType = "installation";
-  const n = (await db.query(`select count(*) filter (where self_signed_up_at is not null)::int as pupil,
-      count(*) filter (where home_parent_account_id is not null)::int as pupil_parent from account where status = 'active'`)).rows[0];
-  return { saved_at: (await savedSettings(db))?.updated_at ?? null, accounts: n };
+  return { saved_at: (await savedSettings(db))?.updated_at ?? null };
 });
 
 webOnly("admin.installation.update", async (db, req, a) => {
-  const pick = ({ selfSignup, minSignupAge, parentHomeAccounts, schoolPickList }) => ({ selfSignup, minSignupAge, parentHomeAccounts, schoolPickList });
+  const pick = ({ guest, selfSignup, minSignupAge, parentHomeAccounts, schoolPickList, teacher, school }) => ({ guest, selfSignup, minSignupAge, parentHomeAccounts, schoolPickList, teacher, school });
   const want = pick(req.body);
   Object.assign(a, { targetType: "installation", before: pick(installation()), after: want });
   await saveSettings(db, want, req.adminAccountId);

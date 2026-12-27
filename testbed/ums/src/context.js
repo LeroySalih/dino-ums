@@ -11,7 +11,7 @@ import { schoolOpen } from "./pilot.js";
 import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
 import { audit } from "./people.js";
 import { archivedOnly, cutOffByArchive } from "./archive.js";
-import { homeAccountOff, homeAppAllowed, homeGroups } from "./selfsignup.js";
+import { homeAppAllowed, homeGroups } from "./selfsignup.js";
 import { parentAccessBlocked } from "./schoolsettings.js";
 
 const fail = (status, code, message, details) => Object.assign(new Error(message), { status, code }, details ? { details } : {});
@@ -38,7 +38,6 @@ export async function contextFor(db, { account, appCode, groupId }) {
     if (archived) throw fail(403, "school_archived", "This account's school has been archived, so it can't sign in to apps. Ask the school.");
   }
   if (!groupId) {
-    if (!persons.length && account.self_signed_up_at) throw fail(403, "self_signup_off", "Pupils who signed up on their own can't sign in here any more");
     if (!persons.length) throw fail(403, "no_school", "This account is not in a verified school. Teachers join through their school's invitation.");
     if (persons.length !== 1) throw fail(409, "group_required", `This account is in ${persons.length} groups; send group_id`);
     groupId = persons[0].group_id;
@@ -53,8 +52,6 @@ export async function contextFor(db, { account, appCode, groupId }) {
   // A self-signed-up pupil (GDPR day 7, src/selfsignup.js): no school, so no
   // school agreement; only apps that take pupils who signed up alone.
   const home = person.group_kind === "home";
-  const off = home ? homeAccountOff(account) : null;
-  if (off) throw refuse(fail(403, off, off === "self_signup_off" ? "Pupils who signed up on their own can't sign in here any more" : "Home accounts set up by a parent can't sign in here any more"));
   if (home && !(await homeAppAllowed(db, appCode))) throw refuse(fail(403, "app_not_for_self_signup", "This app doesn't take pupils who signed up on their own"));
   const dataState = home ? { state: "home" } : await agreementState(db, groupId);
   if (dataState.state === "expired") throw refuse(fail(403, "school_data_expired", "This school's data agreement ended over a year ago"));

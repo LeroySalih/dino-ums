@@ -7,9 +7,9 @@ routes), `src/selfsignup.js` and `src/homeaccounts.js` (the accounts),
 `041_sign_up_wizard.sql`, tests `test/wizard.test.js`.
 
 **Only where the installation switches home accounts on**
-([13-installations.md](13-installations.md)): `UMS_SELF_SIGNUP` opens Pupil,
-`UMS_PARENT_HOME_ACCOUNTS` opens Pupil + Parent, or a site admin switches them at `/admin/installation`. With both off (the Saudi
-installation) `/signup` stays the page it was. An app gets the new account only
+([13-installations.md](13-installations.md)): a site admin
+switches Pupil and Pupil + Parent on at `/admin/installation`. With both off (how every
+installation starts) `/signup` stays the page it was. An app gets the new account only
 if the site admin ticked "Takes accounts made at home"; for any other
 app the first screen says it doesn't take accounts made at home yet.
 
