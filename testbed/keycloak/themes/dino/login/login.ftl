@@ -3,7 +3,7 @@
 <#import "passkeys.ftl" as passkeys>
 <#-- "Create an account" goes to UMS's sign-up page (age gate first), not straight to Keycloak's registration form. -->
 <#assign umsSignup = (properties.umsSignupUrl!"")>
-<@layout.registrationLayout displayMessage=!messagesPerField.existsError('username','password') displayInfo=realm.password && realm.registrationAllowed && !registrationDisabled?? && umsSignup?has_content; section>
+<@layout.registrationLayout displayMessage=!messagesPerField.existsError('username','password') displayInfo=realm.password && realm.registrationAllowed && !registrationDisabled?? && umsSignup?has_content appTitle=true; section>
     <#if section = "header">
         ${msg("loginAccountTitle")}
     <#elseif section = "form">

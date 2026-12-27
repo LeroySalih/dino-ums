@@ -160,6 +160,8 @@ out="$(http http://127.0.0.1:4000/account/sign-in)"; login="$(head -1 <<<"$out" 
   || fail "/account/sign-in does not send people to Keycloak (location: $login)"
 ok "/account/sign-in -> Keycloak"
 expect "http://keycloak:8080${login#https://auth.release-test.invalid}" 200 'kc-form-login'
+# The app's name (its Keycloak client's Name) is the sign-in page's title, not the small line above it.
+expect "http://keycloak:8080${login#https://auth.release-test.invalid}" 200 '<h1 id="kc-page-title" class="kp-title">Signing in to mr-salih.org</h1>'
 # Export links sign in through ums-export (password + authenticator app code, GDPR day 4): the
 # live realm file must have it, and its sign-in page must open.
 out="$(http http://127.0.0.1:4000/account/confirm?next=/account)"; confirm="$(head -1 <<<"$out" | cut -d' ' -f2)"

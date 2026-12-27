@@ -5,7 +5,7 @@
 -->
 <#import "footer.ftl" as loginFooter>
 <#import "theme-resources.ftl" as themeResourceTags>
-<#macro registrationLayout bodyClass="" displayInfo=false displayMessage=true displayRequiredFields=false>
+<#macro registrationLayout bodyClass="" displayInfo=false displayMessage=true displayRequiredFields=false appTitle=false>
 <!DOCTYPE html>
 <html class="${properties.kcHtmlClass!}" lang="${lang}"<#if realm.internationalizationEnabled> dir="${(locale.rtl)?then('rtl','ltr')}"</#if>>
 
@@ -128,11 +128,18 @@
                 <header class="${properties.kcFormHeaderClass!}">
                 <#if !(auth?has_content && auth.showUsername() && !auth.showResetCredentials())>
                     <#-- "Signing in to <app>": the name comes from the Keycloak client the app signs in with
-                         (Clients, <client>, Name), never from the URL, so a link cannot make the page claim another app. -->
-                    <#if client?? && client.name?has_content>
-                        <p class="kp-app"><span class="kp-app-dot" aria-hidden="true"></span>${msg("dinoSigningInTo", advancedMsg(client.name))}</p>
+                         (Clients, <client>, Name), never from the URL, so a link cannot make the page claim another app.
+                         appTitle=true (the sign-in page): the app is the title and the page's own title is the small
+                         line above it (Leroy, Dec 27 2026: the app's name matters more). -->
+                    <#if client?? && client.name?has_content && appTitle>
+                        <p class="kp-app"><span class="kp-app-dot" aria-hidden="true"></span><#nested "header"></p>
+                        <h1 id="kc-page-title" class="kp-title">${msg("dinoSigningInTo", advancedMsg(client.name))}</h1>
+                    <#else>
+                        <#if client?? && client.name?has_content>
+                            <p class="kp-app"><span class="kp-app-dot" aria-hidden="true"></span>${msg("dinoSigningInTo", advancedMsg(client.name))}</p>
+                        </#if>
+                        <h1 id="kc-page-title" class="kp-title"><#nested "header"></h1>
                     </#if>
-                    <h1 id="kc-page-title" class="kp-title"><#nested "header"></h1>
                     <#if displayRequiredFields>
                         <p class="kp-hint"><span class="kp-required">*</span> ${msg("requiredFields")}</p>
                     </#if>
