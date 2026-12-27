@@ -9,18 +9,23 @@
 // can then be set on its own. Unset = the Saudi preset, which is exactly what
 // UMS did before the switches existed (schools only, connector on).
 //
+// Four of them (Pupil and its minimum age, Pupil + Parent, the school pick-list)
+// can also be changed by a site admin at /admin/installation (Leroy, Dec 27
+// 2026). Once saved there, the saved values win over the environment; until
+// then the environment decides. The rest protect the data itself and are only
+// ever read from the environment.
+//
 //   switch                     sa      uk     GDPR rule
-//   self sign-up (13+)         off     on     10 (pupils 13+ sign up alone)
+//   Pupil (13+)                off     on     10 (pupils 13+ sign up alone)
 //     minimum age              13      13     10
-//   parent home accounts       off     on     7, 10 (under-13s via a parent)
+//   Pupil + Parent             off     on     7, 10 (under-13s via a parent)
 //   school pick-list           off     on     18 (self-signed-up pupils)
 //   admin connector            on      off    24 (MCP off on live data)
 //   region checks              off     on     9 (hosting and backups in-region)
 //     data region              SA      GB
 //
-// Self sign-up and the pick-list are built (GDPR day 7, src/selfsignup.js)
-// and stay closed where their switch is off. Parent home accounts are a
-// switch only for now.
+// Self sign-up (src/selfsignup.js) and parent home accounts (src/homeaccounts.js)
+// open the sign-up wizard (src/wizard.js) and stay closed where their switch is off.
 
 const PRESETS = {
   sa: {
@@ -115,22 +120,53 @@ export function publicView(inst) {
   };
 }
 
-/** One row per switch, for the site admin Installation page. */
+/**
+ * One row per switch: [name, value, settings, GDPR rule, editable]. The names
+ * are the standard ones for the ways in (Leroy, Dec 27 2026): Guest, Pupil,
+ * Pupil + Parent, Teacher, School. `editable` = changed on the Installation page.
+ */
 export function describe(inst) {
   const on = (b) => (b ? "On" : "Off");
   return [
-    ["Pupil self sign-up", inst.selfSignup ? `On, ${inst.minSignupAge} and over` : "Off (schools only)", "UMS_SELF_SIGNUP, UMS_SELF_SIGNUP_MIN_AGE", "10"],
-    ["Parent home accounts", on(inst.parentHomeAccounts), "UMS_PARENT_HOME_ACCOUNTS", "7, 10"],
-    ["School pick-list at self sign-up", on(inst.schoolPickList), "UMS_SCHOOL_PICK_LIST", "18"],
-    ["Admin connector (Claude) on this data", on(inst.adminConnector), "UMS_ADMIN_CONNECTOR", "24"],
+    ["Pupil", inst.selfSignup ? `On, ${inst.minSignupAge} and over` : "Off", "UMS_SELF_SIGNUP, UMS_SELF_SIGNUP_MIN_AGE", "10", true],
+    ["Pupil + Parent", on(inst.parentHomeAccounts), "UMS_PARENT_HOME_ACCOUNTS", "7, 10", true],
+    ["School pick-list for Pupil accounts", on(inst.schoolPickList), "UMS_SCHOOL_PICK_LIST", "18", true],
+    ["Admin connector (Claude) on this data", on(inst.adminConnector), "UMS_ADMIN_CONNECTOR", "24", false],
     ["Hosting and backup region checks", inst.regionChecks
       ? `On: data region ${inst.dataRegion}, hosting ${inst.hostingRegion || "not set"}, backups ${inst.backupRegion || "not set"}` : "Off",
-      "UMS_REGION_CHECKS, UMS_DATA_REGION, UMS_HOSTING_REGION, UMS_BACKUP_REGION", "9"],
+      "UMS_REGION_CHECKS, UMS_DATA_REGION, UMS_HOSTING_REGION, UMS_BACKUP_REGION", "9", false],
   ];
 }
 
-let current = readInstallation();
-/** This installation's settings, read once from the environment at start. */
+let fromEnv = readInstallation();
+let current = fromEnv;
+/** This installation's settings: the environment's, with what was saved on the Installation page over them. */
 export const installation = () => current;
+
+/** What a site admin saved on the Installation page, or null if nobody has yet. */
+export async function savedSettings(db) {
+  return (await db.query(`select self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, updated_at from installation_settings`)).rows[0] ?? null;
+}
+
+/** Reads the saved settings into installation(): at start (after the migrations) and after each save. */
+export async function loadInstallation(db) {
+  const s = await savedSettings(db);
+  current = s ? Object.freeze({ ...fromEnv, selfSignup: s.self_signup, minSignupAge: s.self_signup_min_age,
+    parentHomeAccounts: s.parent_home_accounts, schoolPickList: s.school_pick_list }) : fromEnv;
+  return current;
+}
+
+/** Saves the four settings a site admin may change. Call loadInstallation() once it is committed. */
+export async function saveSettings(db, v, accountId) {
+  const bad = (message) => Object.assign(new Error(message), { status: 400, code: "bad_request" });
+  for (const k of ["selfSignup", "parentHomeAccounts", "schoolPickList"]) if (typeof v[k] !== "boolean") throw bad(`${k} must be true or false`);
+  if (!Number.isInteger(v.minSignupAge) || v.minSignupAge < 13 || v.minSignupAge > 18) throw bad("The youngest age for Pupil must be a whole number from 13 to 18");
+  await db.query(
+    `insert into installation_settings (self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, updated_by) values ($1,$2,$3,$4,$5)
+     on conflict (only_row) do update set self_signup = excluded.self_signup, self_signup_min_age = excluded.self_signup_min_age,
+       parent_home_accounts = excluded.parent_home_accounts, school_pick_list = excluded.school_pick_list, updated_by = excluded.updated_by, updated_at = now()`,
+    [v.selfSignup, v.minSignupAge, v.parentHomeAccounts, v.schoolPickList, accountId]);
+}
+
 /** Tests only: run with other settings. Returns the ones it replaced. */
-export function _setInstallation(env) { const was = current; current = typeof env === "object" && env.name ? env : readInstallation(env); return was; }
+export function _setInstallation(env) { const was = current; current = fromEnv = typeof env === "object" && env.name ? env : readInstallation(env); return was; }

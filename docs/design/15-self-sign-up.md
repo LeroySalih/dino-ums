@@ -6,35 +6,36 @@ GDPR day 7 (Leroy, Dec 20 2026). GDPR design rules 10 and 18. Code:
 
 **Only where the installation switches it on** ([13-installations.md](13-installations.md)).
 The Saudi installation (the default, `UMS_INSTALLATION=sa`) has both switches
-off and stays schools only, exactly as before: `/signup/self` and
+off and stays schools only, exactly as before: `/signup/pupil` and
 `/account/school` answer 404, the sign-up start page doesn't mention them, and
 no app takes home accounts. The UK preset has both on.
 
 ## Self sign-up (rule 10)
 
-1. **Age** (`/signup/self`). The pupil picks the month and year they were born.
-   The page is neutral: nothing is chosen first and it doesn't say what age is
-   needed. They are old enough once the whole month they turn
-   `UMS_SELF_SIGNUP_MIN_AGE` (13 to 18, default 13) in has passed, so never too
-   early and at most a month late. **The answer is not kept** anywhere (rule 2:
-   UMS holds no ages or dates of birth): passing only opens a one-hour sign-up
-   session that records that the check was passed.
-2. **Under the age**: "You can't make an account on your own yet. Ask a parent
-   or carer, or your teacher." The browser gets a cookie (`ums_self_no`, one
-   day, holds only `1`) so it can't simply go back and pick another year.
-3. **Account** (`/signup/self/account`): first name only, a username (3 to 30
-   letters, numbers, - or _, never an email), **their own email address** (required, rule 10, Leroy Dec 22 2026), a password, and the Terms and
-   Privacy box (recorded with context `self_signup`). Keycloak gets the username,
-   email, first name and password, and emails a link to confirm the address at
-   the first sign-in. The address is only for the account: setting it up,
-   a new password, a security warning, the warning before an unused account is
-   deleted. An address that already has an account is refused (`email_taken`).
+Since Dec 27 2026 these are steps of the sign-up wizard; the screens and routes are in
+[21-sign-up-wizard.md](21-sign-up-wizard.md).
+
+1. **Age** (`/signup/pupil`). The pupil types their age. The page is neutral:
+   nothing is filled in and it doesn't say what age is needed. They are old
+   enough from `UMS_SELF_SIGNUP_MIN_AGE` (13 to 18, default 13). **The answer
+   is not kept** anywhere (rule 2: UMS holds no ages or dates of birth).
+2. **Under the age**: "You need a parent or carer for this", with the way to a
+   parent's own account where the installation has those on. The browser gets a
+   cookie (`ums_self_no`, one day, holds only `1`) so it can't simply go back
+   and type another age.
+3. **Account**: a username (3 to 30 letters, numbers, - or _, never an email),
+   **their own email address** (required, rule 10, Leroy Dec 22 2026), a
+   password, and one tick for the short notice and the terms (recorded with
+   context `self_signup`). No name is asked. UMS emails a link to confirm the
+   address before the account is used. The address is only for the account:
+   setting it up, a new password, a security warning, the warning before an
+   unused account is deleted. An address that already has an account is refused.
 4. UMS makes the account (`self_signed_up_at` set, `country_code` = the
    installation's data region), a **`home` group** of their own and one person in
    it. No school, class, membership or guardian: self-signed-up accounts hold no
    school or class data.
 
-The method of age check is a **self-declared month and year** until Leroy
+The method of age check is a **self-declared age** until Leroy
 decides another (the GDPR doc says "method still to be decided").
 
 ### Apps
@@ -57,7 +58,7 @@ default (rule 4).
 
 - Under-13 home accounts from a verified parent: built Dec 21, see
   [18-gdpr-sign-up.md](18-gdpr-sign-up.md). The age check is now recorded on the
-  account (method, age, time; never the answer) and the first name is optional.
+  account (method, age needed, time; never the answer) and no name is asked.
 - The older-pupil notice and settings from Year 9 apply to school pupils (day 8).
 - Deleting unused home accounts (retention, day 5).
 

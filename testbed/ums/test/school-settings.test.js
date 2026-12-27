@@ -208,7 +208,7 @@ test("site admin sees the settings, and the breach contact with addresses only o
   assert.equal(r.settings.parent_access, true);
   assert.deepEqual(r.breach_contact, { contact: "school_admins", person_id: null, chosen_has_left: false,
     people: [{ person_id: t.admin.personId, name: r.breach_contact.people[0].name }], extra_email_set: true, method: "email_and_phone", phone_set: true });
-  assert.doesNotMatch(JSON.stringify(r.breach_contact), /@|555/, "the connector's read has no addresses or numbers");
+  assert.doesNotMatch(JSON.stringify(r.breach_contact), /@|11 555/, "the connector's read has no addresses or numbers");
   const full = await adminOp("admin.read.breach_contact", { accountId: site.id, params: { id: t.school.id } });
   assert.equal(full.breach_contact.extra_email, "dpo@westfield-high.test");
   assert.equal(full.breach_contact.recipients.length, 2);

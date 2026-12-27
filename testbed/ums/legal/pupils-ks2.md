@@ -1,7 +1,7 @@
 ---
 title: How we look after your data
 audience: Pupils in Key Stage 2 (Years 3 to 6, and younger)
-version: 2026-12-22-draft
+version: 2026-12-27-draft
 effective: "[date to be set]"
 ---
 ## Who we are {icon=hello}
@@ -46,6 +46,10 @@ We never sell your data. We never show you adverts.
 We keep your data on safe computers in {{region}}. They are locked so only the right people can get in.
 
 When you leave your school, we delete your data after 90 days. Your school can keep a copy of your work.
+<!-- if parentHomeAccounts -->
+
+If your parent or carer made your account at home, they can stop it at any time. Then you can't sign in, and we delete your data after 90 days.
+<!-- end -->
 
 ## You can ask {icon=hand}
 

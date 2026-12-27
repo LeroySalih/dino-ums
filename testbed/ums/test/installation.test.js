@@ -116,23 +116,111 @@ test("with the admin connector off, /v1/admin refuses every call before reading 
   assert.equal(r.status, 401);
 });
 
-test("site admin's Installation page lists every switch, read-only", async () => {
-  const acc = await siteAdminAccount();
+/** A signed-in site admin's browser: get and post, with the form's csrf. */
+async function browser(account) {
   let cookie;
-  await createWebSession(pool, { cookie: (k, v) => { cookie = `${k}=${v}`; } }, { accountId: acc.id });
-  const was = inst._setInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" });
-  try {
-    const r = await fetch(`${base}/admin/installation`, { headers: { cookie } });
-    assert.equal(r.status, 200);
-    const html = await r.text();
-    assert.match(html, /United Kingdom \(uk\)/);
-    assert.match(html, /<td>Pupil self sign-up<\/td><td>On, 13 and over<\/td>/);
-    assert.match(html, /<td>Admin connector \(Claude\) on this data<\/td><td>Off<\/td>/);
-    assert.match(html, /data region GB, hosting GB, backups GB/);
-    assert.match(html, /href="\/admin\/installation"[^>]*aria-current="page"/);
-    assert.doesNotMatch(html, /<form/);
-  } finally { inst._setInstallation(was); }
-});
+  await createWebSession(pool, { cookie: (k, v) => { cookie = `${k}=${v}`; } }, { accountId: account.id });
+  const get = async (path) => { const r = await fetch(base + path, { headers: { cookie }, redirect: "manual" }); return { status: r.status, html: await r.text() }; };
+  const csrf = /name="csrf" value="([^"]+)"/.exec((await get("/admin/apps")).html)?.[1];
+  const post = async (path, fields, { token = csrf } = {}) => {
+    const r = await fetch(base + path, { method: "POST", redirect: "manual", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf: token, ...fields }) });
+    return { status: r.status, location: r.headers.get("location"), html: await r.text() };
+  };
+  return { get, post };
+}
+const UK = { UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" };
+/** Runs fn with these server settings and nothing saved on the page, before and after. */
+async function withServerSettings(env, fn) {
+  await pool.query(`delete from installation_settings`);
+  const was = inst._setInstallation(env);
+  try { await fn(); } finally { await pool.query(`delete from installation_settings`); inst._setInstallation(was); }
+}
+const row = () => one(`select * from installation_settings`);
+
+test("the Installation page uses the standard names, and the server-only switches have no field", () => withServerSettings(UK, async () => {
+  const { get } = await browser(await siteAdminAccount());
+  const { status, html } = await get("/admin/installation");
+  assert.equal(status, 200);
+  assert.match(html, /United Kingdom \(uk\)/);
+  for (const name of ["Guest", "Pupil", "Pupil \\+ Parent", "Teacher", "School"]) assert.match(html, new RegExp(`>${name}<`));
+  assert.match(html, /name="self_signup" value="yes" checked/);
+  assert.match(html, /name="parent_home_accounts" value="yes" checked/);
+  assert.match(html, /<option value="13" selected>/);
+  assert.match(html, /Nobody has saved this page yet/);
+  assert.match(html, /<td>Admin connector \(Claude\) on this data<\/td><td>Off<\/td>/);
+  assert.match(html, /data region GB, hosting GB, backups GB/);
+  assert.match(html, /href="\/admin\/installation"[^>]*aria-current="page"/);
+  assert.doesNotMatch(html, /name="[^"]*(connector|region)/);
+}));
+
+test("until the page is saved the server's file decides; after that the page does, also after a restart", () => withServerSettings(UK, async () => {
+  await inst.loadInstallation(pool);
+  assert.equal(inst.installation().parentHomeAccounts, true, "nothing saved: the preset still applies");
+  assert.equal(await row(), undefined, "starting up copies nothing");
+
+  const { get, post } = await browser(await siteAdminAccount());
+  const off = { self_signup: "yes", self_signup_min_age: "14" }; // pick-list and Pupil + Parent unticked
+  const ask = await post("/admin/installation", off);
+  assert.equal(ask.status, 200);
+  assert.match(ask.html, /Pupil \+ Parent goes off/);
+  assert.equal(inst.installation().parentHomeAccounts, true, "nothing changes before the yes");
+  assert.equal(await row(), undefined);
+
+  const done = await post("/admin/installation", { ...off, confirm: "yes" });
+  assert.equal(done.status, 303);
+  assert.equal(done.location, "/admin/installation?done=saved");
+  const now = inst.installation();
+  assert.deepEqual([now.selfSignup, now.minSignupAge, now.parentHomeAccounts, now.schoolPickList], [true, 14, false, false]);
+  assert.deepEqual([now.name, now.adminConnector, now.regionChecks, now.dataRegion], ["uk", false, true, "GB"], "the rest still come from the server");
+  assert.match((await get("/admin/installation")).html, /Last saved on this page/);
+
+  // A restart with the .env lines saying otherwise: the page still wins.
+  inst._setInstallation({ ...UK, UMS_PARENT_HOME_ACCOUNTS: "on", UMS_SELF_SIGNUP: "off", UMS_ADMIN_CONNECTOR: "on" });
+  await inst.loadInstallation(pool);
+  assert.equal(inst.installation().parentHomeAccounts, false);
+  assert.equal(inst.installation().selfSignup, true);
+  assert.equal(inst.installation().adminConnector, true, "the connector is never taken from the page");
+}));
+
+test("the check page counts the accounts that would stop working", () => withServerSettings(UK, async () => {
+  await pool.query(`insert into account (keycloak_sub, username, self_signed_up_at) values ($1,$2,now())`, [randomUUID(), `alone${Date.now()}`]);
+  const n = (await one(`select count(*)::int as n from account where status = 'active' and self_signed_up_at is not null`)).n;
+  const { post } = await browser(await siteAdminAccount());
+  const r = await post("/admin/installation", { self_signup_min_age: "13", parent_home_accounts: "yes", school_pick_list: "yes" });
+  assert.match(r.html, new RegExp(`Pupil goes off: .* ${n} accounts? already made`));
+  assert.doesNotMatch(r.html, /Pupil \+ Parent goes/);
+}));
+
+test("a save is audited with before and after, and flagged", () => withServerSettings({}, async () => {
+  const acc = await siteAdminAccount();
+  const { post } = await browser(acc);
+  await post("/admin/installation", { self_signup: "yes", self_signup_min_age: "13", confirm: "yes" });
+  const a = await one(`select * from audit_log where actor_account_id = $1 and action = 'admin.installation.update'`, [acc.id]);
+  assert.equal(a.outcome, "ok");
+  assert.equal(a.flag, "warn");
+  assert.equal(a.before.selfSignup, false);
+  assert.equal(a.after.selfSignup, true);
+}));
+
+test("bad ages, forms without the token and people who aren't site admins change nothing", () => withServerSettings({}, async () => {
+  const { post } = await browser(await siteAdminAccount());
+  for (const age of ["12", "19", "13.5", "", "x"]) assert.equal((await post("/admin/installation", { self_signup_min_age: age, confirm: "yes" })).status, 400);
+  assert.equal((await post("/admin/installation", { self_signup: "yes", self_signup_min_age: "13", confirm: "yes" }, { token: "wrong" })).status, 403);
+  const plain = await one(`insert into account (keycloak_sub, email) values ($1,$2) returning *`, [randomUUID(), `in${++n}-${Date.now()}@example.test`]);
+  assert.equal((await (await browser(plain)).post("/admin/installation", { self_signup: "yes", self_signup_min_age: "13", confirm: "yes" }, { token: "x" })).status, 403);
+  await assert.rejects(adminOp("admin.installation.update", { accountId: plain.id, body: { selfSignup: true, minSignupAge: 13, parentHomeAccounts: true, schoolPickList: true } }), /site admin/);
+  assert.equal(await row(), undefined);
+  assert.equal(inst.installation().selfSignup, false);
+}));
+
+test("an app can be ticked for accounts made at home when only Pupil + Parent is on", () => withServerSettings({ UMS_PARENT_HOME_ACCOUNTS: "on" }, async () => {
+  const acc = await siteAdminAccount();
+  const code = `home-${Date.now() % 1000000}`;
+  await adminOp("admin.app.create", { accountId: acc.id, body: { code, name: "Home app" } });
+  assert.match((await (await browser(acc)).get("/admin/apps")).html, /Takes accounts made at home/);
+  const r = await adminOp("admin.app.update", { accountId: acc.id, params: { code }, body: { self_signup: true } });
+  assert.equal(r.app.self_signup, true);
+}));
 
 // --- minimum data: no birth year or month -------------------------------------------
 

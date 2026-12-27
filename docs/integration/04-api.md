@@ -161,8 +161,8 @@ children's schools). Only the school changes them, in UMS.
 - `data_use`: use the school's data anonymised and combined only while `anonymised` is true;
   anything that names the school only while `identifiable` is true.
 - `join`: whether the school's class joins ask for names, and offer email sign-in (both off to start).
-- `home`: for a home account (no school), `{ "pupils": { leaderboards, rankings, sharing } }`, set
-  by the parent or by the pupil who signed up alone; all `false` to start. `schools` is then `[]`.
+- `home`: for a home account (no school), `{ "pupils": { leaderboards, rankings, sharing } }`,
+  always all `false`: nobody can switch them on for a home account. `schools` is then `[]`.
 - `pupil.older`: show the older-pupil notice, and any setting a pupil may change themselves, only
   when `true` (school pupils from Year 9; UMS holds no ages).
 - Re-read at each renewal. Don't store it.

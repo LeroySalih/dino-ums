@@ -9,6 +9,7 @@ if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Er
 const { pool, tx } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
 const { setPreviewLogins, SITE_ADMIN, SCHOOL_ADMIN } = await import("../src/previewlogins.js");
+const { findApp, safeReturnTo } = await import("../src/signup.js");
 
 // Stands in for Keycloak: an account row with a made-up subject.
 async function ensureAccount(db, { email, firstName, lastName }) {
@@ -55,6 +56,13 @@ test("the BISAK school admin is leroy@bisak-test.org, and the earlier leroysalih
     `select a.email from membership m join person p on p.id = m.person_id join account a on a.id = p.account_id
       where m.school_id = $1 and m.status = 'active' and m.role = 'school_admin' order by a.email`, [schoolId]);
   assert.deepEqual(active.rows.map((r) => r.email), [SCHOOL_ADMIN]);
+});
+
+test("DINO-lite takes home accounts on the preview, and the sign-up wizard can go back to it", async () => {
+  await run();
+  const app = await findApp(pool, "dino");
+  assert.equal(safeReturnTo(app, `${process.env.UMS_PUBLIC_URL ?? "http://localhost:4000"}/dino/`), `${process.env.UMS_PUBLIC_URL ?? "http://localhost:4000"}/dino/`);
+  assert.equal((await pool.query(`select self_signup and approved as ok from app where code = 'dino'`)).rows[0].ok, true);
 });
 
 test("DINO-lite (dino) asks for the sensitive group on the preview, and nothing is approved for it", async () => {

@@ -28,6 +28,7 @@ Plans for the future: [../ROADMAP.md](../ROADMAP.md).
 | [16-parents-and-records.md](16-parents-and-records.md) | GDPR day 6: parents link with a single-use code from the school, agreement records that can't be edited (kept 6 years after they end), only adults pay, free or paid pupil sign-up per app |
 | [17-retention-and-rights.md](17-retention-and-rights.md) | Every retention period as a job (preview by default), the apps' archived and removed feed, one person's rights requests and Report a concern |
 | [20-exports-and-alerts.md](20-exports-and-alerts.md) | Bulk exports as emailed single-use links with an authenticator app code, school admins told of every download; warning signs flagged in the audit log, instant alerts and the heartbeat (GDPR day 4) |
+| [21-sign-up-wizard.md](21-sign-up-wizard.md) | The sign-up wizard for Pupil and Pupil + Parent: steps, what is kept while it runs, and a parent ending their permission |
 | [19-security-basics.md](19-security-basics.md) | Pwned Passwords check, canary keys and logins, site admin sign-in with a one-time code on a separate admin login, Dependabot |
 
 ## Vocabulary

@@ -5,13 +5,14 @@
 // also takes site admin away from every other preview login (e.g. the earlier test@mr-salih.org
 // and the made-up DINO Leroy), and ends the earlier BISAK school admin leroysalih@bisak-test.org's
 // place there, so an existing preview database needs no reset.
+import { config } from "./config.js";
 import { ensureEmailAccount, ensurePerson, ensureMembership } from "./people.js";
 
 export const SITE_ADMIN = "leroy@mr-salih-test.org";
 export const SCHOOL_ADMIN = "leroy@bisak-test.org";
 const OLD_SCHOOL_ADMINS = ["leroysalih@bisak-test.org"];
 
-export async function setPreviewLogins(db, { password, ensureAccount = ensureEmailAccount }) {
+export async function setPreviewLogins(db, { password, publicUrl = config.publicUrl, ensureAccount = ensureEmailAccount }) {
   const site = (await ensureAccount(db, { email: SITE_ADMIN, firstName: "Leroy", lastName: "Salih", password: { value: password } })).account;
   await db.query(`update account set is_platform_admin = (id = $1) where is_platform_admin or id = $1`, [site.id]);
 
@@ -39,5 +40,8 @@ export async function setPreviewLogins(db, { password, ensureAccount = ensureEma
   await db.query(`insert into app_scope (app_code, group_key, actions) values
     ('dino', 'basic', '{create,read}'), ('dino', 'sign_in', '{read,update}'), ('dino', 'sensitive', '{create,read,update,delete}'),
     ('dino', 'additional', '{create,read,update,delete}')`);
+  // DINO-lite takes home accounts, to try the sign-up wizard (/signup?app=dino); the
+  // return address lets the wizard's last screen go back to it.
+  await db.query(`update app set approved = true, self_signup = true, return_urls = $1 where code = 'dino'`, [[`${publicUrl}/dino/`]]);
   return { siteAdminId: site.id, schoolId: school.id };
 }

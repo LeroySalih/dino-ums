@@ -44,7 +44,8 @@ import { isSelfSignedUp, myPick, pickSchool, removePick, searchDirectory } from 
 import { installation } from "./installation.js";
 import { RELATIONSHIPS, cancelParentCode, CODE_DAYS, createParentCode, findPupils, isPupilAccount, myChildren, redeemWithLimit, removeParentLink, schoolParentLinks } from "./parents.js";
 import { agreeBox, parseAgree } from "./legal.js";
-import { HOME_LAPSE_DAYS, HOME_SETTINGS, checkChildForm, createHomeChild, homeChildren, homeSettings, homeSettingsCapacity, setHomeSettings, verifiedParent } from "./homeaccounts.js";
+import { HOME_END_DAYS, HOME_LAPSE_DAYS, endHomeChild, endedHomeChildren, homeChildren, verifiedParent } from "./homeaccounts.js";
+import { startChild, wizardPage } from "./wizard.js";
 import { createCheckout } from "./billing.js";
 import { addSchoolRole, isRoleKey, previewLines, renameSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles } from "./schoolroles.js";
 
@@ -133,7 +134,7 @@ web.get("/account/pupil-notice", signedIn, async (req, res) => {
   const back = await pupilNoticeBack(req.query);
   if (!st.applies) return res.redirect(303, back);
   const n = notice(st.key_stage);
-  page(res, { title: n.title, body: `<article class="lg-doc pn-doc">
+  page(res, { title: n.title, formTo: back, body: `<article class="lg-doc pn-doc">
 <p class="dino-eyebrow">Before you start</p>
 <h1 class="lg-h1">${esc(n.title)}</h1>
 <p class="pn-parent" role="status"><strong>${esc(st.parent_text)}</strong></p>
@@ -162,6 +163,23 @@ web.post("/account/pupil-notice", signedIn, async (req, res) => {
   res.redirect(303, back);
 });
 
+// The first sign-in after the sign-up wizard (src/wizard.js): back to the app.
+// A child a parent set up reads a short notice first (rule 20), with the full
+// one a click away; a pupil on their own read theirs before making the account.
+web.get("/account/welcome", signedIn, async (req, res) => {
+  const app = await findApp(pool, req.query.app);
+  const target = safeReturnTo(app, req.query.return_to) ?? app?.return_urls?.[0] ?? null;
+  const st = await pupilNoticeStatus(pool, req.web.account.id);
+  if (!st.applies || !st.needs_showing || !req.web.account.home_parent_account_id) return res.redirect(303, target ?? "/account");
+  const field = (k, v) => `<input type="hidden" name="${k}" value="${esc(v)}">`;
+  wizardPage(req, res, { flow: "parent", step: null, heading: "Welcome", title: "How we look after your data", below: "", formTo: target, body: `
+<ul class="wz-facts"><li>We keep your username, your password and your work.</li><li>Your parent can see your progress.</li><li>Other pupils can't see your work or your scores.</li></ul>
+<p class="kp-lead">Worried about something? Talk to an adult you trust.</p>
+<p><a href="${esc(st.url)}" target="_blank" rel="noopener">Read more about your data</a></p>
+<form class="kp-form" method="post" action="/account/pupil-notice">${field("csrf", req.web.csrf)}${field("key_stage", st.key_stage)}${field("version", st.version)}${field("parent_can_see", st.parent_can_see ? "yes" : "no")}${field("app", app?.code ?? "")}${field("return_to", target ?? "")}
+<button class="kp-btn kp-primary" type="submit">${target ? `Go to ${esc(app.name)}` : "Go to my account"}</button></form>` });
+});
+
 web.get("/account", signedIn, async (req, res) => {
   const a = req.web.account;
   // A pupil who has not seen the current privacy notice sees it first.
@@ -176,8 +194,8 @@ web.get("/account", signedIn, async (req, res) => {
   for (const s of schools) s.data = await agreementState(pool, s.group_id);
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const done = { export_sent: `We emailed a link to ${req.query.to ?? "your school address"}. It works once, for 24 hours, after you sign in with your authenticator app code.`,
-    parent: "Your parent account is ready.", home_child: "Your child's account is ready. They sign in with the username and password you chose. If they forget the password, you can choose a new one from their page below.",
-    home_settings: "Saved." }[req.query.done];
+    parent: "Your parent account is ready.", home_ended: `You ended your permission. Your child can't sign in any more, and we delete their data ${HOME_END_DAYS} days from today. We have sent you an email about it.`,
+    home_ended_plan: "You ended your permission and your child can't sign in any more, but we couldn't stop the paid plan. Email privacy@mr-salih.org and we will stop it for you." }[req.query.done];
   const teaching = schools.filter((s) => s.roles.includes("teacher"));
   const staffAt = schools.filter((s) => s.roles.includes("teacher") || s.roles.includes("school_admin"));
   const waiting = staffAt.length ? (await joinRequestsFor(a)).length : 0;
@@ -186,6 +204,7 @@ web.get("/account", signedIn, async (req, res) => {
   const home = await homeChildren(pool, a.id);
   const homeLinks = new Set(home.map((h) => h.group_id));
   const children = (await myChildren(pool, a.id)).filter((c) => !c.home_group_id || !homeLinks.has(c.home_group_id));
+  const ended = await endedHomeChildren(pool, a.id);
   const parentOk = installation().parentHomeAccounts && (await verifiedParent(pool, a)).ok;
   if (notices.length) await markNoticesSeen(pool, a.id, notices.map((x) => x.id));
   const selfMade = Boolean(a.self_signed_up_at);
@@ -206,11 +225,12 @@ ${staffAt.length ? `<h2>Pupils waiting to join</h2>
   : `Nobody is waiting to join your classes. <a href="/account/join-requests">Join requests</a>`}</p>` : ""}
 ${selfMade && installation().schoolPickList ? `<h2>My school (optional)</h2>
 <p>${pick ? `You chose <strong>${esc(pick.name)}</strong>${pick.town ? `, ${esc(pick.town)}` : ""}. ` : "You haven't chosen a school. "}<a href="/account/school">${pick ? "Change or remove it" : "Choose a school"}</a></p>` : ""}
-${children.length || home.length ? `<h2>My children</h2><ul>${children.map((c) => `<li><strong>${esc(c.name)}</strong>${c.schools ? `, ${esc(c.schools)}` : ""} <span class="lg-small">(${esc(c.relationship)}, linked ${day(c.linked_at)})</span></li>`).join("")}
-${home.map((h) => `<li><strong>${esc(h.given_name ?? h.username)}</strong>, home account <span class="lg-small">(username ${esc(h.username)}${h.paid ? ", paid plan" : ""})</span> · <a href="/account/children/${h.group_id}">Settings and plan</a></li>`).join("")}</ul>` : ""}
+${children.length || home.length || ended.length ? `<h2>My children</h2><ul>${children.map((c) => `<li><strong>${esc(c.name)}</strong>${c.schools ? `, ${esc(c.schools)}` : ""} <span class="lg-small">(${esc(c.relationship)}, linked ${day(c.linked_at)})</span></li>`).join("")}
+${home.map((h) => `<li><strong>${esc(h.username)}</strong>, home account${h.paid ? ` <span class="lg-small">(paid plan)</span>` : ""} · <a href="/account/children/${h.group_id}">Password, plan and permission</a></li>`).join("")}
+${ended.map((h) => `<li><strong>${esc(h.username)}</strong>, home account: you ended your permission. Deleted on ${longDay(h.delete_after)} · <a href="/account/children/${h.group_id}/data.json">Download the data</a></li>`).join("")}</ul>` : ""}
 ${isPupil ? "" : `<p><a href="/account/link-child">Link to my child with a code from the school</a> (one code for each child)</p>
 ${parentOk ? `<p><a href="/account/children/new">Set up an account for my child at home</a></p>` : ""}`}
-${a.self_signed_up_at ? `<h2>My privacy</h2><p>Your account starts private. <a href="/account/privacy">Leaderboards, rankings and sharing</a></p>` : ""}
+${pn.applies && pn.parent_can_see ? `<p class="pn-parent" role="status"><strong>${esc(pn.parent_text)}</strong></p>` : ""}
 <h2>My data</h2>
 ${pn.applies ? `<p><a href="/account/pupil-notice">How we look after your data</a></p>` : ""}
 <p><a href="/account/my-data.json">Download my data</a> (what mr-salih.org accounts keep about you). Work you made in an app is downloaded from that app.</p>
@@ -1195,30 +1215,6 @@ ${agreeBox()}
 
 // --- home accounts a parent sets up (Dec 21 2026, src/homeaccounts.js) ---------------
 
-const REL_LABEL = { mother: "Mother", father: "Father", guardian: "Guardian", other: "Other carer" };
-
-function childForm(csrf, { error = null, form = {} } = {}) {
-  return `<article class="lg-doc">
-<p class="lg-small"><a href="/account">My account</a></p>
-<h1 class="lg-h1">Set up an account for my child</h1>
-${error ? `<p class="kp-alert kp-alert-warning" role="alert">${esc(error)}</p>` : ""}
-<p>An account for your child to use the apps at home. It is not linked to a school or a class, and it starts private. You choose the username and password and give them to your child.</p>
-<p class="lg-small">For each child, set up a separate account. A child at a school that uses these apps gets their account from the school instead: link to it with the school's code.</p>
-<form class="kp-form" method="post" action="/account/children/new">${csrf}
-<div class="kp-field"><label class="kp-label" for="given">Child's first name (you don't have to)</label><input class="kp-input" id="given" name="given_name" maxlength="60" value="${esc(form.given_name)}">
-<span class="lg-small">Only if you want the apps to show it to your child.</span></div>
-<div class="kp-field"><label class="kp-label" for="login">Username for your child</label><input class="kp-input" id="login" name="login" required maxlength="30" autocapitalize="none" spellcheck="false" value="${esc(form.login)}">
-<span class="lg-small">3 to 30 letters, numbers, - or _. Not their real name.</span></div>
-<div class="kp-field"><label class="kp-label" for="pw">Password for your child</label><input class="kp-input" id="pw" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
-<div class="kp-field"><label class="kp-label" for="pw2">Type it again</label><input class="kp-input" id="pw2" name="password2" type="password" required minlength="8" autocomplete="new-password"></div>
-<fieldset class="kp-field"><legend class="kp-label">I am the child's</legend>
-${RELATIONSHIPS.map((r) => `<label class="kp-check"><input type="radio" name="relationship" value="${r}" required${form.relationship === r ? " checked" : ""}><span>${esc(REL_LABEL[r] ?? r)}</span></label>`).join("")}
-</fieldset>
-<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="responsibility" value="yes" required><span>I have parental responsibility for this child, and I agree for them.</span></label>
-${agreeBox()}
-<button class="kp-btn kp-primary" type="submit">Set up the account</button></form></article>`;
-}
-
 async function parentGate(req, res) {
   if (!installation().parentHomeAccounts) { message(res, { status: 404, title: "Not here", text: "Parents can't set up home accounts here. Children get their accounts from their school." }); return false; }
   const v = await verifiedParent(pool, req.web.account);
@@ -1231,29 +1227,10 @@ async function parentGate(req, res) {
   return true;
 }
 
+// Another child: the child's steps of the sign-up wizard (src/wizard.js).
 web.get("/account/children/new", signedIn, async (req, res) => {
   if (!(await parentGate(req, res))) return;
-  page(res, { title: "Set up an account for my child", body: childForm(`<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`) });
-});
-
-web.post("/account/children/new", signedIn, async (req, res) => {
-  if (!(await parentGate(req, res))) return;
-  const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
-  const b = req.body ?? {};
-  const form = { given_name: String(b.given_name ?? "").trim().slice(0, 60), login: String(b.login ?? "").trim().toLowerCase(), relationship: String(b.relationship ?? "") };
-  const problem = checkChildForm({ given: form.given_name, login: form.login, password: b.password, password2: b.password2, relationship: form.relationship, responsibility: b.responsibility });
-  const versions = parseAgree(b.agree);
-  const error = problem ?? (versions ? null : "Tick the box to agree to the Terms and Conditions and the Privacy Statement.");
-  if (error) return page(res, { title: "Set up an account for my child", status: 400, body: childForm(csrf, { error, form }) });
-  try {
-    await createHomeChild({ parent: req.web.account, given: form.given_name, login: form.login, password: b.password, relationship: form.relationship,
-      responsibility: b.responsibility, versions, ip: req.ip });
-  } catch (e) {
-    if (e.status && e.status < 500) return page(res, { title: "Set up an account for my child", status: e.status, body: childForm(csrf, { error: e.message, form }) });
-    if (/keycloak create user .*: 400/.test(e.message)) return page(res, { title: "Set up an account for my child", status: 400, body: childForm(csrf, { error: "That password isn't allowed. Try a longer one.", form }) });
-    throw e;
-  }
-  res.redirect(303, "/account?done=home_child");
+  await startChild(req, res, { account: req.web.account });
 });
 
 /** The parent's home child, by its home group id, or null (not theirs). */
@@ -1262,26 +1239,17 @@ async function myHomeChild(req) {
   return (await homeChildren(pool, req.web.account.id)).find((h) => h.group_id === req.params.gid) ?? null;
 }
 
-const settingsForm = (action, values, csrf, who) => `<form class="kp-form" method="post" action="${action}">${csrf}
-<fieldset class="kp-field"><legend class="kp-label">What apps may show</legend>
-<p class="lg-small">Everything starts off. ${esc(who)} can turn these on.</p>
-${HOME_SETTINGS.map((s) => `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="on" value="${s.key}"${values[s.key] ? " checked" : ""}><span><strong>${esc(s.label)}</strong>. ${esc(s.help)}</span></label>`).join("")}
-</fieldset><button class="kp-btn kp-primary lg-inline-btn" type="submit">Save</button></form>`;
-
 web.get("/account/children/:gid", signedIn, async (req, res) => {
   const h = await myHomeChild(req);
   if (!h) return message(res, { status: 404, title: "Not found", text: "No such home account.", link: { href: "/account", label: "My account" } });
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
-  const values = await homeSettings(pool, h.group_id);
   page(res, { title: "Home account", body: `<article class="lg-doc">
 <p class="lg-small"><a href="/account">My account</a></p>
-<h1 class="lg-h1">${esc(h.given_name ?? h.username)}: home account</h1>
-${req.query.done === "saved" ? `<p class="kp-alert kp-alert-success" role="status">Saved.</p>` : ""}
+<h1 class="lg-h1">${esc(h.username)}: home account</h1>
 ${req.query.done === "password" ? `<p class="kp-alert kp-alert-success" role="status">The new password is set. Give it to your child.</p>` : ""}
 ${h.delete_after ? `<p class="kp-alert kp-alert-warning" role="status">The paid plan has ended. Renew it, or download the data, before ${day(h.delete_after)}.</p>` : ""}
 <p>Signs in with the username <strong>${esc(h.username)}</strong>. Set up ${day(h.linked_at)}.</p>
-<h2>Privacy</h2>
-${settingsForm(`/account/children/${h.group_id}/settings`, values, csrf, "Only you")}
+<p>You can see your child's progress, and we tell your child that. Other pupils can't see their work or scores.</p>
 <h2 id="password">New password</h2>
 <p>Has your child forgotten their password? Choose a new one here and give it to them.</p>
 <form class="kp-form" method="post" action="/account/children/${h.group_id}/password" autocomplete="off">${csrf}
@@ -1294,15 +1262,32 @@ ${h.paid ? "" : `<form method="post" action="/account/children/${h.group_id}/che
 <p class="lg-small">If a paid plan ends and isn't renewed, we email you, and the account and its data are deleted ${HOME_LAPSE_DAYS} days after the plan ended.</p>
 <h2>Data</h2>
 <p><a href="/account/children/${h.group_id}/data.json">Download this account's data</a>. Work made in an app is downloaded from that app.</p>
+<h2 id="end">End your permission</h2>
+<p>You can end your permission at any time. Your child's sign-in stops at once, and we delete their data ${HOME_END_DAYS} days later.</p>
+<p><a class="kp-btn kp-secondary lg-inline-btn" href="/account/children/${h.group_id}/end">End my permission</a></p>
 </article>` });
 });
 
-web.post("/account/children/:gid/settings", signedIn, async (req, res) => {
+// The parent ends their permission (GDPR rule 10): one page that says what happens, one button.
+web.get("/account/children/:gid/end", signedIn, async (req, res) => {
   const h = await myHomeChild(req);
-  if (!h) return message(res, { status: 404, title: "Not found", text: "No such home account." });
-  const on = new Set([req.body?.on ?? []].flat().map(String));
-  await tx((db) => setHomeSettings(db, { accountId: req.web.account.id, groupId: h.group_id, values: Object.fromEntries(HOME_SETTINGS.map((s) => [s.key, on.has(s.key)])) }));
-  res.redirect(303, `/account/children/${h.group_id}?done=saved`);
+  if (!h) return message(res, { status: 404, title: "Not found", text: "No such home account.", link: { href: "/account", label: "My account" } });
+  page(res, { title: "End your permission", body: `<article class="lg-doc">
+<p class="lg-small"><a href="/account/children/${h.group_id}">Back</a></p>
+<h1 class="lg-h1">End your permission for ${esc(h.username)}?</h1>
+<ul><li>Your child can't sign in from now on, here or in any app. You can't undo this.</li>
+<li>We delete the account and its data in ${HOME_END_DAYS} days. Until then you can download the data.</li>
+<li>Work made in an app is downloaded from that app. Do that first, while your child can still sign in.</li>
+${h.paid ? "<li>The paid plan stops today.</li>" : ""}</ul>
+<form method="post" action="/account/children/${h.group_id}/end"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">End my permission</button></form>
+<p><a href="/account/children/${h.group_id}">Keep the account</a></p></article>` });
+});
+web.post("/account/children/:gid/end", signedIn, async (req, res) => {
+  const h = await myHomeChild(req);
+  if (!h) return message(res, { status: 404, title: "Not found", text: "No such home account.", link: { href: "/account", label: "My account" } });
+  const r = await endHomeChild({ parentAccountId: req.web.account.id, groupId: h.group_id, ip: req.ip ?? null });
+  res.redirect(303, `/account?done=${r.plan === "not_cancelled" ? "home_ended_plan" : "home_ended"}`);
 });
 
 web.post("/account/children/:gid/password", signedIn, async (req, res) => {
@@ -1333,7 +1318,8 @@ web.post("/account/children/:gid/checkout", signedIn, async (req, res) => {
 });
 
 web.get("/account/children/:gid/data.json", signedIn, async (req, res) => {
-  const h = await myHomeChild(req);
+  // Also after the parent ended their permission, until the data is deleted.
+  const h = (await myHomeChild(req)) ?? (await endedHomeChildren(pool, req.web.account.id)).find((x) => x.group_id === req.params.gid);
   if (!h) return message(res, { status: 404, title: "Not found", text: "No such home account." });
   const data = await tx(async (db) => {
     const d = await selfExport(db, h.account_id);
@@ -1342,26 +1328,6 @@ web.get("/account/children/:gid/data.json", signedIn, async (req, res) => {
     return d;
   });
   res.set("Cache-Control", "no-store").attachment("home-account-data.json").json(data);
-});
-
-// A pupil who signed up alone sets their own privacy (GDPR rule 5).
-async function ownHomeGroup(accountId) {
-  return (await pool.query(`select p.group_id from person p join "group" g on g.id = p.group_id and g.kind = 'home' where p.account_id = $1 limit 1`, [accountId])).rows[0]?.group_id ?? null;
-}
-web.get("/account/privacy", signedIn, async (req, res) => {
-  const gid = await ownHomeGroup(req.web.account.id);
-  if (!gid || (await homeSettingsCapacity(pool, req.web.account.id, gid)) !== "self") return message(res, { status: 404, title: "Not here", text: "Your school or your parent sets these for you." });
-  page(res, { title: "My privacy", body: `<article class="lg-doc"><p class="lg-small"><a href="/account">My account</a></p>
-<h1 class="lg-h1">My privacy</h1>${req.query.done === "saved" ? `<p class="kp-alert kp-alert-success" role="status">Saved.</p>` : ""}
-<p>Your account starts private: nothing you do is shown to other people. You don't have to change anything.</p>
-${settingsForm("/account/privacy", await homeSettings(pool, gid), `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`, "Only you")}</article>` });
-});
-web.post("/account/privacy", signedIn, async (req, res) => {
-  const gid = await ownHomeGroup(req.web.account.id);
-  if (!gid) return message(res, { status: 404, title: "Not here", text: "Your school or your parent sets these for you." });
-  const on = new Set([req.body?.on ?? []].flat().map(String));
-  await tx((db) => setHomeSettings(db, { accountId: req.web.account.id, groupId: gid, values: Object.fromEntries(HOME_SETTINGS.map((s) => [s.key, on.has(s.key)])) }));
-  res.redirect(303, "/account/privacy?done=saved");
 });
 
 web.get("/account/link-child", signedIn, async (req, res) => {

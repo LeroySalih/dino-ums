@@ -180,16 +180,21 @@ export function pageScripts(body) {
     + (body.includes("data-copy=") ? `\n<script src="/signup/assets/js/copy.js?v=${COPY_JS_V}" defer></script>` : "");
 }
 
-/** Headers every HTML page gets: caching, no framing, and the content security policy. */
-export function pageHeaders(res, { status = 200, signedIn = false, noStore = false } = {}) {
+/**
+ * Headers every HTML page gets: caching, no framing, and the content security
+ * policy. formTo: the address a form on the page ends up at when that is
+ * another site (back to an app); browsers block the form without it.
+ */
+export function pageHeaders(res, { status = 200, signedIn = false, noStore = false, formTo = null } = {}) {
+  const forms = ["'self'", config.keycloak.publicUrl, ...(/^https?:/.test(formTo ?? "") ? [new URL(formTo).origin] : [])].join(" ");
   return res.status(status).type("html").set("Cache-Control", signedIn || noStore ? "no-store" : "public, max-age=300").set("X-Frame-Options", "DENY")
-    .set("Content-Security-Policy", `default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; form-action 'self' ${config.keycloak.publicUrl}`);
+    .set("Content-Security-Policy", `default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; form-action ${forms}`);
 }
 export const LEGAL_CSS = `/signup/assets/css/legal.css?v=${LEGAL_CSS_V}`;
 
-export function shell(res, { title, body, wide = false, signedIn = false, status = 200, noStore = false }) {
+export function shell(res, { title, body, wide = false, signedIn = false, status = 200, noStore = false, formTo = null }) {
   const scripts = pageScripts(body);
-  pageHeaders(res, { status, signedIn, noStore })
+  pageHeaders(res, { status, signedIn, noStore, formTo })
     .send(`<!doctype html>
 <html class="dino" lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · mr-salih.org</title>${signedIn ? `\n<meta name="robots" content="noindex, nofollow">` : ""}

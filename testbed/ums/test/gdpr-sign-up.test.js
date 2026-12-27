@@ -139,12 +139,12 @@ test("self sign-up records which age check was passed, never the answer; no scho
   inst._setInstallation(UK);
   ss._setKeycloak(fakeKeycloak());
   try {
-    const made = await ss.createSelfSignedUpPupil({ given: "", email: `self${++n}-${Date.now()}@example.test`, login: uname("self"), password: "long-enough", legalVersions: versions() });
+    const made = await ss.createSelfSignedUpPupil({ email: `self${++n}-${Date.now()}@example.test`, login: uname("self"), password: "long-enough", legalVersions: versions() });
     const a = await one(`select * from account where id = $1`, [made.account_id]);
     assert.equal(a.age_check_method, ss.AGE_CHECK_METHOD);
     assert.equal(a.age_check_min_age, 13);
     assert.ok(a.age_check_at);
-    assert.equal(a.display_name, null, "first name is optional");
+    assert.equal(a.display_name, null, "no name is asked");
     assert.ok(!Object.keys(a).some((k) => /birth/.test(k)), "no birth date column");
     assert.equal((await one(`select count(*)::int as n from membership m join person p on p.id = m.person_id where p.account_id = $1`, [a.id])).n, 0);
     assert.equal((await one(`select count(*)::int as n from class_member m join person p on p.id = m.person_id where p.account_id = $1`, [a.id])).n, 0);
@@ -157,8 +157,6 @@ test("self sign-up records which age check was passed, never the answer; no scho
     assert.equal((await one(`select count(*)::int as n from membership m join person p on p.id = m.person_id where p.account_id = $1`, [a.id])).n, 0);
     assert.equal(ss.PICK_REPORT_MIN, 10);
     assert.equal(await tx((db) => ss.removePick(db, a.id)), true);
-    assert.equal(await ha.homeSettingsCapacity(pool, a.id, made.group_id), "self");
-    assert.deepEqual(await ha.homeSettings(pool, made.group_id), { leaderboards: false, rankings: false, sharing: false });
   } finally { ss._setKeycloak(null); }
 });
 
@@ -180,13 +178,13 @@ test("parent sign-up needs a verified email; the account is an adult's with the 
 test("home accounts for children: only with the switch on, only from a verified parent; one home group, link and record per child", async () => {
   const kc = fakeKeycloak();
   const parent = await adult();
-  const args = { parent, login: uname("child"), password: "child-pass-1", relationship: "mother", responsibility: true, versions: versions(), kc };
+  const args = { parent, login: uname("child"), password: "child-pass-1", relationship: "mother", responsibility: true, versions: versions(), kc, sendMail: async () => true };
   inst._setInstallation(SA);
   await assert.rejects(ha.createHomeChild(args), { code: "parent_home_accounts_off" });
   inst._setInstallation(UK);
   await assert.rejects(ha.createHomeChild({ ...args, parent: await adult({ verified: false }) }), { code: "email_not_verified" });
   await assert.rejects(ha.createHomeChild({ ...args, responsibility: false }), { code: "bad_request" });
-  const one1 = await ha.createHomeChild({ ...args, given: "Mia" });
+  const one1 = await ha.createHomeChild(args);
   const two = await ha.createHomeChild({ ...args, login: uname("child"), relationship: "mother" });
   assert.notEqual(one1.group_id, two.group_id, "each child has their own home group");
   for (const c of [one1, two]) {
@@ -212,15 +210,9 @@ test("home accounts for children: only with the switch on, only from a verified 
     assert.ok(pc.some((x) => x.r === "group_owner") && pc.some((x) => x.r === "group_billing"));
     assert.ok(await billingCapacity(pool, { acct: parent.id, grp: c.group_id, caps: pc }));
     await assertSchoolGroup(pool, { id: c.group_id, kind: "home" });
-    assert.equal(await ha.homeSettingsCapacity(pool, parent.id, c.group_id), "guardian");
-    assert.equal(await ha.homeSettingsCapacity(pool, c.account_id, c.group_id), null, "a child set up by a parent doesn't change their own settings");
   }
   assert.equal(await pa.isPupilAccount(pool, parent.id), false, "the parent stays an adult");
   assert.equal((await ha.homeChildren(pool, parent.id)).length, 2);
-  await assert.rejects(tx((db) => ha.setHomeSettings(db, { accountId: two.account_id, groupId: two.group_id, values: { leaderboards: true } })), { code: "forbidden" });
-  await tx((db) => ha.setHomeSettings(db, { accountId: parent.id, groupId: two.group_id, values: { leaderboards: true } }));
-  assert.deepEqual(await ha.homeSettings(pool, two.group_id), { leaderboards: true, rankings: false, sharing: false });
-  assert.deepEqual(await ha.homeSettings(pool, one1.group_id), { leaderboards: false, rankings: false, sharing: false }, "each child has their own settings");
   inst._setInstallation(SA);
   await assert.rejects(assertSchoolGroup(pool, { id: one1.group_id, kind: "home" }), { code: "school_billing_only" });
   assert.equal(ss.homeAccountOff({ home_parent_account_id: parent.id }), "parent_home_accounts_off");
@@ -259,35 +251,6 @@ test("home data goes 90 days after a paid plan lapses, only after a reminder to 
   await pool.query(`update subscription set status = 'cancelled' where group_id = $1 and source = 'default'`, [d.group_id]);
   await pool.query(`insert into subscription (group_id, plan_code, status, source, starts_at) values ($1,'pro','active','paddle', now())`, [d.group_id]);
   assert.equal((await ha.planHomeLapses(pool, now)).find((p) => p.group_id === d.group_id), undefined);
-});
-
-test("pages: a verified parent sets up a child, sees them, changes settings; the switch off hides it all", async () => {
-  inst._setInstallation(UK);
-  ha._setKeycloak(fakeKeycloak());
-  try {
-    const parent = await adult();
-    const w = await webCookie(parent.id);
-    assert.match(await (await get("/account", w.cookie)).text(), /Set up an account for my child at home/);
-    const v = versions();
-    const login = uname("kidweb");
-    const res = await post("/account/children/new", { csrf: w.csrf, login, password: "child-pass-1", password2: "child-pass-1", relationship: "mother", responsibility: "yes",
-      agree: `terms:${v.terms};privacy:${v.privacy}` }, w.cookie);
-    assert.equal(res.status, 303, await res.text());
-    const acct = await (await get("/account", w.cookie)).text();
-    assert.match(acct, new RegExp(`username ${login}`));
-    const [h] = await ha.homeChildren(pool, parent.id);
-    const page = await (await get(`/account/children/${h.group_id}`, w.cookie)).text();
-    assert.match(page, /Only you can buy a plan/);
-    assert.equal((await post(`/account/children/${h.group_id}/settings`, { csrf: w.csrf, on: "sharing" }, w.cookie)).status, 303);
-    assert.equal((await ha.homeSettings(pool, h.group_id)).sharing, true);
-    const other = await webCookie((await adult()).id);
-    assert.equal((await get(`/account/children/${h.group_id}`, other.cookie)).status, 404, "another parent can't open it");
-    const unverified = await webCookie((await adult({ verified: false })).id);
-    assert.equal((await get("/account/children/new", unverified.cookie)).status, 403);
-    inst._setInstallation(SA);
-    assert.equal((await get("/account/children/new", w.cookie)).status, 404);
-    assert.doesNotMatch(await (await get("/account", w.cookie)).text(), /Set up an account for my child/);
-  } finally { ha._setKeycloak(null); }
 });
 
 // --- 4. parents of school pupils: one code per child, same account (rule 11) --------------------
