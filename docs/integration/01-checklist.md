@@ -67,6 +67,9 @@ APP_BASE_URL=https://<app>.mr-salih.org
 - [ ] **C8.** Before the context token expires (15 min): refresh the Keycloak token, then
   `POST /v1/context` again. A 401 from Keycloak = signed out. A 403 from UMS = signed out
   **with the matching message** from [05-errors.md](05-errors.md).
+- [ ] **C8a.** Sign people out after 2 hours without use: end your own session on the server, refresh
+  tokens only on a person's request (never on a timer), never ask for `offline_access`
+  ([02-sign-in.md](02-sign-in.md#signed-out-after-2-hours-without-use)).
 - [ ] **C9.** Sign-out: drop your session, then send the browser to Keycloak's logout
   (`id_token_hint`, `post_logout_redirect_uri`) so the Keycloak session ends too.
   On a shared computer nothing of the person may stay in the browser.

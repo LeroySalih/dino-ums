@@ -258,6 +258,14 @@ Once, after the deploy that brings them (each script is safe to run again):
    - set `UMS_ADMIN_TWO_STEP=on` and `UMS_ADMIN_SEPARATE_LOGIN=on` in `.env`, then
      `docker compose up -d ums`. Reconnect the Claude connector with the admin login.
 
+## Signed out after 2 hours without use
+
+Nothing to run on the server. The Keycloak extension (`SignInTimeLimit.java`) sets the realm's **SSO
+Session Idle** to 2 hours and **Remember me** to off each time Keycloak starts, so a normal deploy brings
+it to a server that already exists. A change to either in the admin console lasts until the next start:
+change the code instead. UMS's own pages have the same limit (`testbed/ums/src/config.js`). The Claude
+admin connector is not covered: it uses an offline session, which Keycloak ends after 30 days without use.
+
 ## Claude admin connector
 
 `ums-mcp` lets a platform admin run UMS from Claude (claude.ai chats and
