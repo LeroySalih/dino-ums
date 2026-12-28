@@ -297,6 +297,7 @@ const CANT_CLOSE = {
   site_admin: "A site admin's account can't be closed here.",
   parent_decides: "Your parent or carer made this account. Ask them to close it.",
   in_a_school: "Your account is part of a school, so the school decides about it. Ask your school.",
+  own_classes: "You have classes of your own. Delete them first, under My classes.",
   not_a_home_account: `To close this account, email ${config.privacyEmail}.`,
 };
 

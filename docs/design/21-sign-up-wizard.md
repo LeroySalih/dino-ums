@@ -83,7 +83,7 @@ have no leaderboard, ranking or sharing settings (rule 5): `home` in
 `/account/close` (`src/closeaccount.js`), linked from My account: for a parent, and for a pupil who
 signed up alone. A page that says what happens, then one button.
 
-1. The account is suspended (`account.closed_at`, `delete_after`, migration 045), they are signed out
+1. The account is suspended (`account.closed_at`, `delete_after`, migration 048), they are signed out
    everywhere and their Keycloak login is disabled. If Keycloak can't be reached nothing is closed.
 2. A parent's home children close with it, as if the parent had ended their permission. A link to a child at a
    school ends; the child's school account stays.

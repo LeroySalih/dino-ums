@@ -26,13 +26,14 @@ export const _setKeycloak = (k) => { kcClient = k ?? keycloak; };
 export async function closeCheck(db, account) {
   if (account.is_platform_admin) return { ok: false, reason: "site_admin" };
   if (account.home_parent_account_id) return { ok: false, reason: "parent_decides" };
-  const school = (await db.query(
-    `select 1 from person p join membership m on m.person_id = p.id
+  const place = (await db.query(
+    `select g.kind from person p join membership m on m.person_id = p.id join "group" g on g.id = p.group_id
       where p.account_id = $1 and m.status in ('pending','invited','active','suspended')
      union all
-     select 1 from person p join group_role r on r.person_id = p.id join "group" g on g.id = p.group_id
-      where p.account_id = $1 and g.kind <> 'home' limit 1`, [account.id])).rowCount > 0;
-  if (school) return { ok: false, reason: "in_a_school" };
+     select g.kind from person p join group_role r on r.person_id = p.id join "group" g on g.id = p.group_id
+      where p.account_id = $1 and g.kind <> 'home'`, [account.id])).rows;
+  // A teacher's classes without a school (PR 119) are theirs to delete, on their own page.
+  if (place.length) return { ok: false, reason: place.every((x) => x.kind === "no_school") ? "own_classes" : "in_a_school" };
   if (!(await isHomeUser(db, account.id))) return { ok: false, reason: "not_a_home_account" };
   return { ok: true, reason: null, pupil: Boolean(account.self_signed_up_at), children: await homeChildren(db, account.id) };
 }
