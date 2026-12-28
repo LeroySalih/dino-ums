@@ -13,6 +13,7 @@
 #    Then deploy/uk/add-app.sh, twice, for two made-up apps.
 # 5. Our ntfy server (deploy/ntfy/install.sh) set up twice behind a throwaway Caddy and checked.
 # 6. The Caddy and ntfy update script for prod-uk (deploy/uk/update-images.sh): a good update, and bad ones undone.
+# 7. The 30-day limit on prod-uk's logs (deploy/uk/limit-logs.sh), on a real container's log and made-up system logs.
 #
 # Needs Docker with the compose plugin; no secrets and no Node on the machine itself. Runs as its
 # own compose project (ums-release-test, images tagged :release-test, no published ports), so it can
@@ -339,6 +340,11 @@ step "Caddy and ntfy updates on prod-uk (deploy/uk/update-images.sh), on a throw
 if [[ $EUID -ne 0 ]] && ! sudo -n true 2>/dev/null; then echo "SKIPPED  needs root or sudo without a password (GitHub's runner has it)"
 elif docker inspect ntfy >/dev/null 2>&1; then echo "SKIPPED  an ntfy container already runs on this machine"
 else CADDY_IMAGE="$CADDY_IMAGE" bash deploy/uk/update-images-test.sh || fail "deploy/uk/update-images-test.sh"; fi
+
+# ---------------------------------------------------------------- 7. logs kept for 30 days on prod-uk
+step "Logs kept for 30 days on prod-uk (deploy/uk/limit-logs.sh)"
+if [[ $EUID -ne 0 ]] && ! sudo -n true 2>/dev/null; then echo "SKIPPED  needs root or sudo without a password (GitHub's runner has it)"
+else NODE_IMAGE="$NODE_IMAGE" bash deploy/uk/limit-logs-test.sh || fail "deploy/uk/limit-logs-test.sh"; fi
 
 echo
 echo "OK: release test passed at commit $(git rev-parse --short HEAD 2>/dev/null || echo '?')"
