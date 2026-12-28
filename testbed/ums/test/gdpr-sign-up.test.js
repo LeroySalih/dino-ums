@@ -43,6 +43,7 @@ function fakeKeycloak() {
     findUserByEmail: async (e) => [...users.values()].find((x) => x.email === e) ?? null,
     createUser: async (u) => { const id = randomUUID(); users.set(id, { id, ...u }); return id; },
     deleteUser: async (id) => { users.delete(id); },
+    withoutAccountPages: async (id) => { users.get(id).noAccountPages = true; },
   };
 }
 
