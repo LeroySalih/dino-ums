@@ -230,6 +230,12 @@ export async function savedEvents(kind, { from = 0, first = 0, max = 200 } = {})
   return res.json();
 }
 
+/** Tells Keycloak that every saved event is in the audit log, so it may delete them after 30 days (SavedEventsResource.java). */
+export async function eventsCopied() {
+  const res = await call("POST", `${base}/saved-events/copied`);
+  if (res.status !== 204) throw new Error(`keycloak events copied: ${res.status}`);
+}
+
 /** The Keycloak user id of UMS's own service account. */
 export async function serviceUserId() {
   return JSON.parse(Buffer.from((await serviceToken()).split(".")[1], "base64url")).sub;

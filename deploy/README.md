@@ -270,9 +270,11 @@ admin connector is not covered: it uses an offline session, which Keycloak ends 
 
 Nothing to run on the server. Keycloak's saved sign-in events hold IP addresses. The extension
 (`SavedEvents.java`) sets each time Keycloak starts what it saves (sign-ins, wrong passwords, lockouts, and
-changes by admins without their details) and for how long: 30 days. Keycloak then deletes older ones itself,
-about every 15 minutes. UMS copies them into its audit log first, every minute, and keeps them 6 years
-(`src/keycloakevents.js`, docs/design/20-exports-and-alerts.md). If the copy fails for 24 hours it is a high
+changes by admins without their details). UMS copies them into its audit log every minute and keeps them 6
+years (`src/keycloakevents.js`, docs/design/20-exports-and-alerts.md). Once the first full copy is done,
+UMS tells Keycloak, which from then on deletes events older than 30 days, about every 15 minutes. So a
+server that has kept its events for ever loses none; its Keycloak log says "saved events are kept until UMS
+has copied them all", then "UMS has copied the saved events". If the copy fails for 24 hours it is a high
 alert: put it right within 30 days, or events are lost. This doesn't cover the containers' logs, which are
 cut by size.
 
