@@ -1,7 +1,7 @@
 ---
 title: Privacy Statement
-version: 2026-12-27-uk-1
-effective: 27 December 2026
+version: 2026-12-28-uk-2
+effective: the day this version goes live
 ---
 This statement is for people who have an account on ums.mr-salih.uk, or who are thinking of making one. It covers accounts for home and accounts for school. There are shorter versions for pupils on the "For pupils" page.
 
@@ -15,9 +15,10 @@ Our data protection lead looks after personal data. Email privacy@mr-salih.org w
 
 - **Home accounts: we are.** This covers a parent's account, a child's account that a parent makes, and an account that a pupil aged 13 or over makes on their own. The law calls us the "controller".
 - **School accounts: the school is.** We look after pupil and staff accounts for the school, under a data agreement, and follow its instructions. Ask the school first if you want to see, correct or delete that information. We help it do this.
+- **Accounts of teachers without a school: we are.** This covers a teacher who signs up in their own capacity, not for a school. The pupils in the teacher's class have their own notice.
 - **Our own records: we are.** This covers security records, records of what people agreed to, payments and emails you send us.
 
-Sections 3 to 9 are about home accounts and our own records. Our notice for school staff is at mr-salih.uk/docs/gdpr.
+Sections 3 to 9 are about home accounts, accounts of teachers without a school, and our own records. Our notice for school staff is at mr-salih.uk/docs/gdpr.
 
 ## 3. What we use, why, and how long we keep it
 
@@ -26,6 +27,8 @@ Sections 3 to 9 are about home accounts and our own records. Our notice for scho
 | Run a parent's account | Your name, email address, scrambled password, relationship to your child and settings | Contract with you | Until you close it, then 90 days |
 | Run a child's account that a parent made | Username, scrambled password, answers, drawn working, marks and feedback. We never ask for the child's email address | Legitimate interests: letting a child learn and revise at home. For a child under 13, only with a parent's permission | Until the parent ends permission or closes the account, then 90 days |
 | Run an account that a pupil aged 13 or over made | Username, email address, scrambled password, answers, drawn working, marks and feedback. We ask your age, but keep only a note that you said you are 13 or over | Legitimate interests: letting you learn and revise at home | Until you close it, then 90 days |
+| Run the account of a teacher without a school | Your name, email address, scrambled password and the classes you make | Contract with you | Until you close it, then 90 days |
+| Email a teacher without a school about our apps, only if they ticked the box | Your name and email address, that you ticked the box, and when | Your consent | Until you unsubscribe. We then keep only your email address, so that we do not email you again |
 | Show progress | When someone signs in, and what they start and finish | Legitimate interests: showing a pupil, and the parent who made the account, how they are doing | 2 years, or until the account is deleted if that is sooner |
 | Count pupils at each school, if you choose to pick one | The school you pick from the list. It is saved with your account and used only to count pupils | Legitimate interests: telling schools about our apps | Until you remove it or the account is deleted |
 | Record what you agreed to | The version of the terms and this statement, the time and your internet (IP) address. For a parent, also the child and your permission | Legitimate interests: being able to show what was agreed | 6 years after the account closes |
@@ -48,6 +51,8 @@ When the child turns 13, the account stays with the parent's account. We do not 
 ## 5. Emails we send
 
 We email you to set up an account or reset a password, to tell a parent about a child's account, to warn you about a security problem, to warn you before we delete an unused account, to tell you about an important change to this statement or our terms, and to answer you. We never send marketing to pupils or parents.
+
+If you are a teacher without a school, we email you about our apps only if you tick the box when you sign up. The box starts empty, and your account works in full without it. You can stop these emails at any time, with the unsubscribe link in every email or by emailing unsubscribe@mr-salih.org.
 
 ## 6. Who else sees the information
 
@@ -81,6 +86,8 @@ You can ask us to:
 - give it to you in a form you can take elsewhere, where this right applies.
 
 **You can object** whenever our lawful basis is legitimate interests. A parent or a pupil can object to a home account, and we then stop unless we have a strong reason to carry on.
+
+If you agreed to emails about our apps, you can change your mind at any time. This does not affect the emails we sent before.
 
 To close an account or use any of these rights, email privacy@mr-salih.org. We answer within one month. It is free. We may ask you to sign in or to write from the email address on the account, so that we know it is you.
 
