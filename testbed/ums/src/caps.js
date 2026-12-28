@@ -13,6 +13,17 @@ export async function capsFor(db, personId) {
   const kind = (await db.query(`select g.kind from person p join "group" g on g.id = p.group_id where p.id = $1`, [personId])).rows[0]?.kind;
   if (kind === "home" && !(await db.query(`select 1 from group_role where person_id = $1`, [personId])).rowCount) return [{ r: "home_pupil" }];
 
+  // A class without a school (src/noschool.js): the usual capacities with no
+  // school, and always a list of classes.
+  if (kind === "no_school") {
+    const rows = (await db.query(
+      `select m.role, coalesce(array_agg(c.id order by c.code) filter (where c.id is not null), '{}') as classes
+         from membership m left join class_member cm on cm.person_id = m.person_id and cm.role = m.role and cm.status = 'active'
+         left join class c on c.id = cm.class_id and c.status = 'active'
+        where m.person_id = $1 and m.status = 'active' and m.role in ('teacher','pupil') group by m.role`, [personId])).rows;
+    return rows.map((r) => ({ r: r.role, school: null, classes: r.classes }));
+  }
+
   const memberships = (await db.query(
     `select m.role, m.school_id, school_role_label(m.school_id, m.role) as label
        from membership m join school s on s.id = m.school_id

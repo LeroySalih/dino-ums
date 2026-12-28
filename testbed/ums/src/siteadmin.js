@@ -1093,6 +1093,7 @@ ${apps.map((a) => `<section class="sa-app"><h2>${esc(a.name)} <span class="lg-sm
 ${a.data_mode === "school_agreement" ? `<form class="kp-form" method="post" action="/admin/apps/${encodeURIComponent(a.code)}">${csrf}
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"${a.approved ? " checked" : ""}><span>Approved for schools</span></label>
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="self_signup" value="yes"${a.self_signup ? " checked" : ""}><span>Takes accounts made at home: Pupil and Pupil + Parent (no school)</span></label>
+<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="no_school_classes" value="yes"${a.no_school_classes ? " checked" : ""}><span>Takes classes of teachers without a school</span></label>
 <div class="kp-field"><label class="kp-label" for="purpose-${esc(a.code)}">Purpose</label><textarea class="kp-input" id="purpose-${esc(a.code)}" name="purpose" maxlength="500" rows="2">${esc(a.purpose ?? "")}</textarea></div>
 <div class="kp-field"><label class="kp-label" for="data-${esc(a.code)}">Data used</label><textarea class="kp-input" id="data-${esc(a.code)}" name="data_used" maxlength="1000" rows="3">${esc(a.data_used ?? "")}</textarea></div>
 ${pupilSignupField(a.code, a.pupil_signup)}
@@ -1135,6 +1136,7 @@ siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
     lines: [`Schools can no longer switch on ${cur.name}.`] })) return;
   const body = { approved, purpose: req.body.purpose ?? "", data_used: req.body.data_used ?? "" };
   body.self_signup = req.body.self_signup === "yes";
+  body.no_school_classes = req.body.no_school_classes === "yes";
   if (typeof req.body.pupil_signup === "string") body.pupil_signup = req.body.pupil_signup;
   if (typeof req.body.keycloak_client_id === "string") body.keycloak_client_id = req.body.keycloak_client_id;
   if (typeof req.body.return_urls === "string") body.return_urls = req.body.return_urls.split(/\s+/).filter(Boolean);
@@ -1298,7 +1300,7 @@ ${r.recent_runs.map((x) => `<tr><td>${when(x.ran_at)}</td><td>${esc(x.mode)}</td
 
 // --- installation ---------------------------------------------------------------
 
-// This installation's switches (src/installation.js). The five ways in are
+// This installation's switches (src/installation.js). The ways in are
 // changed here (Leroy, Dec 27 2026) and apply at once; the ones that protect
 // the data itself are shown, but set only in the server's deploy/.env.
 const FLOWS = [
@@ -1313,6 +1315,8 @@ const FLOWS = [
     () => "Teacher goes on: pupils can join with a class link, class code or pupil card.", "Teacher goes off: class links, class codes and new pupil cards stop working in every school."],
   ["school", "school", "School", "A new school signs up, a school invites its staff, and accounts are made for a school's people.",
     () => "School goes on: new schools can sign up, and schools can invite staff.", "School goes off: no new schools, staff invitations stop working (also those already sent), and no new users are made."],
+  ["teacher_no_school", "teacherNoSchool", "Teacher without a school", "A teacher makes a class of made-up names with PINs, with no school behind it (GDPR rule 25). A class nobody uses for 90 days is deleted.",
+    () => "Teacher without a school goes on: any adult with an email address can make classes of made-up names.", "Teacher without a school goes off: no new teachers, classes or pupils without a school. Classes that exist still work."],
 ];
 
 siteAdmin.get("/admin/installation", handle(async (req, res) => {
@@ -1340,8 +1344,9 @@ ${tick("school_pick_list", inst.schoolPickList, "School pick-list for Pupil acco
 ${flow("parent_home_accounts")}
 ${flow("teacher")}
 ${flow("school")}
+${flow("teacher_no_school")}
 <button class="kp-btn kp-primary" type="submit">Save</button></form>
-<p class="lg-small">An app takes Pupil and Pupil + Parent accounts only once it is ticked on the <a href="/admin/apps">Apps</a> page.</p>
+<p class="lg-small">An app takes Pupil and Pupil + Parent accounts, and classes without a school, only once each is ticked on the <a href="/admin/apps">Apps</a> page.</p>
 <h2 id="server-settings">Set on the server only</h2>
 <p>These protect the data, so they are changed only in the server's settings file (<code>deploy/.env</code>), followed by a redeploy.</p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Switch</th><th scope="col">Here</th><th scope="col">GDPR rule</th><th scope="col">Setting</th></tr></thead><tbody>

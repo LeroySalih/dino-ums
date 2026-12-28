@@ -299,7 +299,7 @@ ${c.came && !c.app ? `<p class="kp-alert kp-alert-warning" role="status">${esc(c
 ${opt(inst.selfSignup, `/signup/pupil${q}`, "Me", "I am a pupil", ICON.one)}
 ${opt(false, "", "Me (with a class link)", "My teacher gave me a link", ICON.linked)}
 ${opt(inst.parentHomeAccounts, `/signup/parent${q}`, "My child", "I am a parent or carer", ICON.two)}
-${opt(false, "", "My class", "I am a teacher", ICON.class)}
+${opt(inst.teacherNoSchool, `/signup/class${q}`, "My class", "I am a teacher", ICON.class)}
 ${opt(false, "", "My school", "I am a school admin", ICON.school)}
 </div>
 <p class="wz-foot"><a class="kp-textlink" href="${c.came ? `/signup/existing${esc(q)}` : "/account"}">I already have an account</a></p>` });
