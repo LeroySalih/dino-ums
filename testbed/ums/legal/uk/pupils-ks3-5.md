@@ -23,7 +23,7 @@ We are MR-SALIH LTD, 43 Mount Pleasant, Swansea, SA1 6EQ. Our data protection le
 - **Your work:** answers, attempts, marks, feedback and tests you've been set.
 - **Records of use:** when you sign in, what you start and finish, and your IP address, which is the number that identifies your internet connection. We use these to keep accounts safe.
 
-You can use some of our apps without signing in. Then we don't ask who you are, and we don't save your work. If an app uses AI to mark an answer, we send only the answer and the question. We keep your IP address for 30 days to keep our apps safe.
+You can use some of our apps without signing in. Then we don't ask who you are, and we don't save your work. If an app uses AI to mark an answer, we send only the answer, the question and what is needed to mark it, and nothing about you. We keep your IP address for 30 days to keep our apps safe.
 
 ## Why we use it {icon=why}
 
