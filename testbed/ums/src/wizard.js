@@ -241,6 +241,7 @@ const tick = (name, value, html, checked = false) => `<label class="kp-check"><i
 const doc = (href, t) => `<a href="${href}" target="_blank" rel="noopener">${esc(t)}</a>`;
 const termsTick = (checked) => tick("agree", versionsValue(), `I agree to the ${doc("/legal/terms", "Terms and Conditions")} and I have read the ${doc("/legal/privacy", "Privacy Statement")}.`, checked);
 const TERMS_MISSING = "Tick the box to agree to the Terms and Conditions and the Privacy Statement.";
+const YEAR_3_MISSING = "Tick the box if your child is in Year 3 or above. Younger children can't have a home account.";
 const TOO_MANY = "Too many new accounts from here just now. Try again in a while.";
 
 // --- which step is open ------------------------------------------------------------------
@@ -609,13 +610,17 @@ ${form(goTo(w, "password"), passwordField("Your password", "At least 8 character
   },
   child: {
     show: (req, res, w, { error, typed } = {}) => wizardPage(req, res, { flow: "parent", list: listOf(w), step: "child", title: "Now your child", app: w.app, error, status: error ? 400 : 200,
-      body: `${lead("Choose the username your child signs in with. It is not linked to a school or a class.")}
-${form(goTo(w, "child"), field({ id: "login", label: "Username for your child", value: typed?.login ?? w.data.login, hint: "3 to 30 letters, numbers, - or _. Not their real name.", error, max: 30 }), next())}
+      body: `${lead("Home accounts are for children in Year 3 or above. Choose the username your child signs in with. It is not linked to a school or a class.")}
+${form(goTo(w, "child"), field({ id: "login", label: "Username for your child", value: typed?.login ?? w.data.login, hint: "3 to 30 letters, numbers, - or _. Not their real name.", error: error === YEAR_3_MISSING ? null : error, max: 30 }),
+    tick("year3", "yes", "My child is in Year 3 or above.", typed?.year3), next())}
 <p><a class="kp-textlink" href="/account/link-child">My child's school gave me a code</a></p>` }),
     async save(req, w) {
       const login = normaliseLogin(req.body?.login);
-      const error = usernameProblem(login) ?? ((await loginFree(pool, login, kcClient)) ? null : "That username is already used. Pick another.");
-      if (error) return { error, typed: { login: login.slice(0, 254) } };
+      // Asked for each child and never kept: UMS holds no ages or school years (rule 2).
+      const year3 = req.body?.year3 === "yes";
+      const error = usernameProblem(login) ?? ((await loginFree(pool, login, kcClient)) ? null : "That username is already used. Pick another.")
+        ?? (year3 ? null : YEAR_3_MISSING);
+      if (error) return { error, typed: { login: login.slice(0, 254), year3 } };
       // A new username may be the password chosen before.
       await save(w, { login, ...(w.data.password && passwordProblem(w.data.password, { login }) ? { password: null } : {}) });
     },
