@@ -1,0 +1,1 @@
+UMS now also sends an alert for many failed sign-ins from one address, for over 30 pupils deleted, archived or moved in 10 minutes, and for an app that stops reading the archived accounts for a day.

@@ -377,7 +377,8 @@ never receives the data. The old `GET /v1/schools/{id}/export` answers `410 expo
 ### `GET /v1/apps/changes?after=<id>&limit=500`
 
 GDPR rule 13 (Leroy, Dec 20 2026): when UMS archives or removes a person, your app does the
-same to its own copy. Poll this at least **once a day** (hourly is fine) from your server.
+same to its own copy. Poll this **every hour** from your server. If your
+app hasn't read it for 24 hours, UMS sends mr-salih.org an alert (design rule 15).
 
 Get the token from Keycloak with your app's own client (it needs **Service accounts** on; ask
 Leroy, checklist A1):

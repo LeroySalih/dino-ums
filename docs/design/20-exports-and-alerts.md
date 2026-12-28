@@ -53,6 +53,9 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | One person changing 25+ pupils' details in an hour | warn (200: high) |
 | One person clearing details for more than 30 pupils in 10 minutes | high |
 | Retention deletes, clean-up scripts, pupil data rules switched off, a canary used | high |
+| More than 30 pupils deleted, archived or moved by one person in 10 minutes | high |
+| 20 or more failed sign-ins from one address across 5 or more usernames in 10 minutes | high, once an hour for each address |
+| An app that has not read the archived accounts for 24 hours | high, once until it reads them again |
 | No heartbeat for 30 minutes | high |
 | An account locked after wrong sign-ins | warn (high for staff or a site admin) |
 | Keycloak's settings or accounts changed other than by UMS | high |
@@ -82,6 +85,20 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
   3. UMS is down now: it can't tell anyone itself, so the dashboard app must watch `GET /health` and
      alert when `audit.ok` is false, `audit.last_heartbeat_at` is 30 minutes old, or `/health` has
      not answered for 30 minutes.
+- **Pupils deleted, archived or moved (28 Dec 2026).** Triggers (migration `052_rule_15_alerts.sql`)
+  note each pupil in `pupil_change` when their place at a school ends, is suspended or is deleted,
+  when they are taken out of a class, or when their login is switched off. `audit()` puts the
+  person who did it on those notes in the same transaction, and counts different pupils in the last
+  10 minutes. So it covers one big action, many small ones, and any new page. Copying pupils into a
+  class takes them out of none, so it doesn't count. Jobs that delete on a schedule have no person.
+- **Failed sign-ins (28 Dec 2026).** Counted as Keycloak's events are copied, so within about a
+  minute. `failed_sign_in` keeps the address, the time and the Keycloak user id; for an unknown
+  username it keeps a hash made with a key that is never stored. A whole school often shares one
+  address, so a class that struggles to sign in can set this off.
+- Both tables only count the last minutes; rows are deleted after a day.
+- **Apps that stop syncing (28 Dec 2026).** `app.changes_read_at` is when the app last read
+  `GET /v1/apps/changes`. Checked every hour for approved apps that people use and that keep personal
+  data. Site admin, Audit log, lists the apps that are overdue now.
 - **Where to see them.** Site admin, Audit log: a "Warning signs" filter and column, and a line
   saying whether the log is writing. The admin connector's `audit_log` tool takes `flag`
   (`any`, `warn`, `high`). Heartbeat rows are not listed unless flagged.
@@ -105,12 +122,6 @@ audit log, or copied into it before they expire. Keycloak deletes them after 30 
 
 ## Not done here
 
-- Rule 15's limit of 20 or more failed sign-ins from one address across 5 or more usernames in 10
-  minutes (LOGIN_SPRAY in the breach detection process).
-- Rule 15's limit of more than 30 pupils deleted, archived or moved by one person in 10 minutes
-  (MASS_CHANGE). One action on 200 or more is high; many small ones in a row are not added up,
-  except for clearing pupils' details.
-- Rule 15's limit of an app that has not synced archived accounts for 24 hours.
 - Events of Keycloak's own admin realm (`master`): who signs in to the console.
 
 - Teachers asking from inside an app (DINO) still use UMS's My account page.

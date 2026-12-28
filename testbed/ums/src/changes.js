@@ -76,6 +76,8 @@ export function changesRoutes({ db, verify }) {
       const out = await appChanges(db, req.app_code, req.query);
       await audit(db, { capacity: "app", via: req.app_code, action: "app.read.changes", outcome: "ok",
         after: { after: Number(req.query.after ?? 0) || 0, returned: out.changes.length } });
+      // An app that stops reading is an alert after 24 hours (src/alerts.js, rule 15).
+      await db.query(`update app set changes_read_at = now(), sync_alerted_at = null where code = $1`, [req.app_code]);
       res.json(out);
     } catch (e) {
       next(e);
