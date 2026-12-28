@@ -44,9 +44,11 @@ async function school() {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school',$1,'SA') returning id`, [`Join group ${++n}`])).id;
   const s = await one(`insert into school (group_id, name, short_code, country_code, verification, rollout) values ($1,$2,$3,'SA','verified','pilot') returning *`,
     [g, `Join School ${n}`, `js-${n}-${Date.now() % 100000}`]);
+  // Always 4 digits of time: in the first moments of every 10 seconds a shorter code was no join code.
+  const code = (letter) => `${letter}${n}${String(Date.now() % 10000).padStart(4, "0")}`.slice(0, 10);
   const cls = async (name, code) => one(`insert into class (school_id, group_id, name, code, join_code) values ($1,$2,$3,$3,$4) returning *`, [s.id, g, name, code]);
-  const first = await cls(`First ${n}`, `F${n}${Date.now() % 10000}`.slice(0, 10).toUpperCase());
-  const second = await cls(`Second ${n}`, `S${n}${Date.now() % 10000}`.slice(0, 10).toUpperCase());
+  const first = await cls(`First ${n}`, code("F"));
+  const second = await cls(`Second ${n}`, code("S"));
   const person = async (acc, role, given, family) => {
     const id = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,$4) returning id`, [acc.id, g, given, family])).id;
     await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,$3,'active')`, [id, s.id, role]);

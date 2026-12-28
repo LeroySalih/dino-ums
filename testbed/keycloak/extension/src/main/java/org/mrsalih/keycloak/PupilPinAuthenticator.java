@@ -10,6 +10,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserCredentialModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.models.credential.PasswordCredentialModel;
 import org.keycloak.services.managers.BruteForceProtector;
 
 /**
@@ -95,7 +96,8 @@ public class PupilPinAuthenticator implements Authenticator {
                 form(context, school, "pupilPinInvalid"));
             return;
         }
-        context.success();
+        // Named as a password so that a right PIN also clears the count of wrong ones.
+        context.success(PasswordCredentialModel.TYPE);
     }
 
     private Response form(AuthenticationFlowContext context, String school, String error) {

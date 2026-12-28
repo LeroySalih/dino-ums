@@ -1,0 +1,1 @@
+After 5 wrong PINs in a row, a pupil card's sign-in locks for a minute, and longer if the wrong tries go on. A new PIN unlocks it at once. Until now wrong PINs did not lock it.
