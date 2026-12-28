@@ -60,6 +60,18 @@ test("the UK privacy statement covers teachers without a school (version 2, Dec 
   for (const t of [/<strong>Accounts of teachers without a school: we are\.<\/strong>/, /<td>Run the account of a teacher without a school<\/td>/, /only if they ticked the box<\/td>/, /unsubscribe@mr-salih\.org/, /you can change your mind at any time/]) assert.match(html, t);
 });
 
+test("picking a school: not in the privacy statement, and in the older pupils' notice only while it can be done", async () => {
+  _setInstallation(uk);
+  assert.doesNotMatch(await page("/legal/privacy"), /school you pick|Picking a school|pick one/);
+  const older = (on) => pn.notice("ks3-5", { ...uk, ...on }).source;
+  assert.match(older({ schoolPickList: true }), /pick your school from a list/);
+  const off = older({ schoolPickList: false });
+  assert.doesNotMatch(off, /pick your school/);
+  assert.match(off, /## Making your own account at home[\s\S]*\*\*How long:\*\*[\s\S]*Home accounts are free/, "the rest of the part stays");
+  assert.doesNotMatch(older({ schoolPickList: true, selfSignup: false }), /pick your school|Making your own account/);
+  assert.doesNotMatch(off, /<!--/);
+});
+
 test("the UK home page names each way to sign up only while it is on", async () => {
   _setInstallation(uk);
   const on = await page("/");

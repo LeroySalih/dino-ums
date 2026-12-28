@@ -30,7 +30,6 @@ Sections 3 to 9 are about home accounts, accounts of teachers without a school, 
 | Run the account of a teacher without a school | Your name, email address, scrambled password and the classes you make | Contract with you | Until you close it, then 90 days |
 | Email a teacher without a school about our apps, only if they ticked the box | Your name and email address, that you ticked the box, and when | Your consent | Until you unsubscribe. We then keep only your email address, so that we do not email you again |
 | Show progress | When someone signs in, and what they start and finish | Legitimate interests: showing a pupil, and the parent who made the account, how they are doing | 2 years, or until the account is deleted if that is sooner |
-| Count pupils at each school, if you choose to pick one | The school you pick from the list. It is saved with your account and used only to count pupils | Legitimate interests: telling schools about our apps | Until you remove it or the account is deleted |
 | Record what you agreed to | The version of the terms and this statement, the time and your internet (IP) address. For a parent, also the child and your permission | Legitimate interests: being able to show what was agreed | 6 years after the account closes |
 | Keep accounts safe | ID numbers, IP addresses and actions | Legitimate interests: finding and stopping misuse | Audit log 6 years. Web server log 30 days |
 | Take payment, if an adult pays for an app | What you bought. Paddle holds the card details, and we never see them | Contract, and our legal duty to keep tax records | 6 years |
@@ -38,7 +37,7 @@ Sections 3 to 9 are about home accounts, accounts of teachers without a school, 
 
 If nobody signs in to a home account for 2 years, we email the parent, or the pupil if they made the account, and delete it 90 days later. Backup copies are gone within another 14 days.
 
-We need the details on the sign-up form to give you an account. Picking a school is your choice, and the account works in full without it.
+We need the details on the sign-up form to give you an account.
 
 ## 4. Children under 13
 
