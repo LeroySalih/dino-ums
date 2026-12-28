@@ -211,8 +211,10 @@ UMS runs once per country (Leroy, Dec 20 2026). `UMS_INSTALLATION` in `.env`
 picks the preset: `sa` (the default, and what this server has always done) or
 `uk`. Any single switch can be set on its own; see `.env.example` and
 `docs/design/13-installations.md`. Site admin shows them at
-`/admin/installation`, and can change Pupil, Pupil + Parent and the school
-pick-list there. Once that page has been saved, those lines in `.env` are ignored.
+`/admin/installation`. The ways in (Guest, Pupil, Pupil + Parent, Teacher, School)
+are not in `.env`: all five are off until a site admin switches them on at that
+page. After the first deploy with this change, also on a server schools already
+use, switch on Teacher and School there, or class links and staff invitations stop.
 
 - `UMS_ADMIN_CONNECTOR=off` makes UMS refuse every connector call
   (`403 admin_connector_off`). The UK preset has it off.

@@ -30,7 +30,7 @@ import { config } from "./config.js";
 import { describe, installation, loadInstallation } from "./installation.js";
 import { list as listCanaries } from "./canary.js";
 import { adminLoginProblem } from "./adminlogin.js";
-import { homeAccountsOn, pickReport } from "./selfsignup.js";
+import { pickReport } from "./selfsignup.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
 import { whatsNew } from "./whatsnew.js";
@@ -257,6 +257,7 @@ const TABS = [
   ["school", "School"], ["agreement", "Data agreement"], ["settings", "Settings and breach contact"], ["licences", "Licences"], ["apps", "Apps"],
   ["roles", "Roles"], ["staff", "Staff invitations"], ["classes", "Classes"], ["users", "Users"], ["members", "Class membership"],
 ];
+const SCHOOL_OFF = `<p class="kp-alert kp-alert-warning">New school accounts are switched off. Switch School on at <a href="/admin/installation">Installation</a> first.</p>`;
 const TAB_KEYS = new Set(TABS.map(([k]) => k));
 const tabOf = (v) => (TAB_KEYS.has(v) ? v : "school");
 /** Which tab a change under /admin/schools/:id/... returns to. */
@@ -457,7 +458,7 @@ ${iconSubmit("plus", "Add the role", `Add a role at ${s.name}`, "kp-primary")}</
   staff: ({ s, r, base, csrf, nm, inUse }) => `<h2>School admins and staff invitations</h2>
 <p>School admins: ${r.school_admins.length ? r.school_admins.map((p) => `<a href="${base}/users/${esc(p.person_id)}">${esc(p.name)}</a>`).join(", ") : "none yet"}.</p>
 <p>An invitation lets someone join with a login they already have, or make one. To make a login for them yourself, use the Users tab.</p>
-${!isSchoolOpen(s) ? `<p class="kp-alert kp-alert-warning">Verify the school, or start its pilot, before inviting staff.</p>` : `<form class="kp-form" method="post" action="${base}/invitations">${csrf}
+${!installation().school ? SCHOOL_OFF : !isSchoolOpen(s) ? `<p class="kp-alert kp-alert-warning">Verify the school, or start its pilot, before inviting staff.</p>` : `<form class="kp-form" method="post" action="${base}/invitations">${csrf}
 <div class="kp-field"><label class="kp-label" for="inv_email">Email (on the school's domain where it has one)</label><input class="kp-input" id="inv_email" name="email" type="email" required maxlength="200"></div>
 <div class="kp-field"><label class="kp-label" for="inv_role">Role</label><select class="kp-input" id="inv_role" name="role">
 ${inUse.filter((k) => k !== "pupil").map((k) => `<option value="${esc(k)}"${k === "teacher" ? " selected" : ""}>${esc(nm(k))}</option>`).join("")}</select></div>
@@ -511,7 +512,7 @@ ${classes.map((c) => `<tr data-label="${esc([c.code, c.name, c.subject].filter(B
     return `<h2>Users</h2>
 <p>People show as their id, first name and family initial, and how they sign in (with the email or username for staff). Open someone to see their sign-in details, change their name, reset their password, or switch their login or roles.</p>
 <details><summary>Make a user</summary>
-${s.verification !== "verified" ? `<p class="kp-alert kp-alert-warning">People can be added here only in a verified school.</p>` : `<p>Makes a login and puts the person in this school at once. Someone who already has a login (at another school, say) can't be made again: send them a staff invitation instead.</p>
+${!installation().school ? SCHOOL_OFF : s.verification !== "verified" ? `<p class="kp-alert kp-alert-warning">People can be added here only in a verified school.</p>` : `<p>Makes a login and puts the person in this school at once. Someone who already has a login (at another school, say) can't be made again: send them a staff invitation instead.</p>
 <form class="kp-form" method="post" action="${base}/users" autocomplete="off">${csrf}
 <div class="kp-field"><label class="kp-label" for="u_given">First name</label><input class="kp-input" id="u_given" name="given_name" required maxlength="80"></div>
 <div class="kp-field"><label class="kp-label" for="u_family">Family name</label><input class="kp-input" id="u_family" name="family_name" required maxlength="80"></div>
@@ -1091,7 +1092,7 @@ ${apps.map((a) => `<section class="sa-app"><h2>${esc(a.name)} <span class="lg-sm
 <p>${a.approved ? "<strong>Approved</strong>" : "Not approved"} · ${a.data_mode === "school_agreement" ? "keeps personal data under a school agreement" : "keeps no personal data"} · ${esc(a.status)} · switched on at ${a.schools_on} school${a.schools_on === 1 ? "" : "s"}</p>
 ${a.data_mode === "school_agreement" ? `<form class="kp-form" method="post" action="/admin/apps/${encodeURIComponent(a.code)}">${csrf}
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"${a.approved ? " checked" : ""}><span>Approved for schools</span></label>
-${homeAccountsOn() ? `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="self_signup" value="yes"${a.self_signup ? " checked" : ""}><span>Takes accounts made at home: Pupil and Pupil + Parent (no school)</span></label>` : ""}
+<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="self_signup" value="yes"${a.self_signup ? " checked" : ""}><span>Takes accounts made at home: Pupil and Pupil + Parent (no school)</span></label>
 <div class="kp-field"><label class="kp-label" for="purpose-${esc(a.code)}">Purpose</label><textarea class="kp-input" id="purpose-${esc(a.code)}" name="purpose" maxlength="500" rows="2">${esc(a.purpose ?? "")}</textarea></div>
 <div class="kp-field"><label class="kp-label" for="data-${esc(a.code)}">Data used</label><textarea class="kp-input" id="data-${esc(a.code)}" name="data_used" maxlength="1000" rows="3">${esc(a.data_used ?? "")}</textarea></div>
 ${pupilSignupField(a.code, a.pupil_signup)}
@@ -1133,7 +1134,7 @@ siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
   if (cur?.approved && !approved && confirmFirst(req, res, { title: "Take the app off the approved list?", back: "/admin/apps", button: "Take it off",
     lines: [`Schools can no longer switch on ${cur.name}.`] })) return;
   const body = { approved, purpose: req.body.purpose ?? "", data_used: req.body.data_used ?? "" };
-  if (homeAccountsOn()) body.self_signup = req.body.self_signup === "yes";
+  body.self_signup = req.body.self_signup === "yes";
   if (typeof req.body.pupil_signup === "string") body.pupil_signup = req.body.pupil_signup;
   if (typeof req.body.keycloak_client_id === "string") body.keycloak_client_id = req.body.keycloak_client_id;
   if (typeof req.body.return_urls === "string") body.return_urls = req.body.return_urls.split(/\s+/).filter(Boolean);
@@ -1297,9 +1298,23 @@ ${r.recent_runs.map((x) => `<tr><td>${when(x.ran_at)}</td><td>${esc(x.mode)}</td
 
 // --- installation ---------------------------------------------------------------
 
-// This installation's switches (src/installation.js). The ways to sign up are
+// This installation's switches (src/installation.js). The five ways in are
 // changed here (Leroy, Dec 27 2026) and apply at once; the ones that protect
 // the data itself are shown, but set only in the server's deploy/.env.
+const FLOWS = [
+  // [field, setting, name, hint, going on, going off]
+  ["guest", "guest", "Guest", "People use an app with no UMS account. UMS can't stop an app by itself: each app has to follow this switch.",
+    () => "Guest goes on: apps that follow this switch let people in with no account.", "Guest goes off: apps that follow this switch stop letting people in with no account."],
+  ["self_signup", "selfSignup", "Pupil", "A pupil makes an account on their own.",
+    (w) => `Pupil goes on: anyone who says they are ${w.minSignupAge} or over can make an account on their own.`, "Pupil goes off: nobody can make an account on their own."],
+  ["parent_home_accounts", "parentHomeAccounts", "Pupil + Parent", "A parent sets up an account at home for a child under 13.",
+    () => "Pupil + Parent goes on: any parent can set up an account at home for a child under 13.", "Pupil + Parent goes off: parents can't set up accounts at home."],
+  ["teacher", "teacher", "Teacher", "Pupils join with a teacher's class link, class code or pupil card.",
+    () => "Teacher goes on: pupils can join with a class link, class code or pupil card.", "Teacher goes off: class links, class codes and new pupil cards stop working in every school."],
+  ["school", "school", "School", "A new school signs up, a school invites its staff, and accounts are made for a school's people.",
+    () => "School goes on: new schools can sign up, and schools can invite staff.", "School goes off: no new schools, staff invitations stop working (also those already sent), and no new users are made."],
+];
+
 siteAdmin.get("/admin/installation", handle(async (req, res) => {
   const inst = installation();
   const { saved_at: savedAt } = await op(req, "admin.read.installation");
@@ -1307,24 +1322,26 @@ siteAdmin.get("/admin/installation", handle(async (req, res) => {
   const report = inst.schoolPickList ? await pickReport(pool) : null;
   const tick = (name, on, label, hint) => `<div class="kp-field"><label class="kp-check"><input class="kp-checkbox" type="checkbox" name="${name}" value="yes"${on ? " checked" : ""} aria-describedby="${name}-hint"><span><strong>${label}</strong></span></label>
 <p class="kp-hint" id="${name}-hint">${hint}</p></div>`;
+  const flow = (field) => { const [, key, name, hint] = FLOWS.find((f) => f[0] === field); return tick(field, inst[key], name, hint); };
   page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
 ${notice(req.query.done === "saved" ? "Saved. The change is already working." : "")}
 <p>UMS runs once per country. These settings are for the whole installation, never for one school.</p>
 ${facts([["Installation", esc(inst.name === "uk" ? "United Kingdom (uk)" : inst.name === "sa" ? "Saudi Arabia (sa)" : inst.name)], ["Data region", esc(inst.dataRegion)]])}
 <h2 id="ways-in">Ways in</h2>
-<p class="lg-small">${savedAt ? `Last saved on this page ${when(savedAt)}. The server's settings file no longer decides these.`
-    : "Nobody has saved this page yet, so these come from the server's settings file. Once you save, this page decides."}</p>
+<p class="lg-small">${savedAt ? `Last saved on this page ${when(savedAt)}. `
+    : "Nobody has saved this page yet. Every way in stays off until you switch it on here."}</p>
+<p>A way in that is off stops new people only. People who already have an account can still sign in.</p>
 <form class="kp-form" method="post" action="/admin/installation">${csrfField(req)}
-${tick("self_signup", inst.selfSignup, "Pupil", "A pupil makes an account on their own.")}
+${flow("guest")}
+${flow("self_signup")}
 <div class="kp-field"><label class="kp-label" for="min-age">Youngest age for Pupil</label><select class="kp-input" id="min-age" name="self_signup_min_age">
 ${[13, 14, 15, 16, 17, 18].map((n) => `<option value="${n}"${n === inst.minSignupAge ? " selected" : ""}>${n}</option>`).join("")}</select></div>
 ${tick("school_pick_list", inst.schoolPickList, "School pick-list for Pupil accounts", "The pupil may choose their school from a list. You see only counts, for schools with 10 or more. Does nothing while Pupil is off.")}
-${tick("parent_home_accounts", inst.parentHomeAccounts, "Pupil + Parent", "A parent sets up an account at home for a child under 13.")}
+${flow("parent_home_accounts")}
+${flow("teacher")}
+${flow("school")}
 <button class="kp-btn kp-primary" type="submit">Save</button></form>
-<p class="lg-small">An app takes these accounts only once it is ticked on the <a href="/admin/apps">Apps</a> page.</p>
-<h3>Not switched here</h3>
-${facts([["Guest", "No UMS account. Each app decides whether it allows guests."], ["Teacher", "Always on: pupils join with a teacher's class link, class code or pupil card."],
-    ["School", "Always on: the school sets up its pupils' accounts."]])}
+<p class="lg-small">An app takes Pupil and Pupil + Parent accounts only once it is ticked on the <a href="/admin/apps">Apps</a> page.</p>
 <h2 id="server-settings">Set on the server only</h2>
 <p>These protect the data, so they are changed only in the server's settings file (<code>deploy/.env</code>), followed by a redeploy.</p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Switch</th><th scope="col">Here</th><th scope="col">GDPR rule</th><th scope="col">Setting</th></tr></thead><tbody>
@@ -1348,18 +1365,11 @@ ${canaries.map((c) => `<tr><td>${esc(c.kind)}</td><td>${esc(c.label)}</td><td>${
 
 siteAdmin.post("/admin/installation", handle(async (req, res) => {
   const b = req.body, inst = installation();
-  const want = { selfSignup: b.self_signup === "yes", minSignupAge: Number(b.self_signup_min_age), parentHomeAccounts: b.parent_home_accounts === "yes", schoolPickList: b.school_pick_list === "yes" };
-  const lines = [];
-  if (want.selfSignup !== inst.selfSignup || want.parentHomeAccounts !== inst.parentHomeAccounts) {
-    const { accounts } = await op(req, "admin.read.installation");
-    const stop = (n) => (n ? ` ${plural(n, "account")} already made this way can't sign in to apps until it is on again.` : "");
-    if (want.selfSignup !== inst.selfSignup) lines.push(want.selfSignup ? `Pupil goes on: anyone who says they are ${want.minSignupAge} or over can make an account on their own.`
-      : `Pupil goes off: nobody can make an account on their own.${stop(accounts.pupil)}`);
-    if (want.parentHomeAccounts !== inst.parentHomeAccounts) lines.push(want.parentHomeAccounts ? "Pupil + Parent goes on: any parent can set up an account at home for a child under 13."
-      : `Pupil + Parent goes off: parents can't set up accounts at home.${stop(accounts.pupil_parent)}`);
-    lines.push("This works at once, for the whole installation.");
-  }
-  if (lines.length && confirmFirst(req, res, { title: "Change who can sign up?", lines, back: "/admin/installation", button: "Yes, change it" })) return;
+  const want = { minSignupAge: Number(b.self_signup_min_age), schoolPickList: b.school_pick_list === "yes",
+    ...Object.fromEntries(FLOWS.map(([field, key]) => [key, b[field] === "yes"])) };
+  const lines = FLOWS.filter(([, key]) => want[key] !== inst[key]).map(([, key, , , on, off]) => (want[key] ? on(want) : off));
+  if (lines.length) lines.push("People who already have an account can still sign in.", "This works at once, for the whole installation.");
+  if (lines.length && confirmFirst(req, res, { title: "Change the ways in?", lines, back: "/admin/installation", button: "Yes, change it" })) return;
   await op(req, "admin.installation.update", { body: want });
   await loadInstallation(pool);
   res.redirect(303, "/admin/installation?done=saved");
