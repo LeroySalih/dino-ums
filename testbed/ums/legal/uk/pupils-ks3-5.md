@@ -40,7 +40,7 @@ Your parent or carer can see your progress if your school gives them a code. We 
 
 ## AI marking {icon=apps}
 
-Reading Ranger uses AI to mark written answers. We send your answer and the question, but not your name or ID. The AI company doesn't keep your answer or use it to train AI. The AI may run outside the UK, and we use legal agreements to protect your information there.
+Reading Ranger uses AI to mark written answers. We send your answer, the question and what is needed to mark it, such as the reading passage. We don't send your name or ID. The AI company doesn't keep your answer or use it to train AI. The AI may run outside the UK, and we use legal agreements to protect your information there.
 
 AI makes mistakes. Your teacher can check and change a mark, so ask if one looks wrong. Our apps don't decide your set or your grades. Your teachers do, and they choose how to use your marks.
 

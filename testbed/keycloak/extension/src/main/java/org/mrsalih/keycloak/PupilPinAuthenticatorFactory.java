@@ -7,6 +7,7 @@ import org.keycloak.authentication.AuthenticatorFactory;
 import org.keycloak.models.AuthenticationExecutionModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
+import org.keycloak.models.credential.PasswordCredentialModel;
 import org.keycloak.provider.ProviderConfigProperty;
 
 public class PupilPinAuthenticatorFactory implements AuthenticatorFactory {
@@ -16,7 +17,9 @@ public class PupilPinAuthenticatorFactory implements AuthenticatorFactory {
     @Override public String getId() { return ID; }
     @Override public String getDisplayType() { return "Pupil card sign-in (school code + pupil ID + PIN)"; }
     @Override public String getHelpText() { return "Shown when the app sends pupil_login=pin; otherwise steps aside."; }
-    @Override public String getReferenceCategory() { return PinCredentialProvider.TYPE; }
+    // Keycloak counts wrong tries towards its lock only for the categories it knows (password,
+    // one-time codes); with a category of our own, wrong PINs were never counted.
+    @Override public String getReferenceCategory() { return PasswordCredentialModel.TYPE; }
     @Override public boolean isConfigurable() { return false; }
     @Override public boolean isUserSetupAllowed() { return false; }
     @Override public AuthenticationExecutionModel.Requirement[] getRequirementChoices() {
