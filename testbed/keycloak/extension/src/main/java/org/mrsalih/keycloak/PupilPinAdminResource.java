@@ -56,6 +56,8 @@ public class PupilPinAdminResource {
         PinCredentialProvider provider = (PinCredentialProvider)
             session.getProvider(CredentialProvider.class, PinCredentialProviderFactory.ID);
         provider.setPin(realm, user, pin);
+        // A new PIN starts afresh: a pupil locked out by wrong tries can sign in with it at once.
+        session.loginFailures().removeUserLoginFailure(realm, userId);
         return Response.noContent().build();
     }
 }
