@@ -62,7 +62,7 @@ If you are a teacher without a school, we email you about our apps only if you t
 - **Paddle** takes payments, if an adult pays for an app. It has its own privacy notice.
 - **The authorities or our advisers,** when the law requires it or we need legal, insurance or accounting help.
 
-If an app uses artificial intelligence (AI) to mark written answers, the app tells you. We then send the answer and the question, without a name or ID, through a company called OpenRouter. The AI company does not keep the answer or learn from it.
+If an app uses artificial intelligence (AI) to mark written answers, the app tells you. We then send the answer, the question and what is needed to mark it, such as the reading passage, without a name or ID, through a company called OpenRouter. The AI company does not keep the answer or learn from it.
 
 A parent can see the progress of a child whose account they made. Other pupils cannot see a pupil's work or marks. A school cannot see a home account.
 

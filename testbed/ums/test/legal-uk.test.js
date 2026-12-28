@@ -127,3 +127,9 @@ test("a missing UK file stops UMS starting, even with the Saudi one there", () =
   const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
   assert.ok(src.indexOf("\ncheckLegalFiles();") > 0 && src.indexOf("\ncheckLegalFiles();") < src.indexOf("express()"));
 });
+
+test("the UK pages say everything that goes to the AI for marking", () => {
+  const read = (f) => readFileSync(new URL(`../legal/uk/${f}`, import.meta.url), "utf8");
+  assert.ok(read("privacy.md").includes("We then send the answer, the question and what is needed to mark it, such as the reading passage, without a name or ID, through a company called OpenRouter."));
+  assert.ok(read("pupils-ks3-5.md").includes("We send your answer, the question and what is needed to mark it, such as the reading passage. We don't send your name or ID."));
+});

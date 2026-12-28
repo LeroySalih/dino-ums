@@ -1,0 +1,1 @@
+The sign-in service now deletes its own record of sign-ins, which includes IP addresses, after 30 days. Until now it kept them with no end date.
