@@ -1,0 +1,1 @@
+On the UK server, schools now read and sign the full school data agreement (version 5) instead of a placeholder. A school that signed the placeholder is asked to sign again.
