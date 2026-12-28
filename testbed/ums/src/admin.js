@@ -21,6 +21,7 @@ import { config } from "./config.js";
 import { pool, query } from "./db.js";
 import { audit, renamePerson, resetPin } from "./people.js";
 import * as keycloak from "./keycloak.js";
+import { reopenAccount } from "./noschool.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { rightsSummary, sendDataLink } from "./rights.js";
 import { send as sendMail } from "./mailer.js";
@@ -774,7 +775,7 @@ admin.post("/people/:id/remove", route("admin.person.remove", async (db, req, a)
   try {
     // A rights request (GDPR rule 21) is a full erasure: the feed tells every app to delete its copy too.
     const reason = req.body?.reason === "rights_request" ? "rights_request" : "removed_by_admin";
-    r = await removePerson(db, id, { adminAccountId: req.adminAccountId, deleteLogin: (sub) => kcUsers.deleteUser(sub), reason });
+    r = await removePerson(db, id, { adminAccountId: req.adminAccountId, deleteLogin: (sub) => kcUsers.deleteUser(sub), pupilLogins: true, reason });
   } catch (e) {
     if (e.plan) Object.assign(a, { groupId: e.plan.person.group_id });
     throw e;
@@ -1076,6 +1077,7 @@ admin.post("/accounts/:id/status", route("admin.account.change", async (db, req,
   if (!["active", "suspended"].includes(acc.status)) throw fail(409, "bad_state", `Account is ${acc.status}`);
   await db.query(`update account set status = $2 where id = $1`, [id, status]);
   await keycloak.setEnabled(acc.keycloak_sub, status === "active");
+  if (status === "active") await reopenAccount(db, id);
   return { account: { id, status } };
 }));
 

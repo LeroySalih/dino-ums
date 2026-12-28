@@ -2,7 +2,7 @@
 //
 //   /account/classes                      the agreement, the classes, make a class
 //   /account/classes/agreement            the agreement, to read again
-//   /account/classes/delete-account       the teacher deletes their own account
+//   /account/classes/close-account        the teacher closes their own account
 //   /account/classes/:id                  one class: its pupils, new PINs, add or
 //                                         remove pupils, close the code, delete the class
 //   /account/classes/:id/pins/:token      new PINs, for an hour after they are made
@@ -13,9 +13,10 @@
 import express from "express";
 import { pool, tx } from "./db.js";
 import { esc, findApp, hidden, qs, safeReturnTo, tooMany } from "./signup.js";
+import { config } from "./config.js";
 import { installation } from "./installation.js";
-import { DELETE_NOTE, MAX_CLASSES, MAX_PUPILS, PRODUCT_EMAILS, SHEET_MINUTES, WHY_NOT, acceptAgreement, addPupils, agreed, classAgreement, classPupils, createNoSchoolClass, deleteOn,
-  deleteOwnAccount, deleteOwnClass, ownAccountPlan, setCodeOpen, mayRunClasses, myNoSchoolClasses, newPins, noSchoolAppAllowed, ownClass, productEmails, readSheet, removePupil, setProductEmails, touchClasses } from "./noschool.js";
+import { CLOSE_DAYS, DELETE_NOTE, MAX_CLASSES, MAX_PUPILS, PRODUCT_EMAILS, SHEET_MINUTES, UNUSED_DAYS, WHY_NOT, acceptAgreement, addPupils, agreed, classAgreement, classPupils, createNoSchoolClass, deleteOn,
+  closeOwnAccount, deleteAllClasses, deleteOwnClass, ownAccountPlan, setCodeOpen, mayRunClasses, myNoSchoolClasses, newPins, noSchoolAppAllowed, ownClass, productEmails, readSheet, removePupil, setProductEmails, touchClasses } from "./noschool.js";
 import { classPdf } from "./classpdf.js";
 import { endWebSession } from "./websession.js";
 import { facts } from "./adminshell.js";
@@ -105,9 +106,10 @@ ${req.query.done === "emails" ? `<p class="kp-alert kp-alert-success" role="stat
 <form class="kp-form" method="post" action="/account/classes/product-emails">${keep(req)}${productBox(emails?.agreed)}
 <p class="kp-hint">We still send emails about your account.${emails ? ` You last chose on ${longDay(emails.chosen_at.toISOString().slice(0, 10))}.` : ""}</p>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Save</button></form>` : ""}
-${plan ? `<h2>${plan.keepsLogin ? "Delete all my classes" : "Delete my account"}</h2>
-<p>You can do this at any time. Your classes, their pupils and all their work go with it.</p>
-<form method="post" action="/account/classes/delete-account">${keep(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">${plan.keepsLogin ? "Delete all my classes" : "Delete my account"}</button></form>` : ""}
+${plan ? `<h2>${plan.keepsLogin ? "Delete all my classes" : "Close my account"}</h2>
+<p>${plan.keepsLogin ? "You can do this at any time. Your classes, their pupils and all their work go at once."
+    : `You can do this at any time. You and your pupils can't sign in any more, and we delete your account ${CLOSE_DAYS} days later.`}</p>
+<form method="post" action="/account/classes/close-account">${keep(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">${plan.keepsLogin ? "Delete all my classes" : "Close my account"}</button></form>` : ""}
 ${backToApp(req)}</article>` });
   };
 
@@ -149,18 +151,28 @@ ${backToApp(req)}</article>` });
     }
   }));
 
-  r.post("/delete-account", go(async (req, res) => {
+  // An account that is only for these classes closes, and is deleted later. One that is also used
+  // for something else stays, and only the classes go.
+  r.post("/close-account", go(async (req, res) => {
     const plan = await ownAccountPlan(pool, req.web.account);
-    if (!plan) throw Object.assign(new Error("We can't delete this account here. Write to privacy@mr-salih.org."), { status: 409, code: "cannot_delete_account" });
-    if (req.body.sure !== "yes") return sure(req, res, { title: plan.keepsLogin ? "Delete all your classes?" : "Delete your account?", action: "/account/classes/delete-account",
-      button: plan.keepsLogin ? "Delete my classes" : "Delete my account", back: `/account/classes${req.from.q}`,
-      lines: [`This deletes ${plan.classes ? `your ${plan.classes === 1 ? "class" : `${plan.classes} classes`}, every pupil account in ${plan.classes === 1 ? "it" : "them"} and all their work in every app` : "your place as a teacher without a school"}. We can't bring it back.`,
-        plan.keepsLogin ? "You can still sign in, because you also use this account for something else, such as a school or your child." : "You won't be able to sign in any more.",
-        "We keep the record that you accepted the class agreement for 6 years."] });
-    await deleteOwnAccount(by(req));
-    if (plan.keepsLogin) return res.redirect(303, "/account/classes");
+    if (!plan) throw Object.assign(new Error(`We can't close this account here. Write to ${config.privacyEmail}.`), { status: 409, code: "cannot_close_account" });
+    const action = "/account/classes/close-account", back = `/account/classes${req.from.q}`;
+    const record = "We keep the record that you accepted the class agreement for 6 years.";
+    if (plan.keepsLogin) {
+      if (req.body.sure !== "yes") return sure(req, res, { title: "Delete all your classes?", action, button: "Delete my classes", back,
+        lines: [`This deletes ${plan.classes ? `your ${plan.classes === 1 ? "class" : `${plan.classes} classes`}, every pupil account in ${plan.classes === 1 ? "it" : "them"} and all their work in every app` : "your place as a teacher without a school"}. We can't bring it back.`,
+          "You can still sign in, because you also use this account for something else, such as a school or your child.", record] });
+      await deleteAllClasses(by(req));
+      return res.redirect(303, "/account/classes");
+    }
+    if (req.body.sure !== "yes") return sure(req, res, { title: "Close your account?", action, button: "Close my account", back,
+      lines: [`You${plan.classes ? " and your pupils" : ""} can't sign in from now on, here or in any app.`,
+        `We delete your account in ${CLOSE_DAYS} days, on ${longDay(deleteOn(new Date()))}.`,
+        ...(plan.classes ? [`We delete each class, with its pupils' work, ${UNUSED_DAYS} days after it was last used, so it may go sooner than your account. To delete a class now, delete it before you close your account.`] : []),
+        `If you change your mind before then, write to ${config.privacyEmail} and we can open your account again. We can't bring back a class that is already deleted.`, record] });
+    const { delete_after } = await closeOwnAccount(by(req));
     await endWebSession(pool, req, res);
-    message(res, { title: "Your account is deleted", text: "Your account, your classes and your pupils' accounts are deleted. The apps delete the work they hold within a day or so.", link: { href: "/", label: "Home" } });
+    message(res, { title: "Your account is closed", text: `You${plan.classes ? " and your pupils" : ""} can't sign in any more. We delete your account on ${longDay(delete_after.toISOString().slice(0, 10))}. If you change your mind before then, write to ${config.privacyEmail}.`, link: { href: "/", label: "Home" } });
   }));
 
   r.get("/:id", go(async (req, res) => {

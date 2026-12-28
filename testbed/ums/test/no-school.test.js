@@ -118,6 +118,7 @@ after(async () => {
 // --- helpers -------------------------------------------------------------------------
 async function newTeacher() {
   const a = await one(`insert into account (keycloak_sub, email, email_verified_at, display_name) values ($1,$2,now(),'Test Teacher') returning *`, [randomUUID(), `t${++n}-${tag}@example.test`]);
+  users.set(a.keycloak_sub, {});
   let cookie;
   const s = await createWebSession(pool, { cookie: (k, v) => { cookie = `${k}=${v}`; } }, { accountId: a.id });
   return { ...a, cookie, csrf: s.csrf };
@@ -464,7 +465,7 @@ test("removing the teacher takes their classes, pupils and logins with them, and
   const { t, cls, pupils } = await classOf(2);
   const place = await one(`select id from person where account_id = $1`, [t.id]);
   const gone = [];
-  await tx((db) => removePerson(db, place.id, { adminAccountId: null, deleteLogin: async (sub) => { gone.push(sub); } }));
+  await tx((db) => removePerson(db, place.id, { adminAccountId: null, pupilLogins: true, deleteLogin: async (sub) => { gone.push(sub); } }));
   assert.equal(await one(`select 1 from class where id = $1`, [cls.id]), undefined);
   assert.deepEqual(gone.sort(), [t.keycloak_sub, ...pupils.map((p) => p.keycloak_sub)].sort());
   // The class first, then the teacher, whom apps can tell from any other removal.
@@ -474,41 +475,141 @@ test("removing the teacher takes their classes, pupils and logins with them, and
   assert.ok((await one(`select ended_at from class_agreement where account_id = $1`, [t.id])).ended_at);
 });
 
-test("the teacher deletes their own account on the page: classes, pupils and logins go, the agreement record stays", async () => {
+const daysAgo = (d) => new Date(Date.now() - d * 86_400_000);
+const accountRow = (id) => one(`select status, closed_at, delete_after from account where id = $1`, [id]);
+
+test("the teacher closes their own account on the page: nobody signs in any more, and it is all deleted 90 days later", async () => {
   const { t, cls, pupils } = await classOf(2);
-  // The server deletes logins in the same stand-in Keycloak, so the teacher needs one there.
-  users.set(t.keycloak_sub, {});
-  assert.match(await (await get("/account/classes", t)).text(), /Delete my account/);
-  const ask = await (await post("/account/classes/delete-account", t)).text();
-  assert.match(ask, /Delete your account\?/);
-  assert.ok(await one(`select 1 from account where id = $1`, [t.id]), "nothing happens before the second click");
-  const done = await post("/account/classes/delete-account", t, { sure: "yes" });
+  const teacher = (await one(`select id from person where account_id = $1`, [t.id])).id;
+  const everyone = [teacher, ...pupils.map((p) => p.person_id)], subs = [t.keycloak_sub, ...pupils.map((p) => p.keycloak_sub)];
+  assert.match(await (await get("/account/classes", t)).text(), /Close my account/);
+  const ask = await (await post("/account/classes/close-account", t)).text();
+  assert.match(ask, /Close your account\?/);
+  assert.match(ask, /We delete your account in 90 days/);
+  assert.match(ask, /it may go sooner than your account/);
+  assert.match(ask, /If you change your mind before then, write to privacy@mr-salih\.org/);
+  assert.equal((await accountRow(t.id)).status, "active", "nothing happens before the second click");
+
+  const done = await post("/account/classes/close-account", t, { sure: "yes" });
   assert.equal(done.status, 200);
-  assert.match(await done.text(), /Your account is deleted/);
-  assert.equal(await one(`select 1 from account where id = any($1::uuid[])`, [[t.id, ...pupils.map((p) => p.account_id)]]), undefined);
-  assert.equal(await one(`select 1 from class where id = $1`, [cls.id]), undefined);
-  for (const sub of [t.keycloak_sub, ...pupils.map((p) => p.keycloak_sub)]) assert.ok(!users.has(sub));
-  const record = await one(`select signer_name, version, ended_at from class_agreement where account_id = $1`, [t.id]);
-  assert.ok(record.ended_at && record.signer_name === "Test Teacher");
+  assert.match(await done.text(), /Your account is closed/);
+  const row = await accountRow(t.id);
+  assert.equal(row.status, "suspended");
+  assert.equal(row.delete_after - row.closed_at, 90 * 86_400_000);
+  for (const sub of subs) {
+    assert.ok(users.get(sub).enabled === false && users.get(sub).loggedOut);
+    const refused = await context(sub);
+    assert.deepEqual([refused.status, refused.body.error], [403, "account_not_active"], "also with a Keycloak token from before");
+  }
   assert.equal((await get("/account/classes", t)).status, 303, "signed out");
+  assert.ok(await one(`select 1 from class where id = $1`, [cls.id]), "nothing is deleted yet");
+  assert.deepEqual((await feed(everyone)).map((x) => [x.change, x.reason]), Array(3).fill(["archived", "login_suspended"]));
+  assert.equal((await one(`select ended_at from class_agreement where account_id = $1`, [t.id])).ended_at, null);
+
+  // The day before, nothing. On the day, the class goes first and then the teacher.
+  const { runUnusedClasses, runClosedAccounts } = ns;
+  await runClosedAccounts({ now: new Date(row.delete_after - 60_000) });
+  assert.ok(await one(`select 1 from account where id = $1`, [t.id]));
+  await runUnusedClasses({ now: new Date(+row.delete_after + 1000) });
+  assert.equal(await one(`select 1 from class where id = $1`, [cls.id]), undefined, "never later than the account");
+  assert.ok((await runClosedAccounts({ now: row.delete_after })).deleted.includes(t.id));
+  assert.equal(await one(`select 1 from account where id = any($1::uuid[])`, [[t.id, ...pupils.map((p) => p.account_id)]]), undefined);
+  for (const sub of subs) assert.ok(!users.has(sub));
+  assert.deepEqual((await feed(everyone)).slice(3).map((x) => [x.change, x.reason]),
+    [["removed", "class_unused_90_days"], ["removed", "class_unused_90_days"], ["class_removed", "class_unused_90_days"], ["removed", "class_teacher_removed"]]);
+  const record = await one(`select signer_name, ended_at from class_agreement where account_id = $1`, [t.id]);
+  assert.ok(record.ended_at && record.signer_name === "Test Teacher");
 });
 
-test("a teacher who also uses the account for something else keeps the login and loses only the classes", async () => {
+test("a class goes 90 days after its last use while its teacher's account is closed, and any class left goes with the account", async () => {
+  const { t, cls, pupils } = await classOf(1);
+  const second = await classOf(1, { teacher: t, name: "Set 3" });
+  await pool.query(`update class set last_used_at = $2 where id = $1`, [cls.id, daysAgo(60)]);
+  const { delete_after } = await ns.closeOwnAccount({ account: t });
+  await ns.runUnusedClasses({ now: new Date(Date.now() + 31 * 86_400_000) });
+  assert.equal(await one(`select 1 from class where id = $1`, [cls.id]), undefined);
+  assert.ok(await one(`select 1 from class where id = $1`, [second.cls.id]));
+  assert.ok(!users.has(pupils[0].keycloak_sub));
+  // The class sweep hasn't run: the account's own job takes the last class and its pupils' logins.
+  assert.ok((await ns.runClosedAccounts({ now: delete_after })).deleted.includes(t.id));
+  assert.equal(await one(`select 1 from class where id = $1`, [second.cls.id]), undefined);
+  assert.ok(!users.has(second.pupils[0].keycloak_sub));
+});
+
+test("closing sends the teacher an email with the date and how to undo it", async () => {
+  const { t } = await classOf(1);
+  const sent = [];
+  const { delete_after } = await ns.closeOwnAccount({ account: t, sendMail: async (m) => { sent.push(m); } });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, t.email);
+  assert.ok(sent[0].text.includes(delete_after.toISOString().slice(0, 10)));
+  assert.match(sent[0].text, /If you change your mind[\s\S]*privacy@mr-salih\.org/);
+  const other = await classOf(1);
+  await ns.closeOwnAccount({ account: other.t, sendMail: async () => { throw new Error("no mail today"); } });
+  assert.equal((await accountRow(other.t.id)).status, "suspended", "an email that fails doesn't undo it");
+});
+
+test("a site admin switches a closed account on again: the pupils come back too, except where the class code was closed", async () => {
+  const { t, cls, pupils } = await classOf(2);
+  const shut = await classOf(1, { teacher: t, name: "Finished" });
+  await ns.setCodeOpen({ account: t, classId: shut.cls.id, open: false });
+  // One pupil was already switched off by a site admin, for another reason.
+  await pool.query(`update account set status = 'suspended' where id = $1`, [pupils[1].account_id]);
+  await ns.closeOwnAccount({ account: t });
+
+  const { admin } = await import("../src/admin.js");
+  const route = admin.stack.find((l) => l.route?.path === "/accounts/:id/status").route.stack.at(-1).handle;
+  const boss = await newTeacher();
+  // The route calls Keycloak itself, so its calls go to the stand-in.
+  const { config } = await import("../src/config.js"), realFetch = globalThis.fetch;
+  globalThis.fetch = (url, how) => realFetch(String(url).replace(config.keycloak.internalUrl, kcUrl), how);
+  const answer = await new Promise((resolve, reject) => {
+    const res = { status(s) { this.code = s; return this; }, json: (b) => resolve(b), set() { return this; } };
+    Promise.resolve(route({ params: { id: t.id }, body: { status: "active" }, query: {}, headers: {}, get: () => undefined, adminAccountId: boss.id }, res, reject)).catch(reject);
+  }).finally(() => { globalThis.fetch = realFetch; });
+  assert.deepEqual(answer, { account: { id: t.id, status: "active" } });
+
+  assert.deepEqual(await accountRow(t.id), { status: "active", closed_at: null, delete_after: null });
+  assert.deepEqual(await accountRow(pupils[0].account_id), { status: "active", closed_at: null, delete_after: null });
+  assert.equal(users.get(pupils[0].keycloak_sub).enabled, true);
+  assert.equal((await context(pupils[0].keycloak_sub)).status, 200);
+  assert.equal((await accountRow(pupils[1].account_id)).status, "suspended");
+  assert.equal((await accountRow(shut.pupils[0].account_id)).status, "active");
+  assert.equal(users.get(shut.pupils[0].keycloak_sub).enabled, false, "the class code is still closed");
+  assert.deepEqual((await feed([pupils[0].person_id])).map((x) => [x.change, x.reason]), [["archived", "login_suspended"], ["restored", "login_active"]]);
+  assert.ok(!(await ns.runClosedAccounts({ now: new Date(Date.now() + 91 * 86_400_000) })).deleted.includes(t.id));
+  assert.ok(await one(`select 1 from class where id = $1`, [cls.id]));
+});
+
+test("a teacher who also uses the account for something else keeps the login and deletes the classes at once", async () => {
   const { t, pupils } = await classOf(1);
-  users.set(t.keycloak_sub, {});
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school','S','GB') returning id`)).id;
   await pool.query(`insert into person (account_id, group_id, given_name) values ($1,$2,'T')`, [t.id, g]);
-  assert.equal((await ns.deleteOwnAccount({ account: t })).keepsLogin, true);
-  assert.ok(await one(`select 1 from account where id = $1`, [t.id]));
+  await assert.rejects(ns.closeOwnAccount({ account: t }), { code: "cannot_close_account" });
+  assert.match(await (await get("/account/classes", t)).text(), /Delete all my classes/);
+  assert.equal((await post("/account/classes/close-account", t, { sure: "yes" })).status, 303);
+  assert.equal((await accountRow(t.id)).status, "active");
   assert.ok(users.has(t.keycloak_sub) && !users.has(pupils[0].keycloak_sub));
   assert.ok((await one(`select ended_at from class_agreement where account_id = $1`, [t.id])).ended_at);
 });
 
-test("if the teacher's login can't be deleted, nothing is", async () => {
-  const { t, cls, pupils } = await classOf(1);
-  await assert.rejects(ns.deleteOwnAccount({ account: t, kc: { ...kcFake, deleteUser: async () => { throw new Error("Keycloak is down"); } } }));
+test("if Keycloak can't be reached, the account doesn't close, and a due one is tried again", async () => {
+  const { t, cls, pupils } = await classOf(2);
+  await assert.rejects(ns.closeOwnAccount({ account: t, kc: { ...kcFake, endUserSessions: async (id) => { if (id === pupils[1].keycloak_sub) throw new Error("Keycloak is down"); } } }));
+  for (const id of [t.id, ...pupils.map((p) => p.account_id)]) assert.deepEqual(await accountRow(id), { status: "active", closed_at: null, delete_after: null });
+  for (const sub of [t.keycloak_sub, ...pupils.map((p) => p.keycloak_sub)]) assert.notEqual(users.get(sub).enabled, false);
+
+  await ns.closeOwnAccount({ account: t, now: daysAgo(91) });
+  assert.ok(!(await ns.runClosedAccounts({ deleteLogin: async () => { throw new Error("Keycloak is down"); } })).deleted.includes(t.id));
   assert.ok(await one(`select 1 from class where id = $1`, [cls.id]));
-  assert.ok(users.has(pupils[0].keycloak_sub));
+  assert.ok((await ns.runClosedAccounts()).deleted.includes(t.id));
+});
+
+test("no job can remove a teacher and leave the pupils' logins behind", async () => {
+  const { t, cls } = await classOf(1);
+  const place = await one(`select id from person where account_id = $1`, [t.id]);
+  await assert.rejects(tx((db) => removePerson(db, place.id, { deleteLogin: async () => {} })), { code: "pupil_logins" });
+  assert.ok(await one(`select 1 from class where id = $1`, [cls.id]));
 });
 
 // --- the class code -------------------------------------------------------------------------------------------
@@ -631,7 +732,8 @@ test("product emails: a separate, empty box at sign-up; the choice and its date 
   // It is in their own export, and goes with the account.
   const { selfExport } = await import("../src/exports.js");
   assert.equal((await selfExport(pool, t.id)).product_emails.agreed, true);
-  await ns.deleteOwnAccount({ account: t, kc: kcFake });
+  await ns.closeOwnAccount({ account: t, now: daysAgo(91) });
+  await ns.runClosedAccounts();
   assert.equal(await ns.productEmails(pool, t.id), null);
 });
 

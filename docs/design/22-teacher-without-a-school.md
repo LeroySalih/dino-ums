@@ -32,8 +32,8 @@ are not trusted with more than that.
    classes they have keep working, and the record of the version they accepted before stays.
    The same page has a separate box for product emails, which starts empty (company rule 4). The
    choice, its date and the words shown are in `product_email_choice`; no row means no. The
-   teacher changes it on `/account/classes`. Nothing sends such emails yet: what does must read
-   `productEmails()` first and put an unsubscribe link in every one.
+   teacher changes it on `/account/classes`. Nothing sends such emails yet: see "Before the first
+   product email".
 3. A class: name, optional year group, 1 to 40 pupils, at most 10 classes at a time.
 4. The PINs, on the page and as a PDF, for one hour. They are kept sealed with a key that
    is only in the page's address (`class_pin_sheet`), so the database never holds a
@@ -45,8 +45,9 @@ The teacher can also, at any time:
   Closed: the pupils are signed out, their Keycloak logins are off, and `POST /v1/context` answers
   `403 class_code_closed`. Nothing is deleted, and the 90 days go on counting. The code never
   closes by itself, also when every slot is in use.
-- **delete their own account**, with their classes, pupils and logins (`deleteOwnAccount`). If they use
-  the account for something else too (a school, a child's account), it stays and only the classes go.
+- **close their own account** (`closeOwnAccount`): see "Closing the account". If they use the account
+  for something else too (a school, a child's account), it stays, and the page offers "Delete all my
+  classes" instead, which deletes them at once (`deleteAllClasses`).
 
 Anyone with a pupil's account, an unchecked email address or a staff place at a school is
 refused. A school's teacher makes classes at the school, under the school's agreement.
@@ -94,11 +95,43 @@ These pupils are left out of UMS's activity totals (`activityTotals`), and apps 
   preview setting for it. With no such classes (the switch is off) it has nothing to do.
 - The teacher can delete a class, or one pupil (not the last one: that is the class).
 - When the teacher's account is deleted, their classes and pupils go first.
+- A closed account is deleted 90 days after the teacher closed it (below).
 - Every one writes a `removed` row to the apps' feed, also for pupils who never signed in, and a
   deleted class writes one `class_removed` row, also with no pupils left
   ([17-retention-and-rights.md](17-retention-and-rights.md)).
 
 Deleted data leaves UMS's own backups within 14 days: the nightly run deletes a backup on day 14.
+
+## Closing the account
+
+Leroy, 28 Dec 2026: the account of a teacher without a school is deleted 90 days after they close it.
+
+- At once: the teacher and all their pupils are signed out and can't sign in, in UMS, Keycloak or any
+  app. Their accounts are `suspended`, so apps get an `archived` row for each (`login_suspended`). The
+  teacher gets an email with the date.
+- Each class still goes 90 days after it was last used. Nobody can use it any more, so that is
+  never later than the account, and often sooner.
+- After 90 days the class sweep deletes the account (`runClosedAccounts`), with any class still there and
+  its pupils' logins. Apps get the usual rows, `class_teacher_removed` last. Always on, no preview.
+- **If the teacher changes their mind**, they write to privacy@mr-salih.org. A site admin switches the
+  login on again (`set_account_status`, active). That stops the deletion and lets the pupils back in
+  (`reopenAccount`), except in a class whose code was closed and pupils switched off for another reason.
+  Apps get a `restored` row for each. A class that has already gone can't come back. The teacher can't
+  do it alone, because they can't sign in.
+- The account columns `closed_at` and `delete_after` are the ones for home accounts that their owner closes
+  (migration 048). A pupil's account has only `closed_at` set, which marks it as switched off with its teacher.
+- `removePerson` refuses a teacher whose classes are still there unless the caller also deletes the
+  pupils' Keycloak logins (`pupilLogins: true`), so no job can leave them behind.
+
+## Before the first product email
+
+The UK Privacy Statement promises these, and none is built. Don't send a product email until all of them are:
+
+- sending itself, which reads `productEmails()` first and leaves out closed accounts;
+- an unsubscribe link in every email, which works without signing in;
+- somebody or something that handles unsubscribe@mr-salih.org;
+- a do-not-email list that keeps only the email address after someone unsubscribes, also when their
+  account is gone, and is checked before every email.
 
 ## Before real pupils
 

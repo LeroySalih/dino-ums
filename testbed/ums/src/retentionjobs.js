@@ -28,7 +28,7 @@ import { deleteGroupsAndAccounts } from "./cleanup.js";
 import { planRetention } from "./retention.js";
 import { RECORD_TABLES, RECORD_YEARS } from "./records.js";
 import { planHomeLapses } from "./homeaccounts.js";
-import { UNUSED_DAYS, unusedClasses } from "./noschool.js";
+import { CLOSE_DAYS, UNUSED_DAYS, closedAccounts, unusedClasses } from "./noschool.js";
 import { send as sendMail } from "./mailer.js";
 
 const R = () => config.retention;
@@ -107,6 +107,8 @@ export async function planJobs(db, now = new Date()) {
         note: `Run by the home accounts sweep (UMS_HOME_LAPSE_JOBS=${config.homeLapseJobs ?? "preview"}).` },
       { key: "no_school_classes", label: "Classes without a school, with their pupils", rule: `${UNUSED_DAYS} days after the class was last used`,
         due: await unusedClasses(db, now), note: "Always on (src/noschool.js)." },
+      { key: "no_school_teachers", label: "Closed accounts of teachers without a school", rule: `${CLOSE_DAYS} days after the teacher closed it`,
+        due: (await closedAccounts(db, now)).length, note: "Always on (src/noschool.js)." },
     ],
     _cut: cut, _leavers: leavers, _toFlag: toFlag, _inactiveDue: inactiveDue,
   };
@@ -148,7 +150,7 @@ export async function runJobs({ tx, now = new Date(), mode = R().jobs, deleteLog
       const blocked = await tx(async (db) => {
         const p = await planRemoval(db, id);
         if (!p.can_remove) return p.blockers;
-        await removePerson(db, id, { deleteLogin, reason });
+        await removePerson(db, id, { deleteLogin, pupilLogins: true, reason });
         return null;
       }).catch((e) => [e.message]);
       if (blocked) { out.blocked++; (out.blockers ??= []).push({ person_id: id, blockers: blocked }); }

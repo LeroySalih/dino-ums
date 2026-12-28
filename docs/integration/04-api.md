@@ -413,6 +413,9 @@ A person's token is refused (`403 app_token_required`). Answer:
   `class_removed`, delete what you hold for the class. Its `person_id` is the class's teacher, who is **not**
   removed: don't delete them. Ignore any `change` you don't know. `class_pupil_removed` is one pupil of such a class; `class_teacher_removed` is its
   teacher's own account, so also delete what only the teacher had, such as tests never set.
+- A teacher without a school who closes their account (added Dec 28 2026) is `archived` with every one of their pupils,
+  reason `login_suspended`, and `POST /v1/context` answers `403 account_not_active` for them. The `removed` rows come
+  within 90 days. If they change their mind first, each gets a `restored` row, so delete nothing on `archived`.
 - You see only people whose school had your app switched on, whose login used your app, or, for a class
   without a school, everyone in it while your app takes such classes.
   Rows hold ids only. UMS keeps them for about 400 days, so don't stop polling for longer.

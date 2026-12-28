@@ -16,14 +16,17 @@
 //
 // A class nobody has used for 90 days is deleted with its pupils
 // (runUnusedClasses). The teacher can close the class code, so that no pupil signs
-// in, and can delete a pupil, a class or their own account at any time. Used means: a pupil gets or renews a context token, or the
-// teacher opens the class in an app (its members, without use=false) or here.
+// in, can delete a pupil or a class, and can close their own account: sign-in stops
+// at once and the account is deleted 90 days later (closeOwnAccount). Used means: a
+// pupil gets or renews a context token, or the teacher opens the class in an app (its
+// members, without use=false) or here.
 import { randomBytes, createHash, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { config } from "./config.js";
 import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
 import { removePerson } from "./removal.js";
+import { send } from "./mailer.js";
 import { audit, ensureClassMember, ensureMembership, ensurePerson, newPin } from "./people.js";
 import { NO_SCHOOL_LIMITS, installation, requireFlow } from "./installation.js";
 import { parseFrontMatter, renderMarkdown } from "./legal.js";
@@ -38,6 +41,8 @@ const sha = (s) => createHash("sha256").update(s).digest("hex");
 /** The group kind, and the context token's `data` value. */
 export const NO_SCHOOL = "no_school";
 export const { max_classes: MAX_CLASSES, max_pupils: MAX_PUPILS, unused_delete_days: UNUSED_DAYS } = NO_SCHOOL_LIMITS;
+/** A teacher's own account is deleted this long after they close it (the UK Privacy Statement says so). */
+export const CLOSE_DAYS = 90;
 /** New PINs can be shown and printed for this long. */
 export const SHEET_MINUTES = 60;
 export const DELETE_NOTE = `Work in this class is deleted ${UNUSED_DAYS} days after the class was last used.`;
@@ -131,8 +136,9 @@ export const PRODUCT_EMAILS = "Email me news about MR-SALIH LTD’s apps, such a
 
 /**
  * May we send this teacher product emails? { agreed, chosen_at }, or null if they were never
- * asked, which means no. Nothing sends such emails yet. Whatever does must read this first and
- * put an unsubscribe link in every email (rule 4). Emails about the account don't depend on it.
+ * asked, which means no. Nothing sends such emails yet. Whatever does must read this first, leave
+ * out closed accounts, and put an unsubscribe link in every email (rule 4; what else must exist
+ * before the first one is in docs/design/22-teacher-without-a-school.md). Emails about the account don't depend on it.
  */
 export const productEmails = async (db, accountId) =>
   (await db.query(`select agreed, chosen_at from product_email_choice where account_id = $1`, [accountId])).rows[0] ?? null;
@@ -480,9 +486,10 @@ export async function removePupil({ account, classId, personId, ip = null, via =
 }
 
 /**
- * What deleting their own account means for this teacher, or null if they can't
+ * What closing their own account means for this teacher, or null if they can't
  * do it here. `keepsLogin`: the account is also used for something else, such as
- * a child's account or a school, so only the classes and what belongs to them go.
+ * a child's account or a school, so it can't close. Only the classes and what
+ * belongs to them go, at once (deleteAllClasses).
  */
 export async function ownAccountPlan(db, account) {
   const place = await placeOf(db, account.id);
@@ -491,22 +498,129 @@ export async function ownAccountPlan(db, account) {
   return { ...place, keepsLogin: others > 0, classes: (await myNoSchoolClasses(db, account.id)).length };
 }
 
-/** The teacher deletes their own account, with their classes, pupils and logins. The agreement record stays, ended. */
-export async function deleteOwnAccount({ account, ip = null, via = "ums", kc = kcClient }) {
-  const pupilLogins = [];
-  const done = await tx(async (db) => {
-    await db.query(`select 1 from account where id = $1 for update`, [account.id]);
-    const plan = await ownAccountPlan(db, account);
-    if (!plan) throw fail(409, "cannot_delete_account", "We can't delete this account here. Write to privacy@mr-salih.org.");
-    // The teacher's own login goes inside the transaction (a failure undoes it all), the pupils' after it.
-    await removePerson(db, plan.person_id, { reason: "account_closed", deleteLogin: (sub) => (sub === account.keycloak_sub ? kc.deleteUser(sub) : pupilLogins.push(sub)) });
-    await db.query(`update class_agreement set ended_at = now(), ended_reason = 'account closed' where account_id = $1 and ended_at is null`, [account.id]);
-    await audit(db, { actorAccount: account.id, capacity: "self", via, groupId: plan.group_id, ip, action: "noschool.account_close", targetType: "account", targetId: account.id,
-      after: { classes: plan.classes, pupils: pupilLogins.length, login_kept: plan.keepsLogin } });
-    return plan;
+/** The account's plan, with the account locked. Refuses if it isn't the kind asked for. */
+async function lockedPlan(db, account, keepsLogin) {
+  await db.query(`select 1 from account where id = $1 for update`, [account.id]);
+  const plan = await ownAccountPlan(db, account);
+  if (!plan || plan.keepsLogin !== keepsLogin) throw fail(409, "cannot_close_account", `We can't do this here. Write to ${config.privacyEmail}.`);
+  return plan;
+}
+
+/** Deletes the teacher's place, classes and pupils, and their account if nothing else uses it. The agreement record stays, ended. */
+async function removeTeacher(db, { accountId, personId, keycloakSub, kc }) {
+  const pupilSubs = [];
+  // The teacher's own login goes inside the transaction (a failure undoes it all), the pupils' after it.
+  await removePerson(db, personId, { reason: "account_closed", pupilLogins: true, deleteLogin: (sub) => (sub === keycloakSub ? kc.deleteUser(sub) : pupilSubs.push(sub)) });
+  await db.query(`update class_agreement set ended_at = now(), ended_reason = 'account closed' where account_id = $1 and ended_at is null`, [accountId]);
+  return pupilSubs;
+}
+
+/** A teacher who also uses the account for something else deletes all their classes, at once. The login stays. */
+export async function deleteAllClasses({ account, ip = null, via = "ums", kc = kcClient }) {
+  const subs = await tx(async (db) => {
+    const plan = await lockedPlan(db, account, true);
+    const gone = await removeTeacher(db, { accountId: account.id, personId: plan.person_id, keycloakSub: account.keycloak_sub, kc });
+    await audit(db, { actorAccount: account.id, capacity: "self", via, groupId: plan.group_id, ip, action: "noschool.leave", targetType: "account", targetId: account.id,
+      after: { classes: plan.classes, pupils: gone.length } });
+    return gone;
   });
-  await dropLogins(pupilLogins, kc);
-  return done;
+  await dropLogins(subs, kc);
+}
+
+// The pupils of a teacher's own classes. They are switched off and on with the teacher.
+const TEACHERS_PUPILS = `
+  select a.id, a.keycloak_sub, bool_or(c.code_closed_at is not null) as code_closed
+    from class_member t join person tp on tp.id = t.person_id and tp.account_id = $1
+    join class c on c.id = t.class_id and c.last_used_at is not null
+    join class_member m on m.class_id = c.id and m.role = 'pupil' join person p on p.id = m.person_id join account a on a.id = p.account_id
+   where t.role = 'teacher'`;
+
+/**
+ * The teacher closes their own account. Nobody signs in any more, teacher or
+ * pupils, here or in any app, and the account is deleted CLOSE_DAYS later
+ * (runClosedAccounts). Its classes still go 90 days after they were last used,
+ * so never later than the account. Uses the same account columns as every other
+ * account its owner closes (migration 048). A pupil's account has only closed_at
+ * set, so that reopenAccount knows which ones to switch on again.
+ */
+export async function closeOwnAccount({ account, ip = null, via = "ums", now = new Date(), kc = kcClient, sendMail = send }) {
+  const deleteAfter = new Date(now.getTime() + CLOSE_DAYS * 86_400_000);
+  await tx(async (db) => {
+    const plan = await lockedPlan(db, account, false);
+    const pupils = (await db.query(`${TEACHERS_PUPILS} and a.status = 'active' group by a.id`, [account.id])).rows;
+    const ids = pupils.map((p) => p.id);
+    await db.query(`update account set status = 'suspended', closed_at = $2 where id = any($1::uuid[])`, [ids, now]);
+    await db.query(`update account set status = 'suspended', closed_at = $2, delete_after = $3 where id = $1`, [account.id, now, deleteAfter]);
+    await db.query(`delete from web_session where account_id = any($1::uuid[])`, [[account.id, ...ids]]);
+    await audit(db, { actorAccount: account.id, actorPerson: plan.person_id, capacity: "self", via, groupId: plan.group_id, ip, action: "noschool.account_close", targetType: "account", targetId: account.id,
+      after: { delete_after: deleteAfter.toISOString(), classes: plan.classes, pupils: ids.length } });
+    // Keycloak last: if it can't be reached nothing is closed and the teacher sees an error.
+    const off = [];
+    try {
+      await each([{ keycloak_sub: account.keycloak_sub }, ...pupils], async (p) => {
+        if (!p.code_closed) off.push(p.keycloak_sub);
+        await kc.setEnabled(p.keycloak_sub, false);
+        await kc.endUserSessions(p.keycloak_sub);
+      });
+    } catch (e) {
+      await each(off, (sub) => kc.setEnabled(sub, true).catch((x) => console.error("[noschool] switch a login back on:", x.message)));
+      throw e;
+    }
+  });
+  if (account.email) {
+    await Promise.resolve().then(() => sendMail({ to: account.email, subject: "You closed your mr-salih.org account",
+      text: `You closed your mr-salih.org account. You and your pupils can't sign in any more, here or in our apps.\n\n`
+        + `We delete the account on ${deleteAfter.toISOString().slice(0, 10)}. Each class, with its pupils' work, is deleted ${UNUSED_DAYS} days after it was last used, so it may go sooner.\n\n`
+        + `If you change your mind, or you did not do this, tell us before then at ${config.privacyEmail}. We can't bring back a class that is already deleted.\n\n`
+        + `This is a service email about your account.\n` }))
+      .catch((e) => console.error("[noschool] email:", e.message));
+  }
+  return { delete_after: deleteAfter };
+}
+
+/**
+ * A site admin switched this login on again (src/admin.js), in the caller's
+ * transaction: an account its owner closed is no longer due to be deleted, and
+ * the pupils who were switched off with it can sign in again, except in a class
+ * whose code the teacher had closed. Changes nothing for any other account.
+ */
+export async function reopenAccount(db, accountId, { kc = kcClient } = {}) {
+  await db.query(`update account set closed_at = null, delete_after = null where id = $1 and closed_at is not null`, [accountId]);
+  const pupils = (await db.query(`${TEACHERS_PUPILS} and a.status = 'suspended' and a.closed_at is not null group by a.id`, [accountId])).rows;
+  await db.query(`update account set status = 'active', closed_at = null where id = any($1::uuid[])`, [pupils.map((p) => p.id)]);
+  await each(pupils.filter((p) => !p.code_closed), (p) => kc.setEnabled(p.keycloak_sub, true));
+}
+
+/** Teachers' closed accounts that are due to be deleted now. */
+export const closedAccounts = async (db, now = new Date()) => (await db.query(
+  `select a.id, a.keycloak_sub, a.closed_at, p.id as person_id, p.group_id
+     from account a join person p on p.account_id = a.id join "group" g on g.id = p.group_id and g.kind = '${NO_SCHOOL}'
+    where a.closed_at is not null and a.status = 'suspended' and a.delete_after <= $1`, [now])).rows;
+
+/** Deletes those accounts, with any class that is still there and its pupils. Always on: the teacher was told. */
+export async function runClosedAccounts({ now = new Date(), deleteLogin = (sub) => kcClient.deleteUser(sub), log = () => {} } = {}) {
+  const deleted = [], kc = { deleteUser: deleteLogin };
+  for (const { id } of await closedAccounts(pool, now)) {
+    try {
+      const subs = await tx(async (db) => {
+        // Again, under a lock: a site admin may have switched it on just now.
+        await db.query(`select 1 from account where id = $1 for update`, [id]);
+        const a = (await closedAccounts(db, now)).find((x) => x.id === id);
+        if (!a) return null;
+        const gone = await removeTeacher(db, { accountId: id, personId: a.person_id, keycloakSub: a.keycloak_sub, kc });
+        await audit(db, { capacity: "system", via: "retention", groupId: a.group_id, action: "noschool.account_expired", targetType: "account", targetId: id,
+          after: { closed_at: a.closed_at, pupils: gone.length } });
+        return gone;
+      });
+      if (!subs) continue;
+      await dropLogins(subs, kc);
+      deleted.push(id);
+      log(`account ${id}: deleted ${CLOSE_DAYS} days after its teacher closed it`);
+    } catch (e) {
+      console.error(`[noschool] delete account ${id}:`, e.message);   // tried again at the next sweep
+    }
+  }
+  return { deleted };
 }
 
 const UNUSED = `last_used_at < $1::timestamptz - make_interval(days => ${UNUSED_DAYS})`;
@@ -537,9 +651,10 @@ export async function runUnusedClasses({ now = new Date(), deleteLogin = (sub) =
   return { deleted };
 }
 
-/** Runs runUnusedClasses with the retention sweep's timing, and drops old PIN sheets every 10 minutes. */
+/** Runs runUnusedClasses, then runClosedAccounts, with the retention sweep's timing, and drops old PIN sheets every 10 minutes. */
 export function startClassSweep({ deleteLogin }) {
-  const go = () => runUnusedClasses({ deleteLogin, log: (m) => console.log(`[noschool] ${m}`) }).catch((e) => console.error("[noschool] sweep failed:", e.message));
+  const how = { deleteLogin, log: (m) => console.log(`[noschool] ${m}`) };
+  const go = () => runUnusedClasses(how).then(() => runClosedAccounts(how)).catch((e) => console.error("[noschool] sweep failed:", e.message));
   setTimeout(go, 50_000).unref();
   setInterval(go, config.retention.sweepHours * 3600_000).unref();
   setInterval(() => sweepSheets(pool).catch((e) => console.error("[noschool] sheets:", e.message)), 600_000).unref();

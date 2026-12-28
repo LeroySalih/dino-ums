@@ -104,8 +104,12 @@ export async function planRemoval(db, personId, { adminAccountId } = {}) {
 /**
  * Removes the person as planned. deleteLogin(keycloakSub) is called last, inside
  * the transaction, so a Keycloak failure undoes the database changes too.
+ *
+ * A teacher without a school takes their pupils with them, and deleteLogin is
+ * called for each pupil too. pupilLogins: true says that the caller's deleteLogin
+ * really deletes them. Without it this refuses, so no login is ever left behind.
  */
-export async function removePerson(db, personId, { adminAccountId, deleteLogin, reason = "removed_by_admin" }) {
+export async function removePerson(db, personId, { adminAccountId, deleteLogin, pupilLogins = false, reason = "removed_by_admin" }) {
   const plan = await planRemoval(db, personId, { adminAccountId });
   if (!plan.can_remove) throw fail(409, "cannot_remove", `Not removed: ${plan.blockers.join(" ")}`, { plan });
   const pid = plan.person.person_id;
@@ -113,6 +117,7 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin, 
   const aid = plan.account.id;
   const q = (sql, params) => db.query(sql, params);
   const pupilSubs = plan.group.kind === "no_school" && plan.group.action === "delete" ? await deleteTeachersClasses(db, pid) : [];
+  if (pupilSubs.length && !pupilLogins) throw fail(409, "pupil_logins", "This teacher still has classes, and the pupils' logins must go with them.");
   if (plan.group.kind === "no_school") await q(`delete from product_email_choice where account_id = $1`, [aid]);
   // Why, for the apps' feed of removed people (migration 036's trigger reads it).
   await q(`select set_config('ums.removal_reason', $1, true)`, [reason]);
@@ -168,7 +173,7 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin, 
     await q(`delete from account where id = $1`, [aid]);
     await deleteLogin(plan._keycloakSub);
   }
-  if (deleteLogin) for (const sub of pupilSubs) await deleteLogin(sub);
+  for (const sub of pupilSubs) await deleteLogin(sub);
 
   const { _keycloakSub, ...shown } = plan;
   return { ...shown, removed: true };

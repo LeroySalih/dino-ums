@@ -41,7 +41,7 @@ admin, school admin, connector, archive, retention, clean-up):
 | change | reason | when |
 |---|---|---|
 | `archived` | `left_school`, `suspended`, `school_archived` | an active membership ends, is suspended, or its school is archived |
-| `archived` | `login_suspended`, `login_deleted` | the login is switched off (every person of that login) |
+| `archived` | `login_suspended`, `login_deleted` | the login is switched off (every person of that login). Also a teacher without a school who closed their account, and their pupils, until it is deleted 90 days later |
 | `restored` | `reinstated`, `school_unarchived`, `login_active` | back again |
 | `removed` | `removed_by_admin`, `rights_request`, `left_school_90_days`, `inactive_2_years`, `school_data_deleted` | the person is deleted from UMS |
 | `removed` | `class_unused_90_days`, `class_deleted`, `class_pupil_removed`, `class_teacher_removed` | a class without a school, one pupil in it or its teacher is deleted. The first two also carry `class_id` |
