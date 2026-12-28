@@ -14,6 +14,7 @@ file is dino-webhook's `servers/prod-uk/compose.yml`).
 - `restore-server.sh`: brings a lost server back from that copy (below).
 - `settings.example`: the only file you fill in. Nothing secret goes in it.
 - `add-app.sh`: connects an app to its sign-in after Add repo has put it on the server (below).
+- `limit-logs.sh`: keeps the logs for 30 days at most (below). `2-install.sh` runs it on a new server.
 - `lib-setup.sh`, `keycloak-setup.sh`, `keycloak-app.sh`: the Keycloak and UMS steps. `scripts/release-test.sh` runs
   them twice on its own stack, so the "Tests" check proves them on every change.
 
@@ -101,6 +102,23 @@ your IP isn't on the list (a VPN changes it).
    sign-in page opens. It also lets the app's server read UMS's feed of deleted people. Run it again
    for an app that was added before 28-12-2026, which could not. Keycloak restarts once, so nobody can sign in anywhere for about a minute.
 4. A school admin switches the app on for their school in UMS.
+
+## Logs: 30 days at most
+
+The UK privacy statement says web server logs, which can hold IP addresses, are kept for 30 days. Docker and
+Ubuntu limit logs by size or by number of files, not by age, so `trim-logs.py` deletes old lines every
+day at 04:10: every container's log (new apps too), the system journal, the files in `/var/log` and the
+login lists. It deletes at 29 days, so nothing passes 30 before the next run. Set it up once, and again
+after `trim-logs.py` changes. Nothing restarts:
+
+```sh
+sudo /opt/dino-ums/deploy/uk/limit-logs.sh
+sudo /opt/dino-ums/deploy/uk/limit-logs.sh check     # any time: how old each log is
+```
+
+If a run fails, `systemctl --failed` lists `dino-trim-logs`. No backup holds any of these logs. Docker has
+no age limit of its own, so the script shortens its files in place: a line written in the same instant
+could be lost. Records in the databases (UMS's audit log, Keycloak's sign-in events) have their own limits.
 
 ## The off-server copy
 
