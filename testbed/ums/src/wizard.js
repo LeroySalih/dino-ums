@@ -13,8 +13,8 @@
 //   /account/welcome             after the first sign-in: back to the app, with
 //                                a child's short notice first (src/web.js)
 //
-// Only where the installation has home accounts on (UMS_SELF_SIGNUP and
-// UMS_PARENT_HOME_ACCOUNTS); with both off these pages pass the request on to
+// Only where the installation has home accounts on (Pupil and
+// Pupil + Parent, src/installation.js); with both off these pages pass the request on to
 // src/signup.js, which stays schools only.
 //
 // What the person typed so far is in signup_wizard, encrypted with a key only
@@ -309,7 +309,7 @@ ${opt(false, "", "My school", "I am a school admin", ICON.school)}
 
 /** Under the age: a parent is needed. Says no number, and nothing about the answer is kept. */
 function parentNeeded(req, res, c) {
-  const guest = c.returnTo ?? c.came?.return_urls?.[0] ?? null;
+  const guest = installation().guest ? c.returnTo ?? c.came?.return_urls?.[0] ?? null : null;
   const home = installation().parentHomeAccounts;
   wizardPage(req, res, { flow: "pupil", step: "age", stepText: " ", status: 403, title: "You need a parent or carer for this", app: c.app, body: `
 ${home ? `${lead("They can make an account for you from their own account. It takes them a few minutes, and they need their email.")}

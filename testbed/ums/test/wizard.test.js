@@ -25,8 +25,9 @@ const inst = await import("../src/installation.js");
 
 let base, server, n = 0, mails = [], mailFails = false, appCode;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
-const SA = inst.readInstallation({});
-const UK = inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" });
+const SA = { ...inst.readInstallation({}), guest: true, teacher: true, school: true }; // Guest, Teacher and School on, the home ways off
+// The UK, with the ways to sign up at home switched on at Site admin > Installation.
+const UK = { ...inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" }), selfSignup: true, parentHomeAccounts: true, schoolPickList: true, guest: true, teacher: true, school: true };
 const agree = () => { const v = currentVersions(); return `terms:${v.terms};privacy:${v.privacy}`; };
 const uname = (p = "wiz") => `${p}_${++n}_${Date.now() % 100000}`;
 const mailOf = (p = "wiz") => `${p}${++n}-${Date.now()}@example.test`;
@@ -142,13 +143,13 @@ test("an app that doesn't take home accounts is said so at the start, and gets n
 });
 
 test("each installation switch opens only its own flow; with both off the wizard isn't there", async () => {
-  inst._setInstallation(inst.readInstallation({ UMS_SELF_SIGNUP: "on" }));
+  inst._setInstallation({ ...SA, selfSignup: true });
   let r = await browser().get("/signup");
   assert.deepEqual([...r.html.matchAll(/<a class="wz-opt" href="([^?"]+)/g)].map((m) => m[1]), ["/signup/pupil"]);
   assert.match((await browser().get("/signup/parent")).html, /Make a parent account/, "parents of school pupils keep the page they had");
   const under = await browser().post("/signup/pupil", { age: "9" });
   assert.doesNotMatch(under.html, /A parent or carer is here/);
-  inst._setInstallation(inst.readInstallation({ UMS_PARENT_HOME_ACCOUNTS: "on" }));
+  inst._setInstallation({ ...SA, parentHomeAccounts: true });
   r = await browser().get("/signup");
   assert.deepEqual([...r.html.matchAll(/<a class="wz-opt" href="([^?"]+)/g)].map((m) => m[1]), ["/signup/parent"]);
   assert.equal((await browser().get("/signup/pupil")).status, 404);

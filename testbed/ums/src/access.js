@@ -17,6 +17,7 @@
 // shadow = work out the new answer, log only ids and field names where it
 // differs, and still return today's; on = return the new answer. If the check
 // fails while on, UMS refuses rather than return data (fail closed).
+import { requireFlow } from "./installation.js";
 import { audit, renamePerson } from "./people.js";
 import { open, seal } from "./fieldcrypt.js";
 import { capacityForClass } from "./caps.js";
@@ -291,6 +292,7 @@ export async function setPupilField(db, { ctx, personId, field, value, auditDb =
  * class must let them create a first name, and a family name if one is sent.
  */
 export async function requireAddPupils(db, { ctx, cls, capacity, withFamilyName, log = console.log }) {
+  requireFlow("teacher"); // pupil cards
   const refuse = () => fail(403, "forbidden", "Only the class's teachers or a school admin can add pupils");
   const mode = await accessMode(db, cls.school_id);
   if (mode === "off" && !capacity) throw refuse();
