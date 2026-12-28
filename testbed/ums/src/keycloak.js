@@ -221,10 +221,13 @@ export async function loginDetails(userId) {
 /**
  * One page of the events Keycloak saved since `from` (epoch ms), oldest first. kind: "user"
  * (sign-ins, wrong passwords, lockouts) or "admin" (changes made by admins). Needs the
- * view-events role, which the extension gives at each start (SavedEvents.java).
+ * view-events role, which the extension gives at each start (SavedEvents.java). "console_user" and
+ * "console_admin" are the same for Keycloak's own admin realm, "master" (ConsoleEventsResource.java).
  */
 export async function savedEvents(kind, { from = 0, first = 0, max = 200 } = {}) {
-  const res = await call("GET", `${admin}/${kind === "admin" ? "admin-events" : "events"}?dateFrom=${from}&first=${first}&max=${max}&direction=asc`)
+  const where = { user: `${admin}/events`, admin: `${admin}/admin-events`,
+    console_user: `${base}/console-events/user`, console_admin: `${base}/console-events/admin` }[kind];
+  const res = await call("GET", `${where}?dateFrom=${from}&first=${first}&max=${max}&direction=asc`)
     .catch((e) => { cached.exp = 0; throw e; }); // the role may be newer than the token
   if (!res.ok) throw new Error(`keycloak ${kind} events: ${res.status}`);
   return res.json();

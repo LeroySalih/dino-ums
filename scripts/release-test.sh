@@ -208,7 +208,7 @@ step "UK set-up scripts (deploy/uk/lib-setup.sh), twice"
 # bring it to 2 hours (SignInTimeLimit.java). The same for saved events:
 # kept for ever, no admin events or lockouts, and UMS can't read them (SavedEvents.java).
 kc_sql() { compose exec -T postgres psql -U postgres -d keycloak -tAc "$1" | tr -d '[:space:]'; }
-kc_sql "update realm set sso_idle_timeout = 3600, remember_me = true, events_expiration = 0, admin_events_enabled = false where name = 'mrsalih'" >/dev/null
+kc_sql "update realm set sso_idle_timeout = 3600, remember_me = true, events_expiration = 0, admin_events_enabled = false where name in ('mrsalih', 'master')" >/dev/null
 kc_sql "delete from realm_enabled_event_types where value like '%LOCKOUT%'" >/dev/null
 kc_sql "delete from user_role_mapping where role_id in (select id from keycloak_role where name = 'view-events')" >/dev/null
 # shellcheck source=deploy/uk/lib-setup.sh
@@ -233,8 +233,8 @@ grep -q "already registered" "$work/uk-setup-2.log" || fail "the second run regi
 limit="$(kc_sql "select sso_idle_timeout || '/' || remember_me from realm where name = 'mrsalih'")"
 [[ "$limit" == 7200/false ]] || fail "after a restart the sign-in time limit is '$limit', not 2 hours without Remember me"
 ok "a server that already exists gets the 2-hour sign-in limit when Keycloak starts"
-expiry="$(kc_sql "select events_expiration from realm where name = 'mrsalih'")"
-[[ "$expiry" == 2592000 ]] || fail "after a restart Keycloak's sign-in events expire after '$expiry' seconds, not 30 days"
+expiry="$(kc_sql "select min(events_expiration) || '/' || max(events_expiration) || '/' || bool_and(events_enabled and admin_events_enabled) from realm where name in ('mrsalih', 'master')")"
+[[ "$expiry" == 2592000/2592000/true ]] || fail "after a restart Keycloak's sign-in events are '$expiry', not saved for 30 days in both realms"
 ok "a server that already exists deletes sign-in events after 30 days"
 # ...and UMS has copied them into its audit log first: the lockouts above, and the changes the set-up scripts just made.
 audit_sql() { compose exec -T postgres psql -U postgres -d ums -tAc "$1" | tr -d '[:space:]'; }
@@ -243,7 +243,12 @@ for _ in $(seq 60); do
   [[ "$copied" == true/true ]] && break; sleep 3
 done
 [[ "$copied" == true/true ]] || fail "UMS did not copy Keycloak's lockouts and admin changes into the audit log ($copied)"
-[[ "$(audit_sql "select count(*) from audit_log l where source_id is not null and l::text ~* 'zzlock|release-test.invalid'")" == 0 ]] || fail "the copied events hold a username or an email address"
+for _ in $(seq 40); do
+  console="$(audit_sql "select count(*) > 0 from audit_log where action = 'keycloak.console_admin_change' and flag = 'high'")"
+  [[ "$console" == t ]] && break; sleep 3
+done
+[[ "$console" == t ]] || fail "UMS did not copy the changes to Keycloak's own admins into the audit log"
+[[ "$(audit_sql "select count(*) from audit_log l where source_id is not null and l::text ~* 'zzlock|release-test.invalid|keycloak-admin'")" == 0 ]] || fail "the copied events hold a username or an email address"
 ok "Keycloak's sign-in and admin events are copied into the audit log, without usernames"
 kc=http://keycloak:8080/realms
 auth="$kc/mrsalih/protocol/openid-connect/auth?client_id=dino-webhook&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fdashboard.release-test.invalid%2Fcallback"
