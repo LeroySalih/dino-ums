@@ -5,7 +5,8 @@
 // email addresses there.
 //
 // Runs every minute, from the newest event already copied. A copy that keeps failing for 24 hours
-// is a high alert, because events not copied within 30 days are lost.
+// is a high alert, because events not copied within 30 days are lost. A server that kept its events
+// for ever starts deleting them only after the first full copy (eventsCopied).
 import { createHmac, randomBytes } from "node:crypto";
 import { LIMITS } from "./alerts.js";
 import * as keycloak from "./keycloak.js";
@@ -124,10 +125,16 @@ export async function flagStuckCopy({ tx }) {
   });
 }
 
+/** One run: copy everything, then tell Keycloak so. Every time: its realm may have been set up or restored since. */
+export async function copyRun({ tx, kc = keycloak }) {
+  await copyEvents({ tx, kc });
+  await kc.eventsCopied();
+}
+
 export function startEventCopy({ tx }) {
   let told = "";
   const run = async () => {
-    try { await copyEvents({ tx }); told = ""; } catch (e) {
+    try { await copyRun({ tx }); told = ""; } catch (e) {
       if (told !== e.message) console.error("[keycloak-events] copy failed:", e.message);
       told = e.message;
       await flagStuckCopy({ tx }).catch((x) => console.error("[keycloak-events]", x.message));

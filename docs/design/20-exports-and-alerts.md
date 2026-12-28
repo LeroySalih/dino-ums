@@ -117,6 +117,9 @@ audit log, or copied into it before they expire. Keycloak deletes them after 30 
 - After a wrong password the account is only the target, never the actor.
 - Each event's id is unique in the log (`source_id`), so none is copied twice. The first run copies
   everything Keycloak still has.
+- **Nothing is deleted before it is copied.** A server from before 28 Dec 2026 kept its events for
+  ever. Keycloak's own clean-up runs 15 minutes after it starts, whether or not UMS could copy, so
+  the 30 days are only set once UMS has copied everything and says so (`SavedEventsResource.java`).
 - Copied rows don't count for the heartbeat, and are listed in site admin only when flagged or when
   the filter asks for `keycloak.`.
 
