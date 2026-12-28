@@ -419,6 +419,24 @@ test("a class nobody used for 90 days goes with its pupils; a used one and the t
   assert.ok(changes.some((x) => x.person_id === pupils[0].person_id && x.change === "removed" && x.reason === "class_unused_90_days" && x.class_id === cls.id));
 });
 
+test("an app that is unticked later still hears about every pupil of a teacher who used it; one that was never ticked hears nothing", async () => {
+  const LATER = `later${++n}${tag}`, NEVER = `never${n}${tag}`;
+  for (const [code, takes] of [[LATER, true], [NEVER, false]]) {
+    await pool.query(`insert into app (code, name, keycloak_client_id, approved, no_school_classes) values ($1,$1,$1,true,$2)`, [code, takes]);
+  }
+  const { t, cls, pupils } = await classOf(2), other = await classOf(1);
+  assert.equal((await context(t.keycloak_sub, LATER)).status, 200);
+  // The teacher also uses the app that was never ticked, for something else.
+  await pool.query(`insert into app_access (account_id, app_code, status, source) values ($1,$2,'active','first_sign_in')`, [t.id, NEVER]);
+  await pool.query(`update app set no_school_classes = false where code = $1`, [LATER]);
+  await ns.deleteOwnClass({ account: t, classId: cls.id });
+  await ns.deleteOwnClass({ account: other.t, classId: other.cls.id });
+  // Nobody signed in as a pupil, but the teacher could have set them work.
+  assert.deepEqual((await feed(pupils.map((p) => p.person_id))).map((x) => x.apps), [[APP, LATER].sort(), [APP, LATER].sort()]);
+  assert.ok((await classRows(cls.id)).at(-1).apps.includes(LATER));
+  assert.deepEqual((await feed([other.pupils[0].person_id]))[0].apps, [APP], "not about a teacher who never used it");
+});
+
 const classRows = async (id) => (await pool.query(`select person_id, change, reason, class_id, apps from account_change where class_id = $1 order by id`, [id])).rows;
 
 test("apps hear of every deleted class once, after its pupils, and the teacher isn't removed", async () => {

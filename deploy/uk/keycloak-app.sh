@@ -1,6 +1,7 @@
 # Runs INSIDE the Keycloak container: uk_apps_keycloak (lib-setup.sh) pipes the secrets (read by a
 # small wrapper into SETUP_SECRET and SECRETS), then this script, in on stdin, so no secret is on a
 # command line. Never prints a secret. Makes each app's sign-in client, or updates the one there is.
+# Service accounts are on, so that the app's server can read UMS's feed of deleted people with its own token.
 # Environment (not secret): SETUP_CLIENT, REALM, APPS (see lib-setup.sh).
 set -euo pipefail
 : "${SETUP_SECRET:?}" "${SECRETS:?}" "${APPS:?}"
@@ -32,7 +33,7 @@ while IFS=$'\t' read -r code client host name _ <&3; do
 {"clientId":"$client","name":"$(json "$name")","enabled":true,"protocol":"openid-connect","publicClient":false,
  "clientAuthenticatorType":"client-secret","secret":"$(json "$secret")",
  "standardFlowEnabled":true,"directAccessGrantsEnabled":false,"implicitFlowEnabled":false,
- "serviceAccountsEnabled":false,
+ "serviceAccountsEnabled":true,
  "redirectUris":["https://$host/auth/callback"],"webOrigins":["https://$host"],
  "attributes":{"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"https://$host/*"}}
 JSON

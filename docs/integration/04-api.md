@@ -417,5 +417,6 @@ A person's token is refused (`403 app_token_required`). Answer:
   reason `login_suspended`, and `POST /v1/context` answers `403 account_not_active` for them. The `removed` rows come
   within 90 days. If they change their mind first, each gets a `restored` row, so delete nothing on `archived`.
 - You see only people whose school had your app switched on, whose login used your app, or, for a class
-  without a school, everyone in it while your app takes such classes.
+  without a school, everyone in it while your app takes such classes. If a site admin unticks your app for them
+  later, you still get the rows for the pupils of every teacher who has used your app, so that nothing is left behind.
   Rows hold ids only. UMS keeps them for about 400 days, so don't stop polling for longer.

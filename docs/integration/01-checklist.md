@@ -10,7 +10,8 @@ Your app cannot do these. Ask Leroy and wait for them.
   - Client id: the app code (e.g. `db-sim`).
   - Client authentication: **on** (confidential client; the secret stays on your server).
   - Standard flow: on. Direct access grants: off. PKCE method: **S256**.
-  - Service accounts: **on** (your server reads UMS's changes feed with its own token).
+  - Service accounts: **on** (your server reads UMS's changes feed with its own token). On the UK server
+    `deploy/uk/add-app.sh` does this.
   - Valid redirect URIs: your callback, e.g. `https://db-sim.mr-salih.org/auth/callback`.
   - Valid post-logout redirect URIs: e.g. `https://db-sim.mr-salih.org/*`.
   - Web origins: your app's origin.

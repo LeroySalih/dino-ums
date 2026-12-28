@@ -100,6 +100,10 @@ These pupils are left out of UMS's activity totals (`activityTotals`), and apps 
   deleted class writes one `class_removed` row, also with no pupils left
   ([17-retention-and-rights.md](17-retention-and-rights.md)).
 
+An app that is unticked for these classes still gets the rows of every teacher who has used it, with their
+pupils, also those who never signed in: it may hold work set for them (migration 049, `app.had_no_school_classes`).
+An app that was never ticked gets nothing about these pupils unless one signed in to it.
+
 Deleted data leaves UMS's own backups within 14 days: the nightly run deletes a backup on day 14.
 
 ## Closing the account
