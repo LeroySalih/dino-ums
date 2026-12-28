@@ -115,6 +115,17 @@ export async function setPin(userId, pin) {
   if (res.status !== 204) throw new Error(`keycloak set pin: ${res.status}`);
 }
 
+/**
+ * Takes away the roles every new user gets, which let them open Keycloak's own
+ * account pages and type a name or an email address there. For pupils of a
+ * teacher without a school: no page may let anyone do that (GDPR rule 25).
+ */
+export async function withoutAccountPages(userId) {
+  const url = `${admin}/users/${userId}/role-mappings/realm`;
+  const roles = await (await call("GET", url)).json();
+  if (roles.length) await call("DELETE", url, roles);
+}
+
 export async function deleteUser(userId) {
   await call("DELETE", `${admin}/users/${userId}`);
 }
