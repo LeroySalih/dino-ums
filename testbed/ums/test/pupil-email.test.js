@@ -180,11 +180,13 @@ test("an under-13's reset goes to the parent, who chooses the new password; the 
   const sub = (await one(`select keycloak_sub from account where id = $1`, [c.account_id])).keycloak_sub;
   const ask = async (u) => { const r = await post("/signup/child-password", { login: u }); return [r.status, await r.text()]; };
   assert.deepEqual(await ask(login), await ask("nobody-here"));
-  for (let i = 0; i < 50 && !mail.length; i++) await new Promise((r) => setTimeout(r, 20));
-  assert.equal(mail.length, 1);
-  assert.equal(mail[0].to, parent.email);
-  assert.match(mail[0].text, new RegExp(`/account/children/${c.group_id}`));
-  assert.ok(!mail[0].text.includes(login), "no username in the email");
+  // The parent also gets "An account for your child was made", in either order.
+  const resets = () => mail.filter((m) => m.subject.startsWith("Choose a new password"));
+  for (let i = 0; i < 50 && !resets().length; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(resets().length, 1);
+  assert.equal(resets()[0].to, parent.email);
+  assert.match(resets()[0].text, new RegExp(`/account/children/${c.group_id}`));
+  assert.ok(!resets()[0].text.includes(login), "no username in the email");
   assert.deepEqual(await tx((db) => pe.askParentForPassword(db, { username: login })), { sent: false }, "one email in 15 minutes");
 
   const me = await signIn(parent.id), url = `/account/children/${c.group_id}`;

@@ -8,7 +8,7 @@
 # 3. The live images (deploy/docker-compose.yml) built from this commit and started on an empty
 #    database with made-up secrets: Keycloak imports the live realm, UMS applies every migration,
 #    then a smoke test (health, schema, Keycloak's realm and sign-in page, refusals without a token,
-#    the admin connector, the first site admin from .env).
+#    the admin connector, the first site admin from .env, the lock after 5 wrong tries).
 # 4. The UK set-up steps (deploy/uk/lib-setup.sh) run twice on that stack and checked.
 #    Then deploy/uk/add-app.sh, twice, for two made-up apps.
 # 5. Our ntfy server (deploy/ntfy/install.sh) set up twice behind a throwaway Caddy and checked.
@@ -193,6 +193,11 @@ logs="$(compose logs ums)"
 grep -q 'there is a site admin already' <<<"$logs" || fail "a second start does not leave the site admin alone"
 if grep -qF -e "$first_pw" -e "$first_admin" <<<"$logs"; then fail "the UMS log shows the first site admin's address or password"; fi
 ok "first site admin made from .env, set-up due at first sign-in, left alone on the next start"
+
+# 5 wrong tries lock a sign-in (design rule 25), tried on this Keycloak.
+compose exec -T ums sh -c 'cat >/tmp/pin-lock.mjs && node /tmp/pin-lock.mjs "$1" http://keycloak:8080 pin username email' _ "$login" <scripts/release-test/pin-lock.mjs \
+  || fail "5 wrong tries do not lock every way to sign in"
+ok "5 wrong tries lock a pupil card, a username and an email sign-in"
 
 # ---------------------------------------------------------------- 4. the UK set-up scripts
 # deploy/uk/2-install.sh's Keycloak and UMS steps (deploy/uk/lib-setup.sh), run twice on this
