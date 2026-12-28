@@ -42,6 +42,7 @@ const kc = {
     const id = randomUUID(); kc.users.set(id, { id, enabled: true, ...u }); return id;
   },
   deleteUser: async (id) => { kc.users.delete(id); },
+  async withoutAccountPages(id) { if (kc.down) throw new Error("keycloak is down"); kc.users.get(id).noAccountPages = true; },
   async setEmail(id, email, { verified = true } = {}) { if (kc.down) throw new Error("keycloak is down"); Object.assign(kc.users.get(id), { email, emailVerified: verified }); },
   async setEnabled(id, enabled) { if (kc.down) throw new Error("keycloak is down"); kc.users.get(id).enabled = enabled; },
   endUserSessions: async (id) => { kc.endedUsers.push(id); },
@@ -109,7 +110,7 @@ async function parentTo(b, step, { email = mailOf("parent"), login = uname("kid"
   if (step === "check") return { email, login };
   r = await b.post(linkIn(mails.at(-1)));
   assert.equal(r.to, "/signup/parent/password");
-  for (const [s, form] of [["password", { password: "garden-lamp-77" }], ["child", { login }], ["child-password", { password: PW }],
+  for (const [s, form] of [["password", { password: "garden-lamp-77" }], ["child", { login, year3: "yes" }], ["child-password", { password: PW }],
     ["agree", { relationship: "guardian", responsibility: "yes", agree: agree() }]]) {
     if (s === step) break;
     r = await b.post(`/signup/parent/${s}`, form);
@@ -376,7 +377,7 @@ test("Pupil + Parent from start to finish: the parent's email is checked first, 
   const child = await b.get("/signup/parent/child");
   assert.match(child.html, /Not their real name/);
   assert.doesNotMatch(child.html, /first name/i, "no name is asked for the child");
-  assert.equal((await b.post("/signup/parent/child", { login })).to, "/signup/parent/child-password");
+  assert.equal((await b.post("/signup/parent/child", { login, year3: "yes" })).to, "/signup/parent/child-password");
   assert.match((await b.post("/signup/parent/child-password", { password: login })).html, /can't be the username/);
   assert.equal((await b.post("/signup/parent/child-password", { password: PW })).to, "/signup/parent/agree");
 
@@ -410,7 +411,7 @@ test("Pupil + Parent from start to finish: the parent's email is checked first, 
   // Another child on the same parent account, with their own password and their own agreement.
   assert.equal((await b.post("/signup/parent/another")).to, "/signup/parent/child");
   assert.match((await b.get("/signup/parent/child")).html, /id="login"[^>]*value=""/);
-  await b.post("/signup/parent/child", { login: uname("kid") });
+  await b.post("/signup/parent/child", { login: uname("kid"), year3: "yes" });
   await b.post("/signup/parent/child-password", { password: PW });
   assert.equal((await b.post("/signup/parent/agree", { relationship: "father", responsibility: "yes", agree: agree() })).to, "/signup/parent/done");
   assert.equal((await ha.homeChildren(pool, parent.id)).length, 2);
@@ -461,7 +462,7 @@ test("a parent who has an account signs in and goes straight to the child, in 5 
   assert.equal((await c.get(`/test-callback?sub=${parent.keycloak_sub}&email=${email}`)).to, "/signup/parent/child");
   assert.match((await c.get("/signup/parent/child")).html, /Step 3 of 5/);
   const login = uname("kid");
-  await c.post("/signup/parent/child", { login });
+  await c.post("/signup/parent/child", { login, year3: "yes" });
   await c.post("/signup/parent/child-password", { password: PW });
   await c.post("/signup/parent/agree", { relationship: "mother", responsibility: "yes", agree: agree() });
   kc.endedSessions = [];
@@ -504,6 +505,68 @@ test("a parent's address that has an account already is refused, with the way to
   assert.equal(r.status, 400);
   assert.match(r.html, /already has an account/);
   assert.match(r.html, /\/signup\/parent\/signin/);
+});
+
+// --- home accounts start at Year 3 (Leroy, Dec 28 2026) --------------------------------------------
+
+test("a parent confirms each child is in Year 3 or above; the box starts empty and nothing about it is kept", async () => {
+  const b = browser();
+  const { email } = await parentTo(b, "child");
+  const page = await b.get("/signup/parent/child");
+  assert.match(page.html, /Home accounts are for children in Year 3 or above\./);
+  assert.match(page.html, /<input class="kp-checkbox" type="checkbox" name="year3" value="yes"><span>My child is in Year 3 or above\.<\/span>/);
+  const login = uname("kid");
+  const no = await b.post("/signup/parent/child", { login });
+  assert.equal(no.status, 400);
+  assert.match(no.html, /role="alert">Tick the box if your child is in Year 3 or above\. Younger children can't have a home account\./);
+  assert.match(no.html, new RegExp(`value="${login}"`), "the username typed stays");
+  assert.doesNotMatch(no.html, /aria-invalid/, "the username isn't what is wrong");
+  assert.equal((await b.get("/signup/parent/child-password")).to, "/signup/parent/child", "no way past it");
+  assert.match((await b.post("/signup/parent/child", { login: "no", year3: "yes" })).html, /name="year3" value="yes" checked/, "a tick stays when the username is wrong");
+  assert.equal((await b.post("/signup/parent/child", { login, year3: "yes" })).to, "/signup/parent/child-password");
+  assert.equal("year3" in wz.unseal(b.jar.get("ums_wizard"), (await rowOf(b)).sealed), false, "not kept, even while signing up");
+  await b.post("/signup/parent/child-password", { password: PW });
+  await b.post("/signup/parent/agree", { relationship: "mother", responsibility: "yes", agree: agree() });
+  await b.post("/signup/parent/another");
+  assert.doesNotMatch((await b.get("/signup/parent/child")).html, /name="year3"[^>]*checked/, "asked again for the next child");
+  const parent = await one(`select id from account where email = $1`, [email]);
+  const kept = await pool.query(`select after from audit_log where actor_account_id = $1`, [parent.id]);
+  assert.ok(kept.rowCount);
+  assert.doesNotMatch(JSON.stringify(kept.rows), /year/i);
+});
+
+// --- no name typed at Keycloak (Leroy, Dec 28 2026) ------------------------------------------------
+
+test("a home account can't open Keycloak's own account pages, and isn't made if that can't be set", async () => {
+  const b = browser();
+  const { login } = await toStep(b, "data");
+  kc.down = true;
+  assert.equal((await b.post("/signup/pupil/data", { agree: agree() })).status, 500);
+  assert.equal(await one(`select 1 from account where username = $1`, [login]), undefined);
+  assert.equal(await kc.findUserByUsername(login), null, "no login left behind");
+  kc.down = false;
+  await b.post("/signup/pupil/data", { agree: agree() });
+  assert.equal((await kc.findUserByUsername(login)).noAccountPages, true);
+  const p = await parentTo(browser(), null);
+  assert.equal((await kc.findUserByUsername(p.login)).noAccountPages, true);
+  assert.equal((await kc.findUserByEmail(p.email)).noAccountPages, undefined, "a parent keeps theirs");
+});
+
+test("home accounts made before lose Keycloak's account pages too; names already stored stay; others are left alone", async () => {
+  const pupil = await toStep(browser(), null), family = await parentTo(browser(), null);
+  const ids = (await pool.query(`select id, keycloak_sub, username from account where username = any($1)`, [[pupil.login, family.login]])).rows;
+  await pool.query(`update account set display_name = 'Robin' where id = $1`, [ids[0].id]);
+  const staff = await one(`insert into account (keycloak_sub, email) values ($1,$2) returning keycloak_sub`, [randomUUID(), mailOf("staff")]);
+  const done = [];
+  const old = { withoutAccountPages: async (id) => { if (id === ids[1].keycloak_sub && !old.up) throw new Error("keycloak is down"); done.push(id); } };
+  const first = await ha.closeHomeAccountPages({ kc: old });
+  assert.equal(first.failed, 1, "one that fails doesn't stop the rest");
+  assert.ok(done.includes(ids[0].keycloak_sub));
+  assert.equal(done.includes(staff.keycloak_sub), false);
+  old.up = true;
+  assert.equal((await ha.closeHomeAccountPages({ kc: old })).failed, 0);
+  assert.ok(done.includes(ids[1].keycloak_sub), "tried again");
+  assert.equal((await one(`select display_name from account where id = $1`, [ids[0].id])).display_name, "Robin");
 });
 
 // --- no leaderboards, rankings or sharing (rule 5) -----------------------------------------------

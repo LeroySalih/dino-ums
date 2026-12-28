@@ -99,6 +99,7 @@ export async function createSelfSignedUpPupil({ email, login, password, legalVer
   if (problem) throw fail(400, "bad_request", problem);
   const kcId = await kc.createUser({ username: login, email, emailVerified: false, password: { value: password } });
   try {
+    await kc.withoutAccountPages(kcId); // no page may let them add a name
     return await tx(async (db) => {
       const account = (await db.query(
         `insert into account (keycloak_sub, username, email, country_code, self_signed_up_at, age_check_method, age_check_min_age, age_check_at)

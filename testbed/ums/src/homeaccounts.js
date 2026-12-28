@@ -97,6 +97,7 @@ export async function createHomeChild({ parent, login, password, relationship, r
   const kcId = await kc.createUser({ username: login, password: { value: password } });
   let made;
   try {
+    await kc.withoutAccountPages(kcId); // no page may let them add a name
     made = await tx(async (db) => {
       const child = (await db.query(
         `insert into account (keycloak_sub, username, country_code, home_parent_account_id) values ($1,$2,$3,$4) returning *`,
@@ -149,6 +150,35 @@ export async function homeChildren(db, parentAccountId) {
        join account ca on ca.id = cp.account_id
       where g.kind = 'home' and g.status = 'active'
       order by gs.linked_at`, [parentAccountId])).rows;
+}
+
+// --- no name typed at Keycloak (Leroy, Dec 28 2026) -----------------------------------
+
+/**
+ * Home accounts hold no name, but every Keycloak user can type one on
+ * Keycloak's own account pages. New home accounts lose that right as they are
+ * made; this takes it from the ones made before. Safe to run again. Names
+ * already there are left alone. Returns counts only.
+ */
+export async function closeHomeAccountPages({ db = pool, kc = kcClient } = {}) {
+  const logins = (await db.query(
+    `select id, keycloak_sub from account
+      where keycloak_sub is not null and (self_signed_up_at is not null or home_parent_account_id is not null) order by id`)).rows;
+  let failed = 0;
+  for (const a of logins) {
+    try { await kc.withoutAccountPages(a.keycloak_sub); } catch (e) { failed++; console.error(`[home-pages] account ${a.id}:`, e.message); }
+  }
+  return { checked: logins.length, failed };
+}
+
+/** Runs closeHomeAccountPages after UMS starts, and again every 10 minutes until every login is done. */
+function startHomePagesCheck() {
+  const run = async () => {
+    const r = await closeHomeAccountPages().catch((e) => { console.error("[home-pages]", e.message); return { failed: 1 }; });
+    if (r.failed) setTimeout(run, 600_000).unref();
+    else if (r.checked) console.log(`[home-pages] ${r.checked} home accounts can't open Keycloak's account pages`);
+  };
+  setTimeout(run, 20_000).unref();
 }
 
 // --- no settings (rule 5) -------------------------------------------------------------
@@ -342,8 +372,9 @@ export async function runHomeLapses({ tx: run = tx, mode = config.homeLapseJobs 
   return { mode, reminded, deleted, waiting: plan.filter((p) => p.due === "wait").length };
 }
 
-/** Runs runEndedHomes and runHomeLapses with the retention sweep's timing. */
+/** Runs runEndedHomes and runHomeLapses with the retention sweep's timing, and closeHomeAccountPages once. */
 export function startHomeLapseSweep({ deleteLogin }) {
+  startHomePagesCheck();
   const ended = () => runEndedHomes({ deleteLogin, log: (m) => console.log(`[home-end] ${m}`) }).catch((e) => console.error("[home-end] sweep failed:", e.message));
   setTimeout(ended, 40_000).unref();
   setInterval(ended, config.retention.sweepHours * 3600_000).unref();

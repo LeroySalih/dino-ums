@@ -26,7 +26,7 @@ const { createHomeChild } = await import("../src/homeaccounts.js");
 const OFF = inst.readInstallation({});
 const on = (...keys) => inst._setInstallation({ ...OFF, ...Object.fromEntries(keys.map((k) => [k, true])) });
 const FLOW_KEYS = ["guest", "selfSignup", "parentHomeAccounts", "teacher", "school"];
-const kc = { createUser: async () => randomUUID(), deleteUser: async () => {}, findUserByUsername: async () => null, findUserByEmail: async () => null };
+const kc = { createUser: async () => randomUUID(), deleteUser: async () => {}, withoutAccountPages: async () => {}, findUserByUsername: async () => null, findUserByEmail: async () => null };
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
 let base, server, n = 0;
 const uniq = () => `off${Date.now().toString(36)}${++n}`;

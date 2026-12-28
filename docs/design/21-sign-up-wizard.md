@@ -35,6 +35,9 @@ link), My class and My school show greyed out (Leroy, Dec 27).
 - A parent who has an account signs in (`/signup/parent/signin`) and does only the
   child's steps, 5 in all. My account's "Set up an account for my child at home"
   opens the same steps.
+- Home accounts start at Year 3 (Leroy, Dec 28 2026): the page for the child's username
+  says so and has a box to confirm it, empty to start, for each child. The answer is not
+  kept: UMS holds no ages or school years.
 - A pupil's account is made at step 6 and works once the emailed link is opened. A
   parent's address is confirmed **before** their account is made, and only then
   can a child be added.
@@ -61,6 +64,13 @@ still apply (`tooMany`), and one sign-up sends at most five emails.
 No first name is asked of a pupil, or of a parent about their child. Home accounts
 have no leaderboard, ranking or sharing settings (rule 5): `home` in
 `GET /v1/me/school-settings` is always all `false`.
+
+Nor can a home account add a name at Keycloak (Leroy, Dec 28 2026). Any Keycloak user can
+change their name and email on Keycloak's own account pages, so UMS takes that right from
+these logins as it makes them (`withoutAccountPages`), and from the ones made before each
+time it starts (`closeHomeAccountPages`, tried again every 10 minutes until all are done).
+`ProfileOnlyWhenAsked` in the Keycloak extension stops anyone opening "Update profile" with
+`kc_action`. Names stored before are not deleted. A site admin can still correct a name.
 
 ## A parent ends their permission (rule 10)
 
