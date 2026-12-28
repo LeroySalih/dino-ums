@@ -14,6 +14,7 @@ import { audit, ensureMembership, ensurePerson } from "./people.js";
 import { mailConfigured, send } from "./mailer.js";
 import { requireWritable } from "./agreements.js";
 import { isSchoolOpen } from "./pilot.js";
+import { requireFlow } from "./installation.js";
 import { isRoleKey, requireSchoolRole, schoolRoles, withArticle } from "./schoolroles.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -42,6 +43,7 @@ export function inviteCapacity(ctx, school) {
  * still open for the same email and school is revoked, so only the newest link works.
  */
 export async function createInvitation(db, { schoolId, email, role = "teacher", invitedBy = null, actor }) {
+  requireFlow("school");
   const addr = String(email ?? "").trim().toLowerCase();
   if (!EMAIL.test(addr) || addr.length > 254) throw fail(400, "bad_email", "That email address does not look right");
   if (!isStaffRole(role)) throw fail(400, "bad_role", `role must be one of ${ROLES.join(", ")}, or one of the school's own roles`);
@@ -105,6 +107,7 @@ export async function findInvitation(db, token) {
  * The account's email must be the invited one.
  */
 export async function acceptInvitation(db, { invitationId, account, via }) {
+  requireFlow("school");
   const inv = (await db.query(
     `select i.*, s.verification as school_verification, s.rollout as school_rollout, s.pilot_until as school_pilot_until
        from invitation i join school s on s.id = i.school_id

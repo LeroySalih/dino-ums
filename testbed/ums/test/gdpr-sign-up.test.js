@@ -30,8 +30,9 @@ const inst = await import("../src/installation.js");
 
 let n = 0, base, server;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
-const SA = inst.readInstallation({});
-const UK = inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" });
+const SA = { ...inst.readInstallation({}), guest: true, teacher: true, school: true }; // Guest, Teacher and School on, the home ways off
+// The UK, with the ways to sign up at home switched on at Site admin > Installation.
+const UK = { ...inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" }), selfSignup: true, parentHomeAccounts: true, schoolPickList: true, guest: true, teacher: true, school: true };
 const versions = () => lg.currentVersions();
 const uname = (p = "u") => `${p}_${++n}_${Date.now() % 100000}`;
 
@@ -214,8 +215,8 @@ test("home accounts for children: only with the switch on, only from a verified 
   assert.equal(await pa.isPupilAccount(pool, parent.id), false, "the parent stays an adult");
   assert.equal((await ha.homeChildren(pool, parent.id)).length, 2);
   inst._setInstallation(SA);
-  await assert.rejects(assertSchoolGroup(pool, { id: one1.group_id, kind: "home" }), { code: "school_billing_only" });
-  assert.equal(ss.homeAccountOff({ home_parent_account_id: parent.id }), "parent_home_accounts_off");
+  // Switched off for new accounts: this one keeps its plan and its sign-in.
+  await assertSchoolGroup(pool, { id: one1.group_id, kind: "home" });
 });
 
 test("home data goes 90 days after a paid plan lapses, only after a reminder to the parent; renewing stops it", async () => {

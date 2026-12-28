@@ -49,6 +49,15 @@ fi
 echo "== Starting (Keycloak takes a few minutes on its first start)"
 compose up -d --remove-orphans --wait --wait-timeout 600
 
+# Every way in (Guest, Pupil, Pupil + Parent, Teacher, School) starts off everywhere; the preview starts
+# with them all on, to try them. Only until someone saves Site admin > Installation here: that choice is kept.
+if [[ "$(compose exec -T postgres psql -U postgres -d ums -qtAc "insert into installation_settings (self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, guest, teacher, school)
+    values (true, 13, true, true, true, true, true) on conflict do nothing returning 1" | tr -d '[:space:]')" == 1 ]]; then
+  compose restart ums    # UMS reads the saved settings as it starts
+  compose up -d --wait --wait-timeout 300
+  echo "OK  every way in is on for the preview"
+fi
+
 # Keycloak sends its emails (sign-up checks, password resets) to Mailpit. Safe to run again.
 kcadm() { compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config; }
 kcadm config credentials --server http://localhost:8080/auth --realm master --user admin --password "$PREVIEW_KC_ADMIN_PASSWORD" >/dev/null

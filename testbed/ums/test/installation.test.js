@@ -53,12 +53,12 @@ test("no settings = the Saudi preset, which is what UMS did before the switches"
   assert.deepEqual(inst.regionProblems(s), []);
 });
 
-test("the UK preset turns the GDPR rules on and the admin connector off", () => {
+test("the UK preset turns the region checks on and the admin connector off, and nobody signs up at home yet", () => {
   const s = inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "gb", UMS_BACKUP_REGION: "GB" });
-  assert.equal(s.selfSignup, true);
+  assert.equal(s.selfSignup, false);
   assert.equal(s.minSignupAge, 13);
-  assert.equal(s.parentHomeAccounts, true);
-  assert.equal(s.schoolPickList, true);
+  assert.equal(s.parentHomeAccounts, false);
+  assert.equal(s.schoolPickList, false);
   assert.equal(s.adminConnector, false);
   assert.equal(s.regionChecks, true);
   assert.equal(s.dataRegion, "GB");
@@ -66,21 +66,23 @@ test("the UK preset turns the GDPR rules on and the admin connector off", () => 
 });
 
 test("each switch can be set on its own, over the preset", () => {
-  const s = inst.readInstallation({ UMS_INSTALLATION: "sa", UMS_SELF_SIGNUP: "on", UMS_SELF_SIGNUP_MIN_AGE: "16", UMS_ADMIN_CONNECTOR: "off", UMS_SCHOOL_PICK_LIST: "yes" });
-  assert.equal(s.selfSignup, true);
-  assert.equal(s.minSignupAge, 16);
+  const s = inst.readInstallation({ UMS_INSTALLATION: "sa", UMS_ADMIN_CONNECTOR: "off" });
   assert.equal(s.adminConnector, false);
-  assert.equal(s.schoolPickList, true);
-  assert.equal(s.parentHomeAccounts, false);
   const uk = inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_ADMIN_CONNECTOR: "on", UMS_REGION_CHECKS: "off" });
   assert.equal(uk.adminConnector, true);
   assert.equal(uk.regionChecks, false);
 });
 
+test("the environment can't switch on sign-up at home, in any country", () => {
+  for (const UMS_INSTALLATION of ["sa", "uk"]) {
+    const s = inst.readInstallation({ UMS_INSTALLATION, UMS_SELF_SIGNUP: "on", UMS_SELF_SIGNUP_MIN_AGE: "16", UMS_PARENT_HOME_ACCOUNTS: "on", UMS_SCHOOL_PICK_LIST: "on" });
+    assert.deepEqual([s.selfSignup, s.minSignupAge, s.parentHomeAccounts, s.schoolPickList], [false, 13, false, false]);
+  }
+});
+
 test("a setting it can't read stops UMS instead of falling back", () => {
   assert.throws(() => inst.readInstallation({ UMS_INSTALLATION: "fr" }), /UMS_INSTALLATION/);
-  assert.throws(() => inst.readInstallation({ UMS_SELF_SIGNUP: "maybe" }), /UMS_SELF_SIGNUP must be on or off/);
-  assert.throws(() => inst.readInstallation({ UMS_SELF_SIGNUP_MIN_AGE: "11" }), /13 to 18/);
+  assert.throws(() => inst.readInstallation({ UMS_ADMIN_CONNECTOR: "maybe" }), /UMS_ADMIN_CONNECTOR must be on or off/);
   assert.throws(() => inst.readInstallation({ UMS_DATA_REGION: "United Kingdom" }), /two-letter/);
 });
 
@@ -97,7 +99,7 @@ test("region checks: hosting and backups must both be declared in the data regio
 
 test("apps see only the switches, not where the servers are", () => {
   const v = inst.publicView(inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" }));
-  assert.deepEqual(v, { installation: "uk", self_signup: { enabled: true, min_age: 13 }, parent_home_accounts: true, school_pick_list: true });
+  assert.deepEqual(v, { installation: "uk", flows: { guest: false, pupil: false, pupil_parent: false, teacher: false, school: false }, self_signup: { enabled: false, min_age: 13 }, parent_home_accounts: false, school_pick_list: false });
 });
 
 // --- the admin connector switch ----------------------------------------------------
@@ -143,8 +145,7 @@ test("the Installation page uses the standard names, and the server-only switche
   assert.equal(status, 200);
   assert.match(html, /United Kingdom \(uk\)/);
   for (const name of ["Guest", "Pupil", "Pupil \\+ Parent", "Teacher", "School"]) assert.match(html, new RegExp(`>${name}<`));
-  assert.match(html, /name="self_signup" value="yes" checked/);
-  assert.match(html, /name="parent_home_accounts" value="yes" checked/);
+  for (const field of ["guest", "self_signup", "parent_home_accounts", "teacher", "school"]) assert.match(html, new RegExp(`name="${field}" value="yes" aria`), `${field} is there, unticked`);
   assert.match(html, /<option value="13" selected>/);
   assert.match(html, /Nobody has saved this page yet/);
   assert.match(html, /<td>Admin connector \(Claude\) on this data<\/td><td>Off<\/td>/);
@@ -153,20 +154,20 @@ test("the Installation page uses the standard names, and the server-only switche
   assert.doesNotMatch(html, /name="[^"]*(connector|region)/);
 }));
 
-test("until the page is saved the server's file decides; after that the page does, also after a restart", () => withServerSettings(UK, async () => {
+test("sign-up at home is off until the page is saved; after that the page decides, also after a restart", () => withServerSettings(UK, async () => {
   await inst.loadInstallation(pool);
-  assert.equal(inst.installation().parentHomeAccounts, true, "nothing saved: the preset still applies");
+  assert.equal(inst.installation().parentHomeAccounts, false, "nothing saved: off");
   assert.equal(await row(), undefined, "starting up copies nothing");
 
   const { get, post } = await browser(await siteAdminAccount());
-  const off = { self_signup: "yes", self_signup_min_age: "14" }; // pick-list and Pupil + Parent unticked
-  const ask = await post("/admin/installation", off);
+  const want = { self_signup: "yes", self_signup_min_age: "14" }; // pick-list and Pupil + Parent unticked
+  const ask = await post("/admin/installation", want);
   assert.equal(ask.status, 200);
-  assert.match(ask.html, /Pupil \+ Parent goes off/);
-  assert.equal(inst.installation().parentHomeAccounts, true, "nothing changes before the yes");
+  assert.match(ask.html, /Pupil goes on: anyone who says they are 14 or over/);
+  assert.equal(inst.installation().selfSignup, false, "nothing changes before the yes");
   assert.equal(await row(), undefined);
 
-  const done = await post("/admin/installation", { ...off, confirm: "yes" });
+  const done = await post("/admin/installation", { ...want, confirm: "yes" });
   assert.equal(done.status, 303);
   assert.equal(done.location, "/admin/installation?done=saved");
   const now = inst.installation();
@@ -182,13 +183,14 @@ test("until the page is saved the server's file decides; after that the page doe
   assert.equal(inst.installation().adminConnector, true, "the connector is never taken from the page");
 }));
 
-test("the check page counts the accounts that would stop working", () => withServerSettings(UK, async () => {
-  await pool.query(`insert into account (keycloak_sub, username, self_signed_up_at) values ($1,$2,now())`, [randomUUID(), `alone${Date.now()}`]);
-  const n = (await one(`select count(*)::int as n from account where status = 'active' and self_signed_up_at is not null`)).n;
+test("the check page says what each change does, and that existing accounts still work", () => withServerSettings({ ...inst.readInstallation(UK), selfSignup: true, parentHomeAccounts: true, teacher: true }, async () => {
   const { post } = await browser(await siteAdminAccount());
-  const r = await post("/admin/installation", { self_signup_min_age: "13", parent_home_accounts: "yes", school_pick_list: "yes" });
-  assert.match(r.html, new RegExp(`Pupil goes off: .* ${n} accounts? already made`));
-  assert.doesNotMatch(r.html, /Pupil \+ Parent goes/);
+  const r = await post("/admin/installation", { self_signup_min_age: "13", parent_home_accounts: "yes", school: "yes" });
+  assert.match(r.html, /Pupil goes off/);
+  assert.match(r.html, /Teacher goes off: class links, class codes and new pupil cards stop working/);
+  assert.match(r.html, /School goes on/);
+  assert.match(r.html, /already have an account can still sign in/);
+  assert.doesNotMatch(r.html, /Pupil \+ Parent goes|Guest goes/);
 }));
 
 test("a save is audited with before and after, and flagged", () => withServerSettings({}, async () => {
@@ -208,12 +210,12 @@ test("bad ages, forms without the token and people who aren't site admins change
   assert.equal((await post("/admin/installation", { self_signup: "yes", self_signup_min_age: "13", confirm: "yes" }, { token: "wrong" })).status, 403);
   const plain = await one(`insert into account (keycloak_sub, email) values ($1,$2) returning *`, [randomUUID(), `in${++n}-${Date.now()}@example.test`]);
   assert.equal((await (await browser(plain)).post("/admin/installation", { self_signup: "yes", self_signup_min_age: "13", confirm: "yes" }, { token: "x" })).status, 403);
-  await assert.rejects(adminOp("admin.installation.update", { accountId: plain.id, body: { selfSignup: true, minSignupAge: 13, parentHomeAccounts: true, schoolPickList: true } }), /site admin/);
+  await assert.rejects(adminOp("admin.installation.update", { accountId: plain.id, body: { guest: true, selfSignup: true, minSignupAge: 13, parentHomeAccounts: true, schoolPickList: true, teacher: true, school: true } }), /site admin/);
   assert.equal(await row(), undefined);
   assert.equal(inst.installation().selfSignup, false);
 }));
 
-test("an app can be ticked for accounts made at home when only Pupil + Parent is on", () => withServerSettings({ UMS_PARENT_HOME_ACCOUNTS: "on" }, async () => {
+test("an app can be ticked for accounts made at home when only Pupil + Parent is on", () => withServerSettings({ ...inst.readInstallation({}), parentHomeAccounts: true }, async () => {
   const acc = await siteAdminAccount();
   const code = `home-${Date.now() % 1000000}`;
   await adminOp("admin.app.create", { accountId: acc.id, body: { code, name: "Home app" } });

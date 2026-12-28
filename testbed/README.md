@@ -54,6 +54,9 @@ Without it, parents become **unsent invitations**, as the design proposes
 
 ## Sign-up
 
+Every way in starts off: sign in to http://localhost:4000/admin/installation as a site admin and
+switch on Teacher and School (and the others you want to try) first.
+
 DINO-lite's home page links to UMS's teacher sign-up (**Create a teacher
 account**) and to **Join your class** for pupils with a code
 ([design](../docs/design/08-sign-up.md)). Keycloak emails teachers a link to
