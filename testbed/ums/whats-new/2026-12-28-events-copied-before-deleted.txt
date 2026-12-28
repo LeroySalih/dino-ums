@@ -1,0 +1,1 @@
+Keycloak starts deleting sign-in records older than 30 days only once they are all in the audit log, so none are lost when a server is updated.
