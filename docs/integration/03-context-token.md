@@ -99,6 +99,7 @@ controller, mr-salih.org the processor).
 | `none` | No agreement yet. Only staff can get here. | Staff may sign in and set up. Hide or disable pupil features with "Your school needs to sign its data agreement in UMS first." |
 | `read_only` | Agreement ended under 12 months ago | **Refuse every write server-side** (`403 school_read_only`). Reading, opening and exporting still work. Banner on every page: "Your school's agreement with mr-salih.org has ended. You can look at and download work, but not change it." |
 | `home` | A pupil who signed up on their own (`home_pupil`): no school, so no school agreement. mr-salih.org is the controller. | Normal, but no school features: no classes, teachers, rosters or school reports. |
+| `no_school` | A class run by a teacher without a school (added Dec 27 2026; only apps ticked for it). The caps are the usual `teacher` and `pupil`, with `school: null` and always a list of `classes`. mr-salih.org is the controller. | Normal, with the limits in [06-rules.md](06-rules.md), 1a: no messages or comments to pupils, no leaderboards. |
 | missing or unknown | Older UMS | Treat as `active`. |
 
 After 12 months in `read_only`, UMS refuses sign-in (`403 school_data_expired`) and then

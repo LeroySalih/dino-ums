@@ -31,6 +31,7 @@ GET https://auth.mr-salih.org/realms/mrsalih/protocol/openid-connect/auth
 ```
 
 Pupil card sign-in (school code + pupil ID + PIN): add `&pupil_login=pin&prompt=login`.
+A class without a school (class code + made-up name + PIN): add `&pupil_login=class&prompt=login`.
 Keep `state`, `nonce` and the PKCE verifier in your server session.
 
 There is no sign-up link on your side. Keycloak's own page has "Forgot password"; that is
@@ -76,7 +77,8 @@ Authorization: Bearer <Keycloak access token>
 }
 ```
 
-- Only groups with a verified (or pilot) school are listed.
+- Only groups with a verified (or pilot) school are listed, and, for an app ticked for it, a teacher's
+  own classes without a school: `kind` and `data_state` `"no_school"`, `schools: []`, caps with `school: null`.
 - `schools[].apps` = apps switched on at that school. If your app code is missing, the
   person will get `403 app_not_enabled` for that group.
 - 0 groups → show the `no_school` message. 1 → use it. More → a picker (show `name`).
@@ -165,6 +167,8 @@ For pupils, the `POST /v1/context` answer (and `GET /v1/me`) also has `pupil_not
   "needs_showing": true, "seen_at": null
 }
 ```
+
+`key_stage` is `ks2`, `ks3-5` or, for a pupil in a class without a school, `no-school`. Send back the one you got.
 
 When `needs_showing` is true, show the notice before the pupil starts: the easy way is to
 send the browser to `https://ums.mr-salih.org/account/pupil-notice?app=<your app code>&return_to=<a URL under your return URLs>`.

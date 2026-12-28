@@ -22,6 +22,7 @@ import { pool, query } from "./db.js";
 import { audit, renamePerson, resetPin } from "./people.js";
 import { setLoginStatus } from "./closeaccount.js";
 import * as keycloak from "./keycloak.js";
+import { reopenAccount } from "./noschool.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { rightsSummary, sendDataLink } from "./rights.js";
 import { send as sendMail } from "./mailer.js";
@@ -775,7 +776,7 @@ admin.post("/people/:id/remove", route("admin.person.remove", async (db, req, a)
   try {
     // A rights request (GDPR rule 21) is a full erasure: the feed tells every app to delete its copy too.
     const reason = req.body?.reason === "rights_request" ? "rights_request" : "removed_by_admin";
-    r = await removePerson(db, id, { adminAccountId: req.adminAccountId, deleteLogin: (sub) => kcUsers.deleteUser(sub), reason });
+    r = await removePerson(db, id, { adminAccountId: req.adminAccountId, deleteLogin: (sub) => kcUsers.deleteUser(sub), pupilLogins: true, reason });
   } catch (e) {
     if (e.plan) Object.assign(a, { groupId: e.plan.person.group_id });
     throw e;
@@ -1077,6 +1078,7 @@ admin.post("/accounts/:id/status", route("admin.account.change", async (db, req,
   if (!["active", "suspended"].includes(acc.status)) throw fail(409, "bad_state", `Account is ${acc.status}`);
   await setLoginStatus(db, id, status);
   await keycloak.setEnabled(acc.keycloak_sub, status === "active");
+  if (status === "active") await reopenAccount(db, id);
   return { account: { id, status } };
 }));
 
@@ -1206,16 +1208,13 @@ admin.get("/billing/events", route("admin.read.billing_events", async (db, req) 
 
 // --- activity and audit ------------------------------------------------------
 
-admin.get("/activity/summary", route("admin.read.activity", async (db, req, a) => {
-  const q = req.query;
-  const groupId = uuid(q.group_id, "group_id");
-  const schoolId = uuid(q.school_id, "school_id");
-  const classId = uuid(q.class_id, "class_id");
-  const from = date(q.from, "from") ?? new Date(Date.now() - 30 * 864e5).toISOString();
-  const to = date(q.to, "to") ?? new Date().toISOString();
-  Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : groupId ? "group" : null, targetId: classId ?? schoolId ?? groupId });
+/** Counts and averages of activity, no people. Classes without a school are in no totals: the class agreement (4.2) says so. */
+export async function activityTotals(db, { groupId = null, schoolId = null, classId = null, from, to } = {}) {
+  from ??= new Date(Date.now() - 30 * 864e5).toISOString();
+  to ??= new Date().toISOString();
   const where = `occurred_at >= $1 and occurred_at < $2 and ($3::uuid is null or group_id = $3)
-                 and ($4::uuid is null or school_id = $4) and ($5::uuid is null or class_id = $5)`;
+                 and ($4::uuid is null or school_id = $4) and ($5::uuid is null or class_id = $5)
+                 and not exists (select 1 from "group" g where g.id = activity_event.group_id and g.kind = 'no_school')`;
   const params = [from, to, groupId, schoolId, classId];
   const totals = (await db.query(
     `select count(*)::int as events, count(distinct person_id)::int as people,
@@ -1227,6 +1226,15 @@ admin.get("/activity/summary", route("admin.read.activity", async (db, req, a) =
     `select (occurred_at at time zone 'Asia/Riyadh')::date as day, count(*)::int as events, count(distinct person_id)::int as people
        from activity_event where ${where} group by 1 order by 1`, params)).rows;
   return { from, to, ...totals, by_day };
+}
+
+admin.get("/activity/summary", route("admin.read.activity", async (db, req, a) => {
+  const q = req.query;
+  const groupId = uuid(q.group_id, "group_id");
+  const schoolId = uuid(q.school_id, "school_id");
+  const classId = uuid(q.class_id, "class_id");
+  Object.assign(a, { groupId, targetType: classId ? "class" : schoolId ? "school" : groupId ? "group" : null, targetId: classId ?? schoolId ?? groupId });
+  return activityTotals(db, { groupId, schoolId, classId, from: date(q.from, "from") ?? undefined, to: date(q.to, "to") ?? undefined });
 }));
 
 admin.get("/audit", route("admin.read.audit", async (db, req) => {
@@ -1367,7 +1375,7 @@ admin.post("/groups/:id/agreements/end", route("admin.agreement.end", async (db,
 
 admin.get("/apps", route("admin.read.apps", async (db) => {
   const rows = (await db.query(
-    `select a.code, a.name, a.status, a.data_mode, a.approved, a.self_signup, a.purpose, a.data_used, a.access_policy, a.keycloak_client_id, a.return_urls, a.pupil_signup,
+    `select a.code, a.name, a.status, a.data_mode, a.approved, a.self_signup, a.no_school_classes, a.purpose, a.data_used, a.access_policy, a.keycloak_client_id, a.return_urls, a.pupil_signup,
             (select count(*) from school_app sa where sa.app_code = a.code and sa.enabled)::int as schools_on
        from app a where a.code not in ('ums','ums-admin') order by a.name`)).rows;
   return { apps: rows };
@@ -1384,8 +1392,9 @@ admin.post("/apps", route("admin.app.create", async (db, req, a) => {
 admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
   const code = need(req.params.code, "app code");
   const b = req.body ?? {};
-  const before = await one(db, `select code, name, approved, self_signup, purpose, data_used, data_mode, keycloak_client_id, return_urls, pupil_signup from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
+  const before = await one(db, `select code, name, approved, self_signup, no_school_classes, purpose, data_used, data_mode, keycloak_client_id, return_urls, pupil_signup from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
   const selfSignup = typeof b.self_signup === "boolean" ? b.self_signup : before.self_signup;
+  const noSchool = typeof b.no_school_classes === "boolean" ? b.no_school_classes : before.no_school_classes;
   const approved = typeof b.approved === "boolean" ? b.approved : before.approved;
   if (approved && before.data_mode !== "school_agreement") throw fail(409, "no_personal_data_app", "Apps that hold no personal data are not on the school list");
   const purpose = b.purpose === undefined ? before.purpose : (String(b.purpose).trim().slice(0, 500) || null);
@@ -1405,11 +1414,11 @@ admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
     returnUrls = [...new Set(b.return_urls.map(cleanReturnUrl).filter(Boolean))];
   }
   const row = (await db.query(
-    `update app set approved = $2, purpose = $3, data_used = $4, name = $5, keycloak_client_id = $6, return_urls = $7, self_signup = $8, pupil_signup = $9 where code = $1
-     returning code, name, keycloak_client_id, return_urls, approved, self_signup, purpose, data_used, pupil_signup`,
-    [code, approved, purpose, dataUsed, name, clientId, returnUrls, selfSignup, pupilSignupValue(b.pupil_signup, before.pupil_signup)])).rows[0];
-  Object.assign(a, { targetType: "app", before: { approved: before.approved, self_signup: before.self_signup, client: before.keycloak_client_id, pupil_signup: before.pupil_signup },
-    after: { app: code, approved, self_signup: selfSignup, client: clientId, pupil_signup: row.pupil_signup } });
+    `update app set approved = $2, purpose = $3, data_used = $4, name = $5, keycloak_client_id = $6, return_urls = $7, self_signup = $8, pupil_signup = $9, no_school_classes = $10 where code = $1
+     returning code, name, keycloak_client_id, return_urls, approved, self_signup, no_school_classes, purpose, data_used, pupil_signup`,
+    [code, approved, purpose, dataUsed, name, clientId, returnUrls, selfSignup, pupilSignupValue(b.pupil_signup, before.pupil_signup), noSchool])).rows[0];
+  Object.assign(a, { targetType: "app", before: { approved: before.approved, self_signup: before.self_signup, no_school_classes: before.no_school_classes, client: before.keycloak_client_id, pupil_signup: before.pupil_signup },
+    after: { app: code, approved, self_signup: selfSignup, no_school_classes: noSchool, client: clientId, pupil_signup: row.pupil_signup } });
   return { app: row };
 }));
 
@@ -1420,7 +1429,7 @@ webOnly("admin.read.installation", async (db, _req, a) => {
 });
 
 webOnly("admin.installation.update", async (db, req, a) => {
-  const pick = ({ guest, selfSignup, minSignupAge, parentHomeAccounts, schoolPickList, teacher, school }) => ({ guest, selfSignup, minSignupAge, parentHomeAccounts, schoolPickList, teacher, school });
+  const pick = ({ guest, selfSignup, minSignupAge, parentHomeAccounts, schoolPickList, teacher, school, teacherNoSchool }) => ({ guest, selfSignup, minSignupAge, parentHomeAccounts, schoolPickList, teacher, school, teacherNoSchool });
   const want = pick(req.body);
   Object.assign(a, { targetType: "installation", before: pick(installation()), after: want });
   await saveSettings(db, want, req.adminAccountId);

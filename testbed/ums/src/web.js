@@ -9,6 +9,7 @@
 //   /account/join-requests       teachers (and school admins): pupils waiting to join their classes
 //   /school/:id?section=...      school admin, in sections (left menu): overview, data agreement, apps,
 //                                classes each app covers, roles, export
+//   /account/classes             a teacher without a school: their own classes (src/noschoolpages.js)
 //   /account/link-child          a parent types the school's single-use code for their child
 //   /school-check/:token         a school's contact confirms their address (public)
 //   /export/:token               an emailed export link (school admin or teacher; sign-in as the
@@ -48,6 +49,8 @@ import { RELATIONSHIPS, cancelParentCode, CODE_DAYS, createParentCode, findPupil
 import { acceptanceStatus, agreeBox, currentVersions, homeTermsDue, parseAgree, recordAcceptance } from "./legal.js";
 import { HOME_END_DAYS, HOME_LAPSE_DAYS, endHomeChild, endedHomeChildren, homeChildren, verifiedParent } from "./homeaccounts.js";
 import { startChild, wizardPage } from "./wizard.js";
+import { noSchoolPages } from "./noschoolpages.js";
+import { mayRunClasses } from "./noschool.js";
 import { closeAccount, closeCheck } from "./closeaccount.js";
 import { addSchoolRole, isRoleKey, previewLines, renameSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles } from "./schoolroles.js";
 
@@ -100,6 +103,9 @@ async function ctxFor(account, schoolId) {
   if (!p) return null;
   return { sub: p.id, acct: account.id, grp: s.group_id, aud: "ums", caps: await capsFor(pool, p.id) };
 }
+
+// A teacher's own classes without a school (src/noschoolpages.js).
+web.use("/account/classes", noSchoolPages({ signedIn, page, message, ICON }));
 
 web.get("/account/sign-in", (req, res) => startKeycloak(res, { kind: "web", nextPath: safeNext(req.query.next) }));
 // Signs in again with the password and an authenticator app code (Keycloak
@@ -215,6 +221,7 @@ web.get("/account", signedIn, async (req, res) => {
   const selfMade = Boolean(a.self_signed_up_at);
   const isPupil = await isPupilAccount(pool, a.id);
   const pick = selfMade ? await myPick(pool, a.id) : null;
+  const ownClasses = res.locals.menu?.ownClasses || (installation().teacherNoSchool && (await mayRunClasses(pool, a)).ok);
   const mayClose = (await closeCheck(pool, a)).ok;
   page(res, { title: "My account", body: `<article class="lg-doc">
 <h1 class="lg-h1">My account</h1>
@@ -226,6 +233,7 @@ ${a.is_platform_admin ? `<p><a class="kp-btn kp-primary lg-inline-btn" href="/ad
 ${schools.length ? `<ul>${schools.map((s) => `<li><strong>${esc(s.name)}</strong>: ${esc(s.role_names.join(", "))}${s.roles.includes("school_admin") ? ` · <a href="/school/${s.id}">Set up the school</a>` : ""}
 <br><span class="lg-small">Status: ${esc(schoolStatus(s))}</span></li>`).join("")}</ul>`
   : `<p>Your account is not part of a school.</p>`}
+${ownClasses ? `<p><a href="/account/classes">My own classes, without a school</a></p>` : ""}
 ${staffAt.length ? `<h2>Pupils waiting to join</h2>
 <p>${waiting ? `<strong>${waiting}</strong> pupil${waiting === 1 ? " is" : "s are"} waiting to join your classes. <a class="kp-btn kp-primary lg-inline-btn" href="/account/join-requests">Let them in</a>`
   : `Nobody is waiting to join your classes. <a href="/account/join-requests">Join requests</a>`}</p>` : ""}
@@ -299,7 +307,7 @@ const CANT_CLOSE = {
   site_admin: "A site admin's account can't be closed here.",
   parent_decides: "Your parent or carer made this account. Ask them to close it.",
   in_a_school: "Your account is part of a school, so the school decides about it. Ask your school.",
-  own_classes: "You have classes of your own. Delete them first, under My classes.",
+  own_classes: "You have classes of your own. Close your account under My classes.",
   not_a_home_account: `To close this account, email ${config.privacyEmail}.`,
 };
 

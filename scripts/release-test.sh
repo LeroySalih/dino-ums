@@ -195,9 +195,9 @@ if grep -qF -e "$first_pw" -e "$first_admin" <<<"$logs"; then fail "the UMS log 
 ok "first site admin made from .env, set-up due at first sign-in, left alone on the next start"
 
 # 5 wrong tries lock a sign-in (design rule 25), tried on this Keycloak.
-compose exec -T ums sh -c 'cat >/tmp/pin-lock.mjs && node /tmp/pin-lock.mjs "$1" http://keycloak:8080 pin username email' _ "$login" <scripts/release-test/pin-lock.mjs \
+compose exec -T ums sh -c 'cat >/tmp/pin-lock.mjs && node /tmp/pin-lock.mjs "$1" http://keycloak:8080 pin class username email' _ "$login" <scripts/release-test/pin-lock.mjs \
   || fail "5 wrong tries do not lock every way to sign in"
-ok "5 wrong tries lock a pupil card, a username and an email sign-in"
+ok "5 wrong tries lock a pupil card, a class code, a username and an email sign-in"
 
 # ---------------------------------------------------------------- 4. the UK set-up scripts
 # deploy/uk/2-install.sh's Keycloak and UMS steps (deploy/uk/lib-setup.sh), run twice on this
@@ -306,11 +306,21 @@ EOF
     [[ "$out" == *"Code not valid"* ]] || fail "$app: Keycloak does not know the secret in its .env ($out)"
     out="$(post "$kc/mrsalih/protocol/openid-connect/token" "${code}wrong")"
     [[ "$out" == 401* ]] || fail "$app: a wrong secret is accepted ($out)"
+    # Its server reads UMS's feed of deleted people with a token of its own (docs/integration/04-api.md).
+    out="$(compose exec -T -e APP="$app" -e SECRET="${app_secrets[n]}" ums node --input-type=module - <<'JS'
+const body = new URLSearchParams({ grant_type: "client_credentials", client_id: process.env.APP, client_secret: process.env.SECRET });
+const t = await (await fetch("http://keycloak:8080/realms/mrsalih/protocol/openid-connect/token", { method: "POST", body })).json();
+const r = await fetch("http://localhost:4000/v1/apps/changes?after=0", { headers: { authorization: `Bearer ${t.access_token}` } });
+console.log(r.status, t.error ?? "", (await r.text()).slice(0, 200));
+JS
+)"
+    [[ "$out" == 200* ]] || fail "$app can't read UMS's feed of deleted people ($out)"
     n=$((n + 1))
   done
   got="$(compose exec -T postgres psql -U postgres -d ums -tAc "select string_agg(a.code || ':' || a.approved || ':' || a.return_urls[1] || ':' || (select string_agg(s.group_key || array_to_string(s.actions, ','), '+' order by s.group_key) from app_scope s where s.app_code = a.code), ' ' order by a.code) from app a where a.code like 'app-%'")"
   want="app-one:true:https://app-one.release-test.invalid/:basicread+sign_inread app-two:true:https://app-two.release-test.invalid/:basicread+sign_inread"
   [[ "$got" == "$want" ]] || fail "UMS has '$got' for the apps, not '$want'"
+  ok "both apps' servers can read UMS's feed of deleted people"
   ok "UMS: both apps approved, asking to read basic and sign-in details only"
 fi
 

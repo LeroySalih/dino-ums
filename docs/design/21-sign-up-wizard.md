@@ -19,7 +19,9 @@ sign-in page, so apps need no sign-up link of their own.
 ## Steps
 
 `/signup` asks who the account is for: **Me** and **My child**; Me (with a class
-link), My class and My school show greyed out (Leroy, Dec 27).
+link), My class and My school show greyed out (Leroy, Dec 27). My class opens
+`/signup/class` where Teacher without a school is on
+([22-teacher-without-a-school.md](22-teacher-without-a-school.md)).
 
 | Pupil (13+) | | Pupil + Parent (under 13) | |
 | --- | --- | --- | --- |

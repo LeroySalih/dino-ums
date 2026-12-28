@@ -29,6 +29,7 @@ Plans for the future: [../ROADMAP.md](../ROADMAP.md).
 | [17-retention-and-rights.md](17-retention-and-rights.md) | Every retention period as a job (preview by default), the apps' archived and removed feed, one person's rights requests and Report a concern |
 | [20-exports-and-alerts.md](20-exports-and-alerts.md) | Bulk exports as emailed single-use links with an authenticator app code, school admins told of every download; warning signs flagged in the audit log, instant alerts and the heartbeat (GDPR day 4) |
 | [21-sign-up-wizard.md](21-sign-up-wizard.md) | The sign-up wizard for Pupil and Pupil + Parent: steps, what is kept while it runs, and a parent ending their permission |
+| [22-teacher-without-a-school.md](22-teacher-without-a-school.md) | A teacher's own class of made-up names and PINs, with no school: agreement, sign-in, PDF, deletion after 90 days |
 | [19-security-basics.md](19-security-basics.md) | Pwned Passwords check, canary keys and logins, site admin sign-in with a one-time code on a separate admin login, Dependabot |
 
 ## Vocabulary
