@@ -22,7 +22,7 @@ const { pupilNoticeStatus, markPupilNoticeSeen } = await import("../src/pupilnot
 const { createWebSession } = await import("../src/websession.js");
 const inst = await import("../src/installation.js");
 
-const UK = inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" });
+const UK = { ...inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" }), selfSignup: true, parentHomeAccounts: true, school: true };
 const DAY = 86_400_000, OLD = { terms: "old-draft", privacy: "old-draft" };
 let base, server, n = 0, mails = [], appCode;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
