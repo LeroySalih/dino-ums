@@ -22,7 +22,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/notices` | KC | anyone signed in | Unseen sign-in notices |
 | `POST /v1/me/notices/seen` | KC | anyone signed in | Mark notices seen |
 | `POST /v1/me/pupil-notice/seen` | KC | pupils | The pupil saw the privacy notice (`pupil_notice` in `GET /v1/me` and `POST /v1/context`) |
-| `GET /v1/installation` | none | anyone | Which ways in are switched on here: `flows` = `{ guest, pupil, pupil_parent, teacher, school }`, each true or false |
+| `GET /v1/installation` | none | anyone | Which ways in are switched on here: `flows` = `{ guest, pupil, pupil_parent, teacher, school, teacher_no_school }`, each true or false; `teacher_no_school` = `{ enabled, max_classes, max_pupils, unused_delete_days }` |
 | `GET /v1/legal` | none | anyone | Versions and links of the Terms, Privacy Statement and pupil notices |
 | `GET /v1/me/apps` | KC | anyone signed in | Apps this account uses |
 | `GET /v1/me/export` | KC | anyone signed in | The person's own UMS data (JSON) |
@@ -123,6 +123,12 @@ In memory only, for the "Signed in as" line.
   readable and exportable. A pupil whose classes are all `false`: "Your school hasn't added
   your class to <app>. Ask your teacher."
 - Re-read at each renewal. Don't store it.
+- `code_open`: in a class without a school, `false` while the teacher has closed the class code (its pupils
+  can't sign in), else `true`. `null` on every other class.
+- `no_school`, `delete_on` and `manage_url` (added Dec 27 2026): `true`, the date (YYYY-MM-DD) the class
+  goes if nobody uses it again, and its UMS page (teachers only) for a class without a school, which has
+  `school_id`, `school_name`, `join_code`, `join_url` and `licensed` null and its class code in `code`.
+  `false`, `null` and `null` on every other class.
 
 ### `GET /v1/me/year-classes`
 
@@ -167,6 +173,9 @@ children's schools). Only the school changes them, in UMS.
 - `join`: whether the school's class joins ask for names, and offer email sign-in (both off to start).
 - `home`: for a home account (no school), `{ "pupils": { leaderboards, rankings, sharing } }`,
   always all `false`: nobody can switch them on for a home account. `schools` is then `[]`.
+- `no_school`: in a class without a school, `{ "pupils": { … all false }, "teacher_messages": false,
+  "data_use": { "anonymised": false, "identifiable": false } }`, else
+  `null`. `schools` is then `[]`.
 - `pupil.older`: show the older-pupil notice, and any setting a pupil may change themselves, only
   when `true` (school pupils from Year 9; UMS holds no ages).
 - Re-read at each renewal. Don't store it.
@@ -242,6 +251,12 @@ Every join waits for a teacher: there is no automatic entry.
 ```
 
 Drop `email` and `username` on arrival. `pupil_code` (the school's own pupil id) is for staff screens only.
+
+In a class without a school a pupil's `given_name` is the made-up name ("Red Goose"), `username` is
+`k7mnp2.red-goose`, and `family_name`, `email` and `pupil_code` are null. Reading the roster counts as the class
+being used, which starts its 90 days again, so do a normal read when the teacher opens the class, not on a timer.
+To read the list for any other reason (every class at once, a report), add `?use=false`: the answer is the same
+and it doesn't count as use. `GET /v1/me/classes` never counts.
 
 **Pupil data access rules** (being switched on one school at a time). The response also has
 `"access_rules": "off" | "shadow" | "on"`. Once a school is `on`, each pupil row has only what the
@@ -395,5 +410,16 @@ A person's token is refused (`403 app_token_required`). Answer:
 - `restored`: un-archive.
 - `removed`: the person is deleted from UMS. Delete **everything** you hold for that
   `person_id` at once (your F2 command), including files and backups as they roll over.
-- You see only people whose school had your app switched on, or whose login used your app.
+- Every row also has `class_id` (added Dec 27 2026), null except where a whole class without a school went. Then
+  there is a `removed` row for each pupil, with reason `class_unused_90_days` or `class_deleted`, and after them
+  one row with `change: "class_removed"`, the same reason and `class_id`, also when no pupils were left. On
+  `class_removed`, delete what you hold for the class. Its `person_id` is the class's teacher, who is **not**
+  removed: don't delete them. Ignore any `change` you don't know. `class_pupil_removed` is one pupil of such a class; `class_teacher_removed` is its
+  teacher's own account, so also delete what only the teacher had, such as tests never set.
+- A teacher without a school who closes their account (added Dec 28 2026) is `archived` with every one of their pupils,
+  reason `login_suspended`, and `POST /v1/context` answers `403 account_not_active` for them. The `removed` rows come
+  within 90 days. If they change their mind first, each gets a `restored` row, so delete nothing on `archived`.
+- You see only people whose school had your app switched on, whose login used your app, or, for a class
+  without a school, everyone in it while your app takes such classes. If a site admin unticks your app for them
+  later, you still get the rows for the pupils of every teacher who has used your app, so that nothing is left behind.
   Rows hold ids only. UMS keeps them for about 400 days, so don't stop polling for longer.

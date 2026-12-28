@@ -403,12 +403,14 @@ export const OLDER_PUPIL_FROM_YEAR = 9;
 export async function isOlderPupil(db, personId) {
   const r = (await db.query(
     `select a.self_signed_up_at is not null as self, a.home_parent_account_id is not null as home_child,
+            (select kind from "group" where id = p.group_id) = 'no_school' as no_school,
             greatest(
               (select max(m.year_group) from membership m where m.person_id = p.id and m.role = 'pupil' and m.status = 'active'),
               (select max(c.year_group) from class_member cm join class c on c.id = cm.class_id
                 where cm.person_id = p.id and cm.role = 'pupil' and cm.status = 'active' and c.status = 'active')) as year
        from person p join account a on a.id = p.account_id where p.id = $1`, [personId])).rows[0];
-  if (!r || r.home_child) return false;
+  // Nobody knows the age of a pupil in a class without a school: a young child (rule 25).
+  if (!r || r.home_child || r.no_school) return false;
   if (r.self) return true;
   return r.year != null && Number(r.year) >= OLDER_PUPIL_FROM_YEAR;
 }

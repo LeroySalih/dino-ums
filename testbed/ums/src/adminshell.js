@@ -4,7 +4,7 @@
 //   Site admin    Schools, Apps, People, Audit log, Retention, Installation,
 //                 What's new   (site admins only)
 //   My schools    each school the person is a school admin of
-//   Me            My account, Pupils waiting to join (staff)
+//   Me            My account, My classes (a teacher without a school), Pupils waiting to join (staff)
 //
 // The page that is open is marked aria-current="page". A page with parts of its
 // own (a school's sections) passes them as `sub`; they show under its menu item.
@@ -39,6 +39,9 @@ const navIcon = (name) => `<svg class="adm-ico" viewBox="0 0 24 24" width="18" h
  * a school admin of, and whether it is staff anywhere (for join requests).
  */
 export async function menuFor(db, account) {
+  const ownClasses = (await db.query(
+    `select 1 from person p join "group" g on g.id = p.group_id and g.kind = 'no_school' join membership m on m.person_id = p.id and m.role = 'teacher'
+      where p.account_id = $1 and p.status = 'active' limit 1`, [account.id])).rowCount > 0;
   const rows = (await db.query(
     `select s.id, s.name, bool_or(m.role = 'school_admin') as admin, bool_or(m.role in ('teacher','school_admin')) as staff
        from person p join membership m on m.person_id = p.id and m.status = 'active'
@@ -49,6 +52,7 @@ export async function menuFor(db, account) {
     login: account.email ?? account.username ?? "",
     adminOf: rows.filter((r) => r.admin).map((r) => ({ id: r.id, name: r.name })),
     staff: rows.some((r) => r.staff),
+    ownClasses,
   };
 }
 
@@ -65,6 +69,7 @@ export function activeItem(path) {
   const school = /^\/school\/([0-9a-f-]{36})/i.exec(p);
   if (school) return `school:${school[1].toLowerCase()}`;
   if (p.startsWith("/account/join-requests")) return "me:join";
+  if (p.startsWith("/account/classes")) return "me:classes";
   if (p.startsWith("/account")) return "me:account";
   return "";
 }
@@ -91,7 +96,7 @@ export function sideMenu(menu, { path, sub = null, subLabel = "Sections", subTit
   if (menu?.adminOf?.length) {
     groups.push(["My schools", menu.adminOf.map((s) => item(`school:${String(s.id).toLowerCase()}`, `/school/${s.id}`, "school", s.name))]);
   }
-  groups.push(["Me", [item("me:account", "/account", "account", "My account"), ...(menu?.staff ? [item("me:join", "/account/join-requests", "join", "Pupils waiting to join")] : [])]]);
+  groups.push(["Me", [item("me:account", "/account", "account", "My account"), ...(menu?.ownClasses ? [item("me:classes", "/account/classes", "people", "My classes")] : []), ...(menu?.staff ? [item("me:join", "/account/join-requests", "join", "Pupils waiting to join")] : [])]]);
   return `<nav class="adm-nav" aria-label="Main">${groups.map(([h, items]) => `<p class="adm-nav-h">${esc(h)}</p><ul class="adm-list">${items.join("")}</ul>`).join("")}</nav>`;
 }
 

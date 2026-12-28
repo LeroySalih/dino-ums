@@ -27,12 +27,12 @@ export async function newPupilCode(db, schoolId, given, family) {
 export async function audit(db, entry) {
   const f = await flagFor(db, { ...entry, outcome: entry.outcome ?? "ok" });
   await db.query(
-    `insert into audit_log (actor_account_id, actor_person_id, capacity, via_app, group_id, action, target_type, target_id, before, after, outcome, ip, flag, flag_reason, alerted_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, case when $15 and $13::text is not null then now() end)`,
+    `insert into audit_log (actor_account_id, actor_person_id, capacity, via_app, group_id, action, target_type, target_id, before, after, outcome, ip, flag, flag_reason, alerted_at, occurred_at, source_id)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, case when $15 and $13::text is not null then now() end, coalesce($16::timestamptz, now()), $17)`,
     [entry.actorAccount ?? null, entry.actorPerson ?? null, entry.capacity ?? null, entry.via ?? null, entry.groupId ?? null,
      entry.action, entry.targetType ?? null, entry.targetId ?? null,
      entry.before ? JSON.stringify(entry.before) : null, entry.after ? JSON.stringify(entry.after) : null, entry.outcome ?? "ok",
-     entry.ip ?? null, f?.flag ?? null, f?.reason ?? null, Boolean(entry.alerted)]);
+     entry.ip ?? null, f?.flag ?? null, f?.reason ?? null, Boolean(entry.alerted), entry.occurredAt ?? null, entry.sourceId ?? null]);
   return f;
 }
 

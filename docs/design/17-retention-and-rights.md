@@ -18,6 +18,7 @@ dashboard). Built in `testbed/ums`: migration `036_retention_and_changes.sql`,
 | Billing (Paddle events, ended subscriptions, trial claims) | 6 years | `billing` | deleted by date |
 | School agreements and accepted terms | 6 years after they end | `agreements` | shown here; kept and deleted by `src/records.js` (GDPR day 6, migration 032) |
 | Home data after a subscription lapses | 90 days, after a reminder | `home_data` | shown here; run by `src/homeaccounts.js` (GDPR day 7, `UMS_HOME_LAPSE_JOBS`) |
+| A class without a school nobody uses | 90 days after it was last used | `no_school_classes` | shown here; run by `src/noschool.js`, always on (22-teacher-without-a-school.md) |
 
 The jobs run with the retention sweep (every `UMS_RETENTION_SWEEP_HOURS`,
 6). **`UMS_RETENTION_JOBS=preview` is the default**: the jobs only count what
@@ -40,9 +41,11 @@ admin, school admin, connector, archive, retention, clean-up):
 | change | reason | when |
 |---|---|---|
 | `archived` | `left_school`, `suspended`, `school_archived` | an active membership ends, is suspended, or its school is archived |
-| `archived` | `login_suspended`, `login_deleted` | the login is switched off (every person of that login) |
+| `archived` | `login_suspended`, `login_deleted` | the login is switched off (every person of that login). Also a teacher without a school who closed their account, and their pupils, until it is deleted 90 days later |
 | `restored` | `reinstated`, `school_unarchived`, `login_active` | back again |
 | `removed` | `removed_by_admin`, `rights_request`, `left_school_90_days`, `inactive_2_years`, `school_data_deleted` | the person is deleted from UMS |
+| `removed` | `class_unused_90_days`, `class_deleted`, `class_pupil_removed`, `class_teacher_removed` | a class without a school, one pupil in it or its teacher is deleted. The first two also carry `class_id` |
+| `class_removed` | `class_unused_90_days`, `class_deleted` | the class `class_id` itself is deleted, one row after its pupils' rows, also when it had none. `person_id` is its teacher, who stays |
 
 Each row keeps ids only (person, group, school, role) and the apps that may
 hold a copy: those switched on at a school in the person's group, plus those

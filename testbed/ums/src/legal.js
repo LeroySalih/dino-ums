@@ -24,7 +24,7 @@ import { REGIONS, pupilNoticeVersions } from "./pupilnotice.js";
 export const DOCS = ["terms", "privacy"];
 const LEGAL_ROOT = new URL("../legal/", import.meta.url);
 /** Every file an installation needs in legal/<name>/. */
-export const LEGAL_FILES = [...DOCS, "school-agreement", "pupils-ks2", "pupils-ks3-5", "pupils-apps"];
+export const LEGAL_FILES = [...DOCS, "school-agreement", "pupils-ks2", "pupils-ks3-5", "pupils-no-school", "pupils-apps"];
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -40,12 +40,13 @@ export function parseFrontMatter(text) {
   return { meta, body: text.slice(m[0].length) };
 }
 
-const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+  .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
 
 /**
  * Markdown to HTML for the small subset the legal files use: ## and ###
  * headings, paragraphs, numbered lists (with "   - " bullets inside an item),
- * "- " lists, tables and **bold**. Everything is escaped first.
+ * "- " lists, tables, **bold** and [links](https://…). Everything is escaped first.
  */
 export function renderMarkdown(md) {
   const out = [];
