@@ -13,8 +13,9 @@
 //             your copy; keep their work only as long as the school asks.
 //   restored  back again: un-archive.
 //   removed   the person is deleted from UMS: delete everything you hold about them.
-//             class_id is set when they went with their whole class (src/noschool.js):
-//             delete what you hold for the class too.
+//             class_id is set when they went with their whole class (src/noschool.js).
+//   class_removed  the class class_id is deleted: delete what you hold for it. Its
+//             teacher (person_id) stays. Comes after its pupils' own removed rows.
 //
 // An app sees only rows for people whose school had the app switched on, or
 // whose login used the app.

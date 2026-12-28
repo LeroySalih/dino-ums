@@ -432,7 +432,8 @@ app.get("/v1/classes/:id/members", contextAuth, async (req, res) => {
   if (cls.group_id !== req.ctx.grp) throw fail(404, "not_found", "No such class");
   const capacity = capacityForClass(req.ctx.caps, cls) ?? await yearCapacity(pool, req.ctx.sub, cls);
   if (!capacity) throw fail(403, "forbidden", "Only the class's teachers, its year leader or a school admin can see its roster");
-  await touchClasses(pool, [cls.id]); // the teacher opened it (src/noschool.js)
+  // The teacher opened it (src/noschool.js), unless the app says it only needs the list.
+  if (req.query.use !== "false") await touchClasses(pool, [cls.id]);
   // As the person asking (row level security), then through the pupil data
   // access rules (src/access.js): off, shadow or on per school.
   const r = await asViewer(req.ctx.sub, async (db) => {

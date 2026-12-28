@@ -83,10 +83,13 @@ These pupils are left out of UMS's activity totals (`activityTotals`), and apps 
 - **90 days after the class was last used** it is deleted with its pupils, checked with the
   retention sweep and not subject to `UMS_RETENTION_JOBS`: teacher and pupils were told.
   Used means a pupil gets or renews a context token, or the teacher opens the class in an
-  app (its members) or in UMS. A teacher only signing in doesn't count.
+  app (its members) or in UMS. A teacher only signing in doesn't count, nor does an app reading
+  the members with `?use=false`, for a list of every class. The sweep really deletes: there is no
+  preview setting for it. With no such classes (the switch is off) it has nothing to do.
 - The teacher can delete a class, or one pupil (not the last one: that is the class).
 - When the teacher's account is deleted, their classes and pupils go first.
-- Every one writes a `removed` row to the apps' feed, also for pupils who never signed in
+- Every one writes a `removed` row to the apps' feed, also for pupils who never signed in, and a
+  deleted class writes one `class_removed` row, also with no pupils left
   ([17-retention-and-rights.md](17-retention-and-rights.md)).
 
 Deleted data leaves UMS's own backups within 14 days: the nightly run deletes a backup on day 14.
@@ -96,11 +99,15 @@ Deleted data leaves UMS's own backups within 14 days: the nightly run deletes a 
 The approved documents also ask for the legitimate interests assessment, a decision on
 DPIA risk 7, and the 90-day deletion working. Until then the switch stays off on live.
 
-## Our choices, for Leroy to confirm
+## Decided in design rule 25 (28 Dec 2026)
 
-- Keycloak locks a pupil's login for a while after 5 wrong PINs, as for every account.
+- A pupil's sign-in locks after 5 wrong PINs: a minute at first, longer if the wrong tries go
+  on. Only that pupil is locked, not the class. A new PIN from the teacher unlocks it at once.
 - Made-up names come from a fixed list; nobody can type one.
 - The teacher confirms their email address before they can make a class.
 - The PDF itself says to keep it safe.
+
+## Our choices, for Leroy to confirm
+
 - 40 pupils, 10 classes, PINs shown for an hour.
 - School staff need another email address for a class of their own.

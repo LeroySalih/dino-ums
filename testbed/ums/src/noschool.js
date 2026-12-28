@@ -17,7 +17,7 @@
 // A class nobody has used for 90 days is deleted with its pupils
 // (runUnusedClasses). The teacher can close the class code, so that no pupil signs
 // in, and can delete a pupil, a class or their own account at any time. Used means: a pupil gets or renews a context token, or the
-// teacher opens the class in an app (its members) or here.
+// teacher opens the class in an app (its members, without use=false) or here.
 import { randomBytes, createHash, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { config } from "./config.js";
@@ -401,10 +401,18 @@ async function deletePupils(db, personIds, { reason, classId = null }) {
   return accounts.map((a) => a.keycloak_sub);
 }
 
-/** Deletes a whole class with its pupils, in the caller's transaction. Returns the Keycloak ids to delete after it. */
+/**
+ * Deletes a whole class with its pupils, in the caller's transaction. Apps get a removed row for
+ * each pupil, then one class_removed row, also when the class has no pupils left (migration 046).
+ * Returns the Keycloak ids to delete after it.
+ */
 export async function deleteClass(db, classId, reason) {
   const pupils = (await db.query(`select person_id from class_member where class_id = $1 and role = 'pupil'`, [classId])).rows.map((r) => r.person_id);
   const subs = await deletePupils(db, pupils, { reason, classId });
+  await db.query(
+    `insert into account_change (person_id, group_id, class_id, change, reason, apps)
+     select p.id, p.group_id, cm.class_id, 'class_removed', $2, person_apps(p.group_id, p.account_id)
+       from class_member cm join person p on p.id = cm.person_id where cm.class_id = $1 and cm.role = 'teacher' limit 1`, [classId, reason]);
   await db.query(`delete from class_member where class_id = $1`, [classId]);
   await db.query(`delete from activity_event where class_id = $1`, [classId]);
   await db.query(`delete from class where id = $1`, [classId]);

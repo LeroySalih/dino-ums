@@ -251,7 +251,9 @@ Drop `email` and `username` on arrival. `pupil_code` (the school's own pupil id)
 
 In a class without a school a pupil's `given_name` is the made-up name ("Red Goose"), `username` is
 `k7mnp2.red-goose`, and `family_name`, `email` and `pupil_code` are null. Reading the roster counts as the class
-being used, so read it when the teacher opens the class, not on a timer.
+being used, which starts its 90 days again, so do a normal read when the teacher opens the class, not on a timer.
+To read the list for any other reason (every class at once, a report), add `?use=false`: the answer is the same
+and it doesn't count as use. `GET /v1/me/classes` never counts.
 
 **Pupil data access rules** (being switched on one school at a time). The response also has
 `"access_rules": "off" | "shadow" | "on"`. Once a school is `on`, each pupil row has only what the
@@ -405,9 +407,11 @@ A person's token is refused (`403 app_token_required`). Answer:
 - `restored`: un-archive.
 - `removed`: the person is deleted from UMS. Delete **everything** you hold for that
   `person_id` at once (your F2 command), including files and backups as they roll over.
-- Every row also has `class_id` (added Dec 27 2026), null except where a whole class without a school went:
-  `removed` with reason `class_unused_90_days` or `class_deleted`, one row for each pupil. Delete what you hold
-  for the class too. `class_pupil_removed` is one pupil of such a class; `class_teacher_removed` is its
+- Every row also has `class_id` (added Dec 27 2026), null except where a whole class without a school went. Then
+  there is a `removed` row for each pupil, with reason `class_unused_90_days` or `class_deleted`, and after them
+  one row with `change: "class_removed"`, the same reason and `class_id`, also when no pupils were left. On
+  `class_removed`, delete what you hold for the class. Its `person_id` is the class's teacher, who is **not**
+  removed: don't delete them. Ignore any `change` you don't know. `class_pupil_removed` is one pupil of such a class; `class_teacher_removed` is its
   teacher's own account, so also delete what only the teacher had, such as tests never set.
 - You see only people whose school had your app switched on, whose login used your app, or, for a class
   without a school, everyone in it while your app takes such classes.

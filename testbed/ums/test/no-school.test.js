@@ -164,6 +164,7 @@ test("the PDF: a blank space for each name, a slip per pupil, brackets kept safe
   assert.match(pdf, /^%PDF-1\.4/);
   assert.equal(pdf.match(/\/Type \/Page /g).length, 6);
   assert.match(pdf, /Pupil's name/);
+  assert.match(pdf, /Keep this paper safe/);
   assert.ok(pdf.includes("Set \\(2\\) \\\\ maths"));
   for (const r of rows) assert.equal(pdf.split(`(${r.pin})`).length - 1, 2, "on the list and on a slip");
   // Every object is where the table at the end says it is.
@@ -351,6 +352,16 @@ test("the teacher in an app: group, token, classes, members, settings; the app c
   assert.deepEqual([p.role, p.given_name, p.family_name ?? null, p.email ?? null, p.username], ["pupil", pupils[0].name, null, null, `${cls.code.toLowerCase()}.${nameKey(pupils[0].name)}`]);
   assert.ok(Date.now() - (await one(`select last_used_at from class where id = $1`, [cls.id])).last_used_at < 60_000);
 
+  // Reading them with use=false doesn't, nor does the list of classes. Anything else does.
+  const daysAgo = async () => Math.round((Date.now() - (await one(`select last_used_at from class where id = $1`, [cls.id])).last_used_at) / 86_400_000);
+  await pool.query(`update class set last_used_at = now() - interval '50 days' where id = $1`, [cls.id]);
+  const quiet = await api(`/v1/classes/${cls.id}/members?use=false`, c.token);
+  assert.deepEqual([quiet.status, quiet.body.members], [200, m.body.members]);
+  await api("/v1/me/classes", c.token);
+  assert.equal(await daysAgo(), 50);
+  await api(`/v1/classes/${cls.id}/members?use=true`, c.token);
+  assert.equal(await daysAgo(), 0);
+
   const settings = (await api("/v1/me/school-settings", c.token)).body;
   assert.deepEqual(settings.schools, []);
   assert.deepEqual(settings.no_school, { pupils: { leaderboards: false, rankings: false, sharing: false }, teacher_messages: false, data_use: { anonymised: false, identifiable: false } });
@@ -407,6 +418,39 @@ test("a class nobody used for 90 days goes with its pupils; a used one and the t
   assert.ok(changes.some((x) => x.person_id === pupils[0].person_id && x.change === "removed" && x.reason === "class_unused_90_days" && x.class_id === cls.id));
 });
 
+const classRows = async (id) => (await pool.query(`select person_id, change, reason, class_id, apps from account_change where class_id = $1 order by id`, [id])).rows;
+
+test("apps hear of every deleted class once, after its pupils, and the teacher isn't removed", async () => {
+  const { t, cls, pupils } = await classOf(2);
+  const teacher = (await one(`select id from person where account_id = $1`, [t.id])).id;
+  await ns.deleteOwnClass({ account: t, classId: cls.id });
+  const rows = await classRows(cls.id);
+  assert.deepEqual(rows.map((x) => x.change), ["removed", "removed", "class_removed"]);
+  assert.deepEqual(rows.slice(0, 2).map((x) => x.person_id).sort(), pupils.map((p) => p.person_id).sort());
+  assert.deepEqual(rows[2], { person_id: teacher, change: "class_removed", reason: "class_deleted", class_id: cls.id, apps: [APP] });
+  assert.ok(await one(`select 1 from person where id = $1`, [teacher]));
+});
+
+test("apps also hear of a deleted class with no pupils left", async () => {
+  const { t, cls, pupils } = await classOf(1);
+  const teacher = (await one(`select id from person where account_id = $1`, [t.id])).id;
+  // The teacher can't remove the last pupil, but a site admin can remove any person.
+  await tx((db) => removePerson(db, pupils[0].person_id, { adminAccountId: null, deleteLogin: async () => {} }));
+  assert.deepEqual(await classRows(cls.id), []);
+  await pool.query(`update class set last_used_at = now() - interval '91 days' where id = $1`, [cls.id]);
+  assert.deepEqual((await ns.runUnusedClasses()).deleted, [cls.id]);
+  assert.deepEqual(await classRows(cls.id), [{ person_id: teacher, change: "class_removed", reason: "class_unused_90_days", class_id: cls.id, apps: [APP] }]);
+});
+
+test("the 90-day job really deletes, whatever the retention jobs' preview setting says", async () => {
+  const { config } = await import("../src/config.js");
+  assert.equal(config.retention.jobs, "preview", "the default, which these tests run with");
+  const { cls } = await classOf(1);
+  await pool.query(`update class set last_used_at = now() - interval '91 days' where id = $1`, [cls.id]);
+  await ns.runUnusedClasses();
+  assert.equal(await one(`select 1 from class where id = $1`, [cls.id]), undefined);
+});
+
 test("a school's class never counts as unused, however old it is", async () => {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school','S','GB') returning id`)).id;
   const s = (await one(`insert into school (group_id, name, short_code, country_code) values ($1,'S',$2,'GB') returning id`, [g, `s${++n}${tag}`])).id;
@@ -426,7 +470,7 @@ test("removing the teacher takes their classes, pupils and logins with them, and
   // The class first, then the teacher, whom apps can tell from any other removal.
   const [last, ...rest] = (await feed([place.id, ...pupils.map((p) => p.person_id)])).reverse();
   assert.deepEqual(last, { person_id: place.id, change: "removed", reason: "class_teacher_removed", class_id: null, apps: [APP] });
-  assert.deepEqual(rest.map((x) => [x.reason, x.class_id]), [["class_deleted", cls.id], ["class_deleted", cls.id]]);
+  assert.deepEqual(rest.map((x) => [x.change, x.reason, x.class_id]), [["class_removed", "class_deleted", cls.id], ["removed", "class_deleted", cls.id], ["removed", "class_deleted", cls.id]]);
   assert.ok((await one(`select ended_at from class_agreement where account_id = $1`, [t.id])).ended_at);
 });
 
