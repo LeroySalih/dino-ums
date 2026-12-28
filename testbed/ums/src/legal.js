@@ -222,6 +222,7 @@ export const footer = () => `<footer class="dino-foot"><div class="dino-foot-inn
 <span class="lg-footlinks"><a href="/legal/terms">Terms and Conditions</a><a href="/legal/privacy">Privacy Statement</a><a href="/legal/pupils">For pupils</a><a href="/concern">Report a concern</a><a href="mailto:leroy@mr-salih.org">Contact</a></span></div></footer>`;
 
 function homePage(res) {
+  const on = installation(); // only the ways in that are switched on
   shell(res, { title: "Accounts", wide: true, body: `
 <section class="lg-home">
 <p class="kp-alert kp-alert-warning lg-pilot" role="note"><strong>This is a pilot site.</strong> This app is undergoing testing.</p>
@@ -231,8 +232,8 @@ function homePage(res) {
 <div class="lg-actions">
 <a class="kp-btn kp-primary lg-btn" href="/account">Sign in to my account</a>
 </div>
-<p class="lg-small"><strong>Teachers:</strong> there is no public sign-up. Your school invites you with an email to your school address. After that, sign in here to see your account and, for school admins, your school.</p>
-<p class="lg-small"><strong>Pupils:</strong> you can use most apps as a guest. We keep nothing about guests. Your teacher gives you a class code when your school uses accounts.</p>
+${on.school ? `<p class="lg-small"><strong>Teachers:</strong> there is no public sign-up. Your school invites you with an email to your school address. After that, sign in here to see your account and, for school admins, your school.</p>` : ""}
+${on.guest || on.teacher ? `<p class="lg-small"><strong>Pupils:</strong>${on.guest ? " you can use most apps as a guest. We keep nothing about guests." : ""}${on.teacher ? " Your teacher gives you a class code when your school uses accounts." : ""}</p>` : ""}
 </section>
 <section class="lg-cards" aria-label="Documents">
 <a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that schools and their staff accept when they join. Version ${esc(legal.terms.version)}.</span></a>

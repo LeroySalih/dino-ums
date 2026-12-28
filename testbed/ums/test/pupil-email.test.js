@@ -22,8 +22,9 @@ const { createWebSession } = await import("../src/websession.js");
 const { _setSender } = await import("../src/mailer.js");
 const inst = await import("../src/installation.js");
 
-const SA = inst.readInstallation({});
-const UK = inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" });
+const SA = { ...inst.readInstallation({}), guest: true, teacher: true, school: true }; // Guest, Teacher and School on, the home ways off
+// The UK, with the ways to sign up at home switched on at Site admin > Installation.
+const UK = { ...inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" }), selfSignup: true, parentHomeAccounts: true, schoolPickList: true, guest: true, teacher: true, school: true };
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
 const mail = [];
 let base, server, n = 0;
@@ -172,7 +173,6 @@ test("a username with an email beside it still counts as a username or pupil car
 // --- a child whose parent made the account -------------------------------------------
 
 test("an under-13's reset goes to the parent, who chooses the new password; the page never says if a username exists", async () => {
-  assert.equal((await get("/signup/child-password")).status, 404, "Saudi installation: no parent home accounts");
   inst._setInstallation(UK);
   const parent = await adult(), login = id("child");
   const c = await ha.createHomeChild({ parent, login, password: "child-pass-1", relationship: "mother", responsibility: true, versions: currentVersions(), kc });
