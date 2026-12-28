@@ -158,8 +158,9 @@ there:
 `/account` and `/school/<id>` need sign-in. "Sign in" goes through Keycloak
 with the sign-up client (`signup_session.kind = 'web'`, same
 `/signup/callback`, so no Keycloak change), then UMS sets an `ums_web`
-cookie (HttpOnly, SameSite=Lax; the database keeps only its hash) for 8
-hours (`UMS_WEB_SESSION_HOURS`). Forms carry a per-session csrf value.
+cookie (HttpOnly, SameSite=Lax; the database keeps only its hash). The session
+ends after 2 hours without use, and 8 hours after sign-in at most
+(`UMS_WEB_SESSION_HOURS`). Forms carry a per-session csrf value.
 Ending the agreement on the page asks for the school's name.
 
 **Sign out** (`/account/sign-out`) ends the UMS session **and the Keycloak

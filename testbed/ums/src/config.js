@@ -126,7 +126,9 @@ export const config = {
   // "preview" (default) only reports, "on" emails the parent and deletes, "off" stops it.
   homeLapseJobs: ["off", "preview", "on"].includes(env("UMS_HOME_LAPSE_JOBS", "preview")) ? env("UMS_HOME_LAPSE_JOBS", "preview") : "preview",
   // UMS's own signed-in pages (/account, /school/...).
-  web: { sessionHours: Number(env("UMS_WEB_SESSION_HOURS", 8)) },
+  // UMS's own signed-in pages: signed out after idleHours without use (Leroy, Dec 28 2026; the same
+  // in Keycloak, SignInTimeLimit.java), and sessionHours after sign-in however much they are used.
+  web: { idleHours: 2, sessionHours: Number(env("UMS_WEB_SESSION_HOURS", 8)) },
   // Keycloak client id -> UMS app code, for clients allowed to get context tokens.
   // UMS_APPS="clientId=appCode,clientId=appCode", e.g. "dino=dino".
   apps: Object.fromEntries(
