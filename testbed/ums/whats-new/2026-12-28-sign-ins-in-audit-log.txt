@@ -1,0 +1,1 @@
+The audit log now also keeps app sign-ins, wrong passwords, locked accounts and changes made straight in Keycloak, for 6 years. The last kind, and a locked staff account, send an alert.

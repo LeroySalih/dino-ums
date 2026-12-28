@@ -260,9 +260,9 @@ export async function sendTest({ sendMail = send, webhook = postWebhook, ntfy = 
 
 // --- heartbeat -------------------------------------------------------------------------
 
-/** The newest audit row's time and how quiet the log has been. */
+/** The newest audit row's time and how quiet the log has been. Rows copied from Keycloak don't count: they carry their own, older time. */
 export async function heartbeatStatus(db) {
-  const last = (await db.query(`select occurred_at from audit_log order by id desc limit 1`)).rows[0]?.occurred_at ?? null;
+  const last = (await db.query(`select occurred_at from audit_log where source_id is null order by id desc limit 1`)).rows[0]?.occurred_at ?? null;
   const quiet = last ? (Date.now() - new Date(last).getTime()) / 3600_000 : null;
   return { last_event_at: last, quiet_hours: quiet === null ? null : Math.round(quiet * 10) / 10,
     ok: quiet !== null && quiet < LIMITS.silentHours };

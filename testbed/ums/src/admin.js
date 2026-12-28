@@ -1248,6 +1248,7 @@ admin.get("/audit", route("admin.read.audit", async (db, req) => {
         and ($5::timestamptz is null or l.occurred_at >= $5) and ($6::text is null or l.outcome = $6)
         and ($7::boolean or l.flag is not null or l.action not like 'admin.read.%')
         and (l.action <> 'system.heartbeat' or l.flag is not null)
+        and ($7::boolean or l.source_id is null or l.flag is not null or $2 like 'keycloak.%')
         and ($10::text is null or ($10 = 'any' and l.flag is not null) or l.flag = $10)
       order by l.id desc limit $8 offset $9`,
     [uuid(q.group_id, "group_id"), q.action || null, uuid(q.actor_account_id, "actor_account_id"), uuid(q.target_id, "target_id"),
