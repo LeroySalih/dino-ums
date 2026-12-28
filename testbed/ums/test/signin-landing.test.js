@@ -46,3 +46,10 @@ test("everyone else is unchanged", () => {
   assert.equal(landingAfterSignIn(`/school/${SCHOOL}`), `/school/${SCHOOL}`);
   assert.equal(landingAfterSignIn("//evil.example/x"), "/account");
 });
+
+test("someone who must agree to new Terms does that first, then lands where they were going", () => {
+  assert.equal(landingAfterSignIn("/account", { termsDue: true }), "/account/terms?next=%2Faccount");
+  assert.equal(landingAfterSignIn("/account/children/new", { termsDue: true }), "/account/terms?next=%2Faccount%2Fchildren%2Fnew");
+  assert.equal(landingAfterSignIn(null, { termsDue: true, isPlatformAdmin: true }), "/account/terms?next=%2Fadmin");
+  for (const p of ["/account/terms?app=x", "/account/close"]) assert.equal(landingAfterSignIn(p, { termsDue: true }), p);
+});

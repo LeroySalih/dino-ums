@@ -45,7 +45,14 @@ Since Dec 5 (PR 24, schools only) there is no public teacher sign-up, so:
   non-pupil membership and have not accepted the current versions. The app
   shows the documents and posts `POST /v1/me/legal/accept` with the versions
   (`context = app_prompt`). Apps are not changed yet (no DINO changes).
-- **Pupils** do not accept the terms; the school does, for them. The class
+- **Parents, and pupils who signed up alone** (Leroy, Dec 27 2026) tick the box when they sign up. When
+  either document has a new version, their next sign-in to UMS goes to `/account/terms` first
+  (`homeTermsDue`; `context = new_version`), and My account waits for it. The older acceptance stays on
+  record. They can also download their data, close the account or sign out there. A child a parent set up is never asked:
+  the parent agreed for them. `GET /v1/me` shows `needs_acceptance` for them too, because someone who
+  signs in straight to an app doesn't pass through UMS's pages: the app shows it, or sends them to
+  `/account/terms?app=<code>&return_to=<url>`.
+- **School pupils** do not accept the terms; the school does, for them. The class
   join page links to the Privacy Statement.
 - **Schools** also sign a separate data agreement (school = controller,
   mr-salih.org = processor). Not written yet.

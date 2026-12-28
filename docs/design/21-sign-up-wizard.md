@@ -88,9 +88,27 @@ time it starts (`closeHomeAccountPages`, tried again every 10 minutes until all 
    apps see `removed` with the reason `parent_ended_permission`. This job is
    always on; `UMS_HOME_LAPSE_JOBS` is only about lapsed plans.
 
+## Closing your own account (Dec 27 2026)
+
+`/account/close` (`src/closeaccount.js`), linked from My account: for a parent, and for a pupil who
+signed up alone. A page that says what happens, then one button.
+
+1. The account is suspended (`account.closed_at`, `delete_after`, migration 048), they are signed out
+   everywhere and their Keycloak login is disabled. If Keycloak can't be reached nothing is closed.
+2. A parent's home children close with it, as if the parent had ended their permission. A link to a child at a
+   school ends; the child's school account stays.
+3. Any paid plan is cancelled, and one email says when the data goes.
+4. 90 days later the account, its home group and its Keycloak login are deleted (always on). Apps see `archived` at once and `removed` with
+   the reason `account_closed` later. Until then the username and email address can't be used again.
+
+Anyone with a place in a school, a site admin, and a child a parent set up can't use the page; it says who to ask. If a
+site admin switches a closed login back on, it is no longer due to be deleted. Children's accounts that closed with a parent's stay closed.
+
+A child does not take over an account at 13 (Leroy, Dec 27 2026): the parent's stays the parent's, and
+a pupil signing up alone gets a new one.
+
 ## Still open
 
-- A child who turns 13 taking over their own account (rule 10).
 - A school switch for asking a pupil's email when they join with a class link.
 - Signing the person in at the end without the password, which needs a change in
   Keycloak.

@@ -31,6 +31,7 @@ import { sweepExports } from "./exports.js";
 import { startRetentionJobs } from "./retentionjobs.js";
 import { changesRoutes } from "./changes.js";
 import { HOME_PRIVACY, OLDER_PUPIL_FROM_YEAR, isOlderPupil, startHomeLapseSweep } from "./homeaccounts.js";
+import { startClosedAccountSweep } from "./closeaccount.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { cutOffByArchive } from "./archive.js";
 import { appForClient, checkAppsConfig } from "./apps.js";
@@ -642,6 +643,7 @@ setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup]
 startRetentionSweep({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startRetentionJobs({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startHomeLapseSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
+startClosedAccountSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 setInterval(() => sweepWizards(pool).catch((e) => console.error("[wizard] sweep:", e.message)), 600_000).unref();
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", e.message)), 3600_000).unref();
