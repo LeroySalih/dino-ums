@@ -1,0 +1,1 @@
+The UK server can now delete its log lines, which can include IP addresses, after 30 days. It needs switching on once: run deploy/uk/limit-logs.sh on the server.
