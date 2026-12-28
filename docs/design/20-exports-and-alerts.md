@@ -105,8 +105,11 @@ audit log, or copied into it before they expire. Keycloak deletes them after 30 
   `052_keycloak_console_events.sql`). All but signing out are high alerts: UMS-1 says so for admin
   sign-ins and changes, and it does the job of UMS-6's email to the administrator on sign-in errors
   and credential changes. So Leroy's own console sign-ins, and scripts that sign in with a console
-  admin's password, alert too. UMS reads these events at `/realms/mrsalih/console-events/`
-  (`ConsoleEventsResource.java`), which answers only to UMS's own service account.
+  admin's password, alert too. UMS reads these events at `/realms/mrsalih/saved-events/console/`
+  (`SavedEventsResource.java`), which answers only to UMS's own service account.
+- **Nothing is deleted before it is copied.** A server from before 28 Dec 2026 kept its events for
+  ever. Keycloak's own clean-up runs 15 minutes after it starts, whether or not UMS could copy, so
+  the 30 days are only set once UMS has copied everything and says so (`SavedEventsResource.java`).
 - Copied rows don't count for the heartbeat, and are listed in site admin only when flagged or when
   the filter asks for `keycloak.`.
 

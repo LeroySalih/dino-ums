@@ -10,7 +10,7 @@ import org.keycloak.events.Event;
 import org.keycloak.events.EventType;
 import org.keycloak.representations.AccessToken;
 
-class ConsoleEventsResourceTest {
+class SavedEventsResourceTest {
     private static AccessToken token(String client, String role) {
         AccessToken t = new AccessToken();
         t.issuedFor(client);
@@ -19,11 +19,11 @@ class ConsoleEventsResourceTest {
     }
 
     @Test
-    void onlyUmsItselfWithTheRoleMayRead() {
-        assertTrue(ConsoleEventsResource.mayRead(token("ums-backend", "view-events")));
-        assertFalse(ConsoleEventsResource.mayRead(token("ums-backend", "manage-users")));
-        assertFalse(ConsoleEventsResource.mayRead(token("reading-ranger", "view-events")));
-        assertFalse(ConsoleEventsResource.mayRead(new AccessToken()));
+    void onlyUmsItselfWithTheRoleMayAsk() {
+        assertTrue(SavedEventsResource.isUms(token("ums-backend", "view-events")));
+        assertFalse(SavedEventsResource.isUms(token("ums-backend", "manage-users")));
+        assertFalse(SavedEventsResource.isUms(token("reading-ranger", "view-events")));
+        assertFalse(SavedEventsResource.isUms(new AccessToken()));
     }
 
     @Test
@@ -33,7 +33,7 @@ class ConsoleEventsResourceTest {
         e.setType(EventType.LOGIN_ERROR);
         e.setError("user_not_found");
         e.setDetails(Map.of("username", "made.up"));
-        Map<String, Object> v = ConsoleEventsResource.view(e);
+        Map<String, Object> v = SavedEventsResource.view(e);
         assertEquals("LOGIN_ERROR", v.get("type"));
         assertFalse(v.toString().contains("made.up"));
     }

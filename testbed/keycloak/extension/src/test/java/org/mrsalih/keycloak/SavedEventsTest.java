@@ -15,7 +15,7 @@ import org.keycloak.models.RealmModel;
 class SavedEventsTest {
     @Test
     @SuppressWarnings("unchecked")
-    void anOlderRealmSavesEverythingNeededForThirtyDays() {
+    void anOlderRealmSavesEverythingAndDeletesNothingUntilItIsCopied() {
         Map<String, Object> v = new HashMap<>(Map.of("EventsEnabled", true, "EventsExpiration", 0L, "EnabledEventTypes", Set.of("LOGIN"),
             "AdminEventsEnabled", false, "AdminEventsDetailsEnabled", true));
         RealmModel realm = (RealmModel) Proxy.newProxyInstance(RealmModel.class.getClassLoader(), new Class<?>[] { RealmModel.class }, (p, m, args) -> {
@@ -29,12 +29,19 @@ class SavedEventsTest {
             }
         });
         assertTrue(SavedEvents.apply(realm, SavedEvents.TYPES));
-        assertEquals(30L * 24 * 60 * 60, v.get("EventsExpiration"));
-        assertEquals("2592000", v.get("adminEventsExpiration"));
+        assertEquals(0L, v.get("EventsExpiration"), "older events may not be copied yet");
+        assertEquals(null, v.get("adminEventsExpiration"));
         assertEquals(true, v.get("AdminEventsEnabled"));
         assertEquals(false, v.get("AdminEventsDetailsEnabled"), "admin events don't hold names or emails");
         assertTrue(((Set<String>) v.get("EnabledEventTypes")).contains("USER_DISABLED_BY_TEMPORARY_LOCKOUT"));
         assertFalse(SavedEvents.apply(realm, SavedEvents.TYPES), "nothing left to change");
+
+        assertFalse(SavedEvents.expires(realm));
+        assertTrue(SavedEvents.expire(realm), "UMS has copied them");
+        assertEquals(30L * 24 * 60 * 60, v.get("EventsExpiration"));
+        assertEquals("2592000", v.get("adminEventsExpiration"));
+        assertTrue(SavedEvents.expires(realm));
+        assertFalse(SavedEvents.expire(realm), "saying it again changes nothing");
     }
 
     @Test

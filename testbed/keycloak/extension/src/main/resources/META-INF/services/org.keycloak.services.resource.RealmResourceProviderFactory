@@ -1,2 +1,2 @@
 org.mrsalih.keycloak.PupilPinAdminResourceProviderFactory
-org.mrsalih.keycloak.ConsoleEventsResourceProviderFactory
+org.mrsalih.keycloak.SavedEventsResourceProviderFactory

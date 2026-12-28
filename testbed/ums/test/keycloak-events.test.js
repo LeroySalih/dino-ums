@@ -8,7 +8,7 @@ if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Er
 
 const { pool, tx } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
-const { copyEvents, flagStuckCopy } = await import("../src/keycloakevents.js");
+const { copyEvents, copyRun, flagStuckCopy } = await import("../src/keycloakevents.js");
 const { heartbeatStatus, beat } = await import("../src/alerts.js");
 
 const SELF = randomUUID();
@@ -54,6 +54,24 @@ test("more events than one page, many in the same millisecond, all arrive", asyn
   assert.equal((await copyEvents({ tx, kc: keycloak(all) })).user, 650);
   const late = ev("LOGOUT", { time: time + 640 });
   assert.equal((await copyEvents({ tx, kc: keycloak([...all, late]) })).user, 1, "one saved late is still found");
+});
+
+test("Keycloak may start deleting old events only after every one is copied", async () => {
+  await reset();
+  const old = Array.from({ length: 250 }, (_, i) => ev("LOGIN", { time: Date.now() - 40 * 86400_000 + i }));
+  let told = 0, inLog;
+  const kc = { ...keycloak(old), eventsCopied: async () => {
+    told++;
+    inLog = (await pool.query(`select count(*)::int as n from audit_log where source_id = any($1)`, [old.map((e) => `keycloak:${e.id}`)])).rows[0].n;
+  } };
+  const page2Fails = { ...kc, savedEvents: async (kind, q) => { if (q.from > old[0].time) throw new Error("500"); return kc.savedEvents(kind, q); } };
+  await assert.rejects(copyRun({ tx, kc: page2Fails }));
+  assert.equal(told, 0, "half a copy doesn't count");
+  assert.equal(await copyRun({ tx, kc }), true);
+  assert.deepEqual([told, inLog], [1, 250]);
+  await copyRun({ tx, kc, confirmed: true });
+  assert.equal(told, 1, "said once");
+  await assert.rejects(copyRun({ tx, kc: { ...kc, eventsCopied: async () => { throw new Error("404"); } } }), "not told, so the next run tries again");
 });
 
 test("a locked account is a warning sign; high for a site admin", async () => {

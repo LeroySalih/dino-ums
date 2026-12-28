@@ -9,7 +9,8 @@
 // ADMIN_CHANGE; UMS-6 wants the administrator told of sign-in errors and credential changes).
 //
 // Runs every minute, from the newest event already copied. A copy that keeps failing for 24 hours
-// is a high alert, because events not copied within 30 days are lost.
+// is a high alert, because events not copied within 30 days are lost. A server that kept its events
+// for ever starts deleting them only after the first full copy (eventsCopied).
 import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
 
@@ -118,10 +119,17 @@ export async function flagStuckCopy({ tx }) {
   });
 }
 
+/** One run: copy everything, then, once, tell Keycloak so. Returns whether Keycloak has been told. */
+export async function copyRun({ tx, kc = keycloak, confirmed = false }) {
+  await copyEvents({ tx, kc });
+  if (!confirmed) await kc.eventsCopied();
+  return true;
+}
+
 export function startEventCopy({ tx }) {
-  let told = "";
+  let told = "", confirmed = false;
   const run = async () => {
-    try { await copyEvents({ tx }); told = ""; } catch (e) {
+    try { confirmed = await copyRun({ tx, confirmed }); told = ""; } catch (e) {
       if (told !== e.message) console.error("[keycloak-events] copy failed:", e.message);
       told = e.message;
       await flagStuckCopy({ tx }).catch((x) => console.error("[keycloak-events]", x.message));
