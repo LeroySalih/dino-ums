@@ -80,6 +80,8 @@ Read `GET /v1/me/school-settings` ([04-api.md](04-api.md)).
 
 Pupils may use apps **signed out**, but school computers are shared.
 
+- DO let guests in only while `flows.guest` in `GET /v1/installation` is true. The site admin
+  switches it, and UMS can't stop your app by itself. Ask again at least every few minutes.
 - DO let a guest open a file to start, and download a file to save. Say: "Nothing is saved on
   this computer. Download your work before you close the page." Warn before leaving with
   unsaved work.

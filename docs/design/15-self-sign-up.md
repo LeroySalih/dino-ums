@@ -5,10 +5,8 @@ GDPR day 7 (Leroy, Dec 20 2026). GDPR design rules 10 and 18. Code:
 `test/self-signup.test.js`.
 
 **Only where the installation switches it on** ([13-installations.md](13-installations.md)).
-The Saudi installation (the default, `UMS_INSTALLATION=sa`) has both switches
-off and stays schools only, exactly as before: `/signup/pupil` and
-`/account/school` answer 404, the sign-up start page doesn't mention them, and
-no app takes home accounts. The UK preset has both on.
+Both switches are off until a site admin switches them on. While they are off: `/signup/pupil` and
+`/account/school` answer 404 and the sign-up start page doesn't mention them.
 
 ## Self sign-up (rule 10)
 
@@ -17,7 +15,7 @@ Since Dec 27 2026 these are steps of the sign-up wizard; the screens and routes 
 
 1. **Age** (`/signup/pupil`). The pupil types their age. The page is neutral:
    nothing is filled in and it doesn't say what age is needed. They are old
-   enough from `UMS_SELF_SIGNUP_MIN_AGE` (13 to 18, default 13). **The answer
+   enough from the installation's youngest age (13 to 18, default 13). **The answer
    is not kept** anywhere (rule 2: UMS holds no ages or dates of birth).
 2. **Under the age**: "You need a parent or carer for this", with the way to a
    parent's own account where the installation has those on. The browser gets a
@@ -42,14 +40,13 @@ decides another (the GDPR doc says "method still to be decided").
 
 Apps take self-signed-up pupils only when the site admin ticks **"Takes pupils
 who signed up on their own"** on `/admin/apps` (column `app.self_signup`; the
-connector and `PUT /v1/admin/apps/:code` take `self_signup` too, refused with
-`409 self_signup_off` on an installation with it off). Each app decides whether
+connector and `PUT /v1/admin/apps/:code` take `self_signup` too). Each app decides whether
 that is free or paid; anything paid is bought by an adult (rule 7, day 6).
 
 `POST /v1/context` for a home account: one cap `{ "r": "home_pupil" }`,
 `data: "home"`, no school agreement needed. Refused with
-`403 app_not_for_self_signup` for an app that isn't ticked, and
-`403 self_signup_off` if the installation later switches self sign-up off.
+`403 app_not_for_self_signup` for an app that isn't ticked. Switching Pupil off
+later stops new accounts, not these.
 `GET /v1/me/groups` lists the home group (`kind: "home"`, no schools),
 `GET /v1/me/apps` the ticked apps they use. Apps keep their settings private by
 default (rule 4).
@@ -64,7 +61,7 @@ default (rule 4).
 
 ## School pick-list (rule 18)
 
-Only for self-signed-up pupils, only with `UMS_SCHOOL_PICK_LIST` on.
+Only for self-signed-up pupils, only with the school pick-list on.
 
 - The list is `school_directory`: schools of the installation's country from a
   public list, loaded with `scripts/load-school-directory.js` (our CSV columns
