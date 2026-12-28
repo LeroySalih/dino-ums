@@ -20,6 +20,7 @@
   "accessTokenLifespan": 300,
   "ssoSessionIdleTimeout": 7200,
   "eventsEnabled": true,
+  "eventsExpiration": 2592000,
   "eventsListeners": [
     "jboss-logging"
   ],
