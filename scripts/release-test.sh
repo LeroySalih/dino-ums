@@ -167,8 +167,8 @@ expect "http://keycloak:8080${login#https://auth.release-test.invalid}" 200 '<h1
 out="$(http http://127.0.0.1:4000/account/confirm?next=/account)"; confirm="$(head -1 <<<"$out" | cut -d' ' -f2)"
 [[ "$confirm" == *client_id=ums-export* ]] || fail "/account/confirm does not use the ums-export client (location: $confirm)"
 expect "http://keycloak:8080${confirm#https://auth.release-test.invalid}" 200 'kc-form-login'
-# The heartbeat: UMS writes an audit row as it starts, and /health shows it.
-expect http://127.0.0.1:4000/health 200 '"audit":{"last_event_at":"'
+# The heartbeat: UMS writes one as it starts, and /health shows it.
+expect http://127.0.0.1:4000/health 200 '"last_heartbeat_at":"'
 expect http://ums-mcp:4100/health 200 '"ok":true'
 expect http://ums-mcp:4100/mcp 401
 

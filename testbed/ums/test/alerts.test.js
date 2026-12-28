@@ -35,18 +35,40 @@ test("bulk exports are flagged; high when an account is under 7 days old", async
   assert.equal(await audit(pool, { actorAccount: await account({ days: 1 }), groupId: g, action: "export.request", outcome: "refused" }), null);
 });
 
-test("unusual volume: a 4th export in 24 hours by one account, a 6th in one school", async () => {
-  const me = await account(), g = await group();
-  for (let i = 0; i < 3; i++) assert.equal((await audit(pool, { actorAccount: me, groupId: g, action: "export.request" })).flag, "warn");
-  assert.equal((await audit(pool, { actorAccount: me, groupId: g, action: "export.download" })).flag, "warn", "downloads are counted apart from requests");
-  assert.deepEqual(await audit(pool, { actorAccount: me, groupId: g, action: "export.request" }),
-    { flag: "high", reason: "bulk export asked for: 4 bulk exports by one account in 24 hours" });
-  await pool.query(`update audit_log set occurred_at = now() - interval '25 hours' where actor_account_id = $1`, [me]);
-  assert.equal((await audit(pool, { actorAccount: me, groupId: await group(), action: "export.request" })).flag, "warn", "older ones don't count");
+test("a second bulk export from one school in 24 hours is high, whoever asks (design rules 14 and 15)", async () => {
+  const g = await group(), [a, b] = [randomUUID(), randomUUID()];
+  const ex = async (school_id, action = "export.request", who = null) => audit(pool, { actorAccount: who ?? await account(), groupId: g, action, after: { school_id } });
+  assert.equal((await ex(a)).flag, "warn", "the first");
+  assert.equal((await ex(a, "export.download")).flag, "warn", "downloading that one is not a second export");
+  assert.deepEqual(await ex(a, "export.school_request"), { flag: "high", reason: "bulk export asked for: 2 bulk exports from one school in 24 hours" });
+  assert.deepEqual(await ex(a, "export.download"), { flag: "high", reason: "bulk export downloaded: 2 bulk exports from one school in 24 hours" });
+  assert.equal((await ex(b)).flag, "warn", "another school in the same group has its own count");
+  await pool.query(`update audit_log set occurred_at = now() - interval '25 hours' where group_id = $1`, [g]);
+  assert.equal((await ex(a)).flag, "warn", "older ones don't count");
 
+  // Rows from before the school was kept count for the whole group.
   const g2 = await group();
-  for (let i = 0; i < 5; i++) assert.equal((await audit(pool, { actorAccount: await account(), groupId: g2, action: "export.download" })).flag, "warn");
-  assert.match((await audit(pool, { actorAccount: await account(), groupId: g2, action: "export.download" })).reason, /6 bulk exports in one school in 24 hours/);
+  await audit(pool, { actorAccount: await account(), groupId: g2, action: "export.request" });
+  assert.equal((await audit(pool, { actorAccount: await account(), groupId: g2, action: "export.request", after: { school_id: a } })).flag, "high");
+});
+
+test("two exports from one school at the same moment: the second is still high", async () => {
+  const g = await group(), school_id = randomUUID(), [one_, two] = [await account(), await account()];
+  let second;
+  const first = await tx(async (db) => {
+    const f = await audit(db, { actorAccount: one_, groupId: g, action: "export.request", after: { school_id } });
+    second = tx((db2) => audit(db2, { actorAccount: two, groupId: g, action: "export.request", after: { school_id } }));
+    await new Promise((r) => setTimeout(r, 200)); // the second has started before the first is saved
+    return f;
+  });
+  assert.deepEqual([first.flag, (await second).flag], ["warn", "high"]);
+});
+
+test("a 4th export in 24 hours by one account is high, even from different schools", async () => {
+  const me = await account();
+  for (let i = 0; i < 3; i++) assert.equal((await audit(pool, { actorAccount: me, groupId: await group(), action: "export.request" })).flag, "warn");
+  assert.deepEqual(await audit(pool, { actorAccount: me, groupId: await group(), action: "export.request" }),
+    { flag: "high", reason: "bulk export asked for: 4 bulk exports by one account in 24 hours" });
 });
 
 test("people read across several schools in an hour; refused site admin; mass changes; deletions; rules off", async () => {
@@ -87,7 +109,7 @@ test("high flags are sent at once, by email and webhook, ids only, and only once
   const g = await group();
   const me = await account({ days: 1 });
   await audit(pool, { actorAccount: me, groupId: g, action: "export.download", targetType: "data_export", targetId: randomUUID() });
-  await audit(pool, { actorAccount: await account(), groupId: g, action: "export.request" }); // warn: not sent
+  await audit(pool, { actorAccount: await account(), groupId: await group(), action: "export.request" }); // warn: not sent
 
   const mails = [], posts = [];
   const sent = await al.sendAlerts(pool, { to: "alerts@example.test", url: "https://hooks.example.test/ums",
@@ -157,10 +179,10 @@ test("high flags and the heartbeat gap reach ntfy with the token, ids only, and 
   assert.doesNotMatch(JSON.stringify(got[0]), /@/, "no addresses");
   assert.ok((await last("export.download")).alerted_at);
 
-  // The row beat() writes after a silent day (its own test is below).
-  await audit(pool, { action: "system.heartbeat", flag: "high", flagReason: "audit log was silent for 30 hours" });
+  // The row beat() writes after a gap (its own test is below).
+  await audit(pool, { action: "system.heartbeat", flag: "high", flagReason: "no heartbeat for 45 minutes" });
   await al.sendAlerts(pool, { ...NONE, ntfyOn: true, ntfy });
-  assert.match(got[1].title, /audit log was silent for 30 hours/);
+  assert.match(got[1].title, /no heartbeat for 45 minutes/);
 
   for (let i = 0; i < 20; i++) await audit(pool, { actorAccount: me, groupId: g, action: "export.download", targetType: "data_export", targetId: randomUUID() });
   assert.equal(await al.sendAlerts(pool, { ...NONE, ntfyOn: true, ntfy }), 20);
@@ -210,29 +232,72 @@ test("the test alert tries every channel that is set up and says which worked", 
   assert.match((await al.sendTest({ ...none, ntfySettings: { ...settings, token: "" } }))[0].error, /UMS_NTFY_TOKEN not set/);
 });
 
-test("heartbeat: hourly rows, /health-style status, and a gap of 24 hours is a high alert", async () => {
-  const ok = await al.beat(pool);
-  assert.equal(ok.silent, false);
+test("heartbeat: /health-style status, and 30 minutes without one is a high alert (design rule 15)", async () => {
+  assert.equal(al.LIMITS.heartbeatMinutes, 15);
+  await al.beat(pool);
+  assert.equal((await al.beat(pool)).silent, false);
   const st = await al.heartbeatStatus(pool);
   assert.equal(st.ok, true);
-  assert.ok(st.quiet_hours < 0.1);
+  assert.ok(st.heartbeat_minutes < 1);
   assert.equal((await last("system.heartbeat")).flag, null);
 
-  // Pretend the log stopped 30 hours ago (in a transaction that is rolled back).
+  // Pretend the last heartbeat was some minutes ago (in a transaction that is rolled back).
   const c = await pool.connect();
-  try {
+  const ago = async (minutes) => {
+    await c.query("rollback");
     await c.query("begin");
-    await c.query(`update audit_log set occurred_at = occurred_at - interval '30 hours'`);
-    assert.equal((await al.heartbeatStatus(c)).ok, false);
-    const r = await al.beat(c);
-    assert.equal(r.silent, true);
+    await c.query(`update audit_log set occurred_at = now() - make_interval(mins => $1) where action = 'system.heartbeat'`, [minutes]);
+  };
+  try {
+    await ago(29);
+    assert.equal((await al.heartbeatStatus(c)).ok, true);
+    assert.equal((await al.beat(c)).silent, false, "one missed is not an alert");
+    await ago(31);
+    await c.query(`insert into audit_log (action, outcome) values ('class.create','ok')`);
+    const late = await al.heartbeatStatus(c);
+    assert.deepEqual([late.ok, late.quiet_hours], [false, 0], "other rows don't stand in for the heartbeat");
+    assert.equal((await al.beat(c)).silent, true);
     const row = (await c.query(`select flag, flag_reason from audit_log where action = 'system.heartbeat' order by id desc limit 1`)).rows[0];
-    assert.equal(row.flag, "high");
-    assert.match(row.flag_reason, /audit log was silent for 30 hours/);
+    assert.deepEqual(row, { flag: "high", flag_reason: "no heartbeat for 31 minutes" });
+    assert.equal((await al.heartbeatStatus(c)).ok, true, "well again");
   } finally {
     await c.query("rollback");
     c.release();
   }
+});
+
+test("a running UMS that can't write its log for 30 minutes alerts straight away, once, then again after it recovered", async () => {
+  let clock = 0, down = true;
+  const db = { query: (...a) => (down ? Promise.reject(new Error("database down")) : pool.query(...a)) };
+  const sent = [], mails = [];
+  let ntfyWorks = false;
+  const beatOnce = al.heart(db, { now: () => clock, ...NONE, ntfyOn: true,
+    ntfy: async (m) => { if (!ntfyWorks) throw new Error("ntfy down"); sent.push(m); return true; } });
+  const at = (minutes) => { clock = minutes * 60_000; return beatOnce(); };
+  assert.equal(await at(15), 60_000, "tried again a minute later");
+  await at(29);
+  assert.equal(sent.length, 0);
+  await at(30);
+  ntfyWorks = true;
+  await at(31);
+  await at(32);
+  assert.equal(sent.length, 1, "kept until a channel takes it, then not repeated");
+  assert.equal(sent[0].title, "UMS alert: no heartbeat for 31 minutes");
+  assert.equal(sent[0].priority, 4);
+  down = false;
+  assert.equal(await at(33), 15 * 60_000);
+  down = true;
+  await at(48);
+  assert.equal(sent.length, 1);
+  await at(63);
+  assert.equal(sent.length, 2);
+
+  // A database that never answers counts as failing too.
+  clock = 0;
+  const stuck = al.heart({ query: () => new Promise(() => {}) }, { now: () => clock, timeoutMs: 20, ...NONE, to: "alerts@example.test", sendMail: async (m) => { mails.push(m); return true; } });
+  clock = 30 * 60_000;
+  assert.equal(await stuck(), 60_000);
+  assert.match(mails[0].subject, /no heartbeat for 30 minutes/);
 });
 
 // --- the sign-in that opens an export link -------------------------------------------------

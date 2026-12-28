@@ -1,0 +1,1 @@
+A second bulk export from a school within 24 hours now sends an alert at once. UMS also checks in every 15 minutes, and 30 minutes without a check-in sends an alert.

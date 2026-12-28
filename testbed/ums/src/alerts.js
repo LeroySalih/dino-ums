@@ -11,8 +11,9 @@
 // only, like the rest of the audit log.
 //
 // What is flagged:
-//   - bulk exports (warn), and high when unusual: a fourth in 24 hours by one
-//     account or a sixth in the school group, or by an account under 7 days old
+//   - bulk exports (warn), and high when unusual: a second from one school in
+//     24 hours, whoever asks (rules 14 and 15), a fourth by one account across
+//     schools, or any by an account under 7 days old
 //   - reads of people across several schools by one account in an hour
 //   - refused site admin sign-ins, and UMS sign-ins from a new address
 //   - mass changes (25+ people or rows in one action; 200+ is high), one person
@@ -21,26 +22,29 @@
 //     deletion sweeps, pupil data rules switched off, and any canary.* row
 //     (bait records and keys, GDPR day 2)
 //   - who can sign up being changed for the whole installation (warn)
-//   - the audit log having been silent for 24 hours (the heartbeat, below)
+//   - no heartbeat for 30 minutes (below)
 // A new school signing up is no warning sign and gets no flag, but is sent on
 // the same channels, because it waits for Leroy to verify it (Dec 22 2026).
 //
-// The heartbeat: the server writes a system.heartbeat row every hour, so a
-// gap means UMS was down or could not write its log. GET /health shows the
-// newest row's time for the dashboard app to watch; UMS itself raises a high
-// flag when it finds a gap of 24 hours or more.
+// The heartbeat (rule 15): the server writes a system.heartbeat row every 15
+// minutes, so a gap means UMS was down or could not write its log. After 30
+// minutes without one, a running UMS that can't write its log sends an alert
+// straight to the channels, and a UMS that was down flags the gap when it is
+// back. While UMS is down only something outside it can tell: GET /health
+// shows the newest heartbeat for the dashboard app to watch.
 import { config } from "./config.js";
 import { send } from "./mailer.js";
 
 export const BULK_EXPORTS = ["export.request", "export.school_request", "export.download"];
 export const LIMITS = Object.freeze({
-  accountExportsPerDay: 3,   // a 4th bulk export by one account in 24 hours is high
-  groupExportsPerDay: 5,     // a 6th in one school group in 24 hours is high
+  schoolExportsPerDay: 1,    // a 2nd bulk export from one school in 24 hours is high (rules 14 and 15)
+  accountExportsPerDay: 3,   // a 4th by one account in 24 hours, whichever schools, is high
   newAccountDays: 7,         // bulk exports by accounts younger than this are high
   crossSchoolGroups: 3,      // people reads in this many school groups in an hour
   massWarn: 25, massHigh: 200,
   clearedIn10Minutes: 30,    // pupil details cleared for more pupils than this by one person is high
-  silentHours: 24,
+  heartbeatMinutes: 15,
+  silentMinutes: 30,         // no heartbeat for this long is high (rule 15)
 });
 const PEOPLE_READS = ["admin.read.people", "admin.read.person", "admin.read.people_by_login", "admin.read.class_members"];
 const COUNT_KEYS = ["added", "removed", "people", "deleted", "imported", "count", "accounts", "classes", "persons", "removed_values"];
@@ -101,10 +105,15 @@ export async function flagFor(db, e) {
                                      and occurred_at > now() - interval '24 hours'`, [e.actorAccount, family]);
       if (mine >= LIMITS.accountExportsPerDay) why.push(`${mine + 1} bulk exports by one account in 24 hours`);
     }
-    if (e.groupId) {
-      const theirs = await count(db, `select count(*)::int n from audit_log where group_id = $1 and action = any($2) and outcome = 'ok'
-                                       and occurred_at > now() - interval '24 hours'`, [e.groupId, family]);
-      if (theirs >= LIMITS.groupExportsPerDay) why.push(`${theirs + 1} bulk exports in one school in 24 hours`);
+    const school = e.after?.school_id ?? null;
+    if (school || e.groupId) {
+      // One at a time per school, so two exports at the same moment can't both count as the first.
+      await db.query(`select pg_advisory_xact_lock(hashtextextended('bulk-export:' || $1::text, 0))`, [school ?? e.groupId]);
+      // Rows with no school (from before it was kept) count for their whole group.
+      const theirs = await count(db, `select count(*)::int n from audit_log where action = any($3) and outcome = 'ok' and occurred_at > now() - interval '24 hours'
+                                       and (after->>'school_id' = $1::text or (group_id = $2 and (after->>'school_id' is null or $1::text is null)))`,
+        [school, e.groupId ?? null, family]);
+      if (theirs >= LIMITS.schoolExportsPerDay) why.push(`${theirs + 1} bulk exports from one school in 24 hours`);
     }
     const what = a === "export.download" ? "bulk export downloaded" : "bulk export asked for";
     return why.length ? { flag: "high", reason: `${what}: ${why.join("; ")}` } : { flag: "warn", reason: what };
@@ -188,14 +197,33 @@ export async function postNtfy(msg, { url, topic, token } = config.alerts.ntfy) 
 const NTFY_EVENTS = 8;
 
 /**
+ * Sends one alert to every channel that is set up. Returns { ok, tried }:
+ * whether one of them took it, and whether any is set up.
+ */
+async function deliver({ subject, text, push, body }, { sendMail = send, webhook = postWebhook, ntfy = postNtfy, to = config.alerts.email,
+  url = config.alerts.webhook, ntfyOn = ntfyStatus().on } = {}) {
+  const channels = {
+    ntfy: ntfyOn && (() => ntfy({ title: subject, ...push })),
+    email: to && (() => sendMail({ to, subject, text })),
+    webhook: url && (() => webhook(url, { source: "ums", url: config.publicUrl, ...body })),
+  };
+  let ok = false, tried = false;
+  for (const [name, go] of Object.entries(channels)) {
+    if (!go) continue;
+    tried = true;
+    try { ok = (await go()) || ok; } catch (e) { console.error(`[alerts] ${name}:`, e.message); }
+  }
+  return { ok, tried };
+}
+
+/**
  * Sends every high flag and new school not yet sent, as one message to each channel that is
  * set up (ntfy, email, webhook), and marks them sent. With none set up, they
  * are written to the server log and marked, so they are not sent again. If
  * every channel that is set up fails, they stay unsent and the next run tries
  * again. Returns the number sent.
  */
-export async function sendAlerts(db, { sendMail = send, webhook = postWebhook, ntfy = postNtfy, to = config.alerts.email, url = config.alerts.webhook,
-  ntfyOn = ntfyStatus().on, max = 50 } = {}) {
+export async function sendAlerts(db, { max = 50, ...channels } = {}) {
   const c = await db.connect?.() ?? db;
   try {
     await c.query("begin");
@@ -212,19 +240,11 @@ export async function sendAlerts(db, { sendMail = send, webhook = postWebhook, n
     const what = [high && `${high} high-risk event${high === 1 ? "" : "s"}`, rows.length > high && `${rows.length - high} new school${rows.length - high === 1 ? "" : "s"}`].filter(Boolean).join(" and ");
     const text = `UMS (${config.publicUrl}) has ${what} to tell you about:\n\n${rows.map(line).join("\n")}\n\n`
       + `See them in site admin: ${link}`;
-    const channels = {
-      ntfy: ntfyOn && (() => ntfy({ title: subject, priority: high ? 4 : 3, tags: [high ? "rotating_light" : "school"], click: link,
+    const { ok, tried } = await deliver({ subject, text,
+      push: { priority: high ? 4 : 3, tags: [high ? "rotating_light" : "school"], click: link,
         message: [`From ${new URL(config.publicUrl).host}`, ...rows.slice(0, NTFY_EVENTS).map(line),
-          ...(rows.length > NTFY_EVENTS ? [`...and ${rows.length - NTFY_EVENTS} more`] : [])].join("\n") })),
-      email: to && (() => sendMail({ to, subject, text })),
-      webhook: url && (() => webhook(url, { source: "ums", url: config.publicUrl, events: rows.map((r) => ({ ...r, reason: reasonOf(r) })) })),
-    };
-    let ok = false, tried = false;
-    for (const [name, go] of Object.entries(channels)) {
-      if (!go) continue;
-      tried = true;
-      try { ok = (await go()) || ok; } catch (e) { console.error(`[alerts] ${name}:`, e.message); }
-    }
+          ...(rows.length > NTFY_EVENTS ? [`...and ${rows.length - NTFY_EVENTS} more`] : [])].join("\n") },
+      body: { events: rows.map((r) => ({ ...r, reason: reasonOf(r) })) } }, channels);
     if (!tried) for (const r of rows) console.error(`[alerts] ${line(r)}`);
     if (ok || !tried) await c.query(`update audit_log set alerted_at = now() where id = any($1)`, [rows.map((r) => r.id)]);
     await c.query("commit");
@@ -260,33 +280,74 @@ export async function sendTest({ sendMail = send, webhook = postWebhook, ntfy = 
 
 // --- heartbeat -------------------------------------------------------------------------
 
-/** The newest audit row's time and how quiet the log has been. Rows copied from Keycloak don't count: they carry their own, older time. */
+/**
+ * When the last heartbeat was, and whether that is under 30 minutes ago (`ok`).
+ * Also the newest audit row's time and how quiet the log has been; rows copied
+ * from Keycloak don't count there: they carry their own, older time.
+ */
 export async function heartbeatStatus(db) {
-  const last = (await db.query(`select occurred_at from audit_log where source_id is null order by id desc limit 1`)).rows[0]?.occurred_at ?? null;
-  const quiet = last ? (Date.now() - new Date(last).getTime()) / 3600_000 : null;
-  return { last_event_at: last, quiet_hours: quiet === null ? null : Math.round(quiet * 10) / 10,
-    ok: quiet !== null && quiet < LIMITS.silentHours };
+  const newest = async (where) => (await db.query(`select occurred_at from audit_log where ${where} order by id desc limit 1`)).rows[0]?.occurred_at ?? null;
+  const since = (t, ms) => (t ? Math.round((Date.now() - new Date(t).getTime()) / ms * 10) / 10 : null);
+  const last = await newest("source_id is null"), beatAt = await newest("action = 'system.heartbeat'");
+  const minutes = since(beatAt, 60_000);
+  return { last_event_at: last, quiet_hours: since(last, 3600_000), last_heartbeat_at: beatAt, heartbeat_minutes: minutes,
+    ok: minutes !== null && minutes < LIMITS.silentMinutes };
 }
 
 /**
- * Writes this hour's heartbeat row. If the log had been silent for 24 hours
- * or more, the row is flagged high, so the gap is alerted.
+ * Writes a heartbeat row. If there had been none for 30 minutes or more, the
+ * row is flagged high, so the gap is alerted.
  */
 export async function beat(db) {
-  const { last_event_at, quiet_hours } = await heartbeatStatus(db);
-  const silent = last_event_at && quiet_hours >= LIMITS.silentHours;
+  const { heartbeat_minutes } = await heartbeatStatus(db);
+  const silent = heartbeat_minutes !== null && heartbeat_minutes >= LIMITS.silentMinutes;
   await db.query(
     `insert into audit_log (capacity, via_app, action, outcome, after, flag, flag_reason) values ('system','ums','system.heartbeat','ok',$1,$2,$3)`,
-    [JSON.stringify({ quiet_hours }), silent ? "high" : null, silent ? `audit log was silent for ${Math.floor(quiet_hours)} hours` : null]);
-  return { silent: Boolean(silent), quiet_hours };
+    [JSON.stringify({ heartbeat_minutes }), silent ? "high" : null, silent ? `no heartbeat for ${Math.floor(heartbeat_minutes)} minutes` : null]);
+  return { silent, heartbeat_minutes };
 }
 
-/** Starts the hourly heartbeat and the alert sender (every 30 seconds). */
+const BEAT_TIMEOUT_MS = 30_000;
+
+/**
+ * The heartbeat as the server runs it: each call beats once and returns how
+ * long to wait before the next, 15 minutes, or 1 minute after a failure. When
+ * it has failed for 30 minutes, an alert goes straight to the channels, once,
+ * because it can't be written to the log first.
+ */
+export function heart(db, { now = Date.now, timeoutMs = BEAT_TIMEOUT_MS, ...channels } = {}) {
+  let lastOk = now(), told = false;
+  return async () => {
+    let timer;
+    try {
+      await Promise.race([beat(db), new Promise((_, no) => { timer = setTimeout(() => no(new Error("timed out")), timeoutMs); })]);
+      lastOk = now();
+      told = false;
+      return LIMITS.heartbeatMinutes * 60_000;
+    } catch (e) {
+      console.error("[alerts] heartbeat:", e.message);
+      const minutes = Math.floor((now() - lastOk) / 60_000);
+      if (!told && minutes >= LIMITS.silentMinutes) {
+        const host = new URL(config.publicUrl).host, reason = `no heartbeat for ${minutes} minutes`;
+        const message = `UMS on ${host} is running but can't write its audit log. Check its database.`;
+        const { ok, tried } = await deliver({ subject: `UMS alert: ${reason}`, text: message,
+          push: { message, priority: 4, tags: ["rotating_light"] },
+          body: { events: [{ action: "system.heartbeat", outcome: "error", flag: "high", reason }] } }, channels);
+        told = ok || !tried;
+      }
+      return 60_000;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+/** Starts the heartbeat (every 15 minutes) and the alert sender (every 30 seconds). */
 export function startAlerts(pool) {
   const { problem } = ntfyStatus();
   if (problem) console.error(`[alerts] ntfy is off: ${problem}`);
-  const run = (what, fn) => fn().catch((e) => console.error(`[alerts] ${what}:`, e.message));
-  run("heartbeat", () => beat(pool));
-  setInterval(() => run("heartbeat", () => beat(pool)), 3600_000).unref();
-  setInterval(() => run("send", () => sendAlerts(pool)), config.alerts.sendSeconds * 1000).unref();
+  const beatOnce = heart(pool);
+  const go = async () => { setTimeout(go, await beatOnce()).unref(); };
+  go();
+  setInterval(() => sendAlerts(pool).catch((e) => console.error("[alerts] send:", e.message)), config.alerts.sendSeconds * 1000).unref();
 }
