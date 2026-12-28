@@ -27,7 +27,7 @@ are not trusted with more than that.
    then Keycloak's registration page with a checked email address.
 2. `/account/classes`: the short data agreement. Accepting it is recorded in
    `class_agreement` (name, version, time, IP; it can't be changed, and is kept 6 years after the
-   account goes). The text is version 2, approved Dec 28 2026, word for word. Its terms are for the UK.
+   account goes). The text is version 3, approved Dec 28 2026, word for word. Its terms are for the UK.
    A new version has to be accepted before the teacher makes another class or adds pupils. The
    classes they have keep working, and the record of the version they accepted before stays.
    The same page has a separate box for product emails, which starts empty (company rule 4). The

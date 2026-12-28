@@ -650,7 +650,7 @@ test("a closed class takes no new pupils, another teacher can't open it, and it 
 
 // --- the approved texts ------------------------------------------------------------------------------------------
 
-test("a teacher who accepted version 1 accepts version 2 before another class or more pupils; their class keeps working", async () => {
+test("a teacher who accepted an older version accepts the new one before another class or more pupils; their class keeps working", async () => {
   const { t, cls, pupils } = await classOf(1);
   // As if they had accepted the version before this one. The record itself can't be changed.
   await pool.query(`alter table class_agreement disable trigger class_agreement_locked`);
@@ -663,17 +663,18 @@ test("a teacher who accepted version 1 accepts version 2 before another class or
   assert.equal((await get(`/account/classes/${cls.id}`, t)).status, 200);
 
   const page = await (await get("/account/classes/agree", t)).text();
-  assert.match(page, /Version 2, 28 December 2026/);
+  assert.match(page, /Version 3, approved 28 December 2026\./);
+  assert.ok(page.includes("5.1 You can delete a pupil, delete a class or close your account at any time. When you close your account, you and your pupils can no longer sign in. We delete the account 90 days later."));
   await agree(t);
   const rows = (await pool.query(`select version, ended_at from class_agreement where account_id = $1 order by version`, [t.id])).rows;
-  assert.deepEqual(rows, [{ version: "1", ended_at: null }, { version: "2", ended_at: null }], "both records are kept");
+  assert.deepEqual(rows, [{ version: "1", ended_at: null }, { version: "3", ended_at: null }], "both records are kept");
   await ns.addPupils({ account: t, classId: cls.id, pupils: 1 });
 });
 
-test("the agreement is version 2, with its own words beside the box, which is not ticked", async () => {
+test("the agreement is version 3, with its own words beside the box, which is not ticked", async () => {
   const t = await newTeacher();
   const page = await (await get("/account/classes", t)).text();
-  assert.match(page, /Version 2, 28 December 2026/);
+  assert.match(page, /Version 3, approved 28 December 2026\./);
   assert.match(page, /I will keep the printed class list safe\./);
   assert.match(page, /<input class="kp-checkbox" type="checkbox" name="agree" value="yes" required>/);
   assert.match(page, /<h4>Are you worried about something\?<\/h4>/, "with the pupils' notice, which the teacher shows parents (3.5)");

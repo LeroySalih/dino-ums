@@ -67,7 +67,7 @@ ${lines.map((l) => `<p>${esc(l)}</p>`).join("")}
 <h1 class="lg-h1">Before you make a class</h1>
 ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
 <h2>${esc(classAgreement.title)}</h2>
-<p class="lg-meta">Version ${esc(classAgreement.version)}${classAgreement.approved ? `, ${esc(classAgreement.approved)}` : ""}</p>
+<p class="lg-meta">Version ${esc(classAgreement.version)}${classAgreement.approved ? `, approved ${esc(classAgreement.approved)}` : ""}.</p>
 ${classAgreement.html.replaceAll(/<(\/?)h([23])/g, (_, end, n) => `<${end}h${Number(n) + 1}`)}
 <form class="kp-form" method="post" action="/account/classes/agree">${keep(req)}<input type="hidden" name="version" value="${esc(classAgreement.version)}">
 <div class="kp-field"><label class="kp-label" for="signer">Your full name</label><input class="kp-input" id="signer" name="signer" required maxlength="120" autocomplete="name" value="${esc(name ?? req.web.account.display_name ?? "")}"></div>
@@ -119,7 +119,7 @@ ${backToApp(req)}</article>` });
     await agreementPage(req, res);
   }));
   r.get("/agreement", go(async (req, res) => page(res, { title: classAgreement.title, body: `<article class="lg-doc"><h1 class="lg-h1">${esc(classAgreement.title)}</h1>
-<p class="lg-meta">Version ${esc(classAgreement.version)}${classAgreement.approved ? `, ${esc(classAgreement.approved)}` : ""}</p>${classAgreement.html}
+<p class="lg-meta">Version ${esc(classAgreement.version)}${classAgreement.approved ? `, approved ${esc(classAgreement.approved)}` : ""}.</p>${classAgreement.html}
 <p><a href="/account/classes${esc(req.from.q)}">All my classes</a></p></article>` })));
   r.post("/agree", go(async (req, res) => {
     const b = req.body;

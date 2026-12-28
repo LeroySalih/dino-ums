@@ -1,6 +1,6 @@
 ---
 title: Class agreement for teachers without a school
-version: 2
+version: 3
 approved: 28 December 2026
 accept: I accept the class agreement. I will share my class code, and each made-up name and PIN, only with the pupils I teach. I will keep the printed class list safe.
 ---
@@ -57,7 +57,7 @@ Between you, the teacher named at sign-up, and MR-SALIH LTD (“we”, “us”)
 
 ## 5. How long we keep it
 
-5.1 You can delete a pupil, delete a class or close your account at any time.
+5.1 You can delete a pupil, delete a class or close your account at any time. When you close your account, you and your pupils can no longer sign in. We delete the account 90 days later.
 
 5.2 We delete the class, its made-up names and PINs, and the pupils’ work 90 days after the class was last used. A note on the screen tells you and your pupils this. A class counts as used whenever you or a pupil opens it.
 
