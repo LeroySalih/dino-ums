@@ -66,11 +66,14 @@ apps on, choosing covered classes, staff invitations, school export. And **never
 { "id": "…account uuid…", "email": "…", "username": null, "display_name": "…", "locale": "en",
   "status": "active", "is_platform_admin": false,
   "legal": { "terms": { "current_version": "<version>", "accepted_version": "<version>", "accepted_at": "…", "url": "https://ums.mr-salih.org/legal/terms" },
-             "privacy": { "...": "same shape" }, "applies": true, "needs_acceptance": false } }
+             "privacy": { "...": "same shape" }, "applies": true, "needs_acceptance": false,
+             "accept_url": "https://ums.mr-salih.org/account/terms" } }
 ```
 
 Use it for `status` and `legal`. Don't keep `email`, `username` or `display_name`.
-If `legal.needs_acceptance` is true (staff only), show links to both documents and a tick box, then:
+`legal.needs_acceptance` can be true for school staff, parents, and pupils who signed up on their own; never for
+school pupils or a child a parent set up. Check it at sign-in. When it is true, either send the person to
+`<accept_url>?app=<your app code>&return_to=<your URL>` (they come back after agreeing), or show links to both documents and a tick box, then:
 
 ```http
 POST /v1/me/legal/accept

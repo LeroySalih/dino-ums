@@ -204,6 +204,34 @@ export async function endedHomeChildren(db, parentAccountId) {
       where g.kind = 'home' and g.home_ended_at is not null order by g.home_ended_at`, [parentAccountId])).rows;
 }
 
+/** Stops a Paddle subscription today. */
+export const cancelPaddlePlan = (id) => paddleApi("POST", `/subscriptions/${id}/cancel`, { effective_from: "immediately" });
+
+/**
+ * The database part of a parent's permission ending, in the caller's
+ * transaction (also when the parent closes their own account,
+ * src/closeaccount.js). The caller then switches the login (keycloak_sub) off
+ * and cancels the plans in `paid`.
+ */
+export async function markHomeEnded(db, { parentAccountId, groupId, ip = null, now = new Date() }) {
+  const c = (await db.query(
+    `select g.id as group_id, ca.id as account_id, ca.keycloak_sub, pa.email::text as parent_email, pp.id as parent_person_id, cp.id as child_person_id
+       from "group" g join person cp on cp.group_id = g.id
+       join account ca on ca.id = cp.account_id and ca.home_parent_account_id = $1
+       join account pa on pa.id = $1 join person pp on pp.group_id = g.id and pp.account_id = pa.id
+      where g.id = $2 and g.kind = 'home' and g.status = 'active' for update of g, ca`, [parentAccountId, groupId])).rows[0];
+  if (!c) throw fail(404, "not_found", "No such home account");
+  const deleteAfter = new Date(now.getTime() + HOME_END_DAYS * 86_400_000);
+  await db.query(`update "group" set status = 'cancelled', cancelled_at = $2, home_ended_at = $2, delete_after = $3 where id = $1`, [c.group_id, now, deleteAfter]);
+  await db.query(`update account set status = 'suspended' where id = $1`, [c.account_id]);
+  await db.query(`delete from web_session where account_id = $1`, [c.account_id]);
+  await db.query(`update guardianship set status = 'revoked' where pupil_person_id = $1 and status <> 'revoked'`, [c.child_person_id]);
+  const paid = (await db.query(`select paddle_subscription_id as id from subscription where group_id = $1 and source = 'paddle' and status = 'active' and paddle_subscription_id is not null`, [c.group_id])).rows;
+  await audit(db, { actorAccount: parentAccountId, actorPerson: c.parent_person_id, capacity: "guardian", via: "ums", groupId: c.group_id, ip,
+    action: "home.end_permission", targetType: "account", targetId: c.account_id, after: { delete_after: deleteAfter.toISOString() } });
+  return { ...c, deleteAfter, paid: paid.map((x) => x.id) };
+}
+
 /**
  * The parent who set up a child's home account ends their permission: the
  * child can't sign in from now on, here or in any app, the parent's agreement
@@ -211,28 +239,13 @@ export async function endedHomeChildren(db, parentAccountId) {
  * cancelled at once; if Paddle can't be reached the permission still ends, and
  * `plan` says "not_cancelled" so the page can tell the parent.
  */
-export async function endHomeChild({ parentAccountId, groupId, ip = null, now = new Date(), kc = kcClient, sendMail = send,
-  cancelPlan = (id) => paddleApi("POST", `/subscriptions/${id}/cancel`, { effective_from: "immediately" }) }) {
+export async function endHomeChild({ parentAccountId, groupId, ip = null, now = new Date(), kc = kcClient, sendMail = send, cancelPlan = cancelPaddlePlan }) {
   const r = await tx(async (db) => {
-    const c = (await db.query(
-      `select g.id as group_id, ca.id as account_id, ca.keycloak_sub, pa.email::text as parent_email, pp.id as parent_person_id, cp.id as child_person_id
-         from "group" g join person cp on cp.group_id = g.id
-         join account ca on ca.id = cp.account_id and ca.home_parent_account_id = $1
-         join account pa on pa.id = $1 join person pp on pp.group_id = g.id and pp.account_id = pa.id
-        where g.id = $2 and g.kind = 'home' and g.status = 'active' for update of g, ca`, [parentAccountId, groupId])).rows[0];
-    if (!c) throw fail(404, "not_found", "No such home account");
-    const deleteAfter = new Date(now.getTime() + HOME_END_DAYS * 86_400_000);
-    await db.query(`update "group" set status = 'cancelled', cancelled_at = $2, home_ended_at = $2, delete_after = $3 where id = $1`, [c.group_id, now, deleteAfter]);
-    await db.query(`update account set status = 'suspended' where id = $1`, [c.account_id]);
-    await db.query(`delete from web_session where account_id = $1`, [c.account_id]);
-    await db.query(`update guardianship set status = 'revoked' where pupil_person_id = $1 and status <> 'revoked'`, [c.child_person_id]);
-    const paid = (await db.query(`select paddle_subscription_id as id from subscription where group_id = $1 and source = 'paddle' and status = 'active' and paddle_subscription_id is not null`, [c.group_id])).rows;
-    await audit(db, { actorAccount: parentAccountId, actorPerson: c.parent_person_id, capacity: "guardian", via: "ums", groupId: c.group_id, ip,
-      action: "home.end_permission", targetType: "account", targetId: c.account_id, after: { delete_after: deleteAfter.toISOString() } });
+    const c = await markHomeEnded(db, { parentAccountId, groupId, ip, now });
     // Last, so that if Keycloak can't be reached nothing is half done and the parent sees an error.
     await kc.setEnabled(c.keycloak_sub, false);
     await kc.endUserSessions(c.keycloak_sub);
-    return { ...c, deleteAfter, paid: paid.map((x) => x.id) };
+    return c;
   });
   let plan = r.paid.length ? "cancelled" : "none";
   for (const id of r.paid) {

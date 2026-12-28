@@ -1,9 +1,9 @@
 // The pupil privacy notice (GDPR design rules 1 and 20, Leroy, Dec 20 2026).
 //
-// Three versions in simple words: Key Stage 2 (legal/pupils-ks2.md), Key Stages
-// 3 to 5 (legal/pupils-ks3-5.md) and the class of a teacher without a school
-// (legal/pupils-no-school.md, no app boxes). One notice covers every app, with a
-// short box per app (legal/pupils-apps.md). Each comes as a page in the app
+// Three versions in simple words: Key Stage 2 (pupils-ks2.md), Key Stages 3 to 5
+// (pupils-ks3-5.md) and the class of a teacher without a school (pupils-no-school.md,
+// no app boxes), in legal/<installation>/. One notice covers every app, with a
+// short box per app (pupils-apps.md). Each comes as a page in the app
 // (/legal/pupils/<ks>) and as a one-page illustrated sheet to print
 // (/legal/pupils/<ks>/sheet), with the same text.
 //
@@ -16,15 +16,13 @@
 // The text has two small additions to the legal Markdown:
 //   {{region}}, {{regulator}}       filled in from this installation (src/installation.js)
 //   ## Heading {icon=name}          the picture beside a section
-//   <!-- if schoolPickList --> ... <!-- end -->   a part shown only when that switch is on
+//   <!-- if schoolPickList --> ... <!-- end -->   a part shown only when that switch is on (one may be inside another)
 import express from "express";
-import { readFileSync } from "node:fs";
 import { config } from "./config.js";
 import { installation } from "./installation.js";
-import { parseFrontMatter, renderMarkdown, shell, LEGAL_CSS, DINO_CSS_V, pageHeaders } from "./legal.js";
+import { legalText, renderMarkdown, shell, LEGAL_CSS, DINO_CSS_V, pageHeaders } from "./legal.js";
 import { audit } from "./people.js";
 
-const dir = new URL("../legal/", import.meta.url);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 export const KEY_STAGES = {
@@ -57,7 +55,12 @@ export const iconSvg = (name) => `<svg class="pn-icon" viewBox="0 0 24 24" width
 
 /** Fills in {{region}} and {{regulator}}, and keeps or drops the switch-dependent parts. */
 export function applyInstallation(md, inst = installation()) {
-  const kept = md.replace(/<!-- if (\w+) -->\n?([\s\S]*?)<!-- end -->\n?/g, (_m, flag, part) => (inst[flag] ? part : ""));
+  // The innermost parts first, until none is left.
+  let kept = md, before;
+  do {
+    before = kept;
+    kept = kept.replace(/<!-- if (\w+) -->\n?((?:(?!<!-- if )[\s\S])*?)<!-- end -->\n?/g, (_m, flag, part) => (inst[flag] ? part : ""));
+  } while (kept !== before);
   return kept
     .replace(/\{\{region\}\}/g, REGIONS[inst.dataRegion] ?? inst.dataRegion)
     .replace(/\{\{regulator\}\}/g, REGULATORS[inst.dataRegion] ?? "the data protection authority in your country");
@@ -75,16 +78,9 @@ export function sections(md) {
   });
 }
 
-function load(file) {
-  const raw = readFileSync(new URL(`${file}.md`, dir), "utf8");
-  const { meta, body } = parseFrontMatter(raw);
-  if (!meta.title || !meta.version) throw new Error(`legal/${file}.md needs a title and a version`);
-  return { meta, body, raw };
-}
-
 /** The per-app boxes: [{ code, name, html }]. */
-export function appBoxes() {
-  const { body } = load("pupils-apps");
+export function appBoxes(inst = installation()) {
+  const { body } = legalText("pupils-apps", inst);
   return body.split(/^## /m).slice(1).map((p) => {
     const nl = p.indexOf("\n");
     const [code, name] = p.slice(0, nl).split("|").map((s) => s.trim());
@@ -96,15 +92,15 @@ export function appBoxes() {
 export function notice(ks, inst = installation()) {
   const k = KEY_STAGES[ks];
   if (!k) return null;
-  const { meta, body, raw } = load(k.file);
+  const { meta, body, raw } = legalText(k.file, inst);
   const about = { key_stage: ks, title: meta.title, audience: meta.audience ?? k.who, effective: meta.effective ?? null };
   if (k.alone) return { ...about, version: meta.version, sections: sections(body), apps: [], source: raw };
-  const apps = load("pupils-apps").meta;
+  const apps = legalText("pupils-apps", inst).meta;
   return {
     ...about,
     // One version for the notice and its app boxes together: a change to either shows it again.
     version: `${meta.version}+apps.${apps.version}`,
-    sections: sections(applyInstallation(body, inst)), apps: appBoxes(), source: applyInstallation(raw, inst),
+    sections: sections(applyInstallation(body, inst)), apps: appBoxes(inst), source: applyInstallation(raw, inst),
   };
 }
 
@@ -221,12 +217,15 @@ function otherLink(ks) {
   return `<a href="/legal/pupils/${other}">${esc(KEY_STAGES[other].label)} version</a>`;
 }
 
+/** The Saudi notices fit one page; the UK's text for older pupils prints on two. */
+const sheetWord = () => (installation().name === "uk" ? "sheet" : "one-page sheet");
+
 function noticePage(res, ks) {
   const n = notice(ks);
   shell(res, { title: `${n.title} (${KEY_STAGES[ks].label})`, body: `<article class="lg-doc pn-doc">
 <p class="dino-eyebrow">For pupils · ${esc(KEY_STAGES[ks].label)}</p>
 <h1 class="lg-h1">${esc(n.title)}</h1>
-<p class="lg-meta">Version ${esc(n.version)} · Effective ${esc(n.effective ?? "[date to be set]")} · ${otherLink(ks)} · <a href="/legal/pupils/${ks}/sheet">Print the one-page sheet</a></p>
+<p class="lg-meta">Version ${esc(n.version)} · Effective ${esc(n.effective ?? "[date to be set]")} · ${otherLink(ks)} · <a href="/legal/pupils/${ks}/sheet">Print the ${sheetWord()}</a></p>
 ${noticeHtml(n)}
 <p class="lg-small">Adults: our full <a href="/legal/privacy">Privacy Statement</a> has the details.</p>
 </article>` });
@@ -257,7 +256,7 @@ function choosePage(res) {
 <p class="lg-lead">One notice covers every mr-salih.org app. Pick the one for your year.</p>
 </section>
 <section class="lg-cards" aria-label="Versions">
-${Object.entries(KEY_STAGES).filter(([, k]) => !k.alone || installation().teacherNoSchool).map(([ks, k]) => `<a class="lg-card" href="/legal/pupils/${ks}"><strong>${esc(k.label)}</strong><span>${esc(k.who)}. Also as a one-page sheet to print.</span></a>`).join("\n")}
+${Object.entries(KEY_STAGES).filter(([, k]) => !k.alone || installation().teacherNoSchool).map(([ks, k]) => `<a class="lg-card" href="/legal/pupils/${ks}"><strong>${esc(k.label)}</strong><span>${esc(k.who)}. Also as a ${sheetWord()} to print.</span></a>`).join("\n")}
 </section>` });
 }
 
@@ -268,7 +267,7 @@ for (const ks of Object.keys(KEY_STAGES)) {
   pupilNoticeRoutes.get(`/legal/pupils/${ks}/sheet`, (_req, res) => sheetPage(res, ks));
   pupilNoticeRoutes.get(`/legal/pupils/${ks}.md`, (_req, res) => res.type("text/markdown").send(notice(ks).source));
 }
-pupilNoticeRoutes.get("/legal/pupils-apps.md", (_req, res) => res.type("text/markdown").send(readFileSync(new URL("pupils-apps.md", dir), "utf8")));
+pupilNoticeRoutes.get("/legal/pupils-apps.md", (_req, res) => res.type("text/markdown").send(legalText("pupils-apps").raw));
 
 /** For GET /v1/legal. */
 export const pupilNoticeVersions = () => Object.fromEntries(Object.keys(KEY_STAGES).map((ks) => {

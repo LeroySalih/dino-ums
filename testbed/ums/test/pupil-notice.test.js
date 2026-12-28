@@ -84,9 +84,9 @@ test("the installation fills in where the data is and who to complain to, and th
   assert.match(k3sa, /servers in Saudi Arabia/);
   assert.match(k3sa, /SDAIA/);
   assert.doesNotMatch(k3sa, /pick from a list/);
-  assert.match(k3uk, /servers in the United Kingdom/);
+  assert.match(k3uk, /runs our server in the UK/);
   assert.match(k3uk, /Information Commissioner's Office/);
-  assert.match(k3uk, /pick from a list/);
+  assert.match(k3uk, /pick your school from a list/);
   assert.equal(pn.applyInstallation("a<!-- if selfSignup -->\nB\n<!-- end -->\nc", sa), "ac");
 });
 
@@ -188,9 +188,9 @@ test("pupils outside a school: 13+ who signed up alone get KS3 to KS5; a parent'
   assert.equal((await pn.pupilNoticeStatus(pool, parent.id)).applies, false);
   // Home accounts and self sign-up are explained only where they are switched on.
   const uk = { ...readInstallation({ UMS_INSTALLATION: "uk" }), selfSignup: true, parentHomeAccounts: true }, sa = readInstallation({ UMS_INSTALLATION: "sa" });
-  assert.match(pn.notice("ks2", uk).source, /made your account at home, they decide/);
+  assert.match(pn.notice("ks2", uk).source, /Did a grown-up at home make your account/);
   assert.doesNotMatch(pn.notice("ks2", sa).source, /made your account at home, they decide/);
-  assert.match(pn.notice("ks3-5", uk).source, /in charge of your own account/);
+  assert.match(pn.notice("ks3-5", uk).source, /## Making your own account at home/);
   assert.doesNotMatch(pn.notice("ks3-5", sa).source, /signed up on your own/);
 });
 
@@ -231,7 +231,8 @@ test("the UK installation shows UK hosting on the pupil's screen", async () => {
   const was = _setInstallation({ UMS_INSTALLATION: "uk" });
   try {
     const html = await (await get("/legal/pupils/ks2")).text();
-    assert.match(html, /safe computers in the United Kingdom/);
+    assert.match(html, /data kept in the United Kingdom/);
+    assert.match(html, /Information Commissioner&#39;s Office/);
   } finally {
     _setInstallation(was);
   }

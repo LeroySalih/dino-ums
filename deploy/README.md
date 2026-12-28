@@ -266,6 +266,14 @@ it to a server that already exists. A change to either in the admin console last
 change the code instead. UMS's own pages have the same limit (`testbed/ums/src/config.js`). The Claude
 admin connector is not covered: it uses an offline session, which Keycloak ends after 30 days without use.
 
+## Sign-in events deleted after 30 days
+
+Nothing to run on the server. Keycloak's saved sign-in events hold IP addresses. The extension
+(`SignInEventLimit.java`) sets the realm's **User events: Expiration** to 30 days each time Keycloak starts,
+and Keycloak then deletes older ones itself, about every 15 minutes. UMS doesn't read them: its own login
+counts (`activity_event`) and its audit log are separate, with their own limits. This doesn't cover the
+containers' logs, which are cut by size.
+
 ## Claude admin connector
 
 `ums-mcp` lets a platform admin run UMS from Claude (claude.ai chats and

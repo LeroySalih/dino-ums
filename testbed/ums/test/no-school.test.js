@@ -623,6 +623,18 @@ test("if Keycloak can't be reached, the account doesn't close, and a due one is 
   assert.ok((await ns.runClosedAccounts()).deleted.includes(t.id));
 });
 
+test("the home accounts' close page sends a teacher to My classes, and its job leaves their closed account alone", async () => {
+  const { t, cls } = await classOf(1);
+  const page = await get("/account/close", t);
+  assert.equal(page.status, 403);
+  assert.match(await page.text(), /You have classes of your own\. Close your account under My classes\./);
+  await ns.closeOwnAccount({ account: t, now: daysAgo(91) });
+  const home = await import("../src/closeaccount.js");
+  assert.ok(!(await home.runClosedAccounts()).deleted.includes(t.id));
+  assert.ok(await one(`select 1 from class where id = $1`, [cls.id]));
+  assert.ok((await ns.runClosedAccounts()).deleted.includes(t.id));
+});
+
 test("no job can remove a teacher and leave the pupils' logins behind", async () => {
   const { t, cls } = await classOf(1);
   const place = await one(`select id from person where account_id = $1`, [t.id]);

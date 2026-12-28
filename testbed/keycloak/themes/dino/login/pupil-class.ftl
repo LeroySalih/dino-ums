@@ -34,7 +34,7 @@
                 <button class="kp-btn kp-primary" type="submit">${msg("doLogIn")}</button>
             </form>
         </div>
-        <#-- The pupil notice, shown before a pupil signs in for the first time. The same words as UMS's legal/pupils-no-school.md
+        <#-- The pupil notice, shown before a pupil signs in for the first time. The same words as UMS's legal/uk/pupils-no-school.md
              (test/no-school.test.js compares them), so change both together. -->
         <section class="kp-card-panel kp-notice" aria-labelledby="first-time">
             <h2 id="first-time">${msg("dinoClassFirstTime")}</h2>

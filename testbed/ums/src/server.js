@@ -19,7 +19,7 @@ import { grantAppAccess, signup, sweepSignupSessions } from "./signup.js";
 import { classRoutes } from "./classes.js";
 import { invitationRoutes } from "./invitations.js";
 import { isPupilAccount, parentRoutes } from "./parents.js";
-import { acceptanceStatus, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
+import { acceptanceStatus, checkLegalFiles, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
 import { markPupilNoticeSeen, pupilNoticeRoutes, pupilNoticeStatus } from "./pupilnotice.js";
 import { agreementState, requirePupilData } from "./agreements.js";
 import { schoolAccess, schoolRoutes } from "./schools.js";
@@ -31,6 +31,7 @@ import { sweepExports } from "./exports.js";
 import { startRetentionJobs } from "./retentionjobs.js";
 import { changesRoutes } from "./changes.js";
 import { HOME_PRIVACY, OLDER_PUPIL_FROM_YEAR, isOlderPupil, startHomeLapseSweep } from "./homeaccounts.js";
+import { startClosedAccountSweep } from "./closeaccount.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { cutOffByArchive } from "./archive.js";
 import { appForClient, checkAppsConfig } from "./apps.js";
@@ -50,6 +51,8 @@ import { sweepWizards, wizard } from "./wizard.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
 parseKeys(config.fieldKeys);
+// So does a missing legal page: no country is ever shown another one's terms.
+checkLegalFiles();
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -662,6 +665,7 @@ startRetentionSweep({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) })
 startRetentionJobs({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startHomeLapseSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startClassSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
+startClosedAccountSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 setInterval(() => sweepWizards(pool).catch((e) => console.error("[wizard] sweep:", e.message)), 600_000).unref();
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", e.message)), 3600_000).unref();

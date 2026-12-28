@@ -4,6 +4,8 @@
 //   /account/sign-in?next=/...   sign in through Keycloak, then back
 //   /account/sign-out
 //   /account/pupil-notice        pupils: the privacy notice at first sign-in (?app=&return_to= to go back to an app)
+//   /account/terms               parents and pupils on their own: agree to a new version of the Terms (?app=&return_to=, or ?next=)
+//   /account/close               parents and pupils on their own: close the account (src/closeaccount.js)
 //   /account/join-requests       teachers (and school admins): pupils waiting to join their classes
 //   /school/:id?section=...      school admin, in sections (left menu): overview, data agreement, apps,
 //                                classes each app covers, roles, export
@@ -44,12 +46,12 @@ import { findPupilEmails, setChildPassword, setPupilEmail } from "./pupilemail.j
 import { isSelfSignedUp, myPick, pickSchool, removePick, searchDirectory } from "./selfsignup.js";
 import { installation } from "./installation.js";
 import { RELATIONSHIPS, cancelParentCode, CODE_DAYS, createParentCode, findPupils, isPupilAccount, myChildren, redeemWithLimit, removeParentLink, schoolParentLinks } from "./parents.js";
-import { agreeBox, parseAgree } from "./legal.js";
+import { acceptanceStatus, agreeBox, currentVersions, homeTermsDue, parseAgree, recordAcceptance } from "./legal.js";
 import { HOME_END_DAYS, HOME_LAPSE_DAYS, endHomeChild, endedHomeChildren, homeChildren, verifiedParent } from "./homeaccounts.js";
 import { startChild, wizardPage } from "./wizard.js";
-import { createCheckout } from "./billing.js";
 import { noSchoolPages } from "./noschoolpages.js";
 import { mayRunClasses } from "./noschool.js";
+import { closeAccount, closeCheck } from "./closeaccount.js";
 import { addSchoolRole, isRoleKey, previewLines, renameSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles } from "./schoolroles.js";
 
 export { sweepWebSessions };
@@ -193,6 +195,7 @@ web.get("/account", signedIn, async (req, res) => {
   // A pupil who has not seen the current privacy notice sees it first.
   const pn = await pupilNoticeStatus(pool, a.id);
   if (pn.applies && pn.needs_showing) return res.redirect(303, "/account/pupil-notice");
+  if (await homeTermsDue(pool, a.id)) return res.redirect(303, "/account/terms");
   const schools = (await pool.query(
     `select s.id, s.name, s.group_id, s.verification, s.rollout, s.pilot_until, array_agg(distinct m.role order by m.role) as roles,
             array_agg(distinct school_role_label(s.id, m.role)) as role_names
@@ -219,6 +222,7 @@ web.get("/account", signedIn, async (req, res) => {
   const isPupil = await isPupilAccount(pool, a.id);
   const pick = selfMade ? await myPick(pool, a.id) : null;
   const ownClasses = res.locals.menu?.ownClasses || (installation().teacherNoSchool && (await mayRunClasses(pool, a)).ok);
+  const mayClose = (await closeCheck(pool, a)).ok;
   page(res, { title: "My account", body: `<article class="lg-doc">
 <h1 class="lg-h1">My account</h1>
 ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` : ""}
@@ -236,7 +240,7 @@ ${staffAt.length ? `<h2>Pupils waiting to join</h2>
 ${selfMade && installation().schoolPickList ? `<h2>My school (optional)</h2>
 <p>${pick ? `You chose <strong>${esc(pick.name)}</strong>${pick.town ? `, ${esc(pick.town)}` : ""}. ` : "You haven't chosen a school. "}<a href="/account/school">${pick ? "Change or remove it" : "Choose a school"}</a></p>` : ""}
 ${children.length || home.length || ended.length ? `<h2>My children</h2><ul>${children.map((c) => `<li><strong>${esc(c.name)}</strong>${c.schools ? `, ${esc(c.schools)}` : ""} <span class="lg-small">(${esc(c.relationship)}, linked ${day(c.linked_at)})</span></li>`).join("")}
-${home.map((h) => `<li><strong>${esc(h.username)}</strong>, home account${h.paid ? ` <span class="lg-small">(paid plan)</span>` : ""} · <a href="/account/children/${h.group_id}">Password, plan and permission</a></li>`).join("")}
+${home.map((h) => `<li><strong>${esc(h.username)}</strong>, home account${h.paid ? ` <span class="lg-small">(paid plan)</span>` : ""} · <a href="/account/children/${h.group_id}">Password and permission</a></li>`).join("")}
 ${ended.map((h) => `<li><strong>${esc(h.username)}</strong>, home account: you ended your permission. Deleted on ${longDay(h.delete_after)} · <a href="/account/children/${h.group_id}/data.json">Download the data</a></li>`).join("")}</ul>` : ""}
 ${isPupil ? "" : `<p><a href="/account/link-child">Link to my child with a code from the school</a> (one code for each child)</p>
 ${parentOk ? `<p><a href="/account/children/new">Set up an account for my child at home</a></p>` : ""}`}
@@ -244,11 +248,102 @@ ${pn.applies && pn.parent_can_see ? `<p class="pn-parent" role="status"><strong>
 <h2>My data</h2>
 ${pn.applies ? `<p><a href="/account/pupil-notice">How we look after your data</a></p>` : ""}
 <p><a href="/account/my-data.json">Download my data</a> (what mr-salih.org accounts keep about you). Work you made in an app is downloaded from that app.</p>
+${mayClose ? `<p><a href="/account/close">Close my account</a></p>` : ""}
 ${teaching.length ? `<h2>Export my classes</h2>
 <p>We email a link to your school email address. It works once, for 24 hours, and you must sign in to use it.</p>
 ${teaching.map((s) => `<form method="post" action="/account/exports">${csrf}<input type="hidden" name="school_id" value="${s.id}">
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Email me a link for my classes at ${esc(s.name)}</button></form>`).join("")}` : ""}
 </article>` });
+});
+
+// --- a new version of the Terms or the Privacy Statement (Leroy, Dec 27 2026) ----
+//
+// A parent, or a pupil who made their own account, agrees to it at their next
+// sign-in. What they agreed to before stays on record. Apps can send someone
+// here too (?app=<code>&return_to=<url>), as with the pupil notice.
+
+async function termsBack(src) {
+  const app = await findApp(pool, src.app);
+  return safeReturnTo(app, src.return_to) ?? safeNext(src.next);
+}
+
+web.get("/account/terms", signedIn, async (req, res) => {
+  const a = req.web.account;
+  const back = await termsBack(req.query);
+  const st = await acceptanceStatus(pool, a.id);
+  if (!st.needs_acceptance) return res.redirect(303, back);
+  const before = Boolean(st.terms.accepted_version || st.privacy.accepted_version);
+  const field = (k) => `<input type="hidden" name="${k}" value="${esc(req.query[k] ?? "")}">`;
+  page(res, { title: "Our terms", formTo: back, body: `<article class="lg-doc">
+<h1 class="lg-h1">${before ? "Our terms have changed" : "Please read our terms"}</h1>
+${req.query.tick === "needed" ? `<p class="kp-alert kp-alert-warning" role="alert">Tick the box to carry on.</p>` : ""}
+<p>${before ? "We have a new version of our Terms and Conditions or our Privacy Statement. It replaces the one you agreed to before." : "These are the rules for using our apps, and how we look after your data."} Please read both before you carry on.</p>
+<form method="post" action="/account/terms"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
+${field("app")}${field("return_to")}${field("next")}
+${agreeBox()}
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Carry on</button></form>
+<h2>If you don't agree</h2>
+<p>You can <a href="/account/my-data.json">download your data</a>${(await closeCheck(pool, a)).ok ? ` and <a href="/account/close">close your account</a>` : ""}, or <a href="/account/sign-out">sign out</a> and decide later.</p>
+</article>` });
+});
+
+web.post("/account/terms", signedIn, async (req, res) => {
+  const b = req.body ?? {}, versions = parseAgree(b.agree), now = currentVersions();
+  // Not ticked, or a newer version came out while the page was open: ask again.
+  if (!versions || versions.terms !== now.terms || versions.privacy !== now.privacy) {
+    return res.redirect(303, `/account/terms?${new URLSearchParams({ app: b.app ?? "", return_to: b.return_to ?? "", next: b.next ?? "", ...(versions ? {} : { tick: "needed" }) })}`);
+  }
+  const back = await termsBack(b);
+  const via = (await findApp(pool, b.app))?.code ?? "ums";
+  if ((await acceptanceStatus(pool, req.web.account.id)).applies) {
+    await tx((db) => recordAcceptance(db, { accountId: req.web.account.id, versions: now, via, context: "new_version", ip: req.ip ?? null }));
+  }
+  res.redirect(303, back);
+});
+
+// --- closing your own account (Leroy, Dec 27 2026, src/closeaccount.js) ----------
+
+const CANT_CLOSE = {
+  site_admin: "A site admin's account can't be closed here.",
+  parent_decides: "Your parent or carer made this account. Ask them to close it.",
+  in_a_school: "Your account is part of a school, so the school decides about it. Ask your school.",
+  own_classes: "You have classes of your own. Close your account under My classes.",
+  not_a_home_account: `To close this account, email ${config.privacyEmail}.`,
+};
+
+web.get("/account/close", signedIn, async (req, res) => {
+  const may = await closeCheck(pool, req.web.account);
+  if (!may.ok) return message(res, { status: 403, title: "Can't close this account here", text: CANT_CLOSE[may.reason], link: { href: "/account", label: "My account" } });
+  const kids = may.children;
+  const atSchool = (await myChildren(pool, req.web.account.id)).some((c) => !c.home_group_id);
+  page(res, { title: "Close my account", body: `<article class="lg-doc">
+<p class="lg-small"><a href="/account">My account</a></p>
+<h1 class="lg-h1">Close your account?</h1>
+<ul><li>You can't sign in from now on, here or in any app. You can't undo this.</li>
+${kids.length ? `<li>The home account${kids.length === 1 ? "" : "s"} you set up for your ${kids.length === 1 ? "child" : "children"} (${kids.map((k) => esc(k.username)).join(", ")}) close${kids.length === 1 ? "s" : ""} too.</li>` : ""}
+${atSchool ? "<li>You are no longer linked to your child at their school. Your child's school account stays.</li>" : ""}
+<li>We delete everything in ${HOME_END_DAYS} days. Until then you can't make a new account with the same ${may.pupil ? "username or email address" : "email address"}.</li>
+<li>If you want to keep anything, download it first: <a href="/account/my-data.json">your data</a>${kids.map((k) => `, <a href="/account/children/${k.group_id}/data.json">${esc(k.username)}'s data</a>`).join("")}. Work made in an app is downloaded from that app.</li>
+${kids.some((k) => k.paid) ? "<li>Any paid plan stops today.</li>" : ""}</ul>
+<form method="post" action="/account/close"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Close my account</button></form>
+<p><a href="/account">Keep my account</a></p></article>` });
+});
+
+web.post("/account/close", signedIn, async (req, res) => {
+  let r;
+  try {
+    r = await closeAccount({ accountId: req.web.account.id, ip: req.ip ?? null });
+  } catch (e) {
+    if (CANT_CLOSE[e.code]) return message(res, { status: 403, title: "Can't close this account here", text: CANT_CLOSE[e.code], link: { href: "/account", label: "My account" } });
+    throw e;
+  }
+  await endWebSession(pool, req, res);
+  shell(res, { title: "Account closed", noStore: true, body: `<article class="lg-doc"><h1 class="lg-h1">Your account is closed</h1>
+<p>You're signed out, here and in our apps. We delete ${r.children ? "your account, your children's home accounts" : "your account"} and everything in ${r.children ? "them" : "it"} on ${longDay(r.delete_after)}.</p>
+<p>Until then you can ask us for a copy of your data: <a href="mailto:${esc(config.privacyEmail)}">${esc(config.privacyEmail)}</a>.</p>
+${r.plan === "not_cancelled" ? `<p class="kp-alert kp-alert-warning" role="alert">We couldn't stop the paid plan. Email ${esc(config.privacyEmail)} and we will stop it for you.</p>` : ""}
+<p><a class="kp-btn kp-primary lg-inline-btn" href="/">Home</a></p></article>` });
 });
 
 // --- a self-signed-up pupil's school (GDPR rule 18, src/selfsignup.js) -------
@@ -1267,9 +1362,9 @@ ${h.delete_after ? `<p class="kp-alert kp-alert-warning" role="status">The paid 
 <div class="kp-field"><label class="kp-label" for="pw2">Type it again</label><input class="kp-input" id="pw2" name="password2" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Set the password</button></form>
 <h2>Plan</h2>
-<p>${h.paid ? "A paid plan." : "The free plan."} Only you can buy a plan for this account: your child's account can't start a payment.</p>
-${h.paid ? "" : `<form method="post" action="/account/children/${h.group_id}/checkout">${csrf}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Buy a plan</button></form>`}
-<p class="lg-small">If a paid plan ends and isn't renewed, we email you, and the account and its data are deleted ${HOME_LAPSE_DAYS} days after the plan ended.</p>
+${h.paid ? `<p>A paid plan.</p>
+<p class="lg-small">If a paid plan ends and isn't renewed, we email you, and the account and its data are deleted ${HOME_LAPSE_DAYS} days after the plan ended.</p>`
+  : `<p>Home accounts are free.</p>`}
 <h2>Data</h2>
 <p><a href="/account/children/${h.group_id}/data.json">Download this account's data</a>. Work made in an app is downloaded from that app.</p>
 <h2 id="end">End your permission</h2>
@@ -1310,21 +1405,6 @@ web.post("/account/children/:gid/password", signedIn, async (req, res) => {
     throw e;
   }
   res.redirect(303, `/account/children/${h.group_id}?done=password`);
-});
-
-web.post("/account/children/:gid/checkout", signedIn, async (req, res) => {
-  const h = await myHomeChild(req);
-  if (!h) return message(res, { status: 404, title: "Not found", text: "No such home account." });
-  try {
-    const r = await createCheckout(pool, { groupId: h.group_id, priceId: req.body?.price_id || null, planCode: req.body?.plan_code || null });
-    await pool.query(`insert into audit_log (actor_account_id, capacity, via_app, group_id, action, target_type, target_id, outcome)
-                      values ($1,'guardian','ums',$2,'billing.checkout','group',$2,'ok')`, [req.web.account.id, h.group_id]);
-    if (r.checkout_url) return res.redirect(303, r.checkout_url);
-    return message(res, { title: "Checkout", text: "Checkout is not set up on this server yet." });
-  } catch (e) {
-    if (e.status && e.status < 500) return message(res, { status: e.status, title: "Can't buy yet", text: e.message, link: { href: `/account/children/${h.group_id}`, label: "Back" } });
-    throw e;
-  }
 });
 
 web.get("/account/children/:gid/data.json", signedIn, async (req, res) => {

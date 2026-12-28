@@ -1,6 +1,6 @@
 # Terms and Conditions, Privacy Statement and home page
 
-Status: **built, documents are drafts** (version 2026-12-05-draft-2, schools only). A lawyer must review the text before
+Status: **built**. The Saudi documents are drafts (version 2026-12-05-draft-2, schools only); the UK has its own (terms 2026-12-27-uk-1, privacy 2026-12-28-uk-2), whose terms a solicitor has not checked yet. A lawyer must review the text before
 it is used for real (see "Points for a lawyer" below).
 
 Leroy, Dec 5 2026: teachers and schools agree to one UMS Terms and Conditions
@@ -12,12 +12,22 @@ Technical English.
 
 | What | Where |
 |---|---|
-| The documents (Markdown + front matter with `title`, `version`, `effective`) | `testbed/ums/legal/terms.md`, `testbed/ums/legal/privacy.md` |
+| The documents (Markdown + front matter with `title`, `version`, `effective`) | `testbed/ums/legal/<installation>/terms.md` and `privacy.md`, where the installation is `sa` or `uk` |
 | Pages, renderer, acceptance record | `testbed/ums/src/legal.js` |
 | Table | `legal_acceptance` (migration `009_legal.sql`) |
 | Home page | `GET /` |
 | Documents | `GET /legal/terms`, `GET /legal/privacy` (also `.md` for the source) |
 | Versions for apps | `GET /v1/legal` |
+
+## One set per installation (Dec 27 2026)
+
+`UMS_INSTALLATION` picks the folder: `legal/sa/` or `legal/uk/`. Each needs every file in
+`LEGAL_FILES` (`src/legal.js`). UMS doesn't start when one is missing, and never shows one country's
+text for another's. The UK's terms, privacy statement and pupil notices came word for word from
+the UK legal text Leroy sent on Dec 27 2026: don't reword them here. The UK also has its own home page (`ukHomePage`),
+which names each way to sign up only while it is switched on, and gives `UMS_PRIVACY_EMAIL` as the contact.
+
+The rest of this page describes the Saudi documents, unless it says otherwise.
 
 ## Who agrees, and when
 
@@ -35,7 +45,14 @@ Since Dec 5 (PR 24, schools only) there is no public teacher sign-up, so:
   non-pupil membership and have not accepted the current versions. The app
   shows the documents and posts `POST /v1/me/legal/accept` with the versions
   (`context = app_prompt`). Apps are not changed yet (no DINO changes).
-- **Pupils** do not accept the terms; the school does, for them. The class
+- **Parents, and pupils who signed up alone** (Leroy, Dec 27 2026) tick the box when they sign up. When
+  either document has a new version, their next sign-in to UMS goes to `/account/terms` first
+  (`homeTermsDue`; `context = new_version`), and My account waits for it. The older acceptance stays on
+  record. They can also download their data, close the account or sign out there. A child a parent set up is never asked:
+  the parent agreed for them. `GET /v1/me` shows `needs_acceptance` for them too, because someone who
+  signs in straight to an app doesn't pass through UMS's pages: the app shows it, or sends them to
+  `/account/terms?app=<code>&return_to=<url>`.
+- **School pupils** do not accept the terms; the school does, for them. The class
   join page links to the Privacy Statement.
 - **Schools** also sign a separate data agreement (school = controller,
   mr-salih.org = processor). Not written yet.
@@ -52,7 +69,7 @@ One notice covers every app, with a short box per app.
 
 | What | Where |
 |---|---|
-| Text | `testbed/ums/legal/pupils-ks2.md`, `pupils-ks3-5.md`; app boxes `pupils-apps.md` |
+| Text | `testbed/ums/legal/<installation>/pupils-ks2.md`, `pupils-ks3-5.md`; app boxes `pupils-apps.md` |
 | Code | `testbed/ums/src/pupilnotice.js` |
 | Pages | `/legal/pupils` (pick a version), `/legal/pupils/<ks2 or ks3-5>`, `.../sheet` (one A4 page when printed), `.md` |
 | First sign-in screen | `/account/pupil-notice?app=&return_to=` (UMS); `pupil_notice` in `POST /v1/context` and `GET /v1/me` for apps |

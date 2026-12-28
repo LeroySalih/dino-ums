@@ -61,7 +61,7 @@ refused. A school's teacher makes classes at the school, under the school's agre
 - Capacities are the usual `teacher` and `pupil` with `school: null` and always a list of
   classes; the context token has `data: "no_school"`.
 - Each pupil counts as a young child, because nobody knows their age: a
-  privacy notice of their own (`legal/pupils-no-school.md`), no leaderboards, rankings or sharing, `older: false`.
+  privacy notice of their own (`legal/<installation>/pupils-no-school.md`, the same text in each), no leaderboards, rankings or sharing, `older: false`.
 - Apps can't make classes or pupils or change PINs here (`403 use_ums_class_page`): the
   teacher does it on UMS's page, so no app handles a PIN.
 

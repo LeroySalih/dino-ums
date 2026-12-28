@@ -62,3 +62,11 @@ test("Keycloak has the same limit in both realm files and the extension, and no 
   }
   assert.match(read("testbed/keycloak/extension/src/main/java/org/mrsalih/keycloak/SignInTimeLimit.java"), /IDLE_SECONDS = 7200;/);
 });
+
+test("Keycloak deletes its sign-in events, which hold IP addresses, after 30 days", () => {
+  const read = (p) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
+  for (const p of ["deploy/keycloak/realm/mrsalih-realm.json", "testbed/keycloak/realm/mrsalih-realm.json"]) {
+    assert.equal(JSON.parse(read(p)).eventsExpiration, 30 * 24 * 60 * 60, p);
+  }
+  assert.match(read("testbed/keycloak/extension/src/main/java/org/mrsalih/keycloak/SignInEventLimit.java"), /EXPIRY_SECONDS = 2592000;/);
+});
