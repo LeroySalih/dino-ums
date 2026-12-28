@@ -1474,7 +1474,6 @@ siteAdmin.post("/admin/installation", handle(async (req, res) => {
 // --- what's new -----------------------------------------------------------------
 
 // A line for each change to UMS, from the files in whats-new/ (src/whatsnew.js).
-const longDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 siteAdmin.get("/admin/whats-new", handle(async (_req, res) => {
   page(res, { title: "What's new", body: `<h1 class="lg-h1">What&#39;s new</h1>
 <p>Changes to UMS, newest first. This server has every change listed here. The date is when the change was finished, so this server may have got it later.</p>
