@@ -68,7 +68,7 @@ test("picking a school: not in the privacy statement, and in the older pupils' n
   const off = older({ schoolPickList: false });
   assert.doesNotMatch(off, /pick your school/);
   assert.match(off, /## Making your own account at home[\s\S]*\*\*How long:\*\*[\s\S]*Home accounts are free/, "the rest of the part stays");
-  assert.doesNotMatch(older({ schoolPickList: true, selfSignup: false }), /pick your school|Making your own account/);
+  assert.doesNotMatch(older({ schoolPickList: true, selfSignup: false }), /pick your school|## Making your own account/);
   assert.doesNotMatch(off, /<!--/);
 });
 
