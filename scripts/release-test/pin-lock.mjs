@@ -3,6 +3,8 @@
 // container (scripts/release-test.sh):
 //   node pin-lock.mjs <sign-in URL, as /account/sign-in gives it> <Keycloak's address in here> <ways...>
 // The pupils are made up and deleted at the end. Prints one line per check; a failure exits 1.
+import { randomBytes } from "node:crypto";
+
 const [, , signIn, keycloakAt, ...ways] = process.argv;
 const kc = await import(`${process.env.UMS_SRC ?? "/app/src"}/keycloak.js`);
 const FORMS = {
@@ -11,11 +13,12 @@ const FORMS = {
   class: { code: "class_code", name: "made_up_name", users: ["zz9zz9.red-goose", "zz9zz9.blue-fox"], typed: ["ZZ9ZZ9", "red goose", "blue fox"] },
   pin: { code: "school_code", name: "pupil_id", users: ["zzlock.p1", "zzlock.p2"], typed: ["zzlock", "p1", "p2"] },
 };
-const RIGHT = "271828271828", WRONG = "000000", NEW = "314159265358";
+// Random passwords, because Keycloak refuses one that was ever in a data breach.
+const RIGHT = { pin: "271828", password: randomBytes(18).toString("hex") }, NEW = { pin: "314159", password: randomBytes(18).toString("hex") };
+const WRONG = { pin: "000000", password: "000000" };
 if (!ways.length || ways.some((w) => !FORMS[w])) throw new Error(`say which ways to try: ${Object.keys(FORMS).join(", ")}`);
-// PINs are 4 to 8 digits.
-const secret = (f, s) => (f.code ? s.slice(0, 6) : s);
-const setSecret = (f, id, s) => (f.code ? kc.setPin(id, secret(f, s)) : kc.setPassword(id, s));
+const secret = (f, s) => (f.code ? s.pin : s.password);
+const setSecret = (f, id, s) => (f.code ? kc.setPin(id, secret(f, s)) : kc.setPassword(id, secret(f, s)));
 
 const inside = (url) => { const u = new URL(url); return keycloakAt + u.pathname + u.search; };
 const cookiesOf = (jar, res) => { for (const c of res.headers.getSetCookie()) { const [k, v] = c.split(";")[0].split(/=(.*)/s); jar[k] = v; } };
@@ -30,7 +33,7 @@ async function attempt(kind, name, typed) {
   if (!html.includes(`name="${f.code ?? "password"}"`)) throw new Error(`no ${kind} form (${page.status})`);
   const action = html.match(/<form[^>]*action="([^"]+)"/)[1].replaceAll("&amp;", "&");
   const res = await fetch(inside(action), { method: "POST", redirect: "manual", headers: { cookie: header(jar) },
-    body: new URLSearchParams({ ...(f.code ? { [f.code]: f.typed[0], pin: secret(f, typed) } : { password: typed }), [f.name]: name }) });
+    body: new URLSearchParams({ ...(f.code ? { [f.code]: f.typed[0], pin: secret(f, typed) } : { password: secret(f, typed) }), [f.name]: name }) });
   await res.text();
   // Keycloak counts the try just after it has answered.
   await new Promise((r) => setTimeout(r, 1200));
