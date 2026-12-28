@@ -1194,6 +1194,7 @@ siteAdmin.get("/admin/people/:id", handle(async (req, res) => {
 <h1 class="lg-h1">${esc(p.name)}</h1>
 <p><code>${esc(p.person_id)}</code> · ${esc(p.status)}${p.left_at ? ` (left ${day(p.left_at)})` : ""} · added ${day(p.created_at)}</p>
 ${signInSection(login, { isPlatformAdmin: p.is_platform_admin, groups: p.groups_for_this_account })}
+${r.home ? homeSection(req, p, r.home) : ""}
 ${r.group_roles.length ? `<p>Group roles: ${esc(r.group_roles.join(", "))}</p>` : ""}
 <h2>Schools</h2>
 ${r.memberships.length ? `<ul>${r.memberships.map((m) => `<li>${m.school_id ? `<a href="/admin/schools/${m.school_id}">${esc(m.school)}</a>` : esc(m.school)}: ${esc(m.role_name ?? ROLE[m.role] ?? m.role)}, ${esc(m.status)}${m.year_group ? `, year ${esc(m.year_group)}` : ""}</li>`).join("")}</ul>` : "<p>None.</p>"}
@@ -1207,13 +1208,14 @@ ${rightsSection(req, p, rights)}` });
 // --- rights requests (GDPR rule 21; src/rights.js) ------------------------------
 
 const PERSON_DONE = { data_link: "Email sent: a link to sign in and download their data.", data_link_unsent: "Email is not set up on this server, so nothing was sent.",
-  name: "Name saved." };
+  name: "Name saved.", paused: "The account is paused. The child can't sign in, and nothing is deleted until you restart it.",
+  restarted: "The account is restarted. The child can sign in again.", restarted_ended: "The pause is over. The parent has ended their permission, so the child still can't sign in." };
 
 function rightsSection(req, p, r) {
   const me = `/admin/people/${p.person_id}`, csrf = csrfField(req);
   const h = r.holds;
   return `<h2 id="rights">Rights request</h2>
-${notice(PERSON_DONE[req.query.done])}
+${HOME_DONE.includes(req.query.done) ? "" : notice(PERSON_DONE[req.query.done])}
 <p>For a request from this person (school pupils ask through their school). UMS holds: ${esc([
     `${h.memberships} school role${h.memberships === 1 ? "" : "s"}`, `${h.class_places} class place${h.class_places === 1 ? "" : "s"}`,
     `${h.guardian_links} guardian link${h.guardian_links === 1 ? "" : "s"}`, `${h.activity_events} activity event${h.activity_events === 1 ? "" : "s"}`,
@@ -1234,6 +1236,44 @@ ${r.login.has_email ? `<form method="post" action="${me}/data-link">${csrf}
 <p>Deletes this person from UMS and tells every app to delete its copy. It can't be undone.</p>
 <p><a class="kp-btn kp-secondary lg-inline-btn" href="${me}/erase">Check what would be deleted</a></p>`;
 }
+
+// --- pausing a child's home account in a dispute (src/homeaccounts.js) ------------
+
+const HOME_DONE = ["paused", "restarted", "restarted_ended"];
+
+function homeSection(req, p, h) {
+  const me = `/admin/people/${p.person_id}`;
+  return `<h2 id="home">Home account</h2>
+${HOME_DONE.includes(req.query.done) ? notice(PERSON_DONE[req.query.done]) : ""}
+<p>A parent made this account for a child.${h.ended_at ? ` The parent ended their permission on ${day(h.ended_at)}. ${h.paused_at ? "It is not deleted while it is paused." : `It is deleted on ${day(h.delete_after)}.`}` : ""}</p>
+${h.paused_at ? `<p class="kp-alert kp-alert-warning">Paused since ${when(h.paused_at)}. The child can't sign in, and nothing is deleted.</p>
+<form method="post" action="${me}/restart">${csrfField(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Restart the account</button></form>`
+    : `<p>If someone says the adult who gave permission was not entitled to, pause the account while you find out.</p>
+<form method="post" action="${me}/pause">${csrfField(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Pause the account</button></form>`}`;
+}
+
+siteAdmin.post("/admin/people/:id/pause", handle(async (req, res) => {
+  if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  const back = `/admin/people/${req.params.id}#home`;
+  if (confirmFirst(req, res, { title: "Pause this account?", back, button: "Pause it",
+    lines: ["The child can't sign in, here or in any app, until you restart the account.",
+      "Nothing is deleted while it is paused, even if the parent ends their permission.",
+      "UMS emails nobody. Write to both adults yourself, and note what happened in the rights request log."] })) return;
+  await op(req, "admin.home.pause", { params: { id: req.params.id } });
+  res.redirect(303, `/admin/people/${req.params.id}?done=paused#home`);
+}));
+
+siteAdmin.post("/admin/people/:id/restart", handle(async (req, res) => {
+  if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  const back = `/admin/people/${req.params.id}#home`;
+  const { home } = await op(req, "admin.read.person", { params: { id: req.params.id } });
+  if (confirmFirst(req, res, { title: "Restart this account?", back, button: "Restart it",
+    lines: home?.ended_at ? ["The parent ended their permission, so the child still can't sign in.",
+      `The account and its data are deleted on ${day(home.delete_after)}, or within a day if that date has passed. That can't be undone.`]
+      : ["The child can sign in again, with the same username and password."] })) return;
+  const r = await op(req, "admin.home.restart", { params: { id: req.params.id } });
+  res.redirect(303, `/admin/people/${req.params.id}?done=${r.sign_in ? "restarted" : "restarted_ended"}#home`);
+}));
 
 siteAdmin.post("/admin/people/:id/data-link", handle(async (req, res) => {
   if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });

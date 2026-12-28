@@ -176,7 +176,7 @@ test("a username with an email beside it still counts as a username or pupil car
 test("an under-13's reset goes to the parent, who chooses the new password; the page never says if a username exists", async () => {
   inst._setInstallation(UK);
   const parent = await adult(), login = id("child");
-  const c = await ha.createHomeChild({ parent, login, password: "child-pass-1", relationship: "mother", responsibility: true, versions: currentVersions(), kc });
+  const c = await ha.createHomeChild({ parent, login, password: "child-pass-1", relationship: "mother", responsibility: ha.PERMISSION.version, versions: currentVersions(), kc });
   const sub = (await one(`select keycloak_sub from account where id = $1`, [c.account_id])).keycloak_sub;
   const ask = async (u) => { const r = await post("/signup/child-password", { login: u }); return [r.status, await r.text()]; };
   assert.deepEqual(await ask(login), await ask("nobody-here"));

@@ -109,7 +109,8 @@ APP_BASE_URL=https://<app>.mr-salih.org
   with your app's client-credentials token, archives `archived` people, restores `restored`
   ones and runs F2 for `removed` ones. Store `next_after`. Test it against the fake UMS.
 - [ ] **F2c.** Retention: delete your own activity older than 2 years and logs older than
-  6 years, and pupil work 90 days after the feed archived them (unless their school exported it).
+  6 years, and pupil work 90 days after the feed archived them (unless their school exported it), but
+  keep it while the reason is `home_paused` ([04-api.md](04-api.md)).
 - [ ] **F2d.** A **Report a concern** link on every page to `https://ums.mr-salih.org/concern`.
 - [ ] **F3.** Guests: signed-out use keeps nothing in `localStorage`, `sessionStorage`,
   IndexedDB or cookies. Open a file to start, download a file to save. Warn before leaving
