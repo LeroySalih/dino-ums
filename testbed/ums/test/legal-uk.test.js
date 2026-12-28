@@ -60,16 +60,12 @@ test("the UK privacy statement covers teachers without a school (version 2, Dec 
   for (const t of [/<strong>Accounts of teachers without a school: we are\.<\/strong>/, /<td>Run the account of a teacher without a school<\/td>/, /only if they ticked the box<\/td>/, /unsubscribe@mr-salih\.org/, /you can change your mind at any time/]) assert.match(html, t);
 });
 
-test("picking a school: not in the privacy statement, and in the older pupils' notice only while it can be done", async () => {
+test("no UK page says a pupil can pick their school; version 4 of the older pupils' notice covers use without signing in", async () => {
   _setInstallation(uk);
-  assert.doesNotMatch(await page("/legal/privacy"), /school you pick|Picking a school|pick one/);
-  const older = (on) => pn.notice("ks3-5", { ...uk, ...on }).source;
-  assert.match(older({ schoolPickList: true }), /pick your school from a list/);
-  const off = older({ schoolPickList: false });
-  assert.doesNotMatch(off, /pick your school/);
-  assert.match(off, /## Making your own account at home[\s\S]*\*\*How long:\*\*[\s\S]*Home accounts are free/, "the rest of the part stays");
-  assert.doesNotMatch(older({ schoolPickList: true, selfSignup: false }), /pick your school|## Making your own account/);
-  assert.doesNotMatch(off, /<!--/);
+  for (const p of ["/legal/privacy", "/legal/terms", ...PUPILS]) assert.doesNotMatch(await page(p), /pick your school|school you pick|Picking a school|pick one/, p);
+  const n = pn.notice("ks3-5", uk);
+  assert.match(n.version, /^2026-12-28-uk-4\b/);
+  assert.match(n.sections.find((x) => x.heading === "What we hold about you").html, /without signing in\.[\s\S]*We keep your IP address for 30 days to keep our apps safe\.<\/p>\s*$/);
 });
 
 test("the UK home page names each way to sign up only while it is on", async () => {

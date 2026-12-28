@@ -1,7 +1,7 @@
 ---
 title: How we look after your information
 audience: Pupils in Key Stages 3 to 5 (Years 7 to 13)
-version: 2026-12-27-uk-3
+version: 2026-12-28-uk-4
 effective: 28 December 2026
 ---
 ## The short version {icon=hello}
@@ -22,6 +22,8 @@ We are MR-SALIH LTD, 43 Mount Pleasant, Swansea, SA1 6EQ. Our data protection le
 - **If your school adds it:** other details, such as your name, year group, school email or whether you have a learning support plan. Your school will tell you what it adds and why. You don't need an email address for a school account, and we won't ask you for one. If you forget your password or PIN, ask your teacher.
 - **Your work:** answers, attempts, marks, feedback and tests you've been set.
 - **Records of use:** when you sign in, what you start and finish, and your IP address, which is the number that identifies your internet connection. We use these to keep accounts safe.
+
+You can use some of our apps without signing in. Then we don't ask who you are, and we don't save your work. If an app uses AI to mark an answer, we send only the answer and the question. We keep your IP address for 30 days to keep our apps safe.
 
 ## Why we use it {icon=why}
 
@@ -86,10 +88,6 @@ We never email you to advertise anything. A company called Resend, in the US, se
 
 **Why:** so you can learn and revise at home. The legal reason is "legitimate interests", and you can object to it.
 
-<!-- if schoolPickList -->
-**Your school:** you can pick your school from a list, but you don't have to. We save your choice with your account, and use it only to count how many pupils pick each school, so we can tell the school about our apps. You can remove it at any time.
-
-<!-- end -->
 **How long:** while you use the account. You can close it at any time by emailing privacy@mr-salih.org. Your sign-in stops, and we delete your information 90 days later. If a parent made your account, they can close it too. If nobody signs in for 2 years, we email you, or your parent if they made the account, and delete it 90 days later.
 
 **Your rights:** ask us directly at privacy@mr-salih.org to see, get a copy of, correct or delete your information, or to limit how we use it. You can also object. We answer within one month. If you complain about how we've used your information, we'll tell you within 30 days that we have your complaint, look into it and tell you the result. You can also complain to the Information Commissioner's Office.

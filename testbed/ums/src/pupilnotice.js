@@ -15,7 +15,7 @@
 // The text has two small additions to the legal Markdown:
 //   {{region}}, {{regulator}}       filled in from this installation (src/installation.js)
 //   ## Heading {icon=name}          the picture beside a section
-//   <!-- if schoolPickList --> ... <!-- end -->   a part shown only when that switch is on (one may be inside another)
+//   <!-- if schoolPickList --> ... <!-- end -->   a part shown only when that switch is on
 import express from "express";
 import { config } from "./config.js";
 import { installation } from "./installation.js";
@@ -51,12 +51,7 @@ export const iconSvg = (name) => `<svg class="pn-icon" viewBox="0 0 24 24" width
 
 /** Fills in {{region}} and {{regulator}}, and keeps or drops the switch-dependent parts. */
 export function applyInstallation(md, inst = installation()) {
-  // The innermost parts first, until none is left.
-  let kept = md, before;
-  do {
-    before = kept;
-    kept = kept.replace(/<!-- if (\w+) -->\n?((?:(?!<!-- if )[\s\S])*?)<!-- end -->\n?/g, (_m, flag, part) => (inst[flag] ? part : ""));
-  } while (kept !== before);
+  const kept = md.replace(/<!-- if (\w+) -->\n?([\s\S]*?)<!-- end -->\n?/g, (_m, flag, part) => (inst[flag] ? part : ""));
   return kept
     .replace(/\{\{region\}\}/g, REGIONS[inst.dataRegion] ?? inst.dataRegion)
     .replace(/\{\{regulator\}\}/g, REGULATORS[inst.dataRegion] ?? "the data protection authority in your country");

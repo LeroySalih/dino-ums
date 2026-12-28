@@ -77,16 +77,16 @@ test("both versions load, with a picture per section and a box per app, in simpl
   assert.ok(avg("ks2") < avg("ks3-5"));
 });
 
-test("the installation fills in where the data is and who to complain to, and the pick-list part follows its switch", () => {
+test("the installation fills in where the data is and who to complain to, and a part follows its switch", () => {
   const sa = readInstallation({ UMS_INSTALLATION: "sa" });
-  const uk = { ...readInstallation({ UMS_INSTALLATION: "uk" }), selfSignup: true, schoolPickList: true };
+  const uk = { ...readInstallation({ UMS_INSTALLATION: "uk" }), selfSignup: true };
   const k3sa = pn.notice("ks3-5", sa).source, k3uk = pn.notice("ks3-5", uk).source;
   assert.match(k3sa, /servers in Saudi Arabia/);
   assert.match(k3sa, /SDAIA/);
   assert.doesNotMatch(k3sa, /pick from a list/);
   assert.match(k3uk, /runs our server in the UK/);
   assert.match(k3uk, /Information Commissioner's Office/);
-  assert.match(k3uk, /pick your school from a list/);
+  assert.match(k3uk, /## Making your own account at home/);
   assert.equal(pn.applyInstallation("a<!-- if selfSignup -->\nB\n<!-- end -->\nc", sa), "ac");
 });
 
