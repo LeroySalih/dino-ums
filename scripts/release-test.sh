@@ -209,7 +209,7 @@ step "UK set-up scripts (deploy/uk/lib-setup.sh), twice"
 # bring it to 2 hours (SignInTimeLimit.java). The same for saved events:
 # kept for ever, no admin events or lockouts, and UMS can't read them (SavedEvents.java).
 kc_sql() { compose exec -T postgres psql -U postgres -d keycloak -tAc "$1" | tr -d '[:space:]'; }
-kc_sql "update realm set sso_idle_timeout = 3600, remember_me = true, events_expiration = 0, admin_events_enabled = false where name = 'mrsalih'" >/dev/null
+kc_sql "update realm set sso_idle_timeout = 3600, remember_me = true, events_expiration = 0, admin_events_enabled = false where name in ('mrsalih', 'master')" >/dev/null
 kc_sql "delete from realm_enabled_event_types where value like '%LOCKOUT%'" >/dev/null
 kc_sql "delete from user_role_mapping where role_id in (select id from keycloak_role where name = 'view-events')" >/dev/null
 # shellcheck source=deploy/uk/lib-setup.sh
@@ -241,14 +241,19 @@ for _ in $(seq 60); do
   [[ "$copied" == true/true ]] && break; sleep 3
 done
 [[ "$copied" == true/true ]] || fail "UMS did not copy Keycloak's lockouts and admin changes into the audit log ($copied)"
-[[ "$(audit_sql "select count(*) from audit_log l where source_id is not null and l::text ~* 'zzlock|release-test.invalid'")" == 0 ]] || fail "the copied events hold a username or an email address"
+for _ in $(seq 40); do
+  console="$(audit_sql "select count(*) > 0 from audit_log where action = 'keycloak.console_admin_change' and flag = 'high'")"
+  [[ "$console" == t ]] && break; sleep 3
+done
+[[ "$console" == t ]] || fail "UMS did not copy the changes to Keycloak's own admins into the audit log"
+[[ "$(audit_sql "select count(*) from audit_log l where source_id is not null and l::text ~* 'zzlock|release-test.invalid|keycloak-admin'")" == 0 ]] || fail "the copied events hold a username or an email address"
 ok "Keycloak's sign-in and admin events are copied into the audit log, without usernames"
 # Keycloak deletes events after 30 days only once UMS says they are copied, on a server that kept them for ever.
 for _ in $(seq 60); do
-  expiry="$(kc_sql "select events_expiration from realm where name = 'mrsalih'")"
-  [[ "$expiry" == 2592000 ]] && break; sleep 3
+  expiry="$(kc_sql "select min(events_expiration) || '/' || max(events_expiration) || '/' || bool_and(events_enabled and admin_events_enabled) from realm where name in ('mrsalih', 'master')")"
+  [[ "$expiry" == 2592000/2592000/true ]] && break; sleep 3
 done
-[[ "$expiry" == 2592000 ]] || fail "after the copy Keycloak's sign-in events expire after '$expiry' seconds, not 30 days"
+[[ "$expiry" == 2592000/2592000/true ]] || fail "after the copy Keycloak's events are '$expiry', not saved for 30 days in both realms"
 ok "a server that already exists deletes sign-in events after 30 days, once they are copied"
 kc=http://keycloak:8080/realms
 auth="$kc/mrsalih/protocol/openid-connect/auth?client_id=dino-webhook&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fdashboard.release-test.invalid%2Fcallback"

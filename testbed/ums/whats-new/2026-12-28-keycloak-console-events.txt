@@ -1,0 +1,1 @@
+Signing in to Keycloak's admin console, a refused sign-in there, or a change to its admins now goes into the audit log and sends the site admin an alert.

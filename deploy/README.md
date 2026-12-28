@@ -278,6 +278,9 @@ has copied them all", then "UMS has copied the saved events". If the copy fails 
 alert: put it right within 30 days, or events are lost. This doesn't cover the containers' logs, which are
 cut by size.
 
+The same goes for Keycloak's own admin realm (`master`): every sign-in to the admin console, refused
+sign-in there and change to its admins is a high alert, yours too.
+
 A change made straight in Keycloak (the console, `kcadm`, our set-up scripts) is a high alert too, so expect
 one after running a script in `scripts/` or `uk/` that changes Keycloak.
 

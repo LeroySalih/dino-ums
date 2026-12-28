@@ -100,6 +100,13 @@ audit log, or copied into it before they expire. Keycloak deletes them after 30 
 - After a wrong password the account is only the target, never the actor.
 - Each event's id is unique in the log (`source_id`), so none is copied twice. The first run copies
   everything Keycloak still has.
+- **The admin console.** Keycloak's own admin realm (`master`) is saved and copied the same way, as
+  `keycloak.console_login`, `keycloak.console_admin_change` and so on (migration
+  `053_keycloak_console_events.sql`). All but signing out are high alerts: UMS-1 says so for admin
+  sign-ins and changes, and it does the job of UMS-6's email to the administrator on sign-in errors
+  and credential changes. So Leroy's own console sign-ins, and scripts that sign in with a console
+  admin's password, alert too. UMS reads these events at `/realms/mrsalih/saved-events/console/`
+  (`SavedEventsResource.java`), which answers only to UMS's own service account.
 - **Nothing is deleted before it is copied.** A server from before 28 Dec 2026 kept its events for
   ever. Keycloak's own clean-up runs 15 minutes after it starts, whether or not UMS could copy, so
   the 30 days are only set once UMS has copied everything and says so (`SavedEventsResource.java`).
@@ -114,7 +121,6 @@ audit log, or copied into it before they expire. Keycloak deletes them after 30 
   (MASS_CHANGE). One action on 200 or more is high; many small ones in a row are not added up,
   except for clearing pupils' details.
 - Rule 15's limit of an app that has not synced archived accounts for 24 hours.
-- Events of Keycloak's own admin realm (`master`): who signs in to the console.
 
 - Teachers asking from inside an app (DINO) still use UMS's My account page.
 - Alerts by text message, and a daily digest of warn flags.

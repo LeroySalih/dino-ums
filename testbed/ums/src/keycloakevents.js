@@ -4,6 +4,10 @@
 // time, the IP address and Keycloak's error code. Never the username typed: people type names and
 // email addresses there.
 //
+// Events of "master", Keycloak's own admin realm, are copied too, as keycloak.console_*: who signs
+// in to the admin console, and changes to its admins. All but signing out are high alerts (UMS-1,
+// ADMIN_CHANGE; UMS-6 wants the administrator told of sign-in errors and credential changes).
+//
 // Runs every minute, from the newest event already copied. A copy that keeps failing for 24 hours
 // is a high alert, because events not copied within 30 days are lost. A server that kept its events
 // for ever starts deleting them only after the first full copy (eventsCopied).
@@ -50,11 +54,28 @@ async function adminEntry(db, e, self) {
   };
 }
 
-/** Copies every event not copied yet. Returns { user, admin }: how many of each. */
+/** The console's admins have no UMS account, so these hold their Keycloak id. */
+async function consoleUserEntry(db, e) {
+  const entry = await userEntry(db, e);
+  const what = LOCKED.test(e.type) ? "a Keycloak console admin was locked after wrong sign-ins"
+    : entry.outcome === "refused" ? "a sign-in to Keycloak's admin console was refused"
+      : e.type === "LOGIN" ? "someone signed in to Keycloak's admin console"
+        : e.type === "LOGOUT" ? null : "a Keycloak console admin's password or sign-in method was changed";
+  return { ...entry, action: `keycloak.console_${e.type.toLowerCase()}`, flag: what ? "high" : undefined, flagReason: what ?? undefined };
+}
+
+async function consoleAdminEntry(db, e, self) {
+  return { ...await adminEntry(db, e, self), action: "keycloak.console_admin_change", flag: "high",
+    flagReason: "Keycloak's own admins or settings were changed" };
+}
+
+const KINDS = { user: userEntry, admin: adminEntry, console_user: consoleUserEntry, console_admin: consoleAdminEntry };
+
+/** Copies every event not copied yet. Returns how many of each kind. */
 export async function copyEvents({ tx, kc = keycloak }) {
-  const copied = { user: 0, admin: 0 };
+  const copied = { user: 0, admin: 0, console_user: 0, console_admin: 0 };
   const self = await kc.serviceUserId();
-  for (const kind of ["user", "admin"]) {
+  for (const [kind, entry] of Object.entries(KINDS)) {
     const start = await tx(async (db) => (await db.query(`select copied_to from keycloak_event_copy where kind = $1`, [kind])).rows[0].copied_to);
     let from = Math.max(0, new Date(start).getTime() - OVERLAP_MS), first = 0;
     for (;;) {
@@ -68,7 +89,7 @@ export async function copyEvents({ tx, kc = keycloak }) {
           const sourceId = `keycloak:${e.id}`;
           if (have.has(sourceId)) continue;
           have.add(sourceId);
-          await audit(db, { capacity: "system", via: "keycloak", ...(kind === "user" ? await userEntry(db, e) : await adminEntry(db, e, self)),
+          await audit(db, { capacity: "system", via: "keycloak", ...await entry(db, e, self),
             occurredAt: new Date(e.time), sourceId });
           n++;
         }
