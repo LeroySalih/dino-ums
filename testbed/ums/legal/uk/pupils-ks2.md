@@ -2,7 +2,7 @@
 title: How we look after your information
 audience: Pupils in Key Stage 2 (Years 3 to 6, and younger)
 version: 2026-12-27-uk-3
-effective: 27 December 2026
+effective: 28 December 2026
 ---
 ## Who are we? {icon=hello}
 
