@@ -28,7 +28,7 @@ const hash = (t) => createHash("sha256").update(t).digest("hex");
 
 /** The agreement text (a placeholder until Leroy's real DPA exists). */
 export const agreementDoc = schoolAgreement;
-export const currentAgreementVersion = () => agreementDoc.version;
+export const currentAgreementVersion = () => agreementDoc().version;
 export const isPlaceholderVersion = (v) => /^placeholder/.test(String(v ?? ""));
 
 const addMonths = (d, m) => { const x = new Date(d); x.setUTCMonth(x.getUTCMonth() + m); return x; };

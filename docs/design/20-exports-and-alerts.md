@@ -28,8 +28,10 @@ is not a bulk export and is unchanged.)
    whether it was flagged as unusual.
 6. **Delete on expiry.** The server deletes link rows once they have expired, used or not
    (hourly, `sweepExports`). The audit log keeps the record.
-7. **Alert on unusual exports.** See rule 15: a 4th export by one account in 24 hours, a 6th in
-   one school, or any by an account under 7 days old is flagged high and alerted at once.
+7. **Alert on unusual exports.** See rule 15: a second export from one school in 24 hours, whoever
+   asks, or any by an account under 7 days old is flagged high and alerted at once. Requests are
+   counted with requests and downloads with downloads, so asking for one export and downloading it
+   is one export. The school's id is kept in the audit row (`after.school_id`).
 
 `UMS_EXPORT_MFA=off` turns the second factor off, only for a stand-in without the `ums-export`
 client. On a realm made before this change, run `deploy/scripts/set-export-mfa.sh` once (the
@@ -43,7 +45,7 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | Warning sign | Flag |
 |---|---|
 | Bulk export asked for or downloaded | warn |
-| ...by an account under 7 days old, or a 4th by one account / 6th in one school in 24 hours | high |
+| ...by an account under 7 days old, the 2nd from one school in 24 hours, or a 4th by one account across schools | high |
 | People read in 3 or more schools by one account within an hour (cross-school reads) | warn |
 | Refused site admin sign-in | warn |
 | UMS sign-in from an address not seen for that account in 90 days | warn (high for a site admin) |
@@ -51,7 +53,10 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | One person changing 25+ pupils' details in an hour | warn (200: high) |
 | One person clearing details for more than 30 pupils in 10 minutes | high |
 | Retention deletes, clean-up scripts, pupil data rules switched off, a canary used | high |
-| The audit log was silent for 24 hours or more (heartbeat gap) | high |
+| No heartbeat for 30 minutes | high |
+| An account locked after wrong sign-ins | warn (high for staff or a site admin) |
+| Keycloak's settings or accounts changed other than by UMS | high |
+| Keycloak's events not copied for 24 hours | high |
 
 - **Alerts.** Every 30 seconds the server sends any high flags not yet sent to every channel that
   is set up: ntfy (rule 26, below), one email to `UMS_ALERT_EMAIL` and/or one JSON POST to
@@ -70,16 +75,44 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 - **New schools (Leroy, 22 Dec 2026).** A school signing up (`signup.school`) is sent on the same
   channels at normal priority, with its id and a link to its site admin page, because it can't do
   much until it is verified. It is not a warning sign, so it has no flag in the audit log.
-- **Heartbeat.** The server writes a `system.heartbeat` row when it starts and every hour, so a
-  gap means UMS was down or could not write its log. `GET /health` shows
-  `audit.last_event_at` and `audit.quiet_hours` for the dashboard app to watch (alert at 24
-  hours), and UMS raises a high flag itself when it finds such a gap.
+- **Heartbeat.** The server writes a `system.heartbeat` row when it starts and every 15 minutes (a
+  failed one is tried again each minute). No heartbeat for 30 minutes is a high alert, in three ways:
+  1. UMS runs but can't write its log: it alerts straight to the channels, without the log.
+  2. UMS was down: when it is back, its first heartbeat is flagged high with the length of the gap.
+  3. UMS is down now: it can't tell anyone itself, so the dashboard app must watch `GET /health` and
+     alert when `audit.ok` is false, `audit.last_heartbeat_at` is 30 minutes old, or `/health` has
+     not answered for 30 minutes.
 - **Where to see them.** Site admin, Audit log: a "Warning signs" filter and column, and a line
   saying whether the log is writing. The admin connector's `audit_log` tool takes `flag`
   (`any`, `warn`, `high`). Heartbeat rows are not listed unless flagged.
 
+## Keycloak's events (28 Dec 2026)
+
+The "Breach detection process" (UMS-6) wants Keycloak's user and admin events kept as long as the
+audit log, or copied into it before they expire. Keycloak deletes them after 30 days
+(`SavedEvents.java`), so `src/keycloakevents.js` copies them every minute (migration
+`050_keycloak_events.sql`), as `keycloak.login`, `keycloak.login_error`, `keycloak.admin_change` and so on.
+
+- **Copied:** the kind of event, account id (or Keycloak id), app, time, IP address, error code; for
+  an admin change, the operation and the path (ids).
+- **Never copied:** the username typed, because people type names and email addresses there. Keycloak
+  itself still has it for the 30 days.
+- After a wrong password the account is only the target, never the actor.
+- Each event's id is unique in the log (`source_id`), so none is copied twice. The first run copies
+  everything Keycloak still has.
+- Copied rows don't count for the heartbeat, and are listed in site admin only when flagged or when
+  the filter asks for `keycloak.`.
+
 ## Not done here
+
+- Rule 15's limit of 20 or more failed sign-ins from one address across 5 or more usernames in 10
+  minutes (LOGIN_SPRAY in the breach detection process).
+- Rule 15's limit of more than 30 pupils deleted, archived or moved by one person in 10 minutes
+  (MASS_CHANGE). One action on 200 or more is high; many small ones in a row are not added up,
+  except for clearing pupils' details.
+- Rule 15's limit of an app that has not synced archived accounts for 24 hours.
+- Events of Keycloak's own admin realm (`master`): who signs in to the console.
 
 - Teachers asking from inside an app (DINO) still use UMS's My account page.
 - Alerts by text message, and a daily digest of warn flags.
-- The dashboard app watching `/health` is set up in the dashboard, not here.
+- The dashboard app watching `/health` (above) is set up in the dashboard, not here.

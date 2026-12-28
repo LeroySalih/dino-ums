@@ -17,8 +17,8 @@ REST + JSON under `/v1`. An OpenAPI file follows once this outline is agreed.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/v1/me` | Keycloak | Account (locale, email, status), plus `legal`: accepted and current versions of the Terms and Privacy Statement, `needs_acceptance` for staff ([09-legal.md](09-legal.md)) |
-| POST | `/v1/me/legal/accept` | Keycloak | Record that a teacher accepted the current versions (body: `terms`, `privacy` versions shown) |
+| GET | `/v1/me` | Keycloak | Account (locale, email, status), plus `legal`: accepted and current versions of the Terms and Privacy Statement, `needs_acceptance` for staff, parents and self-signed-up pupils, `accept_url` ([09-legal.md](09-legal.md)) |
+| POST | `/v1/me/legal/accept` | Keycloak | Record that the signed-in person accepted the current versions (body: `terms`, `privacy` versions shown) |
 | GET | `/v1/legal` | none | Current titles, versions and URLs of the Terms and Privacy Statement |
 | PATCH | `/v1/me` | Keycloak | Locale, display name |
 | GET | `/v1/me/groups` | Keycloak | Groups with an active person, with school names and the person's capacities |
@@ -35,7 +35,7 @@ original outline.
 | Method | Path | Purpose |
 |---|---|---|
 | ~~POST~~ | ~~`/v1/signup/teacher`~~ | Retired Dec 5, 2026: no solo teacher groups. Staff join from a verified school's invitation (08-sign-up.md). |
-| GET | `/v1/installation` | No sign-in. This installation's switches: `{ installation, self_signup: { enabled, min_age }, parent_home_accounts, school_pick_list }` (13-installations.md). |
+| GET | `/v1/installation` | No sign-in. This installation's switches: `{ installation, self_signup: { enabled, min_age }, parent_home_accounts, school_pick_list, flows, teacher_no_school }` (13-installations.md). |
 | POST | `/v1/signup/pupil` | Not built. Only where the installation has self sign-up on; checks age against `min_age` without storing a birth date (GDPR rule 2). |
 | POST | `/v1/consents` | `{ guardian_email }` → emails the parent a consent link |
 | GET / POST | `/v1/consents/{token}` | The parent's page: view what is asked, `grant` or `refuse` |

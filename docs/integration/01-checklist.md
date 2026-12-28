@@ -10,7 +10,8 @@ Your app cannot do these. Ask Leroy and wait for them.
   - Client id: the app code (e.g. `db-sim`).
   - Client authentication: **on** (confidential client; the secret stays on your server).
   - Standard flow: on. Direct access grants: off. PKCE method: **S256**.
-  - Service accounts: **on** (your server reads UMS's changes feed with its own token).
+  - Service accounts: **on** (your server reads UMS's changes feed with its own token). On the UK server
+    `deploy/uk/add-app.sh` does this.
   - Valid redirect URIs: your callback, e.g. `https://db-sim.mr-salih.org/auth/callback`.
   - Valid post-logout redirect URIs: e.g. `https://db-sim.mr-salih.org/*`.
   - Web origins: your app's origin.
@@ -58,6 +59,8 @@ APP_BASE_URL=https://<app>.mr-salih.org
 - [ ] **C6.** Verify the context token: RS256, header `typ: at+jwt`, `iss` = UMS URL,
   `aud` = your app code, `exp`, `nbf`, keys from UMS's JWKS.
 - [ ] **C7.** Show `notices` once (a dialog), then `POST /v1/me/notices/seen` with their ids.
+- [ ] **C7b.** Home accounts: at sign-in, when `GET /v1/me` says `legal.needs_acceptance`, send the person to
+  `legal.accept_url` with `?app=&return_to=`, or ask them yourself ([04-api.md](04-api.md))
 - [ ] **C7a.** Pupils: when `pupil_notice.needs_showing`, show the pupil privacy notice first
   (send them to `/account/pupil-notice?app=&return_to=`, or show it and post
   `/v1/me/pupil-notice/seen`), and link "How we look after your data" to `/legal/pupils`

@@ -7,20 +7,45 @@ so you can apply it to cases this page doesn't list.
 
 An app either holds **no personal data at all** (it never signs anyone in), or it works
 **under the school's data agreement**: the school is the controller and mr-salih.org the
-processor. There are no solo teachers, personal accounts or per-teacher plans. Only
-schools are billed. Leroy approves each app once, with its **purpose** and **data used**;
+processor. There are no per-teacher plans. Only schools are billed.
+
+One exception, where it is switched on and only for apps Leroy has ticked for it: **classes
+without a school** (company design rule 25). A teacher with no school makes a class of made-up
+names in UMS; mr-salih.org is the controller. See section 1a.
+
+Leroy approves each app once, with its **purpose** and **data used**;
 schools read those before switching it on.
 
 - DO keep the data your app holds to what its "data used" entry says. If you need more, ask
   Leroy to update the entry first.
 - DON'T accept people who didn't come through UMS.
 
+### 1a. Classes without a school
+
+Nobody has checked these teachers, and their pupils may be of any age. Check
+`data === "no_school"` in the context token, on your server.
+
+- DO link the teacher to `manage_url` (or `<UMS>/account/classes?app=<code>&return_to=<your page>`)
+  to make a class, change a PIN, print the list, or add and remove pupils.
+- DO show both teacher and pupils: "Work in this class is deleted 90 days after the class was last used."
+- DO delete the work when the changes feed says so ([04-api.md](04-api.md)).
+- DON'T let the teacher send pupils messages or written comments. Marks are fine.
+- DON'T have a box for a pupil's real name or email anywhere, or store the made-up name.
+- DON'T offer leaderboards, rankings or sharing.
+- DO show the sign-in notice every time a pupil signs in, before they can type an answer: "Answers may not
+  be monitored by humans. If you are worried or do not feel safe, talk to an adult you trust or contact
+  Childline." Link Childline to https://www.childline.org.uk, and don't record who opens it (GDPR rule 35).
+- DON'T count these pupils in any anonymous or combined totals, and never send their made-up name or any
+  id to AI marking.
+- DO show the message for `403 class_code_closed`: the teacher closed the class code.
+
 ## 2. Sign-up is UMS's; apps only sign in
 
-Staff accounts come from a verified school's invitation in UMS. Pupils join a class in UMS
+Staff accounts come from a verified school's invitation in UMS (a teacher without a school makes
+their own there, rule 1a). Pupils join a class in UMS
 with the teacher's link or code, and the teacher lets each one in.
 
-- DO have one "Sign in" button (and optionally "Sign in with pupil card").
+- DO have one "Sign in" button (and optionally "Sign in with pupil card" and "Sign in with a class code").
 - DON'T build sign-up, "create account", "join your class", "I have a code", password or
   account pages, buttons or links. Not even links to UMS's `/signup` or `/join`.
 - DON'T ask anyone for a name, email, password, date of birth or class code.
@@ -101,7 +126,7 @@ UMS exports only what UMS holds. Each app exports its own work.
   printing counts.
 - DO poll UMS's changes feed (`GET /v1/apps/changes`, [04-api.md](04-api.md)) at least once a
   day: archive people it says are `archived`, un-archive `restored`, and delete everything for
-  `removed` (GDPR rule 13). Keep pupil work no longer than 90 days after they leave, unless
+  `removed` (GDPR rule 13), and everything for the class on `class_removed`. Keep pupil work no longer than 90 days after they leave, unless
   their school exported it.
 - DO keep no longer than UMS does: activity 2 years, logs 6 years (ids only). A shorter period
   is fine if your app's GDPR supplement says so.

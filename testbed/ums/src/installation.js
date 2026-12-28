@@ -13,7 +13,7 @@
 //   region checks              off     on     9 (hosting and backups in-region)
 //     data region              SA      GB
 //
-// The five ways in are not in the environment at all (Leroy, Dec 27 2026): they
+// The ways in are not in the environment at all (Leroy, Dec 27 2026): they
 // start off in every country (PAGE_DEFAULTS), and only a site admin switches
 // them on, at /admin/installation.
 //
@@ -24,6 +24,7 @@
 //   Pupil + Parent             7, 10 (under-13s via a parent)
 //   Teacher                    pupils join by a teacher's class link, code or card
 //   School                     schools sign up, invite staff and get accounts made
+//   Teacher without a school   25: a teacher's own class of made-up names (src/noschool.js)
 //
 // Off stops new people coming in that way. Accounts already made keep working.
 // Pupil (src/selfsignup.js) and Pupil + Parent (src/homeaccounts.js) open the
@@ -36,7 +37,7 @@ const PRESETS = {
 };
 
 /** Until a site admin saves the Installation page: nobody new comes in, any way. */
-const PAGE_DEFAULTS = Object.freeze({ guest: false, selfSignup: false, minSignupAge: 13, parentHomeAccounts: false, schoolPickList: false, teacher: false, school: false });
+const PAGE_DEFAULTS = Object.freeze({ guest: false, selfSignup: false, minSignupAge: 13, parentHomeAccounts: false, schoolPickList: false, teacher: false, school: false, teacherNoSchool: false });
 
 const fail = (msg) => { throw new Error(`Installation settings: ${msg}`); };
 
@@ -102,21 +103,25 @@ export function regionProblems(inst) {
   return out;
 }
 
+/** Classes without a school (src/noschool.js), as apps read them. */
+export const NO_SCHOOL_LIMITS = Object.freeze({ max_classes: 10, max_pupils: 40, unused_delete_days: 90 });
+
 /** What apps may know (GET /v1/installation): the switches, no hosting details. */
 export function publicView(inst) {
   return {
     installation: inst.name,
-    flows: { guest: inst.guest, pupil: inst.selfSignup, pupil_parent: inst.parentHomeAccounts, teacher: inst.teacher, school: inst.school },
+    flows: { guest: inst.guest, pupil: inst.selfSignup, pupil_parent: inst.parentHomeAccounts, teacher: inst.teacher, school: inst.school, teacher_no_school: inst.teacherNoSchool },
     self_signup: { enabled: inst.selfSignup, min_age: inst.minSignupAge },
     parent_home_accounts: inst.parentHomeAccounts,
     school_pick_list: inst.schoolPickList,
+    teacher_no_school: { enabled: inst.teacherNoSchool, ...NO_SCHOOL_LIMITS },
   };
 }
 
 /**
  * One row per switch: [name, value, .env settings, GDPR rule, editable]. The names
  * are the standard ones for the ways in (Leroy, Dec 27 2026): Guest, Pupil,
- * Pupil + Parent, Teacher, School. `editable` = changed on the Installation page.
+ * Pupil + Parent, Teacher, School; and Teacher without a school. `editable` = changed on the Installation page.
  */
 export function describe(inst) {
   const on = (b) => (b ? "On" : "Off");
@@ -127,6 +132,7 @@ export function describe(inst) {
     ["School pick-list for Pupil accounts", on(inst.schoolPickList), "", "18", true],
     ["Teacher", on(inst.teacher), "", "", true],
     ["School", on(inst.school), "", "", true],
+    ["Teacher without a school", on(inst.teacherNoSchool), "", "25", true],
     ["Admin connector (Claude) on this data", on(inst.adminConnector), "UMS_ADMIN_CONNECTOR", "24", false],
     ["Hosting and backup region checks", inst.regionChecks
       ? `On: data region ${inst.dataRegion}, hosting ${inst.hostingRegion || "not set"}, backups ${inst.backupRegion || "not set"}` : "Off",
@@ -142,36 +148,38 @@ export const installation = () => current;
 const FLOW_OFF = {
   teacher: "Joining with a class link, class code or pupil card is switched off for now. If you already have an account, sign in as usual.",
   school: "New school accounts are switched off for now. If you already have an account, sign in as usual.",
+  teacherNoSchool: "New classes without a school are switched off for now. Classes that already exist still work.",
 };
-/** Refuses a new person where their way in (teacher or school) is switched off. */
+const FLOW_CODE = { teacherNoSchool: "teacher_no_school" };
+/** Refuses a new person where their way in (teacher, school or teacherNoSchool) is switched off. */
 export function requireFlow(flow) {
-  if (!current[flow]) throw Object.assign(new Error(FLOW_OFF[flow]), { status: 403, code: `${flow}_flow_off` });
+  if (!current[flow]) throw Object.assign(new Error(FLOW_OFF[flow]), { status: 403, code: `${FLOW_CODE[flow] ?? flow}_flow_off` });
 }
 
 /** What a site admin saved on the Installation page, or null if nobody has yet. */
 export async function savedSettings(db) {
-  return (await db.query(`select guest, self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, teacher, school, updated_at from installation_settings`)).rows[0] ?? null;
+  return (await db.query(`select guest, self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, teacher, school, teacher_no_school, updated_at from installation_settings`)).rows[0] ?? null;
 }
 
 /** Reads the saved settings into installation(): at start (after the migrations) and after each save. */
 export async function loadInstallation(db) {
   const s = await savedSettings(db);
   current = s ? Object.freeze({ ...fromEnv, guest: s.guest, teacher: s.teacher, school: s.school, selfSignup: s.self_signup, minSignupAge: s.self_signup_min_age,
-    parentHomeAccounts: s.parent_home_accounts, schoolPickList: s.school_pick_list }) : fromEnv;
+    parentHomeAccounts: s.parent_home_accounts, schoolPickList: s.school_pick_list, teacherNoSchool: s.teacher_no_school }) : fromEnv;
   return current;
 }
 
 /** Saves the settings a site admin may change. Call loadInstallation() once it is committed. */
 export async function saveSettings(db, v, accountId) {
   const bad = (message) => Object.assign(new Error(message), { status: 400, code: "bad_request" });
-  for (const k of ["guest", "selfSignup", "parentHomeAccounts", "schoolPickList", "teacher", "school"]) if (typeof v[k] !== "boolean") throw bad(`${k} must be true or false`);
+  for (const k of ["guest", "selfSignup", "parentHomeAccounts", "schoolPickList", "teacher", "school", "teacherNoSchool"]) if (typeof v[k] !== "boolean") throw bad(`${k} must be true or false`);
   if (!Number.isInteger(v.minSignupAge) || v.minSignupAge < 13 || v.minSignupAge > 18) throw bad("The youngest age for Pupil must be a whole number from 13 to 18");
   await db.query(
-    `insert into installation_settings (self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, guest, teacher, school, updated_by) values ($1,$2,$3,$4,$5,$6,$7,$8)
+    `insert into installation_settings (self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, guest, teacher, school, updated_by, teacher_no_school) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
      on conflict (only_row) do update set self_signup = excluded.self_signup, self_signup_min_age = excluded.self_signup_min_age,
        parent_home_accounts = excluded.parent_home_accounts, school_pick_list = excluded.school_pick_list,
-       guest = excluded.guest, teacher = excluded.teacher, school = excluded.school, updated_by = excluded.updated_by, updated_at = now()`,
-    [v.selfSignup, v.minSignupAge, v.parentHomeAccounts, v.schoolPickList, v.guest, v.teacher, v.school, accountId]);
+       guest = excluded.guest, teacher = excluded.teacher, school = excluded.school, teacher_no_school = excluded.teacher_no_school, updated_by = excluded.updated_by, updated_at = now()`,
+    [v.selfSignup, v.minSignupAge, v.parentHomeAccounts, v.schoolPickList, v.guest, v.teacher, v.school, accountId, v.teacherNoSchool]);
 }
 
 /** Tests only: run with other settings. Returns the ones it replaced. */

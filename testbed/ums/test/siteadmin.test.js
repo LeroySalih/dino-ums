@@ -16,6 +16,7 @@ const { siteAdmin } = await import("../src/siteadmin.js");
 const { adminOp, _setAdminKeycloak } = await import("../src/admin.js");
 const { createWebSession } = await import("../src/websession.js");
 const ag = await import("../src/agreements.js");
+const { beat } = await import("../src/alerts.js");
 
 let base, server, n = 0;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
@@ -252,10 +253,11 @@ test("audit log page: warning signs filter, flags shown, heartbeat status (GDPR 
   const me = await session(await account({ admin: true }));
   await pool.query(`insert into audit_log (action, outcome, flag, flag_reason) values ('export.download','ok','high','bulk export downloaded: test')`);
   await pool.query(`insert into audit_log (action, outcome) values ('class.create','ok')`);
+  await beat(pool);
   const html = await (await get("/admin/audit?flag=high", me)).text();
   assert.match(html, /High: alerted<\/strong>: bulk export downloaded: test/);
   assert.doesNotMatch(html, /<td>class\.create<\/td>/, "only flagged rows");
-  assert.match(html, /The log is writing/);
+  assert.match(html, /UMS adds a heartbeat entry every 15 minutes/);
   assert.doesNotMatch(await (await get("/admin/audit", me)).text(), /<td>system\.heartbeat<\/td>/, "heartbeats are not listed");
 });
 

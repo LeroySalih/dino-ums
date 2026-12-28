@@ -32,12 +32,13 @@ after(async () => { await pool.end(); });
 
 test("both documents load with a title and a version, and render to HTML", () => {
   for (const d of lg.DOCS) {
-    assert.ok(lg.legal[d].title);
-    assert.match(lg.legal[d].version, /^[\w.-]+$/);
-    assert.match(lg.legal[d].html, /<h2 id="/);
-    assert.doesNotMatch(lg.legal[d].html, /<script/i);
+    const doc = lg.legalDoc(d);
+    assert.ok(doc.title);
+    assert.match(doc.version, /^[\w.-]+$/);
+    assert.match(doc.html, /<h2 id="/);
+    assert.doesNotMatch(doc.html, /<script/i);
   }
-  assert.match(lg.legal.privacy.html, /<table>/);
+  assert.match(lg.legalDoc("privacy").html, /<table>/);
 });
 
 test("markdown renderer escapes HTML and handles lists, bullets and bold", () => {

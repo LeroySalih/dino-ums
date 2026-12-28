@@ -18,6 +18,7 @@ import { config } from "./config.js";
 import { requirePupilData, requireWritable } from "./agreements.js";
 import { isSchoolOpen, schoolOpen } from "./pilot.js";
 import { requireFlow } from "./installation.js";
+import { refuseNoSchoolWrites } from "./noschool.js";
 
 /** The link a teacher shares: opens the pupil "join and make an account" page. */
 export const joinUrl = (code) => `${config.publicUrl}/join/${code}`;
@@ -169,6 +170,7 @@ export function classRoutes({ keycloakAuth, contextAuth }) {
   const r = express.Router();
 
   r.post("/v1/classes", contextAuth, async (req, res) => {
+    refuseNoSchoolWrites(req.ctx);
     const b = req.body ?? {};
     const cls = await tx((db) => createClass(db, { ctx: req.ctx, schoolId: b.school_id ?? null, name: b.name, subject: b.subject,
       yearGroup: b.year_group, academicYear: b.academic_year, code: b.code, joinPolicy: b.join_policy }));

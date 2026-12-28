@@ -1,0 +1,111 @@
+// Copies Keycloak's saved events into the audit log ("Breach detection process", UMS-6; company
+// design rules 13 and 15; docs/design/20-exports-and-alerts.md). Keycloak deletes them after 30
+// days; the audit log keeps them 6 years. What is copied: the kind of event, ids, the app, the
+// time, the IP address and Keycloak's error code. Never the username typed: people type names and
+// email addresses there.
+//
+// Runs every minute, from the newest event already copied. A copy that keeps failing for 24 hours
+// is a high alert, because events not copied within 30 days are lost.
+import * as keycloak from "./keycloak.js";
+import { audit } from "./people.js";
+
+const EVERY_MS = 60_000;
+const OVERLAP_MS = 10 * 60_000; // events are looked at again for this long, in case one was saved late
+const PAGE = 200;
+const short = (v) => (v == null ? undefined : String(v).slice(0, 200));
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const LOCKED = /^USER_DISABLED_BY_(TEMPORARY|PERMANENT)_LOCKOUT/;
+
+/** The UMS account of a Keycloak user, and whether it is staff or a site admin; null if there is none. */
+async function accountOf(db, sub) {
+  if (!UUID.test(sub ?? "")) return null;
+  return (await db.query(
+    `select a.id, a.is_platform_admin or exists (select 1 from person p join membership m on m.person_id = p.id
+              where p.account_id = a.id and m.status = 'active' and m.role <> 'pupil') as staff
+       from account a where a.keycloak_sub = $1`, [sub])).rows[0] ?? null;
+}
+
+async function userEntry(db, e) {
+  const acc = await accountOf(db, e.userId);
+  const failed = Boolean(e.error) || e.type.endsWith("_ERROR"), locked = LOCKED.test(e.type);
+  return {
+    action: `keycloak.${e.type.toLowerCase()}`, outcome: failed || locked ? "refused" : "ok",
+    // Someone who got the password wrong hasn't shown who they are, so the account is only the target.
+    actorAccount: failed || locked ? null : acc?.id, targetType: acc ? "account" : null, targetId: acc?.id,
+    ip: e.ipAddress, after: { client: short(e.clientId), error: short(e.error), keycloak_user: acc ? undefined : short(e.userId) },
+    ...(locked ? { flag: acc?.staff ? "high" : "warn", flagReason: `${acc?.staff ? "a staff or admin" : "an"} account was locked after wrong sign-ins` } : {}),
+  };
+}
+
+async function adminEntry(db, e, self) {
+  const by = e.authDetails ?? {};
+  const acc = await accountOf(db, by.userId);
+  const own = by.userId === self; // UMS's own changes are in the audit log already, by the person who made them
+  return {
+    action: "keycloak.admin_change", outcome: e.error ? "error" : "ok", actorAccount: acc?.id, ip: by.ipAddress,
+    after: { operation: short(e.operationType), resource: short(e.resourceType), path: short(e.resourcePath), error: short(e.error),
+      by: own ? "ums" : acc ? undefined : short(by.userId) },
+    ...(own ? {} : { flag: "high", flagReason: "Keycloak's settings or accounts were changed outside UMS" }),
+  };
+}
+
+/** Copies every event not copied yet. Returns { user, admin }: how many of each. */
+export async function copyEvents({ tx, kc = keycloak }) {
+  const copied = { user: 0, admin: 0 };
+  const self = await kc.serviceUserId();
+  for (const kind of ["user", "admin"]) {
+    const start = await tx(async (db) => (await db.query(`select copied_to from keycloak_event_copy where kind = $1`, [kind])).rows[0].copied_to);
+    let from = Math.max(0, new Date(start).getTime() - OVERLAP_MS), first = 0;
+    for (;;) {
+      const page = await kc.savedEvents(kind, { from, first, max: PAGE });
+      copied[kind] += await tx(async (db) => {
+        await db.query(`select 1 from keycloak_event_copy where kind = $1 for update`, [kind]);
+        const ids = page.map((e) => `keycloak:${e.id}`);
+        const have = new Set((await db.query(`select source_id from audit_log where source_id = any($1)`, [ids])).rows.map((r) => r.source_id));
+        let n = 0;
+        for (const e of page) {
+          const sourceId = `keycloak:${e.id}`;
+          if (have.has(sourceId)) continue;
+          have.add(sourceId);
+          await audit(db, { capacity: "system", via: "keycloak", ...(kind === "user" ? await userEntry(db, e) : await adminEntry(db, e, self)),
+            occurredAt: new Date(e.time), sourceId });
+          n++;
+        }
+        const newest = page.length ? new Date(page.at(-1).time) : null;
+        await db.query(`update keycloak_event_copy set copied_to = greatest(copied_to, $2::timestamptz), last_ok_at = now() where kind = $1`, [kind, newest]);
+        return n;
+      });
+      if (page.length < PAGE) break;
+      // Go on from the last event's time, not by counting: Keycloak may be deleting old ones meanwhile.
+      const last = page.at(-1).time;
+      if (last > from) { from = last; first = 0; } else first += PAGE;
+    }
+  }
+  return copied;
+}
+
+/** After 24 hours without a working copy, writes a high flag, once a day. */
+export async function flagStuckCopy({ tx }) {
+  return tx(async (db) => {
+    const stuck = (await db.query(
+      `select min(last_ok_at) as since from keycloak_event_copy having min(last_ok_at) < now() - interval '24 hours'
+          and not exists (select 1 from audit_log where action = 'keycloak.copy_failed' and occurred_at > now() - interval '24 hours')`)).rows[0];
+    if (!stuck) return false;
+    await audit(db, { capacity: "system", via: "ums", action: "keycloak.copy_failed", outcome: "error", after: { since: stuck.since },
+      flag: "high", flagReason: "sign-in events have not been copied from Keycloak for 24 hours; it deletes them after 30 days" });
+    return true;
+  });
+}
+
+export function startEventCopy({ tx }) {
+  let told = "";
+  const run = async () => {
+    try { await copyEvents({ tx }); told = ""; } catch (e) {
+      if (told !== e.message) console.error("[keycloak-events] copy failed:", e.message);
+      told = e.message;
+      await flagStuckCopy({ tx }).catch((x) => console.error("[keycloak-events]", x.message));
+    }
+    setTimeout(run, EVERY_MS).unref();
+  };
+  setTimeout(run, 20_000).unref();
+}

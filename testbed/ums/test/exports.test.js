@@ -141,13 +141,18 @@ test("school admin export: an emailed single-use link, only for school admins, a
   assert.match(mailbox[0].text, /A school admin, Ada Q\., downloaded an export of the whole school/);
   const dl = await one(`select flag, flag_reason, after from audit_log where action = 'export.download' and target_id = $1`, [r.export.id]);
   assert.equal(dl.flag, "warn");
-  assert.deepEqual(dl.after, { kind: "school", people: 7, classes: 3 });
+  assert.deepEqual(dl.after, { kind: "school", school_id: t.school.id, people: 7, classes: 3 });
 
   // No longer a school admin: the link can't be used.
   const r2 = await tx((db) => ex.requestSchoolExport(db, { personId: t.admin.personId, accountId: t.admin.account.id, schoolId: t.school.id, sendMail }));
   await pool.query(`update membership set status = 'left' where person_id = $1 and role = 'school_admin'`, [t.admin.personId]);
   await assert.rejects(tx((db) => ex.useExport(db, { token: tokenFrom(mailbox.at(-1)), accountId: t.admin.account.id, sendMail })), (e) => e.code === "export_not_admin");
   assert.equal((await one(`select used_at from data_export where id = $1`, [r2.export.id])).used_at, null, "a refused download leaves the link unused");
+  // That was the school's second export in a day, and a teacher's is its third (design rules 14 and 15).
+  const second = await one(`select flag, flag_reason from audit_log where action = 'export.school_request' and target_id = $1`, [r2.export.id]);
+  assert.deepEqual(second, { flag: "high", flag_reason: "bulk export asked for: 2 bulk exports from one school in 24 hours" });
+  const r3 = await tx((db) => ex.requestTeacherExport(db, { personId: t.teacher.personId, accountId: t.teacher.account.id, schoolId: t.school.id, sendMail }));
+  assert.match((await one(`select flag_reason from audit_log where action = 'export.request' and target_id = $1`, [r3.export.id])).flag_reason, /3 bulk exports from one school/);
 });
 
 test("own data: a pupil can download theirs, also after the school's agreement ended", async () => {

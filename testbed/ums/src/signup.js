@@ -26,7 +26,7 @@ import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
 import { acceptInvitation, findInvitation } from "./invitations.js";
 import { joinClass } from "./classes.js";
-import { agreeBox, footer, parseAgree, recordAcceptance, DINO_CSS_V, SIGNUP_CSS_V } from "./legal.js";
+import { agreeBox, footer, homeTermsDue, parseAgree, recordAcceptance, DINO_CSS_V, SIGNUP_CSS_V } from "./legal.js";
 import { createWebSession, landingAfterSignIn, readWebSession, safeNext } from "./websession.js";
 import { requirePupilData } from "./agreements.js";
 import { schoolOpen } from "./pilot.js";
@@ -119,7 +119,7 @@ const emailWasChecked = async (db, account) => Boolean(account.self_signed_up_at
  */
 export async function completeSignup(db, { session, user }) {
   const found = (await db.query(`select * from account where keycloak_sub = $1`, [user.sub])).rows[0];
-  if (session.kind === "parent" || session.kind === "school") return completeAdultSignup(db, { session, user, found });
+  if (["parent", "school", "class_teacher"].includes(session.kind)) return completeAdultSignup(db, { session, user, found });
   if (found) {
     if (user.email_verified === true && found.email && !found.email_verified_at && await emailWasChecked(db, found)) await db.query(`update account set email_verified_at = now() where id = $1`, [found.id]);
     if (found.status !== "active") throw fail(403, "account_not_active", `This account is ${found.status}`);
@@ -154,8 +154,8 @@ export async function completeSignup(db, { session, user }) {
 }
 
 /**
- * A parent's own account (/signup/parent) or a teacher signing up a new school
- * (/signup/school). Both need an email address Keycloak has verified, always
+ * A parent's own account (/signup/parent), a teacher signing up a new school
+ * (/signup/school) or a teacher without a school (/signup/class). All need an email address Keycloak has verified, always
  * (Leroy, Dec 21 2026). Someone who already has an account signs in instead
  * and carries on with it, unless it is a pupil's.
  */
@@ -166,6 +166,7 @@ async function completeAdultSignup(db, { session, user, found }) {
   if (session.kind === "school") requireFlow("school");
   let account = found;
   if (!account) {
+    if (session.kind === "class_teacher") requireFlow("teacherNoSchool");
     if (session.kind === "parent" && !parentsWelcome()) throw fail(403, "school_flow_off", "New parent accounts are switched off for now.");
     const taken = (await db.query(`select 1 from account where email = $1`, [user.email])).rowCount;
     if (taken) throw fail(409, "email_in_use", "An account with this email already exists");
@@ -173,7 +174,7 @@ async function completeAdultSignup(db, { session, user, found }) {
       `insert into account (keycloak_sub, email, display_name, country_code, email_verified_at, parent_signed_up_at)
        values ($1,$2,$3,$4, now(), case when $5 then now() end) returning *`,
       [user.sub, user.email, [user.given_name, user.family_name].filter(Boolean).join(" ") || null, installation().dataRegion, session.kind === "parent"])).rows[0];
-    await audit(db, { actorAccount: account.id, capacity: "self", via: session.app_code ?? "ums", action: `signup.${session.kind === "parent" ? "parent" : "school_admin"}`,
+    await audit(db, { actorAccount: account.id, capacity: "self", via: session.app_code ?? "ums", action: `signup.${session.kind === "school" ? "school_admin" : session.kind}`,
       targetType: "account", targetId: account.id, after: { email_verified: true } });
   } else if (!account.email_verified_at && account.email) {
     account = (await db.query(`update account set email_verified_at = now() where id = $1 returning *`, [account.id])).rows[0];
@@ -181,6 +182,10 @@ async function completeAdultSignup(db, { session, user, found }) {
   if (session.kind === "parent") {
     await recordAcceptance(db, { accountId: account.id, versions: session.legal_versions, via: session.app_code ?? "ums", context: "parent_signup", ip: session.client_ip ?? null });
     return { status: "done", existing: Boolean(found), account_id: account.id, parent: true };
+  }
+  if (session.kind === "class_teacher") {
+    await recordAcceptance(db, { accountId: account.id, versions: session.legal_versions, via: session.app_code ?? "ums", context: "class_teacher_signup", ip: session.client_ip ?? null });
+    return { status: "done", existing: Boolean(found), account_id: account.id, classTeacher: true };
   }
   const school = await createSignedUpSchool(db, { account, form: session.school_form ?? {}, versions: session.legal_versions, ip: session.client_ip ?? null });
   return { status: "done", existing: Boolean(found), account_id: account.id, school };
@@ -246,10 +251,12 @@ const parentsWelcome = () => { const on = installation(); return on.school || on
 function startPage(res, { app, returnTo, via, note }) {
   const signedIn = via === "signin";
   const on = installation();
-  page({ title: signedIn ? "Not part of a school yet" : on.school || on.teacher ? "Accounts come from your school" : "New accounts are switched off", app, body: `
+  page({ title: signedIn ? "Not part of a school yet" : on.school || on.teacher || on.teacherNoSchool ? "Accounts come from your school" : "New accounts are switched off", app, body: `
 ${note ? `<p class="kp-alert kp-alert-warning" role="status">${esc(note)}</p>` : ""}
-${on.school || on.teacher ? "" : `<p class="kp-lead">Nobody can make a new account here for now. If you already have an account, sign in as usual.</p>`}
+${on.school || on.teacher || on.teacherNoSchool ? "" : `<p class="kp-lead">Nobody can make a new account here for now. If you already have an account, sign in as usual.</p>`}
 ${on.school ? `<p class="kp-lead"><strong>Teachers:</strong> your school invites you. Ask your school's admin to send an invitation to your school email address, then use the link in that email.</p>` : ""}
+${on.teacherNoSchool ? `<p class="kp-lead"><strong>Teachers without a school here:</strong> make a class of your own. Your pupils get made-up names and PINs.</p>
+<a class="kp-btn kp-secondary kp-linkbtn-alt" href="${signedIn ? "/account/classes" : "/signup/class"}${esc(qs(app, returnTo))}">Make a class of my own</a>` : ""}
 ${on.teacher ? `<p class="kp-lead"><strong>Pupils:</strong> your teacher gives you a class link or a class code.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/join">I have a class code</a>` : ""}
 ${on.guest ? `<p class="kp-hint">Without an account you can still use the apps as a guest. Nothing about you is kept.</p>` : ""}
@@ -357,6 +364,7 @@ const flowOn = (flow, title) => (_req, res, go) => {
 signup.use("/join", flowOn("teacher", "Class links are switched off"));
 signup.use("/invite", flowOn("school", "Invitations are switched off"));
 signup.use("/school", flowOn("school", "School sign-up is switched off"));
+signup.use("/class", flowOn("teacherNoSchool", "Classes without a school are switched off"));
 signup.use("/parent", (_req, res, go) => (parentsWelcome() ? go()
   : messagePage(res, { status: 403, title: "Parent accounts are switched off", text: "New parent accounts are switched off for now. If you already have an account, sign in as usual.", link: { href: "/signup/existing", label: "Sign in" } })));
 
@@ -430,6 +438,20 @@ ${agreeBox()}
 <button class="kp-btn kp-secondary" type="submit" name="account" value="existing">I already have an account</button></form>` }, res);
 }
 
+// A teacher without a school (src/noschool.js): an account in their own name,
+// then on to /account/classes, where they accept the class agreement.
+function classTeacherPage(res, { app, returnTo, error }) {
+  page({ title: "Make a class of your own", app, status: error ? 400 : 200, body: `
+${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
+<p class="kp-lead">For a teacher whose school does not use mr-salih.org.</p>
+<ul class="kp-list"><li>You choose how many pupils there are.</li><li>Each pupil gets a made-up name, such as Red Goose, and a PIN.</li><li>You print the list and write your pupils' names on the paper. You never type them.</li></ul>
+<p class="kp-hint">Use your own email address. We check it before the account works.</p>
+<form class="kp-form" method="post" action="/signup">${hidden(app, returnTo)}
+${agreeBox()}
+<button class="kp-btn kp-primary" type="submit" name="kind" value="class_teacher">Create my teacher account</button></form>
+<p class="kp-hint"><a class="kp-textlink" href="/account/classes${esc(qs(app, returnTo))}">I already have an account</a></p>` }, res);
+}
+signup.get("/class", async (req, res) => classTeacherPage(res, await ctx(req)));
 signup.get("/parent", async (req, res) => parentPage(res, await ctx(req)));
 signup.get("/school", async (_req, res) => schoolPage(res, {}));
 signup.post("/school", async (req, res) => {
@@ -450,6 +472,12 @@ signup.post("/", async (req, res) => {
     const versions = parseAgree(b.agree);
     if (!versions) return parentPage(res, { ...c, error: "Tick the box to agree to the Terms and Conditions and the Privacy Statement." });
     return startKeycloak(res, { kind: "parent", ...c, via: kind === "parent_existing" ? "signin" : null, legalVersions: versions, ip: req.ip });
+  }
+  if (kind === "class_teacher") {
+    if (!installation().teacherNoSchool) return res.redirect(303, "/signup/class");
+    const versions = parseAgree(b.agree);
+    if (!versions) return classTeacherPage(res, { ...c, error: "Tick the box to agree to the Terms and Conditions and the Privacy Statement." });
+    return startKeycloak(res, { kind, ...c, via: null, legalVersions: versions, ip: req.ip });
   }
   const country = COUNTRY_CODES.has(b.country) ? b.country : null;
   const legalVersions = parseAgree(b.agree);
@@ -504,7 +532,8 @@ signup.get("/callback", async (req, res) => {
          join school s on s.id = m.school_id and not s.is_personal and s.status = 'active'
         where p.account_id = $1 and p.status = 'active'`, [acc.id])).rows.map((r) => r.id);
     const hasNotices = (await pool.query(`select 1 from account_notice where account_id = $1 and seen_at is null limit 1`, [acc.id])).rowCount > 0;
-    return res.redirect(303, landingAfterSignIn(session.next_path, { isPlatformAdmin: acc.is_platform_admin === true, adminSchoolIds, hasNotices }));
+    const termsDue = await homeTermsDue(pool, acc.id);
+    return res.redirect(303, landingAfterSignIn(session.next_path, { isPlatformAdmin: acc.is_platform_admin === true, adminSchoolIds, hasNotices, termsDue }));
   }
 
   // "I already have a parent account" in the sign-up wizard: on to the child's steps.
@@ -517,7 +546,7 @@ signup.get("/callback", async (req, res) => {
     if (e.code === "email_in_use") return messagePage(res, { app, status: 409, title: "You already have an account",
       text: "That email already has an mr-salih.org account. Sign in with it instead.", link: { href: `/signup/existing${qs(app, session.return_to)}`, label: "Sign in" } });
     // Switched off while they were at Keycloak.
-    if (e.code === "teacher_flow_off" || e.code === "school_flow_off") return signedInProblem(req, res, payload, { app, status: 403, title: "Switched off for now", text: e.message });
+    if (["teacher_flow_off", "school_flow_off", "teacher_no_school_flow_off"].includes(e.code)) return signedInProblem(req, res, payload, { app, status: 403, title: "Switched off for now", text: e.message });
     if (e.code === "invitation_required") return startPage(res, { app, returnTo: session.return_to });
     if (e.code === "no_such_class" || e.code === "staff_cannot_join" || e.code === "school_agreement_required" || e.code === "school_read_only") return signedInProblem(req, res, payload, { app, status: 409, title: "Couldn't join the class", text: e.message });
     if (e.code === "invitation_email_mismatch") return signedInProblem(req, res, payload, { app, status: 403, title: "Different email",
@@ -532,10 +561,11 @@ signup.get("/callback", async (req, res) => {
     throw e;
   }
 
-  if (result.parent || result.school) {
-    // On to UMS's own pages, signed in: the parent's account, or the new school's set-up.
+  if (result.parent || result.school || result.classTeacher) {
+    // On to UMS's own pages, signed in: the parent's account, the new school's set-up, or the teacher's classes.
     const acc = (await pool.query(`select id from account where id = $1 and status = 'active'`, [result.account_id])).rows[0];
     if (acc) await createWebSession(pool, res, { accountId: acc.id, ip: req.ip, kcSid: payload.sid ?? null });
+    if (result.classTeacher) return res.redirect(303, `/account/classes${qs(app, session.return_to)}`);
     return res.redirect(303, result.school ? `/school/${result.school.school.id}?done=school_signed_up` : "/account?done=parent");
   }
   if (result.status === "no_account") return messagePage(res, { app, status: 404, title: "No account yet",

@@ -99,7 +99,8 @@ your IP isn't on the list (a VPN changes it).
 2. Dashboard, Add repo: run all steps. The app is up, but nobody can sign in to it yet.
 3. `sudo /opt/dino-ums/deploy/uk/add-app.sh <app>` (several names at once is fine). It makes the
    Keycloak client and the approved UMS app from that file and the app's own `.env`, and checks the
-   sign-in page opens. Keycloak restarts once, so nobody can sign in anywhere for about a minute.
+   sign-in page opens. It also lets the app's server read UMS's feed of deleted people. Run it again
+   for an app that was added before 28-12-2026, which could not. Keycloak restarts once, so nobody can sign in anywhere for about a minute.
 4. A school admin switches the app on for their school in UMS.
 
 ## Logs: 30 days at most

@@ -168,8 +168,8 @@ expect "http://keycloak:8080${login#https://auth.release-test.invalid}" 200 '<h1
 out="$(http http://127.0.0.1:4000/account/confirm?next=/account)"; confirm="$(head -1 <<<"$out" | cut -d' ' -f2)"
 [[ "$confirm" == *client_id=ums-export* ]] || fail "/account/confirm does not use the ums-export client (location: $confirm)"
 expect "http://keycloak:8080${confirm#https://auth.release-test.invalid}" 200 'kc-form-login'
-# The heartbeat: UMS writes an audit row as it starts, and /health shows it.
-expect http://127.0.0.1:4000/health 200 '"audit":{"last_event_at":"'
+# The heartbeat: UMS writes one as it starts, and /health shows it.
+expect http://127.0.0.1:4000/health 200 '"last_heartbeat_at":"'
 expect http://ums-mcp:4100/health 200 '"ok":true'
 expect http://ums-mcp:4100/mcp 401
 
@@ -196,9 +196,9 @@ if grep -qF -e "$first_pw" -e "$first_admin" <<<"$logs"; then fail "the UMS log 
 ok "first site admin made from .env, set-up due at first sign-in, left alone on the next start"
 
 # 5 wrong tries lock a sign-in (design rule 25), tried on this Keycloak.
-compose exec -T ums sh -c 'cat >/tmp/pin-lock.mjs && node /tmp/pin-lock.mjs "$1" http://keycloak:8080 pin username email' _ "$login" <scripts/release-test/pin-lock.mjs \
+compose exec -T ums sh -c 'cat >/tmp/pin-lock.mjs && node /tmp/pin-lock.mjs "$1" http://keycloak:8080 pin class username email' _ "$login" <scripts/release-test/pin-lock.mjs \
   || fail "5 wrong tries do not lock every way to sign in"
-ok "5 wrong tries lock a pupil card, a username and an email sign-in"
+ok "5 wrong tries lock a pupil card, a class code, a username and an email sign-in"
 
 # ---------------------------------------------------------------- 4. the UK set-up scripts
 # deploy/uk/2-install.sh's Keycloak and UMS steps (deploy/uk/lib-setup.sh), run twice on this
@@ -206,9 +206,12 @@ ok "5 wrong tries lock a pupil card, a username and an email sign-in"
 # result and that nothing printed a secret.
 step "UK set-up scripts (deploy/uk/lib-setup.sh), twice"
 # These restart Keycloak, so give the realm an older server's sign-in time limit first: the start must
-# bring it to 2 hours (SignInTimeLimit.java). The same for sign-in events, which it kept for ever (SignInEventLimit.java).
+# bring it to 2 hours (SignInTimeLimit.java). The same for saved events:
+# kept for ever, no admin events or lockouts, and UMS can't read them (SavedEvents.java).
 kc_sql() { compose exec -T postgres psql -U postgres -d keycloak -tAc "$1" | tr -d '[:space:]'; }
-kc_sql "update realm set sso_idle_timeout = 3600, remember_me = true, events_expiration = 0 where name = 'mrsalih'" >/dev/null
+kc_sql "update realm set sso_idle_timeout = 3600, remember_me = true, events_expiration = 0, admin_events_enabled = false where name = 'mrsalih'" >/dev/null
+kc_sql "delete from realm_enabled_event_types where value like '%LOCKOUT%'" >/dev/null
+kc_sql "delete from user_role_mapping where role_id in (select id from keycloak_role where name = 'view-events')" >/dev/null
 # shellcheck source=deploy/uk/lib-setup.sh
 . deploy/uk/lib-setup.sh
 dc() { compose "$@"; }
@@ -234,6 +237,15 @@ ok "a server that already exists gets the 2-hour sign-in limit when Keycloak sta
 expiry="$(kc_sql "select events_expiration from realm where name = 'mrsalih'")"
 [[ "$expiry" == 2592000 ]] || fail "after a restart Keycloak's sign-in events expire after '$expiry' seconds, not 30 days"
 ok "a server that already exists deletes sign-in events after 30 days"
+# ...and UMS has copied them into its audit log first: the lockouts above, and the changes the set-up scripts just made.
+audit_sql() { compose exec -T postgres psql -U postgres -d ums -tAc "$1" | tr -d '[:space:]'; }
+for _ in $(seq 60); do
+  copied="$(audit_sql "select (count(*) filter (where action = 'keycloak.user_disabled_by_temporary_lockout') > 0) || '/' || (count(*) filter (where action = 'keycloak.admin_change' and flag = 'high') > 0) from audit_log")"
+  [[ "$copied" == true/true ]] && break; sleep 3
+done
+[[ "$copied" == true/true ]] || fail "UMS did not copy Keycloak's lockouts and admin changes into the audit log ($copied)"
+[[ "$(audit_sql "select count(*) from audit_log l where source_id is not null and l::text ~* 'zzlock|release-test.invalid'")" == 0 ]] || fail "the copied events hold a username or an email address"
+ok "Keycloak's sign-in and admin events are copied into the audit log, without usernames"
 kc=http://keycloak:8080/realms
 auth="$kc/mrsalih/protocol/openid-connect/auth?client_id=dino-webhook&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fdashboard.release-test.invalid%2Fcallback"
 expect "$auth&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256" 200 'kc-form-login'
@@ -295,11 +307,21 @@ EOF
     [[ "$out" == *"Code not valid"* ]] || fail "$app: Keycloak does not know the secret in its .env ($out)"
     out="$(post "$kc/mrsalih/protocol/openid-connect/token" "${code}wrong")"
     [[ "$out" == 401* ]] || fail "$app: a wrong secret is accepted ($out)"
+    # Its server reads UMS's feed of deleted people with a token of its own (docs/integration/04-api.md).
+    out="$(compose exec -T -e APP="$app" -e SECRET="${app_secrets[n]}" ums node --input-type=module - <<'JS'
+const body = new URLSearchParams({ grant_type: "client_credentials", client_id: process.env.APP, client_secret: process.env.SECRET });
+const t = await (await fetch("http://keycloak:8080/realms/mrsalih/protocol/openid-connect/token", { method: "POST", body })).json();
+const r = await fetch("http://localhost:4000/v1/apps/changes?after=0", { headers: { authorization: `Bearer ${t.access_token}` } });
+console.log(r.status, t.error ?? "", (await r.text()).slice(0, 200));
+JS
+)"
+    [[ "$out" == 200* ]] || fail "$app can't read UMS's feed of deleted people ($out)"
     n=$((n + 1))
   done
   got="$(compose exec -T postgres psql -U postgres -d ums -tAc "select string_agg(a.code || ':' || a.approved || ':' || a.return_urls[1] || ':' || (select string_agg(s.group_key || array_to_string(s.actions, ','), '+' order by s.group_key) from app_scope s where s.app_code = a.code), ' ' order by a.code) from app a where a.code like 'app-%'")"
   want="app-one:true:https://app-one.release-test.invalid/:basicread+sign_inread app-two:true:https://app-two.release-test.invalid/:basicread+sign_inread"
   [[ "$got" == "$want" ]] || fail "UMS has '$got' for the apps, not '$want'"
+  ok "both apps' servers can read UMS's feed of deleted people"
   ok "UMS: both apps approved, asking to read basic and sign-in details only"
 fi
 

@@ -67,6 +67,7 @@ body.dino-body.adm-body { background: var(--alt); background-image: none; font-s
 .adm-body .lg-doc > p.lg-small:first-child a:hover { color: var(--green); text-decoration: underline; }
 
 .adm-body a { color: var(--green); text-underline-offset: 3px; }
+.adm-body a.kp-primary { color: var(--on-primary); }
 
 /* ---------- controls: smaller than on the sign-in pages ---------- */
 .adm-body .kp-input { min-height: 40px; font-size: 15px; padding: 0 10px; border-width: 1px; border-radius: 8px; }
