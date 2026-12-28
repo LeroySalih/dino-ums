@@ -98,17 +98,16 @@ export async function flagStuckCopy({ tx }) {
   });
 }
 
-/** One run: copy everything, then, once, tell Keycloak so. Returns whether Keycloak has been told. */
-export async function copyRun({ tx, kc = keycloak, confirmed = false }) {
+/** One run: copy everything, then tell Keycloak so. Every time: its realm may have been set up or restored since. */
+export async function copyRun({ tx, kc = keycloak }) {
   await copyEvents({ tx, kc });
-  if (!confirmed) await kc.eventsCopied();
-  return true;
+  await kc.eventsCopied();
 }
 
 export function startEventCopy({ tx }) {
-  let told = "", confirmed = false;
+  let told = "";
   const run = async () => {
-    try { confirmed = await copyRun({ tx, confirmed }); told = ""; } catch (e) {
+    try { await copyRun({ tx }); told = ""; } catch (e) {
       if (told !== e.message) console.error("[keycloak-events] copy failed:", e.message);
       told = e.message;
       await flagStuckCopy({ tx }).catch((x) => console.error("[keycloak-events]", x.message));
