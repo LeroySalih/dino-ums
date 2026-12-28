@@ -1,0 +1,1 @@
+People are signed out after 2 hours without using UMS or an app, on every server. It was 1 hour for the shared sign-in and 8 hours for UMS's own pages.
