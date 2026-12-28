@@ -52,6 +52,9 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | One person clearing details for more than 30 pupils in 10 minutes | high |
 | Retention deletes, clean-up scripts, pupil data rules switched off, a canary used | high |
 | The audit log was silent for 24 hours or more (heartbeat gap) | high |
+| An account locked after wrong sign-ins | warn (high for staff or a site admin) |
+| Keycloak's settings or accounts changed other than by UMS | high |
+| Keycloak's events not copied for 24 hours | high |
 
 - **Alerts.** Every 30 seconds the server sends any high flags not yet sent to every channel that
   is set up: ntfy (rule 26, below), one email to `UMS_ALERT_EMAIL` and/or one JSON POST to
@@ -78,7 +81,27 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
   saying whether the log is writing. The admin connector's `audit_log` tool takes `flag`
   (`any`, `warn`, `high`). Heartbeat rows are not listed unless flagged.
 
+## Keycloak's events (28 Dec 2026)
+
+The "Breach detection process" (UMS-6) wants Keycloak's user and admin events kept as long as the
+audit log, or copied into it before they expire. Keycloak deletes them after 30 days
+(`SavedEvents.java`), so `src/keycloakevents.js` copies them every minute (migration
+`050_keycloak_events.sql`), as `keycloak.login`, `keycloak.login_error`, `keycloak.admin_change` and so on.
+
+- **Copied:** the kind of event, account id (or Keycloak id), app, time, IP address, error code; for
+  an admin change, the operation and the path (ids).
+- **Never copied:** the username typed, because people type names and email addresses there. Keycloak
+  itself still has it for the 30 days.
+- After a wrong password the account is only the target, never the actor.
+- Each event's id is unique in the log (`source_id`), so none is copied twice. The first run copies
+  everything Keycloak still has.
+- Copied rows don't count for the heartbeat, and are listed in site admin only when flagged or when
+  the filter asks for `keycloak.`.
+
 ## Not done here
+
+- Many wrong sign-ins from one address (LOGIN_SPRAY in the breach detection process).
+- Events of Keycloak's own admin realm (`master`): who signs in to the console.
 
 - Teachers asking from inside an app (DINO) still use UMS's My account page.
 - Alerts by text message, and a daily digest of warn flags.

@@ -175,6 +175,10 @@ select.kp-input { padding-inline-end: 36px; }
 
 /* Pupil card panel and note (Kerf) */
 .kp-card-panel { padding: 18px; border-radius: 14px; border: 1px solid var(--amber-line); background: var(--amber-bg); }
+.dino-grid:has(.kp-notice) { align-items: start; }   /* a long page: the picture stays at the top */
+.kp-notice h2 { margin: 0 0 14px; font-size: 20px; scroll-margin-top: 80px; }
+.kp-notice h3 { margin: 14px 0 4px; font-size: 16px; }
+.kp-notice p { margin: 0 0 6px; }
 .kp-note {
   display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px;
   background: var(--card); border: 1px solid var(--amber-line); font-size: 16px;

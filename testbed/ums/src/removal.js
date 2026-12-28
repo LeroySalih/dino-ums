@@ -6,7 +6,7 @@
 // What goes: the person, their memberships, class places, group roles,
 // guardian links, invitations for them and their activity events. Their
 // group goes too, but only a solo teacher's or personal group that nobody
-// else is in. Their login (account + Keycloak user) goes only when that
+// else is in, or a teacher's own classes without a school (with their pupils). Their login (account + Keycloak user) goes only when that
 // account has no other person; otherwise it is left exactly as it is, so a
 // login shared with another group (e.g. Leroy's main person) keeps working.
 //
@@ -17,6 +17,8 @@
 // It refuses, with reasons ("blockers"), when removal could lose something
 // that matters: billing history or licences on the group, a group left with
 // people but no owner, a platform admin's login, or the caller's own login.
+
+import { deleteTeachersClasses } from "./noschool.js";
 
 const fail = (status, code, message, extra = {}) => Object.assign(new Error(message), { status, code, ...extra });
 const count = async (db, sql, params) => (await db.query(sql, params)).rows[0].n;
@@ -36,7 +38,9 @@ export async function planRemoval(db, personId, { adminAccountId } = {}) {
   const otherPeopleInGroup = await count(db, `select count(*)::int n from person where group_id = $1 and id <> $2`, [p.group_id, p.id]);
   const groupRoles = (await db.query(`select role from group_role where person_id = $1 order by role`, [p.id])).rows.map((r) => r.role);
 
-  const deleteGroup = ["solo_teacher", "personal"].includes(p.group_kind) && otherPeopleInGroup === 0;
+  // A teacher without a school (src/noschool.js) takes their classes and pupils with them.
+  const ownClasses = p.group_kind === "no_school" && (await count(db, `select count(*)::int n from membership where person_id = $1 and role = 'teacher'`, [p.id])) > 0;
+  const deleteGroup = ownClasses || (["solo_teacher", "personal"].includes(p.group_kind) && otherPeopleInGroup === 0);
   const deleteAccount = otherPeopleInAccount === 0;
 
   if (adminAccountId && p.account_id === adminAccountId) {
@@ -100,14 +104,21 @@ export async function planRemoval(db, personId, { adminAccountId } = {}) {
 /**
  * Removes the person as planned. deleteLogin(keycloakSub) is called last, inside
  * the transaction, so a Keycloak failure undoes the database changes too.
+ *
+ * A teacher without a school takes their pupils with them, and deleteLogin is
+ * called for each pupil too. pupilLogins: true says that the caller's deleteLogin
+ * really deletes them. Without it this refuses, so no login is ever left behind.
  */
-export async function removePerson(db, personId, { adminAccountId, deleteLogin, reason = "removed_by_admin" }) {
+export async function removePerson(db, personId, { adminAccountId, deleteLogin, pupilLogins = false, reason = "removed_by_admin" }) {
   const plan = await planRemoval(db, personId, { adminAccountId });
   if (!plan.can_remove) throw fail(409, "cannot_remove", `Not removed: ${plan.blockers.join(" ")}`, { plan });
   const pid = plan.person.person_id;
   const gid = plan.group.id;
   const aid = plan.account.id;
   const q = (sql, params) => db.query(sql, params);
+  const pupilSubs = plan.group.kind === "no_school" && plan.group.action === "delete" ? await deleteTeachersClasses(db, pid) : [];
+  if (pupilSubs.length && !pupilLogins) throw fail(409, "pupil_logins", "This teacher still has classes, and the pupils' logins must go with them.");
+  if (plan.group.kind === "no_school") await q(`delete from product_email_choice where account_id = $1`, [aid]);
   // Why, for the apps' feed of removed people (migration 036's trigger reads it).
   await q(`select set_config('ums.removal_reason', $1, true)`, [reason]);
 
@@ -162,6 +173,7 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin, 
     await q(`delete from account where id = $1`, [aid]);
     await deleteLogin(plan._keycloakSub);
   }
+  for (const sub of pupilSubs) await deleteLogin(sub);
 
   const { _keycloakSub, ...shown } = plan;
   return { ...shown, removed: true };

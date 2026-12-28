@@ -66,7 +66,13 @@ test("Keycloak has the same limit in both realm files and the extension, and no 
 test("Keycloak deletes its sign-in events, which hold IP addresses, after 30 days", () => {
   const read = (p) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
   for (const p of ["deploy/keycloak/realm/mrsalih-realm.json", "testbed/keycloak/realm/mrsalih-realm.json"]) {
-    assert.equal(JSON.parse(read(p)).eventsExpiration, 30 * 24 * 60 * 60, p);
+    const realm = JSON.parse(read(p));
+    assert.equal(realm.eventsExpiration, 30 * 24 * 60 * 60, p);
+    assert.equal(realm.attributes.adminEventsExpiration, "2592000", p);
+    assert.equal(realm.adminEventsEnabled, true, p);
+    assert.equal(realm.adminEventsDetailsEnabled, false, `${p}: the details hold names and emails`);
+    assert.ok(realm.enabledEventTypes.includes("USER_DISABLED_BY_TEMPORARY_LOCKOUT"), p);
+    assert.ok(realm.users.find((u) => u.serviceAccountClientId === "ums-backend").clientRoles["realm-management"].includes("view-events"), p);
   }
-  assert.match(read("testbed/keycloak/extension/src/main/java/org/mrsalih/keycloak/SignInEventLimit.java"), /EXPIRY_SECONDS = 2592000;/);
+  assert.match(read("testbed/keycloak/extension/src/main/java/org/mrsalih/keycloak/SavedEvents.java"), /EXPIRY_SECONDS = 2592000;/);
 });

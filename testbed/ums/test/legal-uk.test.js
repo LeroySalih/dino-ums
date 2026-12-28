@@ -16,6 +16,7 @@ const lg = await import("../src/legal.js");
 const pn = await import("../src/pupilnotice.js");
 const { readInstallation, _setInstallation } = await import("../src/installation.js");
 const { pool } = await import("../src/db.js");
+const { currentAgreementVersion, isPlaceholderVersion } = await import("../src/agreements.js");
 
 const HOME_ON = { selfSignup: true, parentHomeAccounts: true, schoolPickList: true, school: true };
 const uk = { ...readInstallation({ UMS_INSTALLATION: "uk" }), ...HOME_ON };
@@ -46,10 +47,14 @@ test("UK pages name the UK company and nothing Saudi, unfinished or personal", a
   for (const p of ["/", "/concern", "/legal/pupils", "/legal/terms", "/legal/privacy", "/legal/terms.md", "/legal/privacy.md", "/legal/pupils/ks2.md", "/legal/pupils/ks3-5.md", ...PUPILS]) {
     assert.doesNotMatch(await page(p), /Saudi|PDPL|SDAIA|leroy@|\[|Draft/i, p);
   }
-  // The school agreement is still a placeholder, but a UK one.
+  // The school data agreement, version 5 (Leroy, Dec 28 2026): the real text, so signing it is not interim.
   const dpa = await page("/legal/school-agreement");
-  assert.match(dpa, /All data stays in the United Kingdom/);
-  assert.doesNotMatch(dpa, /Saudi|leroy@/);
+  assert.match(dpa, /Version 2026-12-28-uk-5/);
+  for (const w of ["1.1 This agreement applies when we handle personal data", "17.3 The law of England and Wales applies", "Schedule 3: Security",
+    "The answer, the question, the reading passage, the marking points and the test&#39;s reading age. No name or ID"]) assert.ok(dpa.includes(w), w);
+  assert.equal((dpa.match(/<table>/g) ?? []).length, 3, "the data, the apps and the companies");
+  assert.doesNotMatch(dpa, /Saudi|leroy@|placeholder|All data stays in the United Kingdom/);
+  assert.equal(isPlaceholderVersion(currentAgreementVersion()), false);
   assert.match(lg.currentVersions().terms, /uk/);
 });
 
