@@ -27,7 +27,9 @@ are not trusted with more than that.
    then Keycloak's registration page with a checked email address.
 2. `/account/classes`: the short data agreement. Accepting it is recorded in
    `class_agreement` (name, version, time, IP; it can't be changed, and is kept 6 years after the
-   account goes). The text is version 1, approved Dec 27 2026, word for word. Its terms are for the UK. A new version has to be accepted before the next class is made.
+   account goes). The text is version 2, approved Dec 28 2026, word for word. Its terms are for the UK.
+   A new version has to be accepted before the teacher makes another class or adds pupils. The
+   classes they have keep working, and the record of the version they accepted before stays.
 3. A class: name, optional year group, 1 to 40 pupils, at most 10 classes at a time.
 4. The PINs, on the page and as a PDF, for one hour. They are kept sealed with a key that
    is only in the page's address (`class_pin_sheet`), so the database never holds a

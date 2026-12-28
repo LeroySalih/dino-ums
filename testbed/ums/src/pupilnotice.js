@@ -30,7 +30,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 export const KEY_STAGES = {
   ks2: { file: "pupils-ks2", label: "Key Stage 2", who: "Years 3 to 6 (and younger)" },
   "ks3-5": { file: "pupils-ks3-5", label: "Key Stages 3 to 5", who: "Years 7 to 13" },
-  // Approved by Leroy, Dec 27 2026 (page 4 of the class agreement, version 1). The
+  // Approved, Dec 28 2026 (page 4 of the class agreement, version 2). The
   // class sign-in page shows the same words (themes/dino/login/pupil-class.ftl).
   "no-school": { file: "pupils-no-school", label: "Class of a teacher without a school", who: "You sign in with a class code, a made-up name and a PIN", alone: true },
 };

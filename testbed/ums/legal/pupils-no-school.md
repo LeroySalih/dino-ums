@@ -1,8 +1,8 @@
 ---
 title: How we look after your data
 audience: Pupils in the class of a teacher without a school
-version: 1
-effective: 27 December 2026
+version: 2
+effective: 28 December 2026
 ---
 ## You get a made-up name {icon=hello}
 
@@ -10,7 +10,7 @@ Your teacher gives you a name like “Red Goose”, a PIN and a class code. Use 
 
 ## What we keep {icon=box}
 
-Your made-up name, your PIN (scrambled, so nobody can read it), your class, your answers and your marks. We also keep a note of the computer address you use, to keep our apps safe.
+Your made-up name, your PIN (scrambled, so nobody can read it), your class, your answers and your marks. We also keep a note of the computer address you use, to keep our apps safe. Maths Ranger also works out how you are doing in each topic, to help you practise.
 
 ## Why {icon=why}
 

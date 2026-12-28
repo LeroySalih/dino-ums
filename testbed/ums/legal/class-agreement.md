@@ -1,7 +1,7 @@
 ---
 title: Class agreement for teachers without a school
-version: 1
-approved: 27 December 2026
+version: 2
+approved: 28 December 2026
 accept: I accept the class agreement. I will share my class code, and each made-up name and PIN, only with the pupils I teach. I will keep the printed class list safe.
 ---
 
@@ -17,7 +17,7 @@ Between you, the teacher named at sign-up, and MR-SALIH LTD (“we”, “us”)
 
 1.4 You can print a class PDF with a blank space beside each made-up name, to write the pupil’s real name by hand. The PDF also shows the class code and each PIN. We never store the real names. If a pupil forgets their PIN, you can give them a new one.
 
-1.5 You can see the work and marks of the pupils in your class. You can change a mark, but you cannot send pupils messages or written comments through our apps.
+1.5 You can see the work and marks of the pupils in your class. You can change a mark where the app allows it. You cannot send pupils messages or written comments through our apps.
 
 ## 2. Who is responsible
 
@@ -39,11 +39,13 @@ Between you, the teacher named at sign-up, and MR-SALIH LTD (“we”, “us”)
 
 3.7 Keep your sign-in private.
 
+3.8 Use the results to guide teaching, practice and support. Do not use them to decide a pupil’s set or grade.
+
 ## 4. What we do
 
 4.1 Why we use the data. Only to run the class for you and your pupils. Our lawful basis is legitimate interests: helping teachers to teach and pupils to learn.
 
-4.2 No other use. We never sell pupils’ data, use it for advertising or profiling, or use it to train AI models. We make no anonymous totals from it, and we never contact your pupils.
+4.2 No other use. We never sell pupils’ data, use it for advertising, or use it to train AI models. Maths Ranger rates each pupil’s progress by topic. We only use this to guide their practice, never to make decisions about them. We make no anonymous totals from it, and we never contact your pupils.
 
 4.3 Security. Data is stored in the UK, traffic is encrypted and backups are encrypted. Only people who need the data can see it, and each must keep it confidential.
 

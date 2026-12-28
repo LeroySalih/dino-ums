@@ -39,7 +39,7 @@
         <section class="kp-card-panel kp-notice" aria-labelledby="first-time">
             <h2 id="first-time">${msg("dinoClassFirstTime")}</h2>
             <h3>You get a made-up name</h3><p>Your teacher gives you a name like &ldquo;Red Goose&rdquo;, a PIN and a class code. Use all three each time you sign in. Keep your PIN secret. If you forget it, ask your teacher. We never ask for your real name or your email address. Your teacher may keep a list on paper of who has which name.</p>
-            <h3>What we keep</h3><p>Your made-up name, your PIN (scrambled, so nobody can read it), your class, your answers and your marks. We also keep a note of the computer address you use, to keep our apps safe.</p>
+            <h3>What we keep</h3><p>Your made-up name, your PIN (scrambled, so nobody can read it), your class, your answers and your marks. We also keep a note of the computer address you use, to keep our apps safe. Maths Ranger also works out how you are doing in each topic, to help you practise.</p>
             <h3>Why</h3><p>So that you can do the work and your teacher can help you. The law calls this reason &ldquo;legitimate interests&rdquo;.</p>
             <h3>Who can see it</h3><p>Your teacher, and MR-SALIH LTD, who make the apps. A company called Fasthosts stores it for us in the UK. Sometimes a computer program called AI marks your answer. It may be in another country, but it does not get your made-up name. Computer marks can be wrong, so ask your teacher if one looks wrong. We never sell what we know about you or show you adverts.</p>
             <h3>Keep private things private</h3><p>Do not type your name or anything private in your answers.</p>
