@@ -29,8 +29,17 @@
     "LOGIN_ERROR",
     "LOGOUT",
     "UPDATE_PASSWORD",
-    "RESET_PASSWORD"
+    "RESET_PASSWORD",
+    "USER_DISABLED_BY_TEMPORARY_LOCKOUT",
+    "USER_DISABLED_BY_TEMPORARY_LOCKOUT_ERROR",
+    "USER_DISABLED_BY_PERMANENT_LOCKOUT",
+    "USER_DISABLED_BY_PERMANENT_LOCKOUT_ERROR"
   ],
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": false,
+  "attributes": {
+    "adminEventsExpiration": "2592000"
+  },
   "internationalizationEnabled": true,
   "supportedLocales": [
     "en",
@@ -324,7 +333,8 @@
         "realm-management": [
           "manage-users",
           "view-users",
-          "query-users"
+          "query-users",
+          "view-events"
         ]
       }
     }

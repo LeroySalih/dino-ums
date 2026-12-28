@@ -269,10 +269,15 @@ admin connector is not covered: it uses an offline session, which Keycloak ends 
 ## Sign-in events deleted after 30 days
 
 Nothing to run on the server. Keycloak's saved sign-in events hold IP addresses. The extension
-(`SignInEventLimit.java`) sets the realm's **User events: Expiration** to 30 days each time Keycloak starts,
-and Keycloak then deletes older ones itself, about every 15 minutes. UMS doesn't read them: its own login
-counts (`activity_event`) and its audit log are separate, with their own limits. This doesn't cover the
-containers' logs, which are cut by size.
+(`SavedEvents.java`) sets each time Keycloak starts what it saves (sign-ins, wrong passwords, lockouts, and
+changes by admins without their details) and for how long: 30 days. Keycloak then deletes older ones itself,
+about every 15 minutes. UMS copies them into its audit log first, every minute, and keeps them 6 years
+(`src/keycloakevents.js`, docs/design/20-exports-and-alerts.md). If the copy fails for 24 hours it is a high
+alert: put it right within 30 days, or events are lost. This doesn't cover the containers' logs, which are
+cut by size.
+
+A change made straight in Keycloak (the console, `kcadm`, our set-up scripts) is a high alert too, so expect
+one after running a script in `scripts/` or `uk/` that changes Keycloak.
 
 ## Claude admin connector
 
