@@ -32,7 +32,7 @@ const agree = () => { const v = lg.currentVersions(); return `terms:${v.terms};p
 const kc = {
   off: new Set(), ended: [], failFor: null,
   findUserByUsername: async () => null, findUserByEmail: async () => null,
-  createUser: async () => randomUUID(), deleteUser: async () => {},
+  createUser: async () => randomUUID(), deleteUser: async () => {}, withoutAccountPages: async () => {},
   async setEnabled(id, on) { if (!on && kc.failFor === id) throw new Error("keycloak is down"); on ? kc.off.delete(id) : kc.off.add(id); },
   endUserSessions: async (id) => { kc.ended.push(id); },
 };
