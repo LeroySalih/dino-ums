@@ -28,8 +28,10 @@ is not a bulk export and is unchanged.)
    whether it was flagged as unusual.
 6. **Delete on expiry.** The server deletes link rows once they have expired, used or not
    (hourly, `sweepExports`). The audit log keeps the record.
-7. **Alert on unusual exports.** See rule 15: a 4th export by one account in 24 hours, a 6th in
-   one school, or any by an account under 7 days old is flagged high and alerted at once.
+7. **Alert on unusual exports.** See rule 15: a second export from one school in 24 hours, whoever
+   asks, or any by an account under 7 days old is flagged high and alerted at once. Requests are
+   counted with requests and downloads with downloads, so asking for one export and downloading it
+   is one export. The school's id is kept in the audit row (`after.school_id`).
 
 `UMS_EXPORT_MFA=off` turns the second factor off, only for a stand-in without the `ums-export`
 client. On a realm made before this change, run `deploy/scripts/set-export-mfa.sh` once (the
@@ -43,7 +45,7 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | Warning sign | Flag |
 |---|---|
 | Bulk export asked for or downloaded | warn |
-| ...by an account under 7 days old, or a 4th by one account / 6th in one school in 24 hours | high |
+| ...by an account under 7 days old, the 2nd from one school in 24 hours, or a 4th by one account across schools | high |
 | People read in 3 or more schools by one account within an hour (cross-school reads) | warn |
 | Refused site admin sign-in | warn |
 | UMS sign-in from an address not seen for that account in 90 days | warn (high for a site admin) |
@@ -51,7 +53,7 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | One person changing 25+ pupils' details in an hour | warn (200: high) |
 | One person clearing details for more than 30 pupils in 10 minutes | high |
 | Retention deletes, clean-up scripts, pupil data rules switched off, a canary used | high |
-| The audit log was silent for 24 hours or more (heartbeat gap) | high |
+| No heartbeat for 30 minutes | high |
 | An account locked after wrong sign-ins | warn (high for staff or a site admin) |
 | Keycloak's settings or accounts changed other than by UMS | high |
 | Keycloak's events not copied for 24 hours | high |
@@ -73,10 +75,13 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 - **New schools (Leroy, 22 Dec 2026).** A school signing up (`signup.school`) is sent on the same
   channels at normal priority, with its id and a link to its site admin page, because it can't do
   much until it is verified. It is not a warning sign, so it has no flag in the audit log.
-- **Heartbeat.** The server writes a `system.heartbeat` row when it starts and every hour, so a
-  gap means UMS was down or could not write its log. `GET /health` shows
-  `audit.last_event_at` and `audit.quiet_hours` for the dashboard app to watch (alert at 24
-  hours), and UMS raises a high flag itself when it finds such a gap.
+- **Heartbeat.** The server writes a `system.heartbeat` row when it starts and every 15 minutes (a
+  failed one is tried again each minute). No heartbeat for 30 minutes is a high alert, in three ways:
+  1. UMS runs but can't write its log: it alerts straight to the channels, without the log.
+  2. UMS was down: when it is back, its first heartbeat is flagged high with the length of the gap.
+  3. UMS is down now: it can't tell anyone itself, so the dashboard app must watch `GET /health` and
+     alert when `audit.ok` is false, `audit.last_heartbeat_at` is 30 minutes old, or `/health` has
+     not answered for 30 minutes.
 - **Where to see them.** Site admin, Audit log: a "Warning signs" filter and column, and a line
   saying whether the log is writing. The admin connector's `audit_log` tool takes `flag`
   (`any`, `warn`, `high`). Heartbeat rows are not listed unless flagged.
@@ -95,14 +100,28 @@ audit log, or copied into it before they expire. Keycloak deletes them after 30 
 - After a wrong password the account is only the target, never the actor.
 - Each event's id is unique in the log (`source_id`), so none is copied twice. The first run copies
   everything Keycloak still has.
+- **The admin console.** Keycloak's own admin realm (`master`) is saved and copied the same way, as
+  `keycloak.console_login`, `keycloak.console_admin_change` and so on (migration
+  `053_keycloak_console_events.sql`). All but signing out are high alerts: UMS-1 says so for admin
+  sign-ins and changes, and it does the job of UMS-6's email to the administrator on sign-in errors
+  and credential changes. So Leroy's own console sign-ins, and scripts that sign in with a console
+  admin's password, alert too. UMS reads these events at `/realms/mrsalih/saved-events/console/`
+  (`SavedEventsResource.java`), which answers only to UMS's own service account.
+- **Nothing is deleted before it is copied.** A server from before 28 Dec 2026 kept its events for
+  ever. Keycloak's own clean-up runs 15 minutes after it starts, whether or not UMS could copy, so
+  the 30 days are only set once UMS has copied everything and says so (`SavedEventsResource.java`).
 - Copied rows don't count for the heartbeat, and are listed in site admin only when flagged or when
   the filter asks for `keycloak.`.
 
 ## Not done here
 
-- Many wrong sign-ins from one address (LOGIN_SPRAY in the breach detection process).
-- Events of Keycloak's own admin realm (`master`): who signs in to the console.
+- Rule 15's limit of 20 or more failed sign-ins from one address across 5 or more usernames in 10
+  minutes (LOGIN_SPRAY in the breach detection process).
+- Rule 15's limit of more than 30 pupils deleted, archived or moved by one person in 10 minutes
+  (MASS_CHANGE). One action on 200 or more is high; many small ones in a row are not added up,
+  except for clearing pupils' details.
+- Rule 15's limit of an app that has not synced archived accounts for 24 hours.
 
 - Teachers asking from inside an app (DINO) still use UMS's My account page.
 - Alerts by text message, and a daily digest of warn flags.
-- The dashboard app watching `/health` is set up in the dashboard, not here.
+- The dashboard app watching `/health` (above) is set up in the dashboard, not here.

@@ -257,6 +257,10 @@ compose_all restart dashboard >/dev/null
 wait_healthy dashboard
 
 # ---------------------------------------------------------------------------
+say "Logs: 30 days at most"
+"$here/limit-logs.sh"
+
+# ---------------------------------------------------------------------------
 say "Checks"
 fails=0
 chk() { if curl -fsS --max-time 15 "$2" >/dev/null; then ok "$1"; else warn "$1 failed: $2"; fails=$((fails+1)); fi; }
