@@ -37,6 +37,7 @@ const token = await new SignJWT({ acct: "5eed…c001", grp: "5eed…0001", caps:
 - [ ] Context token rejected when `aud`, `iss`, `typ` or signature is wrong, or it has expired.
 - [ ] Each refusal code in [05-errors.md](05-errors.md) shows its message; `signup_required` shows no sign-up link.
 - [ ] Renewal: a 403 at renewal ends the session with the matching message; a 401 from Keycloak signs out.
+- [ ] 2 hours without use: the session is over on the server, use keeps it going, and polling or timers don't.
 - [ ] `data` = `active`, `pilot`, `none`, `read_only`, and missing: writes refused only in
   `read_only` (`403 school_read_only`), exports still work there, pupil features hidden in `none`.
 - [ ] `notices` shown once, then `seen` called with their ids.
