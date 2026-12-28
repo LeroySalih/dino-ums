@@ -119,7 +119,7 @@ audit log, or copied into it before they expire. Keycloak deletes them after 30 
   everything Keycloak still has.
 - **The admin console.** Keycloak's own admin realm (`master`) is saved and copied the same way, as
   `keycloak.console_login`, `keycloak.console_admin_change` and so on (migration
-  `052_keycloak_console_events.sql`). All but signing out are high alerts: UMS-1 says so for admin
+  `053_keycloak_console_events.sql`). All but signing out are high alerts: UMS-1 says so for admin
   sign-ins and changes, and it does the job of UMS-6's email to the administrator on sign-in errors
   and credential changes. So Leroy's own console sign-ins, and scripts that sign in with a console
   admin's password, alert too. UMS reads these events at `/realms/mrsalih/saved-events/console/`
