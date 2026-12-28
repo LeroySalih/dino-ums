@@ -2,14 +2,15 @@
 //
 // school_agreement (with the signer's "I am authorised" tick), legal_acceptance
 // (teachers' and parents' Terms and Privacy) and parent_acceptance (a parent,
-// their child, the versions, how the link was confirmed). The database refuses
+// their child, the versions, how the link was confirmed) and class_agreement (a
+// teacher without a school, src/noschool.js). The database refuses
 // any change to a record except filling in its end once, and any delete until
 // RECORD_YEARS after that end. Deleting an account, group or parent link ends
 // its records (triggers in migration 032). This sweep deletes what is past it.
 import { audit } from "./people.js";
 
 export const RECORD_YEARS = 6;
-export const RECORD_TABLES = ["school_agreement", "legal_acceptance", "parent_acceptance"];
+export const RECORD_TABLES = ["school_agreement", "legal_acceptance", "parent_acceptance", "class_agreement"];
 
 /** Deletes records that ended over 6 years ago. Returns the count per table (ids only in the audit). */
 export async function purgeOldRecords(db) {

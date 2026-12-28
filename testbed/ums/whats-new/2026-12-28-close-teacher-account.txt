@@ -1,0 +1,1 @@
+A teacher without a school can close their account. Sign-in stops at once and the account is deleted 90 days later. Until then a site admin can switch it on again.

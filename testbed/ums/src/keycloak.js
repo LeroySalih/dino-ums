@@ -217,3 +217,20 @@ export async function loginDetails(userId) {
     last_failed_at: ms(lockout?.lastFailure || null),
   };
 }
+
+/**
+ * One page of the events Keycloak saved since `from` (epoch ms), oldest first. kind: "user"
+ * (sign-ins, wrong passwords, lockouts) or "admin" (changes made by admins). Needs the
+ * view-events role, which the extension gives at each start (SavedEvents.java).
+ */
+export async function savedEvents(kind, { from = 0, first = 0, max = 200 } = {}) {
+  const res = await call("GET", `${admin}/${kind === "admin" ? "admin-events" : "events"}?dateFrom=${from}&first=${first}&max=${max}&direction=asc`)
+    .catch((e) => { cached.exp = 0; throw e; }); // the role may be newer than the token
+  if (!res.ok) throw new Error(`keycloak ${kind} events: ${res.status}`);
+  return res.json();
+}
+
+/** The Keycloak user id of UMS's own service account. */
+export async function serviceUserId() {
+  return JSON.parse(Buffer.from((await serviceToken()).split(".")[1], "base64url")).sub;
+}

@@ -94,8 +94,8 @@ app.get("/", async (req, res) => {
   const s = session(req, res);
   if (!s.claims) {
     return res.send(page("Sign in", `<div class="card"><h2>Sign in</h2>
-      <p>Both buttons go to Keycloak. The second asks for the pupil card form (school code, pupil ID, PIN).</p>
-      <p><a class="btn" href="/login">Sign in with email</a> <a class="btn alt" href="/login?pupil=pin">Pupil card sign-in</a></p>
+      <p>All three buttons go to Keycloak. The second asks for the pupil card form (school code, pupil ID, PIN), the third for the form of a class without a school (class code, made-up name, PIN).</p>
+      <p><a class="btn" href="/login">Sign in with email</a> <a class="btn alt" href="/login?pupil=pin">Pupil card sign-in</a> <a class="btn alt" href="/login?pupil=class">Sign in with a class code</a></p>
       <p>Teacher? Your school invites you by email. <a href="${esc(signupUrl())}">How accounts work</a> <span class="muted">(UMS's sign-up page)</span></p>
       <p>Pupil with a class code? <a href="${esc(`${cfg.umsPublic}/join?${new URLSearchParams({ app: cfg.clientId })}`)}">Join your class</a></p></div>
       <div class="card"><h3>Test logins</h3><p class="muted">See testbed/README.md for the full list. DINO users keep their DINO password (<code>Dino-test-1</code>); Keycloak checks the imported bcrypt hash and re-hashes it on first sign-in.</p></div>`));
@@ -116,7 +116,7 @@ app.get("/login", (req, res) => {
     client_id: cfg.clientId, response_type: "code", scope: "openid", redirect_uri: `${cfg.baseUrl}/callback`,
     state: s.state, nonce: s.nonce, code_challenge_method: "S256",
     code_challenge: b64url(createHash("sha256").update(s.verifier).digest()),
-    ...(req.query.pupil === "pin" ? { pupil_login: "pin", prompt: "login" } : {}),
+    ...(["pin", "class"].includes(req.query.pupil) ? { pupil_login: req.query.pupil, prompt: "login" } : {}),
   });
   res.redirect(u.toString());
 });
@@ -189,7 +189,15 @@ async function dashboard(s) {
     ? `<p class="ok">✓ person_id <code>${esc(c.sub)}</code> is DINO user_id for <strong>${esc(prof.first_name)} ${esc(prof.last_name)}</strong> (${esc(prof.email ?? "no email")}${prof.active ? "" : ", inactive in DINO"}). ${subs} DINO submission(s) keyed on it.</p>`
     : `<p class="muted">person_id <code>${esc(c.sub)}</code> is not in DINO's profiles. Expected for people made in UMS (parents, Al Noor, solo teachers).</p>`}</div>`);
 
-  for (const cap of c.caps) {
+  // Classes without a school are looked after on UMS's page, which also makes the PINs.
+  const ownClasses = c.data === "no_school";
+  if (ownClasses && c.caps.some((x) => x.r === "teacher")) {
+    const { classes } = await ums("/v1/me/classes", s.context);
+    const back = `app=${encodeURIComponent(cfg.clientId)}&return_to=${encodeURIComponent(`${cfg.baseUrl}/`)}`;
+    parts.push(`<div class="card"><h3>Your classes</h3>${classes.length ? `<table><tr><th>Class</th><th>Class code</th><th>Deleted if not used by</th><th></th></tr>${classes.map((x) => `<tr><td>${esc(x.name)}</td><td><code>${esc(x.code)}</code></td><td>${esc(x.delete_on.split("-").reverse().join("-"))}</td><td><a href="/classes/${esc(x.id)}">roster</a> · <a href="${esc(`${x.manage_url}?${back}`)}">look after the class</a></td></tr>`).join("")}</table>` : '<p class="muted">None.</p>'}
+      <p><a class="btn" href="${esc(`${cfg.umsPublic}/account/classes?${back}`)}">Make a class</a></p></div>`);
+  }
+  for (const cap of ownClasses ? [] : c.caps) {
     if (cap.r === "teacher" || cap.r === "school_admin") {
       const { classes } = await ums("/v1/me/classes", s.context);
       const mine = classes.filter((x) => x.role === "teacher");
@@ -207,7 +215,7 @@ async function dashboard(s) {
     const { classes } = await ums("/v1/me/classes", s.context);
     parts.push(`<div class="card"><h3>Your classes</h3><ul>${classes.filter((x) => x.role === "pupil").map((x) => `<li><code>${esc(x.code)}</code> ${esc(x.subject ?? "")}</li>`).join("")}</ul>${await ownFields(s, c.sub)}</div>`);
   }
-  if (!c.caps.some((x) => x.r === "teacher" || x.r === "school_admin")) {
+  if (!ownClasses && !c.caps.some((x) => x.r === "teacher" || x.r === "school_admin")) {
     parts.push(`<div class="card"><h3>Join a class</h3><form method="post" action="/join"><input name="join_code" placeholder="Code from your teacher" required> <button class="btn">Join</button></form>${s.flash ?? ""}</div>`);
     s.flash = null;
   }
@@ -234,10 +242,10 @@ app.get("/classes/:id", async (req, res, next) => {
     res.send(page(r.class.code, `<div class="card"><h2><code>${esc(r.class.code)}</code> ${esc(r.class.name !== r.class.code ? r.class.name : "")}</h2>
       <p class="muted">Allowed as <code>${esc(r.capacity)}</code></p>${flash ?? ""}
       <p class="muted">Pupil data access rules at this school: <strong>${esc(r.access_rules ?? "off")}</strong>. Anything shown as <em>restricted</em> is held back by UMS.</p>
-      ${roster(req.params.id, r.members, r.additional_fields)}</div>
-      <div class="card"><h3>Add a pupil with a PIN login</h3><form method="post" action="/classes/${esc(req.params.id)}/pupils">
+      ${roster(req.params.id, r.members, r.additional_fields, s.claims?.data === "no_school")}</div>
+      ${s.claims?.data === "no_school" ? "" : `<div class="card"><h3>Add a pupil with a PIN login</h3><form method="post" action="/classes/${esc(req.params.id)}/pupils">
       <input name="given_name" placeholder="First name" required> <input name="family_name" placeholder="Last name"> <input name="pupil_id" placeholder="Pupil ID (optional)" size="14">
-      <button class="btn">Create</button></form></div>`));
+      <button class="btn">Create</button></form></div>`}`));
   } catch (e) { next(e); }
 });
 
@@ -253,12 +261,12 @@ const fieldForm = (classId, personId, f, v) => `<form method="post" action="/cla
     ? '<button class="btn alt" name="value" value="true">Yes</button> <button class="btn alt" name="value" value="false">No</button> <button class="btn alt" name="value" value="">Clear</button>'
     : `<input name="value" size="8" aria-label="${esc(f.label)}" value="${esc(v ?? "")}"${f.kind === "number" ? ' type="number" step="any"' : ""}> <button class="btn alt">Save</button>`}</form>`;
 
-function roster(classId, members, additional = []) {
+function roster(classId, members, additional = [], noSchool = false) {
   const fields = [...(members.some((m) => LSP.key in m) ? [LSP] : []), ...additional];
   return `<div style="overflow-x:auto"><table><tr><th>Name</th><th>Role</th><th>Sign-in</th>${fields.map((f) => `<th>${esc(f.label)}</th>`).join("")}<th></th></tr>${members.map((m) => `<tr><td>${nameOf(m)}</td><td>${esc(m.role)}</td>
       <td>${m.email && m.email !== R ? esc(m.email) : m.username && m.username !== R ? `<code>${esc(m.username)}</code>` : m.role === "pupil" ? shown(m.username ?? m.email) : ""}</td>
       ${fields.map((f) => `<td>${m.role !== "pupil" ? "" : `${valueOf(f, m[f.key])}${m[f.key] === R ? "" : fieldForm(classId, m.person_id, f, m[f.key])}`}</td>`).join("")}
-      <td>${m.role === "pupil" && m.username && m.username !== R ? `<form method="post" action="/classes/${esc(classId)}/reset-pin"><input type="hidden" name="person_id" value="${esc(m.person_id)}"><button class="btn alt">Reset PIN</button></form>` : ""}</td></tr>`).join("")}</table></div>`;
+      <td>${!noSchool && m.role === "pupil" && m.username && m.username !== R ? `<form method="post" action="/classes/${esc(classId)}/reset-pin"><input type="hidden" name="person_id" value="${esc(m.person_id)}"><button class="btn alt">Reset PIN</button></form>` : ""}</td></tr>`).join("")}</table></div>`;
 }
 
 /** What a pupil sees of themselves, or a parent of their child: the school's additional fields UMS lets them read. */

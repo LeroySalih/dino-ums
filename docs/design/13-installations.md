@@ -9,7 +9,7 @@ switch is never per school.
 Switches are kept in one of two places (Leroy, Dec 27 2026).
 
 **On the page, `/admin/installation`**, changed by a site admin with no redeploy:
-the five ways in, by their standard names, plus Pupil's youngest age and the
+the five ways in, by their standard names, and Teacher without a school, plus Pupil's youngest age and the
 **school pick-list**.
 
 | Way in | On | Off |
@@ -19,8 +19,9 @@ the five ways in, by their standard names, plus Pupil's youngest age and the
 | **Pupil + Parent** | a verified parent sets up an account for a child under 13 | `/signup/parent` no longer sets up children |
 | **Teacher** | pupils join by a class link, class code or pupil card | `/join`, `POST /v1/classes/join` and `POST /v1/classes/{id}/pupils` are refused (`403 teacher_flow_off`) in every school |
 | **School** | a new school signs up, schools invite staff, the site admin makes users | `/signup/school`, sending and accepting invitations (also ones already sent) and "Make a user" are refused (`403 school_flow_off`) |
+| **Teacher without a school** | a teacher makes a class of made-up names of their own ([22-teacher-without-a-school.md](22-teacher-without-a-school.md)) | `/signup/class`, new classes and new pupils in them are refused (`403 teacher_no_school_flow_off`) |
 
-- **All five are off in code in every country** (`PAGE_DEFAULTS` in
+- **All of them are off in code in every country** (`PAGE_DEFAULTS` in
   `testbed/ums/src/installation.js`) until someone saves the page. `.env` has no
   say: `UMS_SELF_SIGNUP`, `UMS_SELF_SIGNUP_MIN_AGE`, `UMS_PARENT_HOME_ACCOUNTS`
   and `UMS_SCHOOL_PICK_LIST` are no longer read.
@@ -33,9 +34,9 @@ the five ways in, by their standard names, plus Pupil's youngest age and the
   are off too, so class links and staff invitations stop until a site admin
   switches them on. Nobody who has an account is locked out.
 - A new parent account (`/signup/parent`) needs School, Teacher or Pupil + Parent on.
-- The saved values are the one row of `installation_settings` (migrations 042 and
-  043), so they are in the database backup.
-- `scripts/preview.sh` switches all five on for the preview, unless the page was
+- The saved values are the one row of `installation_settings` (migrations 042, 043
+  and 044), so they are in the database backup.
+- `scripts/preview.sh` switches them all on for the preview, unless the page was
   already saved there. `npm test` starts with Guest, Teacher and School on
   (`test/setup.mjs`); `test/all-flows-off.test.js` checks them off.
 - Switching a way in on or off asks first and says what changes. Every save is in
@@ -51,6 +52,7 @@ own. A value UMS can't read stops it starting, rather than quietly falling back.
 |---|---|---|---|---|
 | Guest | page | off | off | 27 |
 | Teacher, School | page | off | off | |
+| Teacher without a school | page | off | off | 25 |
 | Pupil (signs up alone) | page | off | off | 10 |
 | Minimum age for it | page (13 to 18) | 13 | 13 | 10 |
 | Pupil + Parent (under-13s set up by a parent) | page | off | off | 7, 10 |

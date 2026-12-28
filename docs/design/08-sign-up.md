@@ -21,7 +21,9 @@ This is `app.data_mode`:
 
 So:
 
-- **No public teacher sign-up and no solo teacher spaces.** A staff account is
+- **No public teacher sign-up and no solo teacher spaces.** (One exception since
+  Dec 27 2026, where it is switched on: a teacher's own class of made-up names,
+  [22-teacher-without-a-school.md](22-teacher-without-a-school.md).) A staff account is
   made only from a **verified** school's invitation (`invite_to_school`, or a
   school admin in an app), or by Leroy adding the person to a verified
   school. `/signup` explains this and offers "Sign in" and "I have a class

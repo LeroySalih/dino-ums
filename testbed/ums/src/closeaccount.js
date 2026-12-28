@@ -94,10 +94,13 @@ export async function closeAccount({ accountId, ip = null, now = new Date(), kc 
 /**
  * Deletes accounts closed HOME_END_DAYS ago, with their home group and what is
  * left of them elsewhere (a parent's record at a child's school). A parent's
- * account waits until the children's accounts have gone (runEndedHomes).
+ * account waits until the children's accounts have gone (runEndedHomes). A teacher
+ * without a school closes theirs elsewhere, and goes with their pupils (src/noschool.js).
  */
 export async function runClosedAccounts({ now = new Date(), deleteLogin = null, log = () => {} } = {}) {
-  const due = (await pool.query(`select id from account where closed_at is not null and status = 'suspended' and delete_after <= $1`, [now])).rows;
+  const due = (await pool.query(
+    `select id from account a where closed_at is not null and status = 'suspended' and delete_after <= $1
+        and not exists (select 1 from person p join "group" g on g.id = p.group_id and g.kind = 'no_school' where p.account_id = a.id)`, [now])).rows;
   const deleted = [];
   for (const { id } of due) {
     try {
