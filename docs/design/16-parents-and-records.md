@@ -24,6 +24,9 @@ it clashes with the Saudi installation, so there is no switch.
   record.
 - A wrong code is logged (ids only). After 10 wrong codes in an hour an account
   gets `429 too_many_tries`.
+- **The school is told** (design rule 11; school data agreement 14.3): within 10 minutes its admins get one
+  email saying how many new links there are, with a link to the Parents section. No names. If the
+  email can't be sent, it is tried again (`guardianship.school_told_at`, migration 051).
 - **Pupil accounts can't link as parents** (`403 adult_account_required`).
 - The school's **parent access** setting (GDPR day 3, `school.parent_access`,
   on by default) off: no codes and no new links (`403 parent_access_off`).
