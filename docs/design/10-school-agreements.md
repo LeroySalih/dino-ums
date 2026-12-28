@@ -1,7 +1,7 @@
 # School data agreements, verification and approved apps
 
 Status: **built** (Dec 5 2026). The agreement **text is a placeholder**
-(`testbed/ums/legal/school-agreement.md`, version `placeholder-2026-12-05`):
+(`testbed/ums/legal/sa/school-agreement.md`, version `placeholder-2026-12-05`):
 the real data processing agreement is not written yet. Signing the
 placeholder makes an **interim** agreement.
 
@@ -15,7 +15,7 @@ mr-salih.org the processor).
 |---|---|
 | Table | `school_agreement` (migration `011_school_agreements.sql`) |
 | Rules | `testbed/ums/src/agreements.js` |
-| Text | `GET /legal/school-agreement` (from `legal/school-agreement.md`; front matter `version`) |
+| Text | `GET /legal/school-agreement` (from `legal/<installation>/school-agreement.md`; the UK has its own placeholder; front matter `version`) |
 | App API | `testbed/ums/src/schools.js` |
 | School admin pages | `/school/<school id>` (`src/web.js`) |
 

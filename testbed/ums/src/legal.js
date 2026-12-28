@@ -1,8 +1,10 @@
 // The UMS home page, the Terms and Conditions and the Privacy Statement, and
 // the record of who accepted which version (docs/design/09-legal.md).
 //
-// The documents are Markdown files in ../legal/, written in ASD-STE100
-// Simplified Technical English. Each starts with a small front matter block:
+// Each installation has its own documents, Markdown files in ../legal/<name>/
+// (sa, uk; UMS_INSTALLATION). One country's text is never shown for another's:
+// UMS doesn't start when a file is missing (checkLegalFiles). Each file starts
+// with a small front matter block:
 //   ---
 //   title: Terms and Conditions
 //   version: 2026-12-05-draft
@@ -19,7 +21,9 @@ import { installation } from "./installation.js";
 import { REGIONS, pupilNoticeVersions } from "./pupilnotice.js";
 
 export const DOCS = ["terms", "privacy"];
-const dir = new URL("../legal/", import.meta.url);
+const LEGAL_ROOT = new URL("../legal/", import.meta.url);
+/** Every file an installation needs in legal/<name>/. */
+export const LEGAL_FILES = [...DOCS, "school-agreement", "pupils-ks2", "pupils-ks3-5", "pupils-apps"];
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -85,20 +89,39 @@ export function renderMarkdown(md) {
   return out.join("\n");
 }
 
-export function loadDoc(name) {
-  const { meta, body } = parseFrontMatter(readFileSync(new URL(`${name}.md`, dir), "utf8"));
-  if (!meta.title || !meta.version) throw new Error(`legal/${name}.md needs a title and a version`);
+const texts = new Map();
+/** One legal file of this installation as { meta, body, raw }. Read once; a new version needs a restart (a deploy does that). */
+export function legalText(name, inst = installation(), root = LEGAL_ROOT) {
+  const url = new URL(`${inst.name}/${name}.md`, root);
+  if (!texts.has(url.href)) {
+    const raw = readFileSync(url, "utf8");
+    const { meta, body } = parseFrontMatter(raw);
+    if (!meta.title || !meta.version) throw new Error(`legal/${inst.name}/${name}.md needs a title and a version`);
+    texts.set(url.href, { meta, body, raw });
+  }
+  return texts.get(url.href);
+}
+
+/** Throws unless this installation has every legal file. server.js calls it before anything else, so UMS doesn't start without them. */
+export function checkLegalFiles(inst = installation(), root = LEGAL_ROOT) {
+  for (const f of LEGAL_FILES) {
+    try { legalText(f, inst, root); } catch (e) {
+      throw new Error(e.code === "ENOENT" ? `The "${inst.name}" installation has no legal/${inst.name}/${f}.md: UMS won't start without it` : e.message);
+    }
+  }
+}
+
+/** A document for this installation, ready to show. */
+export function legalDoc(name, inst = installation()) {
+  const { meta, body } = legalText(name, inst);
   return { name, title: meta.title, version: meta.version, effective: meta.effective ?? null, html: renderMarkdown(body) };
 }
 
-/** Loaded once at start-up; a new version needs a restart (a deploy does that). */
-export const legal = Object.fromEntries(DOCS.map((d) => [d, loadDoc(d)]));
-
 /** The school data agreement (docs/design/10-school-agreements.md). A placeholder until Leroy's DPA is written. */
-export const schoolAgreement = loadDoc("school-agreement");
+export const schoolAgreement = () => legalDoc("school-agreement");
 
 /** { terms: "<version>", privacy: "<version>" }: what a person agrees to now. */
-export const currentVersions = () => Object.fromEntries(DOCS.map((d) => [d, legal[d].version]));
+export const currentVersions = () => Object.fromEntries(DOCS.map((d) => [d, legalText(d).meta.version]));
 
 /**
  * Records that an account accepted the documents. versions comes from the form
@@ -130,7 +153,7 @@ export async function acceptanceStatus(db, accountId) {
       where account_id = $1 order by document, accepted_at desc`, [accountId])).rows;
   const byDoc = Object.fromEntries(last.map((r) => [r.document, r]));
   const docs = Object.fromEntries(DOCS.map((d) => [d, {
-    current_version: legal[d].version,
+    current_version: legalText(d).meta.version,
     accepted_version: byDoc[d]?.version ?? null,
     accepted_at: byDoc[d]?.accepted_at ?? null,
     url: `${config.publicUrl}/legal/${d}`,
@@ -218,8 +241,11 @@ export function footerText(inst = installation()) {
   return inst.footerText || `mr-salih.org · data kept in ${REGIONS[inst.dataRegion] ?? inst.dataRegion}`;
 }
 
+/** Who to write to: the UK's published privacy address, or Leroy's own in Saudi Arabia. */
+const contactEmail = () => (installation().name === "uk" ? config.privacyEmail : "leroy@mr-salih.org");
+
 export const footer = () => `<footer class="dino-foot"><div class="dino-foot-inner"><span>${esc(footerText())}</span>
-<span class="lg-footlinks"><a href="/legal/terms">Terms and Conditions</a><a href="/legal/privacy">Privacy Statement</a><a href="/legal/pupils">For pupils</a><a href="/concern">Report a concern</a><a href="mailto:leroy@mr-salih.org">Contact</a></span></div></footer>`;
+<span class="lg-footlinks"><a href="/legal/terms">Terms and Conditions</a><a href="/legal/privacy">Privacy Statement</a><a href="/legal/pupils">For pupils</a><a href="/concern">Report a concern</a><a href="mailto:${esc(contactEmail())}">Contact</a></span></div></footer>`;
 
 function homePage(res) {
   const on = installation(); // only the ways in that are switched on
@@ -236,13 +262,41 @@ ${on.school ? `<p class="lg-small"><strong>Teachers:</strong> there is no public
 ${on.guest || on.teacher ? `<p class="lg-small"><strong>Pupils:</strong>${on.guest ? " you can use most apps as a guest. We keep nothing about guests." : ""}${on.teacher ? " Your teacher gives you a class code when your school uses accounts." : ""}</p>` : ""}
 </section>
 <section class="lg-cards" aria-label="Documents">
-<a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that schools and their staff accept when they join. Version ${esc(legal.terms.version)}.</span></a>
-<a class="lg-card" href="/legal/privacy"><strong>Privacy Statement</strong><span>What data we keep, why, where and for how long. Version ${esc(legal.privacy.version)}.</span></a>
+<a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules that schools and their staff accept when they join. Version ${esc(legalText("terms").meta.version)}.</span></a>
+<a class="lg-card" href="/legal/privacy"><strong>Privacy Statement</strong><span>What data we keep, why, where and for how long. Version ${esc(legalText("privacy").meta.version)}.</span></a>
 <a class="lg-card" href="/legal/pupils"><strong>For pupils</strong><span>How we look after your data, in simple words: a Key Stage 2 version and a Key Stages 3 to 5 version.</span></a>
 <a class="lg-card" href="/docs/integration"><strong>For app developers</strong><span>How an app adds sign-in with your mr-salih.org account: the integration guide.</span></a>
 <a class="lg-card" href="/sign-up-flows"><strong>Sign-up flows</strong><span>How teachers and pupils join: the routes for each app, in diagrams.</span></a>
 <a class="lg-card" href="/concern"><strong>Report a concern</strong><span>Worried about your data, or want a copy, a change or it deleted? Here is how to ask.</span></a>
 <a class="lg-card" href="mailto:leroy@mr-salih.org"><strong>Contact</strong><span>Questions about your account, privacy or a payment: leroy@mr-salih.org.</span></a>
+</section>` });
+}
+
+// The UK home page: home accounts as well as schools. Each way in is named only while it is switched on.
+function ukHomePage(res) {
+  const inst = installation();
+  const mail = esc(contactEmail());
+  shell(res, { title: "Accounts", wide: true, body: `
+<section class="lg-home">
+<p class="kp-alert kp-alert-warning lg-pilot" role="note"><strong>This is a pilot site.</strong> This app is undergoing testing.</p>
+<p class="dino-eyebrow">One account for every app</p>
+<h1 class="lg-h1">Your mr-salih.org account</h1>
+<p class="lg-lead">One account signs you in to our learning apps, at school or at home. We keep the data in ${esc(REGIONS[inst.dataRegion] ?? inst.dataRegion)}.</p>
+<div class="lg-actions">
+<a class="kp-btn kp-primary lg-btn" href="/account">Sign in to my account</a>${inst.selfSignup || inst.parentHomeAccounts ? `
+<a class="kp-btn kp-secondary lg-btn" href="/signup">Create an account</a>` : ""}
+</div>
+${inst.parentHomeAccounts ? `<p class="lg-small"><strong>Parents and carers:</strong> you can make an account for yourself, and one for each of your children.</p>` : ""}
+${inst.selfSignup ? `<p class="lg-small"><strong>Pupils aged ${inst.minSignupAge} or over:</strong> you can make your own account to use at home.</p>` : ""}
+${inst.school === false ? "" : `<p class="lg-small"><strong>Schools:</strong> your school invites its teachers by email, and gives pupils their accounts or a class code.</p>`}
+</section>
+<section class="lg-cards" aria-label="Documents">
+<a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules for using our apps. Version ${esc(legalText("terms").meta.version)}.</span></a>
+<a class="lg-card" href="/legal/privacy"><strong>Privacy Statement</strong><span>What information we keep, why, where and for how long. Version ${esc(legalText("privacy").meta.version)}.</span></a>
+<a class="lg-card" href="/legal/pupils"><strong>For pupils</strong><span>How we look after your information, in simple words: a Key Stage 2 version and a Key Stages 3 to 5 version.</span></a>
+<a class="lg-card" href="/docs/integration"><strong>For app developers</strong><span>How an app adds sign-in with your mr-salih.org account: the integration guide.</span></a>
+<a class="lg-card" href="/concern"><strong>Report a concern</strong><span>Worried about your data, or want a copy, a change or it deleted? Here is how to ask.</span></a>
+<a class="lg-card" href="mailto:${mail}"><strong>Contact</strong><span>Questions about your account, privacy or a payment: ${mail}.</span></a>
 </section>` });
 }
 
@@ -307,18 +361,19 @@ ${doc.html}
 }
 
 export const legalRoutes = express.Router();
-legalRoutes.get("/", (_req, res) => homePage(res));
+legalRoutes.get("/", (_req, res) => (installation().name === "uk" ? ukHomePage : homePage)(res));
 legalRoutes.get("/legal", (_req, res) => res.redirect(302, "/"));
 legalRoutes.get("/docs/integration", (_req, res) => integrationPage(res));
 legalRoutes.get("/concern", (_req, res) => concernPage(res));
 legalRoutes.get("/docs", (_req, res) => res.redirect(302, "/docs/integration"));
 for (const d of DOCS) {
-  legalRoutes.get(`/legal/${d}`, (_req, res) => docPage(res, legal[d]));
+  legalRoutes.get(`/legal/${d}`, (_req, res) => docPage(res, legalDoc(d)));
   // Plain text for apps or anyone who wants the source.
-  legalRoutes.get(`/legal/${d}.md`, (_req, res) => res.type("text/markdown").send(readFileSync(new URL(`${d}.md`, dir), "utf8")));
+  legalRoutes.get(`/legal/${d}.md`, (_req, res) => res.type("text/markdown").send(legalText(d).raw));
 }
-legalRoutes.get("/legal/school-agreement", (_req, res) => docPage(res, schoolAgreement));
-legalRoutes.get("/legal/school-agreement.md", (_req, res) => res.type("text/markdown").send(readFileSync(new URL("school-agreement.md", dir), "utf8")));
-legalRoutes.get("/v1/legal", (_req, res) => res.json({ ...Object.fromEntries(DOCS.map((d) => [d, {
-  title: legal[d].title, version: legal[d].version, effective: legal[d].effective, url: `${config.publicUrl}/legal/${d}`,
-}])), pupil_notice: pupilNoticeVersions() }));
+legalRoutes.get("/legal/school-agreement", (_req, res) => docPage(res, schoolAgreement()));
+legalRoutes.get("/legal/school-agreement.md", (_req, res) => res.type("text/markdown").send(legalText("school-agreement").raw));
+legalRoutes.get("/v1/legal", (_req, res) => res.json({ ...Object.fromEntries(DOCS.map((d) => {
+  const { title, version, effective = null } = legalText(d).meta;
+  return [d, { title, version, effective, url: `${config.publicUrl}/legal/${d}` }];
+})), pupil_notice: pupilNoticeVersions() }));

@@ -663,6 +663,6 @@ test("ending permission stops a paid plan; when Paddle can't be reached it still
 
 test("the pupil notice says why and when we email a pupil", () => {
   const text = pn.notice("ks3-5").source;
-  for (const why of [/choose a new password/, /security problem/, /has not been used/, /important changes/, /something you asked us/]) assert.match(text, why);
-  assert.match(pn.notice("ks2").source, /they can stop it at any time/);
+  for (const why of [/reset your password/, /security problem/, /haven't used/, /important change/, /something you asked us/]) assert.match(text, why);
+  assert.match(pn.notice("ks2").source, /a grown-up at home made your account, we delete your work/);
 });
