@@ -18,7 +18,7 @@
   "maxFailureWaitSeconds": 900,
   "maxDeltaTimeSeconds": 43200,
   "accessTokenLifespan": 300,
-  "ssoSessionIdleTimeout": 3600,
+  "ssoSessionIdleTimeout": 7200,
   "eventsEnabled": true,
   "eventsListeners": [
     "jboss-logging"

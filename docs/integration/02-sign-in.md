@@ -202,6 +202,29 @@ Removed memberships, classes and app switch-offs take effect at the next renewal
 
 Switching group = `POST /v1/context` with the other `group_id`. No new Keycloak login.
 
+### Signed out after 2 hours without use
+
+People are signed out after 2 hours without using the app (Leroy, 28-12-2026). There are two sessions:
+
+| Session | Kept by | Ends |
+|---|---|---|
+| Your app's (your cookie) | your server | when your app ends it |
+| The shared sign-in (Keycloak) | Keycloak | 2 hours after the last sign-in or token refresh by any app in that browser, and 10 hours after sign-in at most |
+
+A token refresh counts as use, and Keycloak can't tell whether a person or a timer asked for it. So your app must:
+
+1. **End its own session** 2 hours after the person's last request. Check it on the server, on every
+   request, for every kind of session (also one still choosing a group). A cookie `Max-Age` alone is not enough.
+2. **Renew only when the person does something.** No timer, polling, open socket or server job may refresh the
+   Keycloak token or move your 2 hours on. If a page polls, leave those requests out of both.
+3. **Treat a refused refresh as signed out**: delete your session and show the sign-in button.
+4. **Never ask for the `offline_access` scope.** Its tokens skip this limit.
+5. **Clear the person's work and name from a page left open** when the 2 hours are up, not only at the next click.
+
+After your 2 hours, "Sign in" can let the person in without a password if they used another app
+in the same browser in the last 2 hours. That is expected: they are still signed in there. Sign out
+(below) ends both. UMS's own pages follow the same 2 hours, end 8 hours after sign-in at most, and always ask for the password.
+
 ## 8. Sign-out
 
 1. Delete your server session and anything you hold for the person.
