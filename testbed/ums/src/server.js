@@ -45,7 +45,7 @@ import { parseKeys } from "./fieldcrypt.js";
 import { describe, installation, loadInstallation, publicView, regionProblems } from "./installation.js";
 import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
 import { runBootstrap } from "./platformadmin.js";
-import { homeAccountsOn, homeGroups } from "./selfsignup.js";
+import { homeGroups } from "./selfsignup.js";
 import { sweepWizards, wizard } from "./wizard.js";
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
@@ -256,9 +256,9 @@ app.get("/v1/me/apps", keycloakAuth, async (req, res) => {
                       join school_app sa on sa.school_id = s.id and sa.app_code = a.code and sa.enabled
                      where p.account_id = x.account_id and p.status = 'active' and a.approved)
              -- Or, for a pupil who signed up alone, apps that take them (GDPR day 7).
-             or ($2 and a.self_signup and a.approved and exists (select 1 from person p join "group" g on g.id = p.group_id
+             or (a.self_signup and a.approved and exists (select 1 from person p join "group" g on g.id = p.group_id
                       where p.account_id = x.account_id and p.status = 'active' and g.kind = 'home')))
-      order by x.granted_at`, [req.account.id, homeAccountsOn()])).rows;
+      order by x.granted_at`, [req.account.id])).rows;
   res.json({ apps: rows });
 });
 

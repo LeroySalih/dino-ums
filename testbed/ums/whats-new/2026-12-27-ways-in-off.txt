@@ -1,0 +1,1 @@
+Every way in (Guest, Pupil, Pupil + Parent, Teacher, School) starts off. Switch them on at Site admin > Installation. Until Teacher and School are on, class links and staff invitations don't work.

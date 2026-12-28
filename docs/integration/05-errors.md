@@ -24,8 +24,6 @@ Replace `<app>` with your app's name.
 | 403 | `app_not_enabled` | The school hasn't switched your app on (`details.app` names the app code UMS took your client to be) | "Your school hasn't switched on <app> yet. Ask your school admin." |
 | 403 | `parent_access_off` | A parent whose children's schools have all switched parent access off | "Your child's school has switched off parent access." |
 | 403 | `app_not_for_self_signup` | A pupil who signed up on their own, and your app doesn't take them | "<app> needs a school account. Ask your teacher if your school uses it." |
-| 403 | `parent_home_accounts_off` | A child's home account on an installation where parent home accounts have been switched off | "Accounts here come from your school." |
-| 403 | `self_signup_off` | A self-signed-up pupil on an installation where self sign-up has been switched off | "Accounts here come from your school." |
 | 403 | `app_access_pending` | App needs approval and hasn't given it | "<app> hasn't let your account in yet." |
 | 403 | `app_access_revoked` | Access was taken away | "<app> no longer lets your account in." |
 
@@ -46,6 +44,8 @@ At **renewal**, any 403 ends the session: show the matching message, not just "s
 | 404 | `not_found` | No such thing **in this group** (also used for other groups' ids) | Treat as gone. |
 | 403 | `school_read_only` | Agreement ended: no writes | Show the read-only banner ([03-context-token.md](03-context-token.md)). |
 | 403 | `school_agreement_required` | Pupil features before the agreement | "Your school needs to sign its data agreement in UMS first." |
+| 403 | `teacher_flow_off` | Joining a class by code, or making PIN-card pupils, while Teacher is switched off on this installation | "New pupils can't join classes at the moment." |
+| 403 | `school_flow_off` | Inviting staff, or accepting an invitation, while School is switched off on this installation | "New staff can't be added at the moment." |
 | 403 | `school_not_verified` | Making a class in a school that isn't verified | "Your school isn't verified yet." |
 | 403 | `adult_account_required` | A pupil's account tried to pay, start a trial or link as a parent | Hide the action for pupils. "Ask a parent or your school." |
 | 403 | `parent_access_off` | The school switched parent access off | "Your school doesn't use parent accounts." |

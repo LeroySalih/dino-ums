@@ -26,8 +26,9 @@ const inst = await import("../src/installation.js");
 
 let base, server, n = 0;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
-const SA = inst.readInstallation({});
-const UK = inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" });
+const SA = { ...inst.readInstallation({}), guest: true, teacher: true, school: true }; // Guest, Teacher and School on, the home ways off
+// The UK, with the ways to sign up at home switched on at Site admin > Installation.
+const UK = { ...inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" }), selfSignup: true, parentHomeAccounts: true, schoolPickList: true, guest: true, teacher: true, school: true };
 
 function fakeKeycloak() {
   const users = new Map();
@@ -83,11 +84,10 @@ test("Saudi installation (default): no self sign-up pages, no link to them, rule
   assert.doesNotMatch(start, /signup\/(self|pupil)/);
   await assert.rejects(ss.createSelfSignedUpPupil({ email: mailOf(), login: uname(), password: "long-enough", legalVersions: currentVersions(), kc: fakeKeycloak() }),
     { code: "self_signup_off" });
-  assert.equal(ss.homeGroups(), "");
 });
 
 test("self sign-up on but pick-list off: /account/school is not there", async () => {
-  inst._setInstallation(inst.readInstallation({ UMS_SELF_SIGNUP: "on" }));
+  inst._setInstallation({ ...SA, selfSignup: true });
   const made = await ss.createSelfSignedUpPupil({ email: mailOf(), login: uname(), password: "long-enough", legalVersions: currentVersions() });
   const { cookie } = await webCookie(made.account_id);
   assert.equal((await get("/account/school", cookie)).status, 404);
@@ -139,7 +139,7 @@ test("an email address that already has an account is refused, with the way back
 
 // --- apps -------------------------------------------------------------------------
 
-test("apps take self-signed-up pupils only once ticked, and only where self sign-up is on", async () => {
+test("apps take self-signed-up pupils only once ticked, also after Pupil is switched off", async () => {
   inst._setInstallation(UK);
   const code = `self-app-${++n}`;
   await pool.query(`insert into app (code, name, keycloak_client_id, approved, purpose, data_used) values ($1,'Self app',$1,true,'p','d')`, [code]);
@@ -148,11 +148,12 @@ test("apps take self-signed-up pupils only once ticked, and only where self sign
   await adminOp("admin.app.update", { accountId: accId, params: { code }, body: { self_signup: true } });
   assert.equal(await ss.homeAppAllowed(pool, code), true);
   assert.equal((await adminOp("admin.read.apps", { accountId: accId })).apps.find((a) => a.code === code).self_signup, true);
-  assert.match(ss.homeGroups(), /'home'/);
 
+  // Switched off: people who already have such an account keep the app, until the site admin unticks it.
   inst._setInstallation(SA);
+  assert.equal(await ss.homeAppAllowed(pool, code), true);
+  await adminOp("admin.app.update", { accountId: accId, params: { code }, body: { self_signup: false } });
   assert.equal(await ss.homeAppAllowed(pool, code), false);
-  await assert.rejects(adminOp("admin.app.update", { accountId: accId, params: { code }, body: { self_signup: false } }), { code: "self_signup_off" });
 });
 
 // --- the school pick-list (rule 18) --------------------------------------------------
@@ -214,7 +215,7 @@ test("school pupils and staff can't pick a school (only self-signed-up pupils)",
   await assert.rejects(tx((db) => ss.pickSchool(db, acc, dirId)), { code: "not_self_signed_up" });
   const { cookie } = await webCookie(acc);
   assert.equal((await get("/account/school", cookie)).status, 404);
-  inst._setInstallation(inst.readInstallation({ UMS_SELF_SIGNUP: "on" }));
+  inst._setInstallation({ ...SA, selfSignup: true });
   const made = await ss.createSelfSignedUpPupil({ email: mailOf(), login: uname(), password: "long-enough", legalVersions: currentVersions() });
   await assert.rejects(tx((db) => ss.pickSchool(db, made.account_id, dirId)), { code: "pick_list_off" });
 });

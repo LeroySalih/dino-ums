@@ -84,7 +84,7 @@ One notice covers every app, with a short box per app.
   `parent_access_allowed`). The first screen says which, in words (`parent_text`).
 - **Installation:** `{{region}}` and `{{regulator}}` come from `UMS_DATA_REGION` (Saudi
   Arabia and SDAIA, or the United Kingdom and the ICO); the self-sign-up and school pick-list
-  part shows only where `UMS_SCHOOL_PICK_LIST` is on.
+  part shows only where the school pick-list is on.
 - **Still to check** (in [brackets] in `pupils-apps.md`): whether DINO and Reading Ranger send
   answers to an AI marking service, and that it gets no names. The "Report a concern" link
   each app must show (rule 21) is not built yet; the notice already points to it.

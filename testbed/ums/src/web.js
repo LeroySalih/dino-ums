@@ -135,7 +135,9 @@ web.get("/account/pupil-notice", signedIn, async (req, res) => {
   const st = await pupilNoticeStatus(pool, req.web.account.id);
   const back = await pupilNoticeBack(req.query);
   if (!st.applies) return res.redirect(303, back);
-  const n = notice(st.key_stage);
+  // Someone with a home account reads the parts about it, also where new ones are switched off.
+  const inst = installation(), me = req.web.account;
+  const n = notice(st.key_stage, { ...inst, selfSignup: inst.selfSignup || Boolean(me.self_signed_up_at), parentHomeAccounts: inst.parentHomeAccounts || Boolean(me.home_parent_account_id) });
   page(res, { title: n.title, formTo: back, body: `<article class="lg-doc pn-doc">
 <p class="dino-eyebrow">Before you start</p>
 <h1 class="lg-h1">${esc(n.title)}</h1>

@@ -79,7 +79,7 @@ test("both versions load, with a picture per section and a box per app, in simpl
 
 test("the installation fills in where the data is and who to complain to, and the pick-list part follows its switch", () => {
   const sa = readInstallation({ UMS_INSTALLATION: "sa" });
-  const uk = readInstallation({ UMS_INSTALLATION: "uk" });
+  const uk = { ...readInstallation({ UMS_INSTALLATION: "uk" }), selfSignup: true, schoolPickList: true };
   const k3sa = pn.notice("ks3-5", sa).source, k3uk = pn.notice("ks3-5", uk).source;
   assert.match(k3sa, /servers in Saudi Arabia/);
   assert.match(k3sa, /SDAIA/);
@@ -186,8 +186,8 @@ test("pupils outside a school: 13+ who signed up alone get KS3 to KS5; a parent'
   assert.equal(st.key_stage, "ks2");
   assert.equal(st.parent_can_see, true);
   assert.equal((await pn.pupilNoticeStatus(pool, parent.id)).applies, false);
-  // The UK installation explains home accounts and self sign-up; Saudi Arabia (schools only) doesn't.
-  const uk = readInstallation({ UMS_INSTALLATION: "uk" }), sa = readInstallation({ UMS_INSTALLATION: "sa" });
+  // Home accounts and self sign-up are explained only where they are switched on.
+  const uk = { ...readInstallation({ UMS_INSTALLATION: "uk" }), selfSignup: true, parentHomeAccounts: true }, sa = readInstallation({ UMS_INSTALLATION: "sa" });
   assert.match(pn.notice("ks2", uk).source, /Did a grown-up at home make your account/);
   assert.doesNotMatch(pn.notice("ks2", sa).source, /made your account at home, they decide/);
   assert.match(pn.notice("ks3-5", uk).source, /## Making your own account at home/);
