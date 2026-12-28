@@ -126,6 +126,29 @@ export async function agreed(db, accountId) {
   return (await db.query(`select 1 from class_agreement where account_id = $1 and version = $2 and ended_at is null`, [accountId, classAgreement.version])).rowCount > 0;
 }
 
+/** The words beside the product emails box (company design rule 4). Kept with each choice. */
+export const PRODUCT_EMAILS = "Email me news about MR-SALIH LTD’s apps, such as new features and new apps. This is optional, and I can change it at any time under My classes.";
+
+/**
+ * May we send this teacher product emails? { agreed, chosen_at }, or null if they were never
+ * asked, which means no. Nothing sends such emails yet. Whatever does must read this first and
+ * put an unsubscribe link in every email (rule 4). Emails about the account don't depend on it.
+ */
+export const productEmails = async (db, accountId) =>
+  (await db.query(`select agreed, chosen_at from product_email_choice where account_id = $1`, [accountId])).rows[0] ?? null;
+
+/** Saves the teacher's choice with its date. The date changes only when the choice does. */
+export async function setProductEmails(db, { account, agreed: yes, ip = null, via = "ums" }) {
+  const place = await placeOf(db, account.id);
+  if (!place) throw fail(403, "agreement_required", "Accept the class agreement first.");
+  const changed = (await db.query(
+    `insert into product_email_choice (account_id, agreed, wording) values ($1,$2,$3)
+     on conflict (account_id) do update set agreed = excluded.agreed, wording = excluded.wording, chosen_at = now()
+      where product_email_choice.agreed <> excluded.agreed`, [account.id, yes === true, PRODUCT_EMAILS])).rowCount > 0;
+  if (changed) await audit(db, { actorAccount: account.id, actorPerson: place.person_id, capacity: "self", via, groupId: place.group_id, ip,
+    action: "noschool.product_emails", targetType: "account", targetId: account.id, after: { agreed: yes === true } });
+}
+
 /** This account's person and group for its own classes, or null. */
 async function placeOf(db, accountId) {
   return (await db.query(

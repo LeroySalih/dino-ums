@@ -113,6 +113,7 @@ export async function removePerson(db, personId, { adminAccountId, deleteLogin, 
   const aid = plan.account.id;
   const q = (sql, params) => db.query(sql, params);
   const pupilSubs = plan.group.kind === "no_school" && plan.group.action === "delete" ? await deleteTeachersClasses(db, pid) : [];
+  if (plan.group.kind === "no_school") await q(`delete from product_email_choice where account_id = $1`, [aid]);
   // Why, for the apps' feed of removed people (migration 036's trigger reads it).
   await q(`select set_config('ums.removal_reason', $1, true)`, [reason]);
 

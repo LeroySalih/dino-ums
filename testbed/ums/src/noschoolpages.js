@@ -14,8 +14,8 @@ import express from "express";
 import { pool, tx } from "./db.js";
 import { esc, findApp, hidden, qs, safeReturnTo, tooMany } from "./signup.js";
 import { installation } from "./installation.js";
-import { DELETE_NOTE, MAX_CLASSES, MAX_PUPILS, SHEET_MINUTES, WHY_NOT, acceptAgreement, addPupils, agreed, classAgreement, classPupils, createNoSchoolClass, deleteOn,
-  deleteOwnAccount, deleteOwnClass, ownAccountPlan, setCodeOpen, mayRunClasses, myNoSchoolClasses, newPins, noSchoolAppAllowed, ownClass, readSheet, removePupil, touchClasses } from "./noschool.js";
+import { DELETE_NOTE, MAX_CLASSES, MAX_PUPILS, PRODUCT_EMAILS, SHEET_MINUTES, WHY_NOT, acceptAgreement, addPupils, agreed, classAgreement, classPupils, createNoSchoolClass, deleteOn,
+  deleteOwnAccount, deleteOwnClass, ownAccountPlan, setCodeOpen, mayRunClasses, myNoSchoolClasses, newPins, noSchoolAppAllowed, ownClass, productEmails, readSheet, removePupil, setProductEmails, touchClasses } from "./noschool.js";
 import { classPdf } from "./classpdf.js";
 import { endWebSession } from "./websession.js";
 import { facts } from "./adminshell.js";
@@ -59,7 +59,10 @@ ${lines.map((l) => `<p>${esc(l)}</p>`).join("")}
 <form class="kp-form" method="post" action="${esc(action)}">${keep(req)}<input type="hidden" name="sure" value="yes">
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">${esc(button)}</button> <a href="${esc(back)}">Cancel</a></form></article>` });
 
-  const agreementPage = (req, res, { error = null, name = null, status = 200 } = {}) => page(res, { title: "Before you make a class", status: error ? 400 : status, body: `<article class="lg-doc">
+  const productBox = (ticked) => `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="product_emails" value="yes"${ticked ? " checked" : ""}><span>${esc(PRODUCT_EMAILS)}</span></label>`;
+
+  // Asked once, here: a teacher who comes back for a new version keeps the choice they made.
+  const agreementPage = async (req, res, { error = null, name = null, emails = false, status = 200 } = {}) => page(res, { title: "Before you make a class", status: error ? 400 : status, body: `<article class="lg-doc">
 <h1 class="lg-h1">Before you make a class</h1>
 ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
 <h2>${esc(classAgreement.title)}</h2>
@@ -68,6 +71,7 @@ ${classAgreement.html.replaceAll(/<(\/?)h([23])/g, (_, end, n) => `<${end}h${Num
 <form class="kp-form" method="post" action="/account/classes/agree">${keep(req)}<input type="hidden" name="version" value="${esc(classAgreement.version)}">
 <div class="kp-field"><label class="kp-label" for="signer">Your full name</label><input class="kp-input" id="signer" name="signer" required maxlength="120" autocomplete="name" value="${esc(name ?? req.web.account.display_name ?? "")}"></div>
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="agree" value="yes" required><span>${esc(classAgreement.accept)}</span></label>
+${await productEmails(pool, req.web.account.id) ? "" : productBox(emails)}
 <button class="kp-btn kp-primary" type="submit">Accept and go on</button></form></article>` });
 
   const listPage = async (req, res, { error = null, form = {} } = {}) => {
@@ -87,6 +91,7 @@ ${classAgreement.html.replaceAll(/<(\/?)h([23])/g, (_, end, n) => `<${end}h${Num
 <div class="kp-field"><label class="kp-label" for="year">Year group (optional)</label><select class="kp-input" id="year" name="year"><option value="">Not set</option>${Array.from({ length: 13 }, (_, i) => `<option value="${i + 1}"${year === String(i + 1) ? " selected" : ""}>Year ${i + 1}</option>`).join("")}</select></div>
 <button class="kp-btn kp-primary" type="submit">Make the class</button></form>`;
     const plan = await ownAccountPlan(pool, a);
+    const emails = await productEmails(pool, a.id);
     page(res, { title: "My classes", status: error ? 400 : !classes.length && !ready ? 403 : 200, body: `<article class="lg-doc"><h1 class="lg-h1">My classes</h1>
 ${req.query.done === "deleted" ? `<p class="kp-alert kp-alert-success" role="status">The class and its pupil accounts are deleted.</p>` : ""}
 ${classes.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Class code</th><th scope="col">Pupils</th><th scope="col">Deleted if not used by</th></tr></thead><tbody>
@@ -95,6 +100,11 @@ ${classes.map((c) => `<tr><td><a href="${classUrl(c.id)}${esc(req.from.q)}">${es
 <h2 id="new">Make a class</h2>
 ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
 ${make}
+${plan ? `<h2 id="emails">Product emails</h2>
+${req.query.done === "emails" ? `<p class="kp-alert kp-alert-success" role="status">Saved. ${emails?.agreed ? "We may email you news about our apps." : "We won't email you news about our apps."}</p>` : ""}
+<form class="kp-form" method="post" action="/account/classes/product-emails">${keep(req)}${productBox(emails?.agreed)}
+<p class="kp-hint">We still send emails about your account.${emails ? ` You last chose on ${longDay(emails.chosen_at.toISOString().slice(0, 10))}.` : ""}</p>
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Save</button></form>` : ""}
 ${plan ? `<h2>${plan.keepsLogin ? "Delete all my classes" : "Delete my account"}</h2>
 <p>You can do this at any time. Your classes, their pupils and all their work go with it.</p>
 <form method="post" action="/account/classes/delete-account">${keep(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">${plan.keepsLogin ? "Delete all my classes" : "Delete my account"}</button></form>` : ""}
@@ -104,21 +114,28 @@ ${backToApp(req)}</article>` });
   r.get("/", go((req, res) => listPage(req, res)));
   r.get("/agree", go(async (req, res) => {
     if (!installation().teacherNoSchool || !(await mayRunClasses(pool, req.web.account)).ok || await agreed(pool, req.web.account.id)) return res.redirect(303, `/account/classes${req.from.q}`);
-    agreementPage(req, res);
+    await agreementPage(req, res);
   }));
   r.get("/agreement", go(async (req, res) => page(res, { title: classAgreement.title, body: `<article class="lg-doc"><h1 class="lg-h1">${esc(classAgreement.title)}</h1>
 <p class="lg-meta">Version ${esc(classAgreement.version)}${classAgreement.approved ? `, ${esc(classAgreement.approved)}` : ""}</p>${classAgreement.html}
 <p><a href="/account/classes${esc(req.from.q)}">All my classes</a></p></article>` })));
   r.post("/agree", go(async (req, res) => {
     const b = req.body;
-    if (b.agree !== "yes") return agreementPage(req, res, { error: "Tick the box to accept the agreement.", name: b.signer });
+    if (b.agree !== "yes") return agreementPage(req, res, { error: "Tick the box to accept the agreement.", name: b.signer, emails: b.product_emails === "yes" });
     try {
-      await tx((db) => acceptAgreement(db, { ...by(req), name: b.signer, version: b.version }));
+      await tx(async (db) => {
+        await acceptAgreement(db, { ...by(req), name: b.signer, version: b.version });
+        if (!(await productEmails(db, req.web.account.id))) await setProductEmails(db, { ...by(req), agreed: b.product_emails === "yes" });
+      });
     } catch (e) {
-      if (e.code === "bad_request" || e.code === "not_current_version") return agreementPage(req, res, { error: e.message, name: b.signer });
+      if (e.code === "bad_request" || e.code === "not_current_version") return agreementPage(req, res, { error: e.message, name: b.signer, emails: b.product_emails === "yes" });
       throw e;
     }
     res.redirect(303, `/account/classes${req.from.q}`);
+  }));
+  r.post("/product-emails", go(async (req, res) => {
+    await tx((db) => setProductEmails(db, { ...by(req), agreed: req.body.product_emails === "yes" }));
+    res.redirect(303, `/account/classes${req.from.q}${req.from.q ? "&" : "?"}done=emails#emails`);
   }));
   r.post("/", go(async (req, res) => {
     const b = req.body;

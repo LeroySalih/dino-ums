@@ -579,6 +579,68 @@ test("the agreement is version 2, with its own words beside the box, which is no
   assert.doesNotMatch(page, /draft/i);
 });
 
+// --- product emails (company design rule 4) ------------------------------------------------------------------
+
+test("product emails: a separate, empty box at sign-up; the choice and its date are kept, and can change", async () => {
+  const accept = { version: ns.classAgreement.version, signer: "Test Teacher", agree: "yes" };
+  const box = (html) => /<input class="kp-checkbox" type="checkbox" name="product_emails" value="yes"( checked)?>/.exec(html);
+  const audits = async (t) => (await pool.query(`select after from audit_log where actor_account_id = $1 and action = 'noschool.product_emails' order by id`, [t.id])).rows.map((r) => r.after.agreed);
+
+  // Not ticked: accepted all the same, and "no" is stored.
+  const no = await newTeacher();
+  const page = await (await get("/account/classes", no)).text();
+  assert.ok(box(page), "its own box, not required");
+  assert.equal(box(page)[1], undefined, "and empty");
+  assert.equal(await ns.productEmails(pool, no.id), null, "never asked means no");
+  assert.equal((await post("/account/classes/agree", no, accept)).status, 303);
+  assert.equal((await ns.productEmails(pool, no.id)).agreed, false);
+  assert.ok(Date.now() - (await ns.productEmails(pool, no.id)).chosen_at < 60_000);
+
+  // Ticked, but the agreement's box forgotten: nothing is stored, and the tick is still there.
+  const t = await newTeacher();
+  const again = await (await post("/account/classes/agree", t, { ...accept, agree: "", product_emails: "yes" })).text();
+  assert.equal(box(again)[1], " checked");
+  assert.equal(await ns.productEmails(pool, t.id), null);
+  assert.equal((await post("/account/classes/agree", t, { ...accept, product_emails: "yes" })).status, 303);
+  assert.equal((await ns.productEmails(pool, t.id)).agreed, true);
+  assert.equal((await one(`select wording from product_email_choice where account_id = $1`, [t.id])).wording, ns.PRODUCT_EMAILS);
+
+  // Saving the same choice keeps its date; changing it gives a new one.
+  await pool.query(`update product_email_choice set chosen_at = now() - interval '40 days' where account_id = $1`, [t.id]);
+  const old = (await ns.productEmails(pool, t.id)).chosen_at;
+  await post("/account/classes/product-emails", t, { product_emails: "yes" });
+  assert.deepEqual((await ns.productEmails(pool, t.id)).chosen_at, old);
+  assert.equal(box(await (await get("/account/classes", t)).text())[1], " checked");
+  const saved = await post("/account/classes/product-emails", t);
+  assert.equal(saved.headers.get("location"), "/account/classes?done=emails#emails");
+  assert.match(await (await get("/account/classes?done=emails", t)).text(), /Saved\. We won't email you news about our apps\./);
+  const now = await ns.productEmails(pool, t.id);
+  assert.equal(now.agreed, false);
+  assert.ok(now.chosen_at > old);
+  assert.deepEqual(await audits(t), [true, false]);
+
+  // A new version of the agreement doesn't ask again, or change the choice.
+  await post("/account/classes/product-emails", t, { product_emails: "yes" });
+  await pool.query(`alter table class_agreement disable trigger class_agreement_locked`);
+  await pool.query(`update class_agreement set version = '1' where account_id = $1`, [t.id]);
+  await pool.query(`alter table class_agreement enable trigger class_agreement_locked`);
+  assert.equal(box(await (await get("/account/classes/agree", t)).text()), null);
+  await post("/account/classes/agree", t, accept);
+  assert.equal((await ns.productEmails(pool, t.id)).agreed, true);
+
+  // It is in their own export, and goes with the account.
+  const { selfExport } = await import("../src/exports.js");
+  assert.equal((await selfExport(pool, t.id)).product_emails.agreed, true);
+  await ns.deleteOwnAccount({ account: t, kc: kcFake });
+  assert.equal(await ns.productEmails(pool, t.id), null);
+});
+
+test("product emails: only a teacher who accepted the agreement has the choice", async () => {
+  const t = await newTeacher();
+  assert.equal((await post("/account/classes/product-emails", t, { product_emails: "yes" })).status, 403);
+  assert.equal(await ns.productEmails(pool, t.id), null);
+});
+
 test("the class sign-in page shows the pupil notice, word for word", async () => {
   const plain = (h) => h.replace(/<[^>]+>/g, " ").replace(/&(ldquo|rdquo|rsquo|quot|#39);/g, (_, k) => ({ ldquo: "“", rdquo: "”", rsquo: "’", quot: '"', "#39": "'" })[k]).replace(/\s+/g, " ").trim();
   const ftl = readFileSync(new URL("../../keycloak/themes/dino/login/pupil-class.ftl", import.meta.url), "utf8");

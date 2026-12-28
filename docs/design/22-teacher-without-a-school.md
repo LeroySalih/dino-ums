@@ -30,6 +30,10 @@ are not trusted with more than that.
    account goes). The text is version 2, approved Dec 28 2026, word for word. Its terms are for the UK.
    A new version has to be accepted before the teacher makes another class or adds pupils. The
    classes they have keep working, and the record of the version they accepted before stays.
+   The same page has a separate box for product emails, which starts empty (company rule 4). The
+   choice, its date and the words shown are in `product_email_choice`; no row means no. The
+   teacher changes it on `/account/classes`. Nothing sends such emails yet: what does must read
+   `productEmails()` first and put an unsubscribe link in every one.
 3. A class: name, optional year group, 1 to 40 pupils, at most 10 classes at a time.
 4. The PINs, on the page and as a PDF, for one hour. They are kept sealed with a key that
    is only in the page's address (`class_pin_sheet`), so the database never holds a
