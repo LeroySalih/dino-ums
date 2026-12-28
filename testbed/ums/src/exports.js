@@ -11,7 +11,7 @@
 //   has expired (sweepExports).
 // - Every bulk export download is emailed to the school's admins, and every
 //   request and download is a flagged audit row (src/alerts.js): unusual
-//   volume or an account under 7 days old is a high-risk alert.
+//   volume (a second from one school in a day) or an account under 7 days old is a high-risk alert.
 // - Anyone exports their own data, also after the school's agreement ended
 //   (until the data is deleted).
 //
@@ -157,7 +157,7 @@ export async function requestTeacherExport(db, { personId, accountId, schoolId, 
     subject: `Your class export from ${who.school_name}`,
     intro: `You asked for an export of your classes at ${who.school_name} (${plural(classes.length, "class")}).` });
   await audit(db, { actorAccount: accountId, actorPerson: personId, capacity: `teacher:school:${schoolId}`, via, groupId: who.group_id,
-    action: "export.request", targetType: "data_export", targetId: row.id, after: { kind: "teacher_classes", classes: classes.length } });
+    action: "export.request", targetType: "data_export", targetId: row.id, after: { kind: "teacher_classes", school_id: schoolId, classes: classes.length } });
   return { export: { id: row.id, classes: classes.length, expires_at: row.expires_at }, emailed_to: masked(who.email) };
 }
 
@@ -178,7 +178,7 @@ export async function requestSchoolExport(db, { personId, accountId, schoolId, v
     subject: `Your export of ${who.school_name}`,
     intro: `You asked for an export of everything mr-salih.org's school accounts keep about ${who.school_name}: people, classes, memberships, agreements and activity.` });
   await audit(db, { actorAccount: accountId, actorPerson: personId, capacity: `school_admin:school:${schoolId}`, via, groupId: who.group_id,
-    action: "export.school_request", targetType: "data_export", targetId: row.id, after: { kind: "school" } });
+    action: "export.school_request", targetType: "data_export", targetId: row.id, after: { kind: "school", school_id: schoolId } });
   return { export: { id: row.id, kind: "school", expires_at: row.expires_at }, emailed_to: masked(who.email) };
 }
 
@@ -233,13 +233,13 @@ export async function useExport(db, { token, accountId, via = "ums", sendMail = 
     if (!(await isSchoolAdmin(db, e.person_id, e.school_id))) throw fail(403, "export_not_admin", "You're no longer a school admin here, so this export can't be downloaded");
     data = await schoolExport(db, e.group_id);
     what = "an export of the whole school";
-    after = { kind: "school", people: data.people.length, classes: data.classes.length };
+    after = { kind: "school", school_id: e.school_id, people: data.people.length, classes: data.classes.length };
     capacity = `school_admin:school:${e.school_id}`;
   } else {
     const still = (await taughtClasses(db, e.person_id, e.class_ids)).map((c) => c.id);
     data = await classesExport(db, still);
     what = `an export of ${plural(still.length, "class")}`;
-    after = { kind: "teacher_classes", classes: still.length };
+    after = { kind: "teacher_classes", school_id: e.school_id, classes: still.length };
     capacity = `teacher:school:${e.school_id}`;
   }
   const flag = await audit(db, { actorAccount: accountId, actorPerson: e.person_id, capacity, via, groupId: e.group_id,
