@@ -11,6 +11,8 @@
 // Runs every minute, from the newest event already copied. A copy that keeps failing for 24 hours
 // is a high alert, because events not copied within 30 days are lost. A server that kept its events
 // for ever starts deleting them only after the first full copy (eventsCopied).
+import { createHmac, randomBytes } from "node:crypto";
+import { LIMITS } from "./alerts.js";
 import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
 
@@ -20,6 +22,31 @@ const PAGE = 200;
 const short = (v) => (v == null ? undefined : String(v).slice(0, 200));
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const LOCKED = /^USER_DISABLED_BY_(TEMPORARY|PERMANENT)_LOCKOUT/;
+
+// Wrong details, or an account already locked. Other errors (an old link, a cancelled sign-in) aren't tries.
+const WRONG = new Set(["invalid_user_credentials", "user_not_found", "user_disabled", "user_temporarily_disabled"]);
+// Tells unknown usernames apart without keeping them. A new key at each start, never stored.
+const key = randomBytes(32);
+
+/**
+ * Notes a failed sign-in and returns a high flag when its address has 20 or
+ * more across 5 or more usernames in 10 minutes (rule 15), at most once an hour
+ * for each address.
+ */
+async function sprayFlag(db, e) {
+  const typed = e.details?.username?.trim().toLowerCase();
+  const who = e.userId ?? (typed ? createHmac("sha256", key).update(typed).digest("hex") : null);
+  if (e.type !== "LOGIN_ERROR" || !WRONG.has(e.error) || !e.ipAddress || !who) return null;
+  const at = new Date(e.time);
+  const { id } = (await db.query(`insert into failed_sign_in (occurred_at, ip, who) values ($1,$2,$3) returning id`, [at, e.ipAddress, who])).rows[0];
+  const n = (await db.query(
+    `select count(*) filter (where occurred_at > $2::timestamptz - interval '10 minutes')::int as tries,
+            count(distinct who) filter (where occurred_at > $2::timestamptz - interval '10 minutes')::int as names, bool_or(flagged) as told
+       from failed_sign_in where ip = $1 and occurred_at > $2::timestamptz - interval '1 hour' and occurred_at <= $2::timestamptz`, [e.ipAddress, at])).rows[0];
+  if (n.told || n.tries < LIMITS.failedSignIns || n.names < LIMITS.failedUsernames) return null;
+  await db.query(`update failed_sign_in set flagged = true where id = $1`, [id]);
+  return { flag: "high", flagReason: `${n.tries} failed sign-ins across ${n.names} usernames from one address in 10 minutes` };
+}
 
 /** The UMS account of a Keycloak user, and whether it is staff or a site admin; null if there is none. */
 async function accountOf(db, sub) {
@@ -38,7 +65,7 @@ async function userEntry(db, e) {
     // Someone who got the password wrong hasn't shown who they are, so the account is only the target.
     actorAccount: failed || locked ? null : acc?.id, targetType: acc ? "account" : null, targetId: acc?.id,
     ip: e.ipAddress, after: { client: short(e.clientId), error: short(e.error), keycloak_user: acc ? undefined : short(e.userId) },
-    ...(locked ? { flag: acc?.staff ? "high" : "warn", flagReason: `${acc?.staff ? "a staff or admin" : "an"} account was locked after wrong sign-ins` } : {}),
+    ...(locked ? { flag: acc?.staff ? "high" : "warn", flagReason: `${acc?.staff ? "a staff or admin" : "an"} account was locked after wrong sign-ins` } : await sprayFlag(db, e)),
   };
 }
 
@@ -61,7 +88,9 @@ async function consoleUserEntry(db, e) {
     : entry.outcome === "refused" ? "a sign-in to Keycloak's admin console was refused"
       : e.type === "LOGIN" ? "someone signed in to Keycloak's admin console"
         : e.type === "LOGOUT" ? null : "a Keycloak console admin's password or sign-in method was changed";
-  return { ...entry, action: `keycloak.console_${e.type.toLowerCase()}`, flag: what ? "high" : undefined, flagReason: what ?? undefined };
+  // Tries here count towards "many failed sign-ins from one address" too, so say so when this one reaches it.
+  const spray = entry.flag === "high" && !LOCKED.test(e.type) ? `; ${entry.flagReason}` : "";
+  return { ...entry, action: `keycloak.console_${e.type.toLowerCase()}`, flag: what ? "high" : undefined, flagReason: what ? what + spray : undefined };
 }
 
 async function consoleAdminEntry(db, e, self) {

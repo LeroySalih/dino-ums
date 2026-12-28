@@ -25,7 +25,7 @@
 // these pages have; the Claude connector can't (see webOnly in src/admin.js).
 import express from "express";
 import { pool } from "./db.js";
-import { heartbeatStatus, ntfyStatus } from "./alerts.js";
+import { appsNotSyncing, heartbeatStatus, ntfyStatus } from "./alerts.js";
 import { config } from "./config.js";
 import { describe, installation, loadInstallation } from "./installation.js";
 import { list as listCanaries } from "./canary.js";
@@ -1399,6 +1399,7 @@ siteAdmin.get("/admin/audit", handle(async (req, res) => {
   const flag = ["any", "warn", "high"].includes(req.query.flag) ? req.query.flag : "";
   const { entries } = await op(req, "admin.read.audit", { query: { action, outcome, flag, limit: 100 } });
   const hb = await heartbeatStatus(pool);
+  const stale = await appsNotSyncing(pool);
   const FLAG = { warn: "Warning", high: "High: alerted" };
   const ntfy = ntfyStatus();
   const channels = [ntfy.on && "ntfy", config.alerts.email && "email", config.alerts.webhook && "webhook"].filter(Boolean);
@@ -1407,7 +1408,8 @@ siteAdmin.get("/admin/audit", handle(async (req, res) => {
 <p class="kp-alert ${hb.ok ? "kp-alert-success" : "kp-alert-warning"}" role="status">${hb.ok
     ? `The log is writing: newest entry ${when(hb.last_event_at)}. UMS adds a heartbeat entry every 15 minutes.`
     : `There has been no heartbeat${hb.last_heartbeat_at ? ` since ${when(hb.last_heartbeat_at)}` : " yet"}. A gap of 30 minutes is a high alert.`}</p>
-<p>Warning signs are flagged as they are written: bulk exports (high from the second one from a school in 24 hours), people read across schools, refused site admin sign-ins, sign-ins from a new address, locked accounts, changes made straight in Keycloak, mass changes and deletions. High ones, and new schools signing up, are sent at once. ${channels.length ? `Alerts go to: <strong>${channels.join(", ")}</strong>.` : "<strong>No alert channel is set up</strong>, so they only go to the server log."}${ntfy.problem ? ` ntfy is off: ${esc(ntfy.problem)}.` : ""}</p>
+${stale.length ? `<p class="kp-alert kp-alert-warning" role="status">Apps that have not read the archived accounts for 24 hours: <strong>${stale.map((a) => esc(a.name)).join(", ")}</strong>.</p>
+` : ""}<p>Warning signs are flagged as they are written: bulk exports (high from the second one from a school in 24 hours), people read across schools, refused site admin sign-ins, sign-ins from a new address, many failed sign-ins from one address, locked accounts, apps that stop reading the archived accounts, changes made straight in Keycloak, mass changes and deletions. High ones, and new schools signing up, are sent at once. ${channels.length ? `Alerts go to: <strong>${channels.join(", ")}</strong>.` : "<strong>No alert channel is set up</strong>, so they only go to the server log."}${ntfy.problem ? ` ntfy is off: ${esc(ntfy.problem)}.` : ""}</p>
 <form class="sa-filter" method="get" action="/admin/audit">
 <label class="kp-label" for="action">Action starts with</label><input class="kp-input" id="action" name="action" value="${esc(action)}" maxlength="60" placeholder="admin.school">
 <label class="kp-label" for="outcome">Outcome</label><select class="kp-input" id="outcome" name="outcome">
