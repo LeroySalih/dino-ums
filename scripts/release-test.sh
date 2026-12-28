@@ -205,9 +205,9 @@ ok "5 wrong tries lock a pupil card, a username and an email sign-in"
 # result and that nothing printed a secret.
 step "UK set-up scripts (deploy/uk/lib-setup.sh), twice"
 # These restart Keycloak, so give the realm an older server's sign-in time limit first: the start must
-# bring it to 2 hours (SignInTimeLimit.java).
+# bring it to 2 hours (SignInTimeLimit.java). The same for sign-in events, which it kept for ever (SignInEventLimit.java).
 kc_sql() { compose exec -T postgres psql -U postgres -d keycloak -tAc "$1" | tr -d '[:space:]'; }
-kc_sql "update realm set sso_idle_timeout = 3600, remember_me = true where name = 'mrsalih'" >/dev/null
+kc_sql "update realm set sso_idle_timeout = 3600, remember_me = true, events_expiration = 0 where name = 'mrsalih'" >/dev/null
 # shellcheck source=deploy/uk/lib-setup.sh
 . deploy/uk/lib-setup.sh
 dc() { compose "$@"; }
@@ -230,6 +230,9 @@ grep -q "already registered" "$work/uk-setup-2.log" || fail "the second run regi
 limit="$(kc_sql "select sso_idle_timeout || '/' || remember_me from realm where name = 'mrsalih'")"
 [[ "$limit" == 7200/false ]] || fail "after a restart the sign-in time limit is '$limit', not 2 hours without Remember me"
 ok "a server that already exists gets the 2-hour sign-in limit when Keycloak starts"
+expiry="$(kc_sql "select events_expiration from realm where name = 'mrsalih'")"
+[[ "$expiry" == 2592000 ]] || fail "after a restart Keycloak's sign-in events expire after '$expiry' seconds, not 30 days"
+ok "a server that already exists deletes sign-in events after 30 days"
 kc=http://keycloak:8080/realms
 auth="$kc/mrsalih/protocol/openid-connect/auth?client_id=dino-webhook&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fdashboard.release-test.invalid%2Fcallback"
 expect "$auth&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256" 200 'kc-form-login'
