@@ -28,13 +28,13 @@ class SavedEventsTest {
                     return v.get(m.getName().replaceFirst("^(get|is)", ""));
             }
         });
-        assertTrue(SavedEvents.apply(realm));
+        assertTrue(SavedEvents.apply(realm, SavedEvents.TYPES));
         assertEquals(0L, v.get("EventsExpiration"), "older events may not be copied yet");
         assertEquals(null, v.get("adminEventsExpiration"));
         assertEquals(true, v.get("AdminEventsEnabled"));
         assertEquals(false, v.get("AdminEventsDetailsEnabled"), "admin events don't hold names or emails");
         assertTrue(((Set<String>) v.get("EnabledEventTypes")).contains("USER_DISABLED_BY_TEMPORARY_LOCKOUT"));
-        assertFalse(SavedEvents.apply(realm), "nothing left to change");
+        assertFalse(SavedEvents.apply(realm, SavedEvents.TYPES), "nothing left to change");
 
         assertFalse(SavedEvents.expires(realm));
         assertTrue(SavedEvents.expire(realm), "UMS has copied them");
@@ -46,6 +46,6 @@ class SavedEventsTest {
 
     @Test
     void everyTypeIsOneKeycloakKnows() {
-        for (String t : SavedEvents.TYPES) EventType.valueOf(t);
+        for (String t : SavedEvents.CONSOLE_TYPES) EventType.valueOf(t);
     }
 }

@@ -107,7 +107,7 @@ test("not counted: joining, being refused, staff, jobs with nobody behind them, 
 // --- failed sign-ins --------------------------------------------------------------------
 
 const kc = (events) => ({ serviceUserId: async () => randomUUID(),
-  savedEvents: async (kind, { from, first, max }) => (kind === "admin" ? [] : events).filter((e) => e.time >= from).sort((a, b) => a.time - b.time).slice(first, first + max) });
+  savedEvents: async (kind, { from, first, max }) => (kind === "user" ? events : []).filter((e) => e.time >= from).sort((a, b) => a.time - b.time).slice(first, first + max) });
 const START = Date.now() - 3 * 3600_000;
 /** `count` failed sign-ins from an address, one every `gap` seconds, going round `names` usernames. */
 const tries = (ip, count, names, { gap = 10, from = START, error = "user_not_found" } = {}) => Array.from({ length: count }, (_, i) => ({
@@ -124,6 +124,16 @@ test("20 failed sign-ins from one address across 5 usernames in 10 minutes is an
   assert.deepEqual(got, [{ source_id: `keycloak:${events[19].id}`, flag_reason: "20 failed sign-ins across 5 usernames from one address in 10 minutes" }]);
   assert.equal((await spray(tries("203.0.113.20", 20, 5, { from: START + 65 * 60_000 }))).length, 1, "an hour later it is told again");
   assert.equal((await one(`select count(*)::int as n from failed_sign_in where who like '%maya%'`)).n, 0, "what was typed is never kept");
+});
+
+test("tries at Keycloak's admin console count too, and the alert says so", async () => {
+  const events = tries("203.0.113.27", 20, 5, { error: "invalid_user_credentials" }), ids = events.map((e) => `keycloak:${e.id}`);
+  await pool.query(`update keycloak_event_copy set copied_to = 'epoch'`);
+  await copyEvents({ tx, kc: { serviceUserId: async () => randomUUID(),
+    savedEvents: async (kind, { first }) => (kind === "console_user" && !first ? events : []) } });
+  const reasons = (await q(`select flag_reason from audit_log where source_id = any($1) order by occurred_at`, [ids])).map((r) => r.flag_reason);
+  assert.equal(reasons[18], "a sign-in to Keycloak's admin console was refused");
+  assert.equal(reasons[19], "a sign-in to Keycloak's admin console was refused; 20 failed sign-ins across 5 usernames from one address in 10 minutes");
 });
 
 test("under the limits: 19 tries, 4 usernames, spread over longer, other addresses, or not a wrong password", async () => {
