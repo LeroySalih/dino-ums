@@ -53,6 +53,13 @@ test("UK pages name the UK company and nothing Saudi, unfinished or personal", a
   assert.match(lg.currentVersions().terms, /uk/);
 });
 
+test("the UK privacy statement covers teachers without a school (version 2, Dec 28 2026)", async () => {
+  _setInstallation(uk);
+  const html = await page("/legal/privacy");
+  assert.match(html, /Version 2026-12-28-uk-2/);
+  for (const t of [/<strong>Accounts of teachers without a school: we are\.<\/strong>/, /<td>Run the account of a teacher without a school<\/td>/, /only if they ticked the box<\/td>/, /unsubscribe@mr-salih\.org/, /you can change your mind at any time/]) assert.match(html, t);
+});
+
 test("the UK home page names each way to sign up only while it is on", async () => {
   _setInstallation(uk);
   const on = await page("/");

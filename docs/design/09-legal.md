@@ -1,6 +1,6 @@
 # Terms and Conditions, Privacy Statement and home page
 
-Status: **built**. The Saudi documents are drafts (version 2026-12-05-draft-2, schools only); the UK has its own (2026-12-27-uk-1), whose terms a solicitor has not checked yet. A lawyer must review the text before
+Status: **built**. The Saudi documents are drafts (version 2026-12-05-draft-2, schools only); the UK has its own (terms 2026-12-27-uk-1, privacy 2026-12-28-uk-2), whose terms a solicitor has not checked yet. A lawyer must review the text before
 it is used for real (see "Points for a lawyer" below).
 
 Leroy, Dec 5 2026: teachers and schools agree to one UMS Terms and Conditions
