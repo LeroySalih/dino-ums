@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
 
+import { changeAuditLog } from "./unlocked.js";
 const { pool, tx } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
 const { copyEvents, copyRun, flagStuckCopy } = await import("../src/keycloakevents.js");
@@ -118,7 +119,7 @@ test("copied rows don't hide a silent log, and a copy that fails for a day is a 
   await beat(pool);
   await copyEvents({ tx, kc: keycloak([ev("LOGIN", { time: Date.now() - 5 * 86400_000 })]) });
   assert.ok((await heartbeatStatus(pool)).quiet_hours < 1, "an old event copied now doesn't look like a gap");
-  await pool.query(`delete from audit_log where action = 'keycloak.copy_failed'`);
+  await changeAuditLog(pool, `delete from audit_log where action = 'keycloak.copy_failed'`);
   await assert.rejects(copyEvents({ tx, kc: { ...keycloak(), savedEvents: async () => { throw new Error("403"); } } }));
   assert.equal(await flagStuckCopy({ tx }), false, "not in the first day");
   await pool.query(`update keycloak_event_copy set last_ok_at = now() - interval '25 hours' where kind = 'admin'`);

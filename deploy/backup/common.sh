@@ -52,3 +52,19 @@ open_file() {
     echo "restore: $dir has no $name" >&2; return 1
   fi
 }
+
+# save_deleted: adds everyone UMS has deleted to /backups/deleted-people.csv
+# (person id, when, why; ids only), and drops lines older than any backup kept.
+# After a restore they are deleted again (GDPR rule 31, deploy/scripts/delete-again.sh).
+save_deleted() {
+  list="${DELETED_LIST:-/backups/deleted-people.csv}"   # DELETED_LIST: tests only
+  days=$(( ${BACKUP_KEEP_DAYS:-14} + 2 ))
+  since=$(psql -v ON_ERROR_STOP=1 -d ums -tAc "select to_char(now() at time zone 'UTC' - interval '$days days', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')") || return 1
+  has=$(psql -v ON_ERROR_STOP=1 -d ums -tAc "select to_regclass('public.account_change') is not null") || return 1
+  [ "$has" = t ] || return 0
+  psql -v ON_ERROR_STOP=1 -d ums -c "copy (select person_id, to_char(occurred_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), reason
+    from account_change where change = 'removed' order by id) to stdout with (format csv)" > "$list.new" || return 1
+  if [ -f "$list" ]; then cat "$list" >> "$list.new" || return 1; fi
+  sort -u "$list.new" | awk -F, -v since="$since" '$2 >= since' > "$list.tmp" || return 1
+  mv "$list.tmp" "$list" && rm -f "$list.new"
+}

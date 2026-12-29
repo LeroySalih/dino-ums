@@ -74,7 +74,11 @@ Leroy chose the interim agreement for BISAK).
 
 Leroy, Dec 5 2026: pilot is a **school-level** setting, not a class setting.
 `school.rollout` is `pilot` or `school_wide` (default), and
-`school.pilot_until` is the pilot's last day (Riyadh date; empty = no end).
+`school.pilot_until` is the pilot's last day (the installation's date; empty = no end).
+
+Pilots exist only where the installation allows them (`UMS_SCHOOL_PILOTS`): on in Saudi Arabia, **off in the UK**,
+where a school is checked before it has any pupils (GDPR rule 25). Where they are off, site admin has no pilot
+form (`403 pilots_off`), and a pilot saved earlier opens nothing.
 
 While a school's pilot runs:
 
@@ -182,8 +186,9 @@ checks the evidence), `list_school_agreements`, `record_school_agreement`,
 ## Exports
 
 UMS exports what it holds: rosters, memberships, agreements and activity
-summaries. Work kept in an app (DINO lessons, files, marks) is exported from
-that app; each export says so. Every export is audited.
+summaries. Work kept in an app is asked for when a school's or teacher's export
+link is used, if a site admin has set the app's export address (design 20); work in other apps is
+exported from that app. Each export says which. Every export is audited.
 
 | Who | How |
 |---|---|

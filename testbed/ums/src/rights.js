@@ -23,7 +23,7 @@ const fail = (status, code, message) => Object.assign(new Error(message), { stat
 /** Counts of what UMS holds about one person, and the apps that may hold a copy. */
 export async function rightsSummary(db, personId) {
   const p = (await db.query(
-    `select p.id as person_id, short_name(p.given_name, p.family_name) as name, p.group_id, p.account_id, p.status,
+    `select p.id as person_id, short_name(p.given_name, p.family_name) as name, p.group_id, p.account_id, p.status, p.no_anonymous_totals,
             (a.email is not null) as has_email, (select count(*) from person o where o.account_id = p.account_id and o.id <> p.id)::int as other_people,
             person_apps(p.group_id, p.account_id) as apps
        from person p join account a on a.id = p.account_id where p.id = $1`, [personId])).rows[0];
@@ -42,6 +42,7 @@ export async function rightsSummary(db, personId) {
     person: { person_id: p.person_id, name: p.name, group_id: p.group_id, status: p.status },
     holds,
     apps_that_may_hold_a_copy: p.apps,
+    no_anonymous_totals: p.no_anonymous_totals,
     login: { has_email: p.has_email, shared_with_other_people: p.other_people },
     how: {
       export: p.has_email ? "send_data_link emails them a link to sign in and download their data."

@@ -91,7 +91,7 @@ export async function sendInvitation(db, { invitation, token, school }) {
 export async function findInvitation(db, token) {
   if (typeof token !== "string" || !/^[\w-]{20,64}$/.test(token)) return { error: "not_found" };
   const inv = (await db.query(
-    `select i.*, school_role_label(i.school_id, i.role) as role_name, s.name as school_name, s.status as school_status, s.verification as school_verification, s.rollout as school_rollout, s.pilot_until as school_pilot_until
+    `select i.*, school_role_label(i.school_id, i.role) as role_name, s.name as school_name, s.status as school_status, s.verification as school_verification, s.rollout as school_rollout, s.pilot_until as school_pilot_until, s.country_code as school_country
        from invitation i join school s on s.id = i.school_id
       where i.token_hash = $1`, [hash(token)])).rows[0];
   if (!inv || inv.school_status !== "active" || !isSchoolOpen({ verification: inv.school_verification, rollout: inv.school_rollout, pilot_until: inv.school_pilot_until })) return { error: "not_found" };

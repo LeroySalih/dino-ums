@@ -250,7 +250,6 @@ export async function setPupilField(db, { ctx, personId, field, value, auditDb =
   const on = at.filter((m) => m.access_rules === "on");
   if (!on.length) throw fail(409, "access_rules_off", "This field can only be set once the school's access rules are on");
   checkValue(f, value);
-  if (f.key === "given_name" && value === null) throw fail(400, "bad_request", "A pupil needs a first name");
   const had = NAMES[f.key] ? Boolean(at[0][f.key])
     : (await db.query(`select 1 from pupil_detail where person_id = $1 and field_key = $2 for update`, [personId, f.key])).rowCount > 0;
   const action = value === null ? "delete" : had ? "update" : "create";

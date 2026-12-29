@@ -128,8 +128,10 @@ services:
       UMS_NTFY_TOPIC: ${UMS_NTFY_TOPIC:-}
       UMS_NTFY_TOKEN: ${UMS_NTFY_TOKEN:-}
       UMS_EXPORT_MFA: ${UMS_EXPORT_MFA:-on}
-      # Per-installation switches (testbed/ums/src/installation.js); unset = Saudi.
-      UMS_INSTALLATION: ${UMS_INSTALLATION:-sa}
+      # Per-installation switches (testbed/ums/src/installation.js). Unset = the Saudi
+      # switches, and apps are told that no country is set (GDPR rule 35).
+      UMS_INSTALLATION: ${UMS_INSTALLATION:-}
+      UMS_SCHOOL_PILOTS: ${UMS_SCHOOL_PILOTS:-}
       UMS_ADMIN_CONNECTOR: ${UMS_ADMIN_CONNECTOR:-}
       UMS_REGION_CHECKS: ${UMS_REGION_CHECKS:-}
       UMS_DATA_REGION: ${UMS_DATA_REGION:-}

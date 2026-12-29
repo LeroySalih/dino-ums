@@ -15,9 +15,11 @@
 // - Anyone exports their own data, also after the school's agreement ended
 //   (until the data is deleted).
 //
-// UMS holds rosters and activity summaries. Work kept in an app (lessons,
-// files, marks) is exported from that app.
+// UMS holds rosters and activity summaries. The work kept in an app is asked for
+// when a bulk export's link is used, from every app with an export address
+// (src/appexports.js). Work in other apps is exported from that app.
 import { exportDetails, ownDetails } from "./access.js";
+import { appsForExport, classesWithPupils } from "./appexports.js";
 import { createHash, randomBytes } from "node:crypto";
 import { config } from "./config.js";
 import { audit } from "./people.js";
@@ -29,6 +31,16 @@ const fail = (status, code, message) => Object.assign(new Error(message), { stat
 const hash = (t) => createHash("sha256").update(t).digest("hex");
 const APP_WORK = "UMS keeps rosters and activity summaries only. Work kept in each app (for example DINO lessons, files and marks) is exported from that app.";
 export const LINK_HOURS = 24;
+
+/** The file's note: which apps' work is in it, which should be but isn't, and where the rest is. */
+function workNote(parts) {
+  const names = (ok) => parts.filter((p) => p.ok === ok).map((p) => p.name).join(", ");
+  const got = names(true), missing = names(false);
+  return "UMS keeps rosters and activity summaries only."
+    + (got ? ` Work kept in ${got} is under "apps".` : "")
+    + (missing ? ` NOT COMPLETE: ${missing} didn't answer, so the work kept there is not in this file.` : "")
+    + " Work kept in any other app is exported from that app.";
+}
 
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 
@@ -217,21 +229,44 @@ export async function notifySchoolAdmins(db, { e, what, flag = null, sendMail = 
   return sent;
 }
 
+/** Refuses anyone but the account that asked, and a school export by someone who is no longer a school admin. */
+async function checkAsker(db, e, accountId) {
+  if (e.account_id !== accountId) throw fail(403, "export_other_account", "Sign in with the account that asked for this export");
+  if (e.kind === "school" && !(await isSchoolAdmin(db, e.person_id, e.school_id))) throw fail(403, "export_not_admin", "You're no longer a school admin here, so this export can't be downloaded");
+}
+
+/**
+ * What to ask the apps for before the link is used: { apps, ask } for askApps
+ * (src/appexports.js). Reads only, so the link still works if an app doesn't answer.
+ */
+export async function planAppExports(db, { token, accountId }) {
+  const found = await findExport(db, token);
+  if (found.error) throw fail(found.error === "not_found" ? 404 : 410, `export_${found.error}`, "This export link can't be used");
+  const e = found.export;
+  await checkAsker(db, e, accountId);
+  let classes = null;
+  if (e.kind !== "school") {
+    classes = await classesWithPupils(db, (await taughtClasses(db, e.person_id, e.class_ids)).map((c) => c.id));
+    if (!classes.length) return { apps: [], ask: null };
+  }
+  return { apps: await appsForExport(db, e), ask: { personId: e.person_id, groupId: e.group_id, classes } };
+}
+
 /**
  * Uses the link: only the account that asked, once. A teacher's export leaves
  * out classes they no longer teach; a school export needs its asker to be a
- * school admin still. Tells the school's admins. Returns { kind, data, filename }.
+ * school admin still. parts = the apps' answers (askApps), named in the file's
+ * note and the audit log. Tells the school's admins. Returns { kind, data, filename }.
  */
-export async function useExport(db, { token, accountId, via = "ums", sendMail = send }) {
+export async function useExport(db, { token, accountId, parts = [], via = "ums", sendMail = send }) {
   const found = await findExport(db, token);
   if (found.error) throw fail(found.error === "not_found" ? 404 : 410, `export_${found.error}`, "This export link can't be used");
   const e = (await db.query(`select * from data_export where id = $1 for update`, [found.export.id])).rows[0];
   if (e.used_at) throw fail(410, "export_used", "This export link was already used");
-  if (e.account_id !== accountId) throw fail(403, "export_other_account", "Sign in with the account that asked for this export");
+  await checkAsker(db, e, accountId);
   await db.query(`update data_export set used_at = now() where id = $1`, [e.id]);
   let data, what, after, capacity;
   if (e.kind === "school") {
-    if (!(await isSchoolAdmin(db, e.person_id, e.school_id))) throw fail(403, "export_not_admin", "You're no longer a school admin here, so this export can't be downloaded");
     data = await schoolExport(db, e.group_id);
     what = "an export of the whole school";
     after = { kind: "school", school_id: e.school_id, people: data.people.length, classes: data.classes.length };
@@ -242,6 +277,11 @@ export async function useExport(db, { token, accountId, via = "ums", sendMail = 
     what = `an export of ${plural(still.length, "class")}`;
     after = { kind: "teacher_classes", school_id: e.school_id, classes: still.length };
     capacity = `teacher:school:${e.school_id}`;
+  }
+  if (parts.length) {
+    data.note = workNote(parts);
+    after.apps = parts.filter((p) => p.ok).map((p) => p.code);
+    after.apps_missing = parts.filter((p) => !p.ok).map((p) => p.code);
   }
   const flag = await audit(db, { actorAccount: accountId, actorPerson: e.person_id, capacity, via, groupId: e.group_id,
     action: "export.download", targetType: "data_export", targetId: e.id, after });

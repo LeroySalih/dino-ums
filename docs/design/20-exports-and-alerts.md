@@ -23,6 +23,12 @@ is not a bulk export and is unchanged.)
    within 10 minutes of that sign-in (`UMS_EXPORT_MFA_MINUTES`). Other sign-ins are not changed.
 4. **Download.** The file is made at that moment and never stored on the server. A school export
    still needs its asker to be a school admin; a teacher's leaves out classes they no longer teach.
+   - **Apps' work (29 Dec 2026).** First UMS asks each app with an export address (`app.export_url`, Site
+     admin > Apps) for its part, with a signed request for that app only (`src/appexports.js`; the contract is in
+     `docs/integration/04-api.md`). Answers go to a temporary file that has no name and is gone when
+     it is closed, because pupils' drawings can be large. If an app doesn't answer or breaks off, nothing
+     is downloaded, the page says which app, and the link still works. The person can choose to go without that
+     work: the file and the audit log then say what is missing. The app's own code never decides who may export.
 5. **Tell the school.** Every download is emailed to all of the school's active admins: who
    (role and first name with family initial), what (whole school or how many classes), when, and
    whether it was flagged as unusual.
@@ -47,6 +53,10 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | Bulk export asked for or downloaded | warn |
 | ...by an account under 7 days old, the 2nd from one school in 24 hours, or a 4th by one account across schools | high |
 | People read in 3 or more schools by one account within an hour (cross-school reads) | warn |
+| Someone refused a class, pupil, school or group at a school that is not theirs (`access.cross_school`) | high; warn for more by the same account within 10 minutes |
+| A school's breach contact changed | warn |
+| Who, or which app, can see pupils' data changed (rules, field groups, app permissions) | warn |
+| A backup was restored (`restore.deleted_again`) | warn (high if someone could not be deleted again) |
 | Refused site admin sign-in | warn |
 | UMS sign-in from an address not seen for that account in 90 days | warn (high for a site admin) |
 | One action changing 25+ people or rows | warn (200+: high) |

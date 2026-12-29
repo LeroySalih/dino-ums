@@ -29,7 +29,7 @@ import express from "express";
 import { pool } from "./db.js";
 import { appsNotSyncing, heartbeatStatus, ntfyStatus } from "./alerts.js";
 import { config } from "./config.js";
-import { describe, installation, loadInstallation } from "./installation.js";
+import { describe, installation, loadInstallation, localToday } from "./installation.js";
 import { list as listCanaries } from "./canary.js";
 import { adminLoginProblem } from "./adminlogin.js";
 import { pickReport } from "./selfsignup.js";
@@ -346,7 +346,7 @@ ${facts([["Contact", b.contact === "person" ? esc(b.people[0]?.name ?? "") : `Sc
   },
 
   school: ({ s, base, csrf }) => {
-    const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+    const today = localToday();
     return `<h2>Verification</h2>
 <p>To verify, the school needs a website, its own email domain and a confirmed address on that domain. Check the website yourself first.</p>
 <ul>
@@ -371,14 +371,14 @@ ${["verified", "rejected", "unverified"].map((v) => `<option value="${v}"${v ===
 <div class="kp-field"><label class="kp-label" for="note">Note (optional)</label><input class="kp-input" id="note" name="note" maxlength="300" value="${esc(s.verification_note ?? "")}"></div>
 <button class="kp-btn kp-primary" type="submit">Save decision</button></form>
 
-<h2>Pilot or school-wide</h2>
+${!installation().schoolPilots ? "" : `<h2>Pilot or school-wide</h2>
 <p>During a pilot, all classes work as normal without verification or a data agreement. After its last day, the school needs both.</p>
 <form class="kp-form" method="post" action="${base}/rollout">${csrf}
 <fieldset class="sa-radios"><legend class="kp-label">Status</legend>
 <label class="kp-check"><input type="radio" name="rollout" value="pilot"${s.rollout === "pilot" ? " checked" : ""}><span>Pilot</span></label>
 <label class="kp-check"><input type="radio" name="rollout" value="school_wide"${s.rollout !== "pilot" ? " checked" : ""}><span>School-wide</span></label></fieldset>
 <div class="kp-field"><label class="kp-label" for="pilot_until">Last day of the pilot (blank = no end date)</label><input class="kp-input" id="pilot_until" name="pilot_until" type="date" value="${esc(day(s.pilot_until))}" min="${today}"></div>
-<button class="kp-btn kp-primary" type="submit">Save</button></form>
+<button class="kp-btn kp-primary" type="submit">Save</button></form>`}
 ${s.status === "archived" ? "" : `<h2>Archive the school</h2>
 <p>For a school that has left, or a test school you no longer need. Its classes are disabled, its staff and pupils can't use it, and it is hidden from the Schools list. Nothing is deleted, and you can unarchive it.</p>
 <form class="kp-form" method="post" action="${base}/archive">${csrf}${hidden("back", base)}
@@ -387,7 +387,7 @@ ${s.status === "archived" ? "" : `<h2>Archive the school</h2>
   },
 
   agreement: ({ r, ag, base, csrf }) => {
-    const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+    const today = localToday();
     return `<h2>Data agreement</h2>
 <p><strong>${esc(DATA[ag.state] ?? ag.state)}</strong>${ag.read_only_until ? `, read-only until ${day(ag.read_only_until)}` : ""}.
 ${ag.current ? ` Version ${esc(ag.current.version)}${ag.current.is_interim ? " (interim)" : ""}, ${ag.current.method === "recorded" ? "recorded" : "signed online"} ${day(ag.current.signed_at)}, signer's role ${esc(ag.current.signer_role)}.` : ""}
@@ -462,7 +462,7 @@ ${iconSubmit("plus", "Add the role", `Add a role at ${s.name}`, "kp-primary")}</
   staff: ({ s, r, base, csrf, nm, inUse }) => `<h2>School admins and staff invitations</h2>
 <p>School admins: ${r.school_admins.length ? r.school_admins.map((p) => `<a href="${base}/users/${esc(p.person_id)}">${esc(p.name)}</a>`).join(", ") : "none yet"}.</p>
 <p>An invitation lets someone join with a login they already have, or make one. To make a login for them yourself, use the Users tab.</p>
-${!installation().school ? SCHOOL_OFF : !isSchoolOpen(s) ? `<p class="kp-alert kp-alert-warning">Verify the school, or start its pilot, before inviting staff.</p>` : `<form class="kp-form" method="post" action="${base}/invitations">${csrf}
+${!installation().school ? SCHOOL_OFF : !isSchoolOpen(s) ? `<p class="kp-alert kp-alert-warning">Verify the school, ${installation().schoolPilots ? "or start its pilot, " : ""}before inviting staff.</p>` : `<form class="kp-form" method="post" action="${base}/invitations">${csrf}
 <div class="kp-field"><label class="kp-label" for="inv_email">Email (on the school's domain where it has one)</label><input class="kp-input" id="inv_email" name="email" type="email" required maxlength="200"></div>
 <div class="kp-field"><label class="kp-label" for="inv_role">Role</label><select class="kp-input" id="inv_role" name="role">
 ${inUse.filter((k) => k !== "pupil").map((k) => `<option value="${esc(k)}"${k === "teacher" ? " selected" : ""}>${esc(nm(k))}</option>`).join("")}</select></div>
@@ -518,11 +518,11 @@ ${classes.map((c) => `<tr data-label="${esc([c.code, c.name, c.subject].filter(B
 <details><summary>Make a user</summary>
 ${!installation().school ? SCHOOL_OFF : s.verification !== "verified" ? `<p class="kp-alert kp-alert-warning">People can be added here only in a verified school.</p>` : `<p>Makes a login and puts the person in this school at once. Someone who already has a login (at another school, say) can't be made again: send them a staff invitation instead.</p>
 <form class="kp-form" method="post" action="${base}/users" autocomplete="off">${csrf}
-<div class="kp-field"><label class="kp-label" for="u_given">First name</label><input class="kp-input" id="u_given" name="given_name" required maxlength="80"></div>
-<div class="kp-field"><label class="kp-label" for="u_family">Family name</label><input class="kp-input" id="u_family" name="family_name" required maxlength="80"></div>
+<div class="kp-field"><label class="kp-label" for="u_given">First name (not needed for a pupil)</label><input class="kp-input" id="u_given" name="given_name" maxlength="80"></div>
+<div class="kp-field"><label class="kp-label" for="u_family">Family name (not needed for a pupil)</label><input class="kp-input" id="u_family" name="family_name" maxlength="80"></div>
 <div class="kp-field"><label class="kp-label" for="u_role">Role</label><select class="kp-input" id="u_role" name="role">
 ${[...inUse.filter((k) => k === "teacher" || k === "pupil"), ...inUse.filter((k) => k !== "teacher" && k !== "pupil")].map((k) => `<option value="${esc(k)}">${esc(nm(k))}</option>`).join("")}</select></div>
-<div class="kp-field"><label class="kp-label" for="u_login">Login: an email address, or a username (3 to 30 letters, numbers, - or _)</label><input class="kp-input" id="u_login" name="login" required maxlength="254" autocapitalize="none" spellcheck="false"></div>
+<div class="kp-field"><label class="kp-label" for="u_login">Login: a username (3 to 30 letters, numbers, - or _), or an email address for staff</label><input class="kp-input" id="u_login" name="login" required maxlength="254" autocapitalize="none" spellcheck="false"></div>
 <div class="kp-field"><label class="kp-label" for="u_pw">Password (at least 8 characters)</label><input class="kp-input" id="u_pw" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="temporary" value="yes" checked><span>They choose a new password the first time they sign in</span></label>
 <button class="kp-btn kp-primary" type="submit">Make the user</button></form>`}</details>
@@ -984,8 +984,8 @@ siteAdmin.post("/admin/schools/:id/verification", handle(async (req, res) => {
   const name = await schoolName(req);
   const decision = req.body.decision;
   const text = { verified: `Mark ${name} as verified. You have checked its website and its email domain.`,
-    rejected: `Reject ${name}. Its staff and pupils can't use it until it is verified (or while a pilot runs).`,
-    unverified: `Set ${name} back to not verified. Its staff and pupils can't use it unless a pilot is running.` }[decision];
+    rejected: `Reject ${name}. Its staff and pupils can't use it until it is verified${installation().schoolPilots ? " (or while a pilot runs)" : ""}.`,
+    unverified: `Set ${name} back to not verified. Its staff and pupils can't use it${installation().schoolPilots ? " unless a pilot is running" : ""}.` }[decision];
   if (text && confirmFirst(req, res, { title: "Change verification?", back: schoolBase(req), lines: [text] })) return;
   await op(req, "admin.school.verify", { params: { id: req.params.id }, body: { decision, note: req.body.note } });
   res.redirect(303, `${schoolBase(req)}?tab=school&done=verification`);
@@ -1104,6 +1104,7 @@ ${pupilSignupField(a.code, a.pupil_signup)}
 <details><summary>Sign-in settings</summary>
 <div class="kp-field"><label class="kp-label" for="client-${esc(a.code)}">Keycloak client id</label><input class="kp-input" id="client-${esc(a.code)}" name="keycloak_client_id" maxlength="80" value="${esc(a.keycloak_client_id ?? "")}"></div>
 <div class="kp-field"><label class="kp-label" for="urls-${esc(a.code)}">Addresses UMS may send people back to after sign-up (one per line)</label><textarea class="kp-input" id="urls-${esc(a.code)}" name="return_urls" rows="2">${esc((a.return_urls ?? []).join("\n"))}</textarea></div>
+<div class="kp-field"><label class="kp-label" for="export-${esc(a.code)}">Export address (UMS asks here for the app's work when a school or teacher opens an export link; blank = it doesn't ask)</label><input class="kp-input" id="export-${esc(a.code)}" name="export_url" type="url" maxlength="200" value="${esc(a.export_url ?? "")}" placeholder="https://app.mr-salih.org/api/ums/export"></div>
 </details>
 <button class="kp-btn kp-secondary" type="submit">Save</button></form>` : ""}</section>`).join("")}
 
@@ -1143,6 +1144,7 @@ siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
   body.no_school_classes = req.body.no_school_classes === "yes";
   if (typeof req.body.pupil_signup === "string") body.pupil_signup = req.body.pupil_signup;
   if (typeof req.body.keycloak_client_id === "string") body.keycloak_client_id = req.body.keycloak_client_id;
+  if (typeof req.body.export_url === "string") body.export_url = req.body.export_url;
   if (typeof req.body.return_urls === "string") body.return_urls = req.body.return_urls.split(/\s+/).filter(Boolean);
   try {
     await op(req, "admin.app.update", { params: { code: req.params.code }, body });
@@ -1214,7 +1216,7 @@ ${rightsSection(req, p, rights)}` });
 // --- rights requests (GDPR rule 21; src/rights.js) ------------------------------
 
 const PERSON_DONE = { data_link: "Email sent: a link to sign in and download their data.", data_link_unsent: "Email is not set up on this server, so nothing was sent.",
-  name: "Name saved.", paused: "The account is paused. The child can't sign in, and nothing is deleted until you restart it.",
+  name: "Name saved.", totals_out: "Saved: this pupil is left out of anonymous totals.", totals_in: "Saved: this pupil no longer objects to anonymous totals.", paused: "The account is paused. The child can't sign in, and nothing is deleted until you restart it.",
   restarted: "The account is restarted. The child can sign in again.", restarted_ended: "The pause is over. The parent has ended their permission, so the child still can't sign in." };
 
 function rightsSection(req, p, r) {
@@ -1238,6 +1240,11 @@ ${r.login.has_email ? `<form method="post" action="${me}/data-link">${csrf}
 <div class="kp-field"><label class="kp-label" for="r_family">New family name</label><input class="kp-input" id="r_family" name="family_name" maxlength="80" placeholder="Unchanged"></div>
 <button class="kp-btn kp-secondary" type="submit">Save the name</button></form>
 <p class="lg-small">Roles and classes are corrected on their page at each school.</p>
+<h3>Anonymous totals</h3>
+<form method="post" action="${me}/totals">${csrf}
+<p>${r.no_anonymous_totals ? "This pupil, or their parent, objected: they are left out of future anonymous totals."
+    : "If this pupil, or their parent, objects to anonymous totals, leave them out. Totals are only made for schools that opted in."}</p>
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit" name="objects" value="${r.no_anonymous_totals ? "no" : "yes"}">${r.no_anonymous_totals ? "They no longer object" : "Leave them out of totals"}</button></form>
 <h3>Delete everywhere</h3>
 <p>Deletes this person from UMS and tells every app to delete its copy. It can't be undone.</p>
 <p><a class="kp-btn kp-secondary lg-inline-btn" href="${me}/erase">Check what would be deleted</a></p>`;
@@ -1319,6 +1326,13 @@ siteAdmin.post("/admin/people/:id/data-link", handle(async (req, res) => {
     lines: ["UMS emails the login's own address a link to sign in and download their data. Send it only for a request from this person."] })) return;
   const r = await op(req, "admin.person.data_link", { params: { id: req.params.id } });
   res.redirect(303, `/admin/people/${req.params.id}?done=${r.sent ? "data_link" : "data_link_unsent"}#rights`);
+}));
+
+siteAdmin.post("/admin/people/:id/totals", handle(async (req, res) => {
+  if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  const objects = req.body.objects === "yes";
+  await op(req, "admin.person.totals_objection", { params: { id: req.params.id }, body: { objects } });
+  res.redirect(303, `/admin/people/${req.params.id}?done=${objects ? "totals_out" : "totals_in"}#rights`);
 }));
 
 siteAdmin.post("/admin/people/:id/names", handle(async (req, res) => {

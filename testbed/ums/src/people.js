@@ -86,13 +86,13 @@ export async function createPinPupil(db, { school, classId, given, family, pupil
   if (await keycloak.findUserByUsername(username)) throw Object.assign(new Error(`${username} already exists`), { status: 409, code: "pupil_id_taken" });
 
   const pin = newPin();
-  const kcId = await keycloak.createUser({ username, firstName: given, lastName: family });
+  const kcId = await keycloak.createUser({ username, firstName: given ?? undefined, lastName: family ?? undefined });
   try {
     await keycloak.setPin(kcId, pin);
     const account = (await db.query(
-      `insert into account (keycloak_sub, username, display_name) values ($1, $2, $3) returning *`,
-      [kcId, username, [given, family].filter(Boolean).join(" ")])).rows[0];
-    const person = await ensurePerson(db, { id: personId, accountId: account.id, groupId: school.group_id, given, family });
+      `insert into account (keycloak_sub, username, display_name, country_code) values ($1, $2, $3, $4) returning *`,
+      [kcId, username, [given, family].filter(Boolean).join(" ") || null, school.country_code ?? null])).rows[0];
+    const person = await ensurePerson(db, { id: personId, accountId: account.id, groupId: school.group_id, given: given ?? null, family: family ?? null });
     await ensureMembership(db, { personId: person.id, schoolId: school.id, role: "pupil", pupilCode: code });
     if (classId) await ensureClassMember(db, { classId, personId: person.id, role: "pupil", addedBy });
     return { person_id: person.id, school_code: school.short_code, pupil_id: code, username, pin };
@@ -122,8 +122,8 @@ export async function renamePerson(db, { personId, given, family, kc = keycloak 
      returning p.account_id, a.keycloak_sub, short_name(p.given_name, p.family_name) as name,
                (select count(*) from person o where o.account_id = p.account_id)::int as people`, [personId, given, family])).rows[0];
   if (p.people === 1) {
-    await db.query(`update account set display_name = $2 where id = $1`, [p.account_id, [given, family].filter(Boolean).join(" ")]);
-    if (p.keycloak_sub) await kc.setNames(p.keycloak_sub, { firstName: given, lastName: family ?? "" });
+    await db.query(`update account set display_name = $2 where id = $1`, [p.account_id, [given, family].filter(Boolean).join(" ") || null]);
+    if (p.keycloak_sub) await kc.setNames(p.keycloak_sub, { firstName: given ?? "", lastName: family ?? "" });
   }
   return { person_id: personId, name: p.name };
 }

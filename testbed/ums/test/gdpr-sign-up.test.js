@@ -79,7 +79,7 @@ async function adult({ verified = true, email } = {}) {
 /** A verified school with its agreement, an admin, a teacher with class 7A, and the class's join code. */
 async function school({ names = false, email = false } = {}) {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school', $1, 'SA') returning id`, [`G school ${++n}`])).id;
-  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, join_ask_names, join_ask_email)
+  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, join_ask_names, pupil_emails)
                        values ($1,$2,$3,'SA','verified',$4,$5) returning *`, [g, `G School ${n}`, `g-${n}-${Date.now()}`, names, email]);
   await pool.query(`insert into subscription (group_id, plan_code, status, source) values ($1,'free','active','default')`, [g]);
   const mk = async (role, given) => {
@@ -104,7 +104,7 @@ test("join: a new school asks for no names and offers no email; the pupil keeps 
   const t = await school();
   const page = await (await get(`/signup/join/${t.cls.join_code}`)).text();
   assert.doesNotMatch(page, /name="given_name"|name="family_name"/, "no name boxes");
-  assert.doesNotMatch(page, /Username, email or school ID/, "no email offered");
+  assert.doesNotMatch(page, /email/i, "no email asked for");
   const kc = fakeKeycloak();
   await assert.rejects(su.createJoiningPupil({ code: t.cls.join_code, login: "kid@example.test", password: "pupil-pass-1", kc }), { code: "email_not_offered" });
   const login = uname("kid");
@@ -120,16 +120,19 @@ test("join: a new school asks for no names and offers no email; the pupil keeps 
   assert.match(su.checkPupilForm({ login: "a@b.test", password: "pupil-pass-1", password2: "pupil-pass-1", askNames: false, allowEmail: false }), /not an email/);
 });
 
-test("join: a school that switches names and email on gets them, and the setting is the school admin's", async () => {
-  const t = await school({ names: true, email: true });
+test("join: a school can ask for names, but never for an email address, whatever its settings", async () => {
+  const t = await school({ names: true, email: false });
   const page = await (await get(`/signup/join/${t.cls.join_code}`)).text();
   assert.match(page, /name="given_name"/);
-  assert.match(page, /Username, email or school ID/);
+  assert.doesNotMatch(page, /name="email"|Username, email/);
   assert.match(su.checkPupilForm({ login: "kid1", password: "pupil-pass-1", password2: "pupil-pass-1", askNames: true }), /first name/);
-  const made = await su.createJoiningPupil({ code: t.cls.join_code, login: `kid${++n}@example.test`, password: "pupil-pass-1", given: "Sam", family: "Ray", kc: fakeKeycloak() });
-  assert.ok((await one(`select email from account where id = $1`, [made.account_id])).email);
+  const kc = fakeKeycloak(), kid = { code: t.cls.join_code, password: "pupil-pass-1", given: "Sam", family: "Ray", kc };
+  await assert.rejects(su.createJoiningPupil({ ...kid, login: `kid${++n}@example.test` }), { code: "email_not_offered" });
+  const made = await su.createJoiningPupil({ ...kid, login: uname("kid"), email: `kid${++n}@example.test` });
+  assert.equal((await one(`select email from account where id = $1`, [made.account_id])).email, null, "an email sent anyway is dropped");
+  assert.equal((await one(`select country_code from account where id = $1`, [made.account_id])).country_code.trim(), "SA");
   const s = await schoolSettings(pool, t.school.id);
-  assert.deepEqual(s.join, { names: true, email: true });
+  assert.deepEqual(s.join, { names: true, email: false });
   const fresh = await one(`insert into "group" (kind, name, country_code) values ('school','Fresh','SA') returning id`);
   const f = await one(`insert into school (group_id, name, short_code, country_code) values ($1,'Fresh',$2,'SA') returning id`, [fresh.id, `fresh-${++n}-${Date.now()}`]);
   assert.deepEqual((await schoolSettings(pool, f.id)).join, { names: false, email: false }, "new schools start with both off");
