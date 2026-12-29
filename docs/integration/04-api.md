@@ -426,7 +426,7 @@ A person's token is refused (`403 app_token_required`). Answer:
 - A teacher without a school who closes their account (added Dec 28 2026) is `archived` with every one of their pupils,
   reason `login_suspended`, and `POST /v1/context` answers `403 account_not_active` for them. The `removed` rows come
   within 90 days. If they change their mind first, each gets a `restored` row, so delete nothing on `archived`.
-- A child's home account that a site admin paused in a dispute (added Dec 28 2026) is `archived` with reason `home_paused`:
+- A home account that a site admin paused or suspended (added Dec 28 2026) is `archived` with reason `home_paused`:
   no sign-in, but **keep all their work**, however long it takes, until a `restored` or `removed` row comes.
 - A whole school deleted (added Dec 29 2026): after the `removed` rows of its people comes **one** row for the school:
 

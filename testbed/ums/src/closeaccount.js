@@ -92,7 +92,8 @@ export async function closeAccount({ accountId, ip = null, now = new Date(), kc 
 }
 
 /**
- * Deletes accounts closed HOME_END_DAYS ago, with their home group and what is
+ * Deletes accounts closed HOME_END_DAYS ago (or suspended then because the child
+ * is under 13: src/underthirteen.js), with their home group and what is
  * left of them elsewhere (a parent's record at a child's school). A parent's
  * account waits until the children's accounts have gone (runEndedHomes), so also
  * while one of them is paused. A teacher
@@ -121,7 +122,7 @@ export async function runClosedAccounts({ now = new Date(), deleteLogin = null, 
       if (!subs) continue;
       if (deleteLogin) for (const sub of subs) await deleteLogin(sub).catch((e) => console.error("[close] delete login:", e.message));
       deleted.push(id);
-      log(`account ${id}: deleted ${HOME_END_DAYS} days after its owner closed it`);
+      log(`account ${id}: deleted ${HOME_END_DAYS} days after it was closed or suspended`);
     } catch (e) {
       console.error(`[close] delete account ${id}:`, e.message);
     }

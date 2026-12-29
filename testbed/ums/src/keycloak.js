@@ -166,6 +166,16 @@ export async function setEmail(userId, email, { verified = true } = {}) {
   if (res.status !== 204) throw new Error(`keycloak set email: ${res.status}`);
 }
 
+/**
+ * Says at the sign-in page that this login is suspended because the child is
+ * under 13, or (false) takes it back. Shown only after the right password, while
+ * the login is off (the extension's SuspendedAccountSignIn).
+ */
+export async function setSuspendedUnderThirteen(userId, suspended) {
+  const res = await call(suspended ? "PUT" : "DELETE", `${base}/suspended-account/users/${userId}`);
+  if (res.status !== 204) throw new Error(`keycloak suspended account message: ${res.status}`);
+}
+
 /** One Keycloak user by id, or null. */
 export async function getUser(userId) {
   const res = await call("GET", `${admin}/users/${userId}`);

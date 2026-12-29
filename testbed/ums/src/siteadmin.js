@@ -33,6 +33,7 @@ import { describe, installation, loadInstallation, localToday } from "./installa
 import { list as listCanaries } from "./canary.js";
 import { adminLoginProblem } from "./adminlogin.js";
 import { pickReport } from "./selfsignup.js";
+import { HOME_END_DAYS } from "./homeaccounts.js";
 import { earliestStart, longDay, MAX_TRIES, NOTICE_DAYS, RETRY_MINUTES, sendSoon } from "./parentemails.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
@@ -1195,11 +1196,13 @@ siteAdmin.get("/admin/people/:id", handle(async (req, res) => {
   const p = r.person;
   const { login } = await op(req, "admin.read.person_login", { params: { id: req.params.id }, query: { login: "no" } });
   const rights = await op(req, "admin.read.person_rights", { params: { id: req.params.id } });
+  const { alone } = await op(req, "admin.read.signed_up_alone", { params: { id: req.params.id } });
   page(res, { title: p.name, body: `<p class="lg-small"><a href="/admin/people">Find people</a></p>
 <h1 class="lg-h1">${esc(p.name)}</h1>
 <p><code>${esc(p.person_id)}</code> · ${esc(p.status)}${p.left_at ? ` (left ${day(p.left_at)})` : ""} · added ${day(p.created_at)}</p>
 ${signInSection(login, { isPlatformAdmin: p.is_platform_admin, groups: p.groups_for_this_account })}
 ${r.home ? homeSection(req, p, r.home) : ""}
+${alone ? aloneSection(req, p, alone) : ""}
 ${r.group_roles.length ? `<p>Group roles: ${esc(r.group_roles.join(", "))}</p>` : ""}
 <h2>Schools</h2>
 ${r.memberships.length ? `<ul>${r.memberships.map((m) => `<li>${m.school_id ? `<a href="/admin/schools/${m.school_id}">${esc(m.school)}</a>` : esc(m.school)}: ${esc(m.role_name ?? ROLE[m.role] ?? m.role)}, ${esc(m.status)}${m.year_group ? `, year ${esc(m.year_group)}` : ""}</li>`).join("")}</ul>` : "<p>None.</p>"}
@@ -1220,7 +1223,7 @@ function rightsSection(req, p, r) {
   const me = `/admin/people/${p.person_id}`, csrf = csrfField(req);
   const h = r.holds;
   return `<h2 id="rights">Rights request</h2>
-${HOME_DONE.includes(req.query.done) ? "" : notice(PERSON_DONE[req.query.done])}
+${HOME_DONE.includes(req.query.done) || Object.hasOwn(ALONE_DONE, req.query.done ?? "") ? "" : notice(PERSON_DONE[req.query.done])}
 <p>For a request from this person (school pupils ask through their school). UMS holds: ${esc([
     `${h.memberships} school role${h.memberships === 1 ? "" : "s"}`, `${h.class_places} class place${h.class_places === 1 ? "" : "s"}`,
     `${h.guardian_links} guardian link${h.guardian_links === 1 ? "" : "s"}`, `${h.activity_events} activity event${h.activity_events === 1 ? "" : "s"}`,
@@ -1246,6 +1249,38 @@ ${r.login.has_email ? `<form method="post" action="${me}/data-link">${csrf}
 <p>Deletes this person from UMS and tells every app to delete its copy. It can't be undone.</p>
 <p><a class="kp-btn kp-secondary lg-inline-btn" href="${me}/erase">Check what would be deleted</a></p>`;
 }
+
+// --- a child under 13 who signed up alone (src/underthirteen.js) ------------------
+
+const ALONE_DONE = { under13_suspended: "The account is suspended. The child sees why at their next sign-in.",
+  under13_unsuspended: "The pupil can sign in again and finds their work. Nothing will be deleted." };
+
+function aloneSection(req, p, s) {
+  const button = (what, label) => `<form method="post" action="/admin/people/${p.person_id}/under-13/${what}">${csrfField(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">${label}</button></form>`;
+  return `<h2 id="alone">Signed up alone</h2>
+${notice(Object.hasOwn(ALONE_DONE, req.query.done ?? "") ? ALONE_DONE[req.query.done] : "")}
+${s.suspended_at ? `<p class="kp-alert kp-alert-warning">Suspended on ${day(s.suspended_at)} because the pupil is under 13. They can't sign in. If nobody unsuspends the account, it and the work are deleted on ${longDay(new Date(s.delete_after).toISOString().slice(0, 10))}.</p>
+${button("unsuspend", "Unsuspend the account")}`
+    : s.closed_at ? `<p>This pupil closed their account on ${day(s.closed_at)}.</p>`
+      : `<p>Pupils must be 13 or over to make an account alone. If you find out that this pupil is under 13, suspend the account.</p>
+${button("suspend", "Suspend: the pupil is under 13")}`}`;
+}
+
+const UNDER_13 = {
+  suspend: { op: "admin.under_13.suspend", done: "under13_suspended", title: "Suspend this account?", button: "Suspend it",
+    lines: ["The child can't sign in, here or in any app, until you unsuspend the account. When they try, they see why.",
+      `The account, the email address and the work are kept for ${HOME_END_DAYS} days. If nobody unsuspends the account by then, they are deleted.`, "UMS emails nobody."] },
+  unsuspend: { op: "admin.under_13.unsuspend", done: "under13_unsuspended", title: "Unsuspend this account?", button: "Unsuspend it",
+    lines: ["Only if the pupil is 13 or over. They sign in as before and find their work. If they forgot their password, \"Forgot your password?\" emails them.", "The account is no longer due to be deleted."] },
+};
+
+siteAdmin.post("/admin/people/:id/under-13/:what", handle(async (req, res) => {
+  const w = Object.hasOwn(UNDER_13, req.params.what) ? UNDER_13[req.params.what] : null;
+  if (!w || !UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  if (confirmFirst(req, res, { ...w, back: `/admin/people/${req.params.id}#alone` })) return;
+  await op(req, w.op, { params: { id: req.params.id } });
+  res.redirect(303, `/admin/people/${req.params.id}?done=${w.done}#alone`);
+}));
 
 // --- pausing a child's home account in a dispute (src/homeaccounts.js) ------------
 

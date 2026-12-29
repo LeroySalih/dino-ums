@@ -34,14 +34,8 @@ public class PupilPinAdminResource {
     @Path("users/{userId}/pin")
     @Consumes(MediaType.APPLICATION_JSON)
     public Response setPin(@PathParam("userId") String userId, Map<String, String> body) {
-        AuthenticationManager.AuthResult auth = new AppAuthManager.BearerTokenAuthenticator(session).authenticate();
-        if (auth == null) {
-            return Response.status(Response.Status.UNAUTHORIZED).build();
-        }
-        AccessToken.Access rm = auth.token().getResourceAccess("realm-management");
-        if (rm == null || !rm.isUserInRole("manage-users")) {
-            return Response.status(Response.Status.FORBIDDEN).build();
-        }
+        Response refused = refusal(session);
+        if (refused != null) return refused;
         String pin = body == null ? null : body.get("pin");
         if (pin == null || !pin.matches("\\d{4,8}")) {
             return Response.status(Response.Status.BAD_REQUEST)
@@ -59,5 +53,18 @@ public class PupilPinAdminResource {
         // A new PIN starts afresh: a pupil locked out by wrong tries can sign in with it at once.
         session.loginFailures().removeUserLoginFailure(realm, userId);
         return Response.noContent().build();
+    }
+
+    /** Null when the caller is UMS's service account (manage-users in this realm), else the answer to give. */
+    static Response refusal(KeycloakSession session) {
+        AuthenticationManager.AuthResult auth = new AppAuthManager.BearerTokenAuthenticator(session).authenticate();
+        if (auth == null) {
+            return Response.status(Response.Status.UNAUTHORIZED).build();
+        }
+        AccessToken.Access rm = auth.token().getResourceAccess("realm-management");
+        if (rm == null || !rm.isUserInRole("manage-users")) {
+            return Response.status(Response.Status.FORBIDDEN).build();
+        }
+        return null;
     }
 }

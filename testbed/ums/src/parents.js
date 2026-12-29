@@ -165,9 +165,9 @@ export async function redeemParentCode(db, { account, code, relationship, respon
   await db.query(`update parent_link_code set used_at = now(), used_by_account = $2, guardianship_id = $3 where id = $1`, [c.id, account.id, g.id]);
   const rec = (await db.query(
     `insert into parent_acceptance (account_id, guardian_person_id, pupil_person_id, group_id, school_id, guardianship_id, relationship,
-                                    terms_version, privacy_version, responsibility, confirmed_via, link_code_id, via, ip)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,true,'school_code',$10,$11,$12) returning id, accepted_at`,
-    [account.id, person.id, pupil.id, c.group_id, c.school_id, g.id, rel, versions.terms, versions.privacy, c.id, via, ip])).rows[0];
+                                    terms_version, privacy_version, responsibility, confirmed_via, link_code_id, via)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,true,'school_code',$10,$11) returning id, accepted_at`,
+    [account.id, person.id, pupil.id, c.group_id, c.school_id, g.id, rel, versions.terms, versions.privacy, c.id, via])).rows[0]; // no IP address: the permission is proved without one (Leroy, Dec 29 2026)
   await recordAcceptance(db, { accountId: account.id, versions, via, context: "parent_link", ip });
   await audit(db, { actorAccount: account.id, actorPerson: person.id, capacity: "self", via, groupId: c.group_id,
     action: "parent_code.redeem", targetType: "guardianship", targetId: g.id,

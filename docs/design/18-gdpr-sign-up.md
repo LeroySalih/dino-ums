@@ -100,9 +100,10 @@ older from **Year 9** (their year group, else their class's; unknown = no), a
 - **The words of the permission** (Leroy, Dec 28 2026) are in `PERMISSION` in
   `src/homeaccounts.js`: the box and the line under it. The record keeps their
   version (`parent_acceptance.permission_version`), so change the version when a
-  word changes. Older records and links made with a school's code have none. The
-  record of a home account has no IP address any more: it proves the permission
-  without one. The record of the Terms (`legal_acceptance`) keeps its own.
+  word changes. Older records and links made with a school's code have none. New
+  permission records have no IP address, for home accounts (Dec 28) and for links
+  made with a school's code (Dec 29): they prove the permission without one. The
+  record of the Terms (`legal_acceptance`) and the audit log keep theirs.
 - **Paused in a dispute** (Leroy, Dec 28 2026). When someone says the adult who
   gave permission was not entitled to, a site admin pauses the account on the
   child's page (Site admin, People) and restarts it there. While it is paused
@@ -123,6 +124,27 @@ older from **Year 9** (their year group, else their class's; unknown = no), a
 - Apps: a child's home account signs in like a self-signed-up pupil (only apps
   ticked "takes pupils who signed up on their own"), also after Pupil + Parent
   is switched off for new accounts.
+
+### A child under 13 who signed up alone (rules 10, 13, 29; Leroy, Dec 29 2026)
+
+UMS can't find these by itself: someone tells us. It breaks our terms, so a site
+admin opens the pupil's page (Site admin, People) and presses "Suspend: the
+pupil is under 13" (`src/underthirteen.js`, migration 058).
+
+- Sign-in stops at once, here and in every app. **No email is sent.**
+- At their next sign-in the child sees why (Keycloak theme,
+  `dinoSuspendedUnder13`), and whom to email if it is a mistake. The page comes
+  **only after the right password** (`SuspendedAccountSignIn` in the Keycloak
+  extension), so nobody else learns the child's age.
+- **The account, the work and the email address are kept for 90 days** (Leroy,
+  Dec 29 2026). The address stays so that the pupil can reset their password if
+  the account is unsuspended. Apps get `archived` with the reason `home_paused`,
+  which tells them to keep the work until `restored` or `removed`.
+- **Unsuspend** on the same page: the pupil signs in as before and finds their
+  work, and nothing is deleted.
+- **If nobody unsuspends it within 90 days**, the sweep for closed accounts
+  (`runClosedAccounts`) deletes the account, and apps get `removed`.
+- The work is not moved to a parent's account. A parent can make a new account.
 
 ### Emails to parents about a change (rule 25; Leroy, Dec 28 2026)
 
