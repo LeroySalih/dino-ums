@@ -1,0 +1,1 @@
+On the UK server, new accounts are saved with the school's country, and a school can't start a pilot before it is checked. Apps can now ask UMS which country it is for.

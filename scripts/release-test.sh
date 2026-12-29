@@ -74,8 +74,8 @@ ${KEYCLOAK_IMAGE:+KEYCLOAK_IMAGE=$KEYCLOAK_IMAGE}
 EOF
 
 # ---------------------------------------------------------------- 1. unit tests
-step "UK server scripts (deploy/uk) parse"
-for f in deploy/uk/*.sh; do bash -n "$f" || fail "$f"; done
+step "Server scripts (deploy/uk, deploy/scripts) parse"
+for f in deploy/uk/*.sh deploy/scripts/*.sh; do bash -n "$f" || fail "$f"; done
 ok "$(ls deploy/uk/*.sh | wc -l) scripts"
 
 step "The off-server copy's 14 days, and the practice restore's block (deploy/uk/restore-test.sh)"
@@ -343,6 +343,35 @@ JS
   ok "both apps' servers can read UMS's feed of deleted people"
   ok "UMS: both apps approved, asking to read basic and sign-in details only"
 fi
+
+# ---------------------------------------------------------------- 5a. a restore
+# A real backup, someone deleted after it, and a real restore: they must be gone again before UMS opens
+# (GDPR rule 31, deploy/scripts/delete-again.sh). Unencrypted, because it holds only made-up data.
+step "Restoring a backup (deploy/scripts/restore.sh): people deleted since then are deleted again"
+set +e # so that the first thing to fail in ( ) stops it: "( ) || ..." would carry on
+(
+  set -e
+  export COMPOSE_PROJECT_NAME="$project" COMPOSE_ENV_FILES="$work/.env" BACKUP_DIR="$work/backups" BACKUP_ALLOW_UNENCRYPTED=yes OPEN_SERVICES="ums ums-mcp"
+  export COMPOSE_FILE="$root/deploy/docker-compose.yml:$root/deploy/release-test.compose.yml"
+  sql() { docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d ums -qtAc "$1"; }
+  gone=5eed0000-0000-4000-8000-000000000001 stays=5eed0000-0000-4000-8000-000000000002 family=5eed0000-0000-4000-8000-000000000003
+  sql "insert into \"group\" (id, kind, name, country_code) values ('$family', 'school', 'Restore test', 'GB')"
+  for p in "$gone" "$stays"; do sql "insert into account (id, keycloak_sub, username) values ('$p', '$p', 'restore-$p'); insert into person (id, account_id, group_id) values ('$p', '$p', '$family')"; done
+  docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/backup.sh backup </dev/null
+  sql "delete from person where id = '$gone'; delete from account where id = '$gone'"
+  ts="$(ls "$work/backups" | grep -E '^20.*Z$' | tail -1)"
+  deploy/scripts/restore.sh "$ts" <<<restore
+  docker compose up -d --wait --wait-timeout 300 ums
+  [[ "$(sql "select string_agg(id::text, ',') from person where group_id = '$family'")" == "$stays" ]] || { echo "the deleted person is back, or the other one is gone"; exit 1; }
+  [[ "$(sql "select count(*) from account where id = '$gone'")" == 0 ]] || { echo "the deleted person's login is back"; exit 1; }
+  [[ "$(sql "select max(id) > 1000000 from account_change where person_id = '$gone' and change = 'removed'")" == t ]] || { echo "apps would not be told about the deletion again"; exit 1; }
+  [[ "$(sql "select after->>'deleted' from audit_log where action = 'restore.deleted_again'")" == 1 ]] || { echo "the audit log does not say it"; exit 1; }
+  docker compose run --rm -T --no-deps --entrypoint sh backup -c 'find /backups -mindepth 1 -delete' </dev/null
+) >"$work/restore.log" 2>&1
+rc=$?; set -e
+[[ $rc -eq 0 ]] || { cat "$work/restore.log"; fail "the restore"; }
+grep -q "Deleted again: 1" "$work/restore.log" || { cat "$work/restore.log"; fail "the restore does not say who it deleted again"; }
+ok "someone deleted after the backup is deleted again, and nobody else"
 
 # ---------------------------------------------------------------- 5. our ntfy server
 step "ntfy (deploy/ntfy/install.sh), twice, behind a throwaway Caddy"

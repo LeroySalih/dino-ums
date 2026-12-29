@@ -74,7 +74,11 @@ Leroy chose the interim agreement for BISAK).
 
 Leroy, Dec 5 2026: pilot is a **school-level** setting, not a class setting.
 `school.rollout` is `pilot` or `school_wide` (default), and
-`school.pilot_until` is the pilot's last day (Riyadh date; empty = no end).
+`school.pilot_until` is the pilot's last day (the installation's date; empty = no end).
+
+Pilots exist only where the installation allows them (`UMS_SCHOOL_PILOTS`): on in Saudi Arabia, **off in the UK**,
+where a school is checked before it has any pupils (GDPR rule 25). Where they are off, site admin has no pilot
+form (`403 pilots_off`), and a pilot saved earlier opens nothing.
 
 While a school's pilot runs:
 

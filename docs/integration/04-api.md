@@ -22,7 +22,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/notices` | KC | anyone signed in | Unseen sign-in notices |
 | `POST /v1/me/notices/seen` | KC | anyone signed in | Mark notices seen |
 | `POST /v1/me/pupil-notice/seen` | KC | pupils | The pupil saw the privacy notice (`pupil_notice` in `GET /v1/me` and `POST /v1/context`) |
-| `GET /v1/installation` | none | anyone | Which ways in are switched on here: `flows` = `{ guest, pupil, pupil_parent, teacher, school, teacher_no_school }`, each true or false; `teacher_no_school` = `{ enabled, max_classes, max_pupils, unused_delete_days }` |
+| `GET /v1/installation` | none | anyone | Which ways in are switched on here: `flows` = `{ guest, pupil, pupil_parent, teacher, school, teacher_no_school }`, each true or false; `country` (`"GB"`, `"SA"`, or `null` when none is set) and `show_monitoring_notice` (true for the UK and for `null`: show pupils the notice in [06-rules.md](06-rules.md)); `teacher_no_school` = `{ enabled, max_classes, max_pupils, unused_delete_days }` |
 | `GET /v1/legal` | none | anyone | Versions and links of the Terms, Privacy Statement and pupil notices |
 | `GET /v1/me/apps` | KC | anyone signed in | Apps this account uses |
 | `GET /v1/me/export` | KC | anyone signed in | The person's own UMS data (JSON) |
@@ -156,10 +156,10 @@ children's schools). Only the school changes them, in UMS.
 { "schools": [ { "school_id": "…",
   "pupils": { "leaderboards": false, "rankings": false, "sharing": false },
   "parents": { "access": true, "averages": { "on": false, "min_group": 10, "average_only": true } },
-  "data_use": { "anonymised": true, "identifiable": false },
+  "data_use": { "anonymised": false, "identifiable": false, "min_pupils": 10 },
   "join": { "names": false, "email": false } } ],
   "home": null,
-  "pupil": { "older": false, "older_from_year": 9 } }
+  "pupil": { "older": false, "older_from_year": 9, "in_totals": false } }
 ```
 
 - `pupils`: leaderboards, rankings and showing a pupil's work to other pupils. All start
@@ -168,14 +168,18 @@ children's schools). Only the school changes them, in UMS.
   children out of `/v1/me/children` and the token).
 - `parents.averages`: show parents a class or school average only when `on`, only for groups
   of `min_group` or more pupils, and only the average (no rankings, highest or lowest).
-- `data_use`: use the school's data anonymised and combined only while `anonymised` is true;
+- `data_use`: count the school's data in anonymous totals only while `anonymised` is true (off until the
+  school opts in). Never name a school, and never make a total of fewer than `min_pupils` pupils;
   anything that names the school only while `identifiable` is true.
-- `join`: whether the school's class joins ask for names, and offer email sign-in (both off to start).
+- `join`: whether the school's class joins ask for names (off to start). `email` is always `false`:
+  joining never asks a pupil for an email address.
 - `home`: for a home account (no school), `{ "pupils": { leaderboards, rankings, sharing } }`,
   always all `false`: nobody can switch them on for a home account. `schools` is then `[]`.
 - `no_school`: in a class without a school, `{ "pupils": { … all false }, "teacher_messages": false,
   "data_use": { "anonymised": false, "identifiable": false } }`, else
   `null`. `schools` is then `[]`.
+- `pupil.in_totals`: whether this pupil's work may go into anonymous totals: `false` until the school opts in,
+  and `false` if the pupil or a parent objected. Leave them out of every total made while it is `false`.
 - `pupil.older`: show the older-pupil notice, and any setting a pupil may change themselves, only
   when `true` (school pupils from Year 9; UMS holds no ages).
 - Re-read at each renewal. Don't store it.
@@ -340,7 +344,8 @@ For debugging and for hiding buttons; UMS checks again on every call.
 
 ### `POST /v1/classes/{id}/pupils` (PIN-card pupils)
 
-Body: one object or a list (1 to 60): `{ "given_name": "Ali", "family_name": "Example", "pupil_id": "AE12" }`.
+Body: one object or a list (1 to 60): `{ "given_name": "Ali", "family_name": "Example", "pupil_id": "AE12" }`. All three
+are optional: `{}` makes a pupil with no name and an id UMS picks. Ask for a name only if the school needs it.
 `201 { "pupils": [ { "person_id": "…", "school_code": "westfield", "pupil_id": "AE12", "username": "westfield.ae12", "pin": "123456" } ], "note": "PINs are shown once. Print the cards now." }`.
 Show the PINs once for printing. Never store or log them. At a school whose access rules are on, the person needs
 `create` on `given_name` (and on `family_name` or `family_initial`, if you send a family name) through your app;

@@ -53,6 +53,10 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | Bulk export asked for or downloaded | warn |
 | ...by an account under 7 days old, the 2nd from one school in 24 hours, or a 4th by one account across schools | high |
 | People read in 3 or more schools by one account within an hour (cross-school reads) | warn |
+| Someone refused a class, pupil, school or group at a school that is not theirs (`access.cross_school`) | high; warn for more by the same account within 10 minutes |
+| A school's breach contact changed | warn |
+| Who, or which app, can see pupils' data changed (rules, field groups, app permissions) | warn |
+| A backup was restored (`restore.deleted_again`) | warn (high if someone could not be deleted again) |
 | Refused site admin sign-in | warn |
 | UMS sign-in from an address not seen for that account in 90 days | warn (high for a site admin) |
 | One action changing 25+ people or rows | warn (200+: high) |

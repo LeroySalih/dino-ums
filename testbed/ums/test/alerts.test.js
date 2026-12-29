@@ -8,6 +8,7 @@ import express from "express";
 process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
 
+import { changeAuditLog } from "./unlocked.js";
 const { pool, tx } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
 const al = await import("../src/alerts.js");
@@ -43,7 +44,7 @@ test("a second bulk export from one school in 24 hours is high, whoever asks (de
   assert.deepEqual(await ex(a, "export.school_request"), { flag: "high", reason: "bulk export asked for: 2 bulk exports from one school in 24 hours" });
   assert.deepEqual(await ex(a, "export.download"), { flag: "high", reason: "bulk export downloaded: 2 bulk exports from one school in 24 hours" });
   assert.equal((await ex(b)).flag, "warn", "another school in the same group has its own count");
-  await pool.query(`update audit_log set occurred_at = now() - interval '25 hours' where group_id = $1`, [g]);
+  await changeAuditLog(pool, `update audit_log set occurred_at = now() - interval '25 hours' where group_id = $1`, [g]);
   assert.equal((await ex(a)).flag, "warn", "older ones don't count");
 
   // Rows from before the school was kept count for the whole group.
@@ -84,7 +85,7 @@ test("people read across several schools in an hour; refused site admin; mass ch
   assert.deepEqual(await audit(pool, { action: "retention.delete", after: { people: 3 } }), { flag: "high", reason: "school data deleted" });
   assert.equal((await audit(pool, { action: "cleanup.schools_only" })).flag, "high");
   assert.deepEqual(await audit(pool, { action: "access.mode", after: { mode: "off" } }), { flag: "high", reason: "pupil data rules switched off" });
-  assert.equal(await audit(pool, { action: "access.mode", after: { mode: "on" } }), null);
+  assert.equal((await audit(pool, { action: "access.mode", after: { mode: "on" } })).flag, "warn");
   assert.equal((await audit(pool, { action: "canary.tripped", outcome: "refused" })).flag, "high");
   assert.ok((await last("canary.tripped")).alerted_at === null, "sent by the alert sender");
   await audit(pool, { action: "canary.tripped", outcome: "refused", alerted: true });
@@ -246,6 +247,7 @@ test("heartbeat: /health-style status, and 30 minutes without one is a high aler
   const ago = async (minutes) => {
     await c.query("rollback");
     await c.query("begin");
+    await c.query("alter table audit_log disable trigger audit_log_locked"); // rolled back with the rest
     await c.query(`update audit_log set occurred_at = now() - make_interval(mins => $1) where action = 'system.heartbeat'`, [minutes]);
   };
   try {

@@ -59,7 +59,8 @@ own. A value UMS can't read stops it starting, rather than quietly falling back.
 | School pick-list for self-signed-up pupils | page | off | off | 18 |
 | Admin connector (Claude, `/v1/admin`) on this data | `UMS_ADMIN_CONNECTOR` | on | off | 24 |
 | Hosting and backup region checks | `UMS_REGION_CHECKS` | off | on | 9 |
-| Data region | `UMS_DATA_REGION` | SA | GB | 9 |
+| School pilots before a school is checked | `UMS_SCHOOL_PILOTS` | on | off | 25 |
+| Data region, which is also the country and gives the time zone | `UMS_DATA_REGION` | SA | GB | 9, 35 |
 | Where the server is / where backups go (declared) | `UMS_HOSTING_REGION`, `UMS_BACKUP_REGION` | unset | must be GB | 9 |
 
 `UMS_FOOTER_TEXT` sets the message in the footer of UMS's own pages (plain
@@ -67,7 +68,11 @@ text). Unset, the footer says "mr-salih.org · data kept in" and the data
 region's country, so it is right for each installation. The sign-in pages are
 Keycloak's and keep their own footer.
 
-With no settings at all an installation is `sa`, with every way in off.
+With no settings at all an installation runs with the `sa` switches and every way in
+off, but tells apps that **no country is set** (`country: null` in `GET /v1/installation`), so
+that they show pupils the UK notice about answers and Childline (rule 35). Always set `UMS_INSTALLATION`.
+
+New accounts for a school's staff and pupils get the school's country, not a fixed one.
 
 ## What each switch does today
 

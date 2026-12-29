@@ -35,6 +35,8 @@ Nobody has checked these teachers, and their pupils may be of any age. Check
 - DO show the sign-in notice every time a pupil signs in, before they can type an answer: "Answers may not
   be monitored by humans. If you are worried or do not feel safe, talk to an adult you trust or contact
   Childline." Link Childline to https://www.childline.org.uk, and don't record who opens it (GDPR rule 35).
+  The same goes for every pupil and guest, in any kind of class or none, while `show_monitoring_notice` in
+  `GET /v1/installation` is true. If you can't read it, show the notice.
 - DON'T count these pupils in any anonymous or combined totals, and never send their made-up name or any
   id to AI marking.
 - DO show the message for `403 class_code_closed`: the teacher closed the class code.

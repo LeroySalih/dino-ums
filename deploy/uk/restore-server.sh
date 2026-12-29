@@ -325,6 +325,8 @@ fi
 cat <<EOF
 
 It took $mins minutes from when the copy arrived.
+Before you open the firewall for schools (GDPR rule 31): someone deleted after the copy of $(basename "$copy") was
+made is back. Look at the rights log and the privacy mailbox since then, and delete them again at Site admin > People.
 Next: sign in to the dashboard and look at the apps and the Backups page. Then:
   - Add repo, Connect GitHub:       the dashboard's GitHub key is not in the copy
   - delete the downloaded copy:     sudo rm -r $WORK

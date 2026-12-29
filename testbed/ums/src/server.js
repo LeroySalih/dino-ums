@@ -36,9 +36,10 @@ import { startClosedAccountSweep } from "./closeaccount.js";
 import { startParentEmails } from "./parentemails.js";
 import { requestTeacherExport, selfExport } from "./exports.js";
 import { cutOffByArchive } from "./archive.js";
+import { noteCrossSchool, targetOf } from "./crossschool.js";
 import { appForClient, checkAppsConfig } from "./apps.js";
-import { auditContextRefusal, contextFor, SCHOOL_GROUP as CONTEXT_SCHOOL_GROUP } from "./context.js";
-import { settingsForPerson } from "./schoolsettings.js";
+import { auditContextRefusal, contextFor, schoolGroup } from "./context.js";
+import { inTotals, settingsForPerson } from "./schoolsettings.js";
 import { markNoticesSeen, resetPupilPassword, resetPupilPin, unseenNotices } from "./notices.js";
 import * as keycloakAdmin from "./keycloak.js";
 import { myAccess, onePupil, requireAddPupils, requireReset, rosterThroughRules, setPupilField } from "./access.js";
@@ -64,7 +65,6 @@ const app = express();
 
 // Schools only (Leroy, Dec 5, 2026): people get context tokens only in a
 // school group that holds at least one verified school (src/context.js).
-const SCHOOL_GROUP = CONTEXT_SCHOOL_GROUP;
 
 // Paddle webhooks need the raw body for the signature, so this comes before
 // express.json(). Public: Paddle calls it. Trust comes from the signature only.
@@ -273,7 +273,7 @@ app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
   const persons = (await query(
     `select p.id as person_id, g.id as group_id, g.name, g.kind
        from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}${noSchoolGroups()}) and not ${cutOffByArchive("p")} order by g.name`, [req.account.id])).rows;
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${schoolGroup()}${homeGroups()}${noSchoolGroups()}) and not ${cutOffByArchive("p")} order by g.name`, [req.account.id])).rows;
   const groups = [];
   const takesNoSchool = await noSchoolAppAllowed(pool, req.app_code);
   for (const p of persons) {
@@ -412,7 +412,8 @@ app.get("/v1/me/school-settings", contextAuth, async (req, res) => {
     // Nor has a class without a school, its teacher can't write to pupils, and its data goes in no totals (rule 25).
     no_school: kind === NO_SCHOOL ? { pupils: HOME_PRIVACY, teacher_messages: false, data_use: { anonymised: false, identifiable: false } } : null,
     // Rule 10: the older-pupil notice and self-managed settings only from Year 9 (or 13+ self sign-up).
-    pupil: { older: await isOlderPupil(pool, req.ctx.sub), older_from_year: OLDER_PUPIL_FROM_YEAR } });
+    // Rule 11: whether this person's work may go into anonymous totals: only if their school opted in and nobody objected.
+    pupil: { older: await isOlderPupil(pool, req.ctx.sub), older_from_year: OLDER_PUPIL_FROM_YEAR, in_totals: await inTotals(pool, req.ctx.sub) } });
 });
 
 app.get("/v1/me/children", contextAuth, async (req, res) => {
@@ -465,11 +466,13 @@ app.post("/v1/classes/:id/pupils", contextAuth, async (req, res) => {
   if (!list.length || list.length > 60) throw fail(400, "bad_request", "Send 1 to 60 pupils");
   const school = (await query(`select * from school where id = $1`, [cls.school_id])).rows[0];
   await requirePupilData(pool, cls.group_id);
+  // Names are optional (GDPR rule 2): a pupil needs only an id, which UMS makes when none is sent.
+  const name = (v) => String(v ?? "").trim().slice(0, 80) || null;
+  if (list.some((p) => !p || typeof p !== "object" || Array.isArray(p))) throw fail(400, "bad_request", "Each pupil is an object, for example {}");
   const created = [];
   for (const p of list) {
-    if (!p?.given_name) throw fail(400, "bad_request", "given_name is required");
     const row = await tx(async (db) => {
-      const r = await createPinPupil(db, { school, classId: cls.id, given: p.given_name, family: p.family_name, pupilCode: p.pupil_id, addedBy: req.ctx.sub });
+      const r = await createPinPupil(db, { school, classId: cls.id, given: name(p.given_name), family: name(p.family_name), pupilCode: p.pupil_id, addedBy: req.ctx.sub });
       await audit(db, { actorAccount: req.ctx.acct, actorPerson: req.ctx.sub, capacity, via: req.ctx.aud, groupId: cls.group_id,
         action: "pupil.create_pin", targetType: "person", targetId: r.person_id, after: { class: cls.code, username: r.username } });
       return r;
@@ -642,9 +645,13 @@ app.use("/v1/admin", admin);
 
 // --- errors ----------------------------------------------------------------
 
-app.use((err, _req, res, _next) => {
+app.use(async (err, req, res, _next) => {
   const status = err.status ?? 500;
   if (status >= 500) console.error(err);
+  if (req.ctx && (status === 403 || status === 404)) {
+    await noteCrossSchool(pool, { accountId: req.ctx.acct, personId: req.ctx.sub, via: req.ctx.aud, target: targetOf(req.path), code: err.code })
+      .catch((e) => console.error("[audit] refused request:", e.message));
+  }
   res.status(status).json({ error: err.code ?? "internal", message: err.message, ...(err.details ? { details: err.details } : {}) });
 });
 
