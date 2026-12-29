@@ -1,6 +1,7 @@
 // Central sign-up, app access and teacher-made classes, against a throwaway *_test database.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { schoolFlowsOn } from "./flows.mjs";
 import { randomUUID } from "node:crypto";
 
 process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
@@ -16,7 +17,7 @@ let n = 0;
 const user = (extra = {}) => ({ sub: randomUUID(), email: `su${++n}-${Date.now()}@example.test`, email_verified: true, given_name: "Sam", family_name: "Lee", ...extra });
 const session = (kind, extra = {}) => ({ kind, app_code: "material-shop", country_code: "SA", ...extra });
 
-before(async () => { await migrate({ log: () => {} }); });
+before(async () => { await migrate({ log: () => {} }); await schoolFlowsOn(pool); });
 after(async () => { await pool.end(); });
 
 test("return_to must sit under one of the app's URLs", () => {

@@ -24,11 +24,13 @@ Your app cannot do these. Ask Leroy and wait for them.
   only for clients the table doesn't name.
 - [ ] **A3. Switched on at a school.** The school admin switches the app on at
   `/school/<id>` (or Leroy uses the connector's `set_school_app`). Apps start **off** at every school.
-- [ ] **A4. Classes (optional).** The school admin chooses which classes the app covers.
+- [ ] **A4. Sign-in flows.** UMS site admin, `/admin/sign-in-flows`: tick the flows your app has built, in its column.
+  They all start **off**, and each also needs **All apps** on. Your app reads them ([06-rules.md](06-rules.md) section 7a).
+- [ ] **A5. Classes (optional).** The school admin chooses which classes the app covers.
   Not chosen = every class is covered.
 
-Until A1 to A3 are done, every sign-in through UMS is refused (`401 bad_token`,
-`403 unknown_client` or `403 app_not_enabled`).
+Until A1 to A4 are done, every sign-in through UMS is refused (`401 bad_token`,
+`403 unknown_client`, `403 app_not_enabled` or `403 school_flow_off`).
 
 ## B. Your app's settings
 

@@ -54,7 +54,7 @@ before(async () => {
   wz._setKeycloak(kc); ha._setKeycloak(kc); ss._setKeycloak(kc); _setEndKeycloakSession(kc.deleteSession);
   _setSender(async (m) => { if (mailFails) throw new Error("smtp is down"); mails.push(m); return true; });
   appCode = `wiz-app-${Date.now()}`;
-  await pool.query(`insert into app (code, name, keycloak_client_id, approved, self_signup, purpose, data_used, return_urls) values ($1,'Sums App',$1,true,true,'p','d','{https://sums.example.test/}')`, [appCode]);
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved, self_signup, parent_home_accounts, guest, purpose, data_used, return_urls) values ($1,'Sums App',$1,true,true,true,true,'p','d','{https://sums.example.test/}')`, [appCode]);
   await pool.query(`insert into app (code, name, keycloak_client_id, approved, purpose, data_used, return_urls) values ($1,'School App',$1,true,'p','d','{https://school.example.test/}')`, [`${appCode}-school`]);
   const app = express();
   app.use("/signup", wz.wizard);

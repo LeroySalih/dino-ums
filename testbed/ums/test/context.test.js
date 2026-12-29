@@ -5,6 +5,7 @@
 // Against a throwaway *_test database.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { schoolFlowsOn } from "./flows.mjs";
 import { randomUUID } from "node:crypto";
 
 process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
@@ -26,6 +27,7 @@ const actor = { capacity: "test", via: "test" };
 async function setup() {
   const code = uniq();
   await createApp(pool, { code, name: "Test app", keycloak_client_id: code, approved: true, purpose: "p", data_used: "d" });
+  await schoolFlowsOn(pool, [code]);
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school',$1,'SA') returning id`, [uniq()])).id;
   const s = await one(`insert into school (group_id, name, short_code, country_code, rollout, pilot_until) values ($1,$2,$3,'SA','pilot', null) returning *`,
     [g, uniq(), uniq()]);

@@ -212,9 +212,9 @@ picks the preset: `sa` (what the Saudi server has always done) or `uk`. Always s
 UMS runs as `sa` but apps show the UK sign-in notice (GDPR rule 35). Any single switch can be set on its own; see `.env.example` and
 `docs/design/13-installations.md`. Site admin shows them at
 `/admin/installation`. The ways in (Guest, Pupil, Pupil + Parent, Teacher, School
-and Teacher without a school) are not in `.env`: they are all off until a site admin switches them on at that
-page. After the first deploy with this change, also on a server schools already
-use, switch on Teacher and School there, or class links and staff invitations stop.
+and Teacher without a school) are not in `.env`: they are all off until a site admin switches them on at
+`/admin/sign-in-flows`, for all apps and then app by app. On a server schools use, switch on Teacher and School
+for all apps and tick each app straight after the deploy, or nobody from a school can sign in to an app.
 
 - `UMS_ADMIN_CONNECTOR=off` makes UMS refuse every connector call
   (`403 admin_connector_off`). The UK preset has it off.

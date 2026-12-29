@@ -795,7 +795,7 @@ test("these pupils are in no activity totals", async () => {
 
 // --- switched off -------------------------------------------------------------------------------------------
 
-test("switched off: no new teachers, classes or pupils; classes that exist still work", async () => {
+test("switched off: no new teachers, classes or pupils; classes that exist stay, but no app takes them", async () => {
   const { t, cls, pupils } = await classOf(2);
   inst._setInstallation({ ...ON, teacherNoSchool: false });
   await assert.rejects(ns.createNoSchoolClass({ account: t, name: "x", pupils: 1 }), { code: "teacher_no_school_flow_off" });
@@ -812,7 +812,14 @@ test("switched off: no new teachers, classes or pupils; classes that exist still
     assert.match(page, /New classes are switched off for now/);
     assert.ok(page.includes(cls.code));
     const r = await fetch(`${off.url}/v1/context`, { method: "POST", headers: { authorization: `Bearer ${await signedIn(pupils[0].keycloak_sub)}`, "content-type": "application/json" }, body: "{}" });
-    assert.equal(r.status, 200);
+    assert.equal(r.status, 403);
+    assert.equal((await r.json()).error, "app_not_for_no_school");
+    // The app's own answer, with no sign-in (docs/integration/06-rules.md).
+    const mine = await (await fetch(`${off.url}/v1/installation?app=${APP}`)).json();
+    assert.deepEqual([mine.app, mine.flows.teacher_no_school, mine.teacher_no_school.enabled], [APP, false, false]);
+    const unknown = await fetch(`${off.url}/v1/installation?app=nobody`);
+    assert.deepEqual([unknown.status, (await unknown.json()).error], [404, "unknown_app"]);
+    assert.equal((await (await fetch(`${off.url}/v1/installation`)).json()).app, undefined);
   } finally {
     off.child.removeAllListeners("exit");
     off.child.kill();

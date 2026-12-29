@@ -79,7 +79,8 @@ The first build takes several minutes.
 5. Backups: `cd /opt/dino-ums/deploy && sudo -u deploy scripts/backup-now.sh && sudo -u deploy scripts/verify-backup.sh`.
 6. Delete TCP 22 from the Fasthosts policy. Ask Fasthosts about disk encryption at rest.
 7. Phone alerts: set up ntfy, [../ntfy/README.md](../ntfy/README.md).
-8. Switch on the ways in you want at Site admin > Installation (all five start off).
+8. Switch on the sign-in flows you want at Site admin > Sign In Flows, for all apps and for each app
+   (all start off, also for an app you add later).
 9. Audit: `sudo env SSH_PORT=2224 /opt/dino-ums/deploy/harden/audit.sh`, then the dashboard's
    Cyber Essentials page.
 

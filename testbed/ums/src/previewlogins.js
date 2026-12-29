@@ -72,9 +72,9 @@ export async function setPreviewLogins(db, { password, publicUrl = config.public
   await db.query(`insert into app_scope (app_code, group_key, actions) values
     ('dino', 'basic', '{create,read}'), ('dino', 'sign_in', '{read,update}'), ('dino', 'sensitive', '{create,read,update,delete}'),
     ('dino', 'additional', '{create,read,update,delete}')`);
-  // DINO-lite takes home accounts, to try the sign-up wizard (/signup?app=dino); the
+  // DINO-lite takes every sign-in flow, to try the sign-up wizard (/signup?app=dino); the
   // return address lets the wizard's last screen go back to it. It takes classes
   // without a school too (/account/classes?app=dino).
-  await db.query(`update app set approved = true, self_signup = true, no_school_classes = true, return_urls = $1 where code = 'dino'`, [[`${publicUrl}/dino/`]]);
+  await db.query(`update app set approved = true, self_signup = true, no_school_classes = true, guest = true, parent_home_accounts = true, teacher_flow = true, school_flow = true, return_urls = $1 where code = 'dino'`, [[`${publicUrl}/dino/`]]);
   return { siteAdminId: site.id, schoolId: school.id };
 }

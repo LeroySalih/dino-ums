@@ -82,7 +82,7 @@ ${await productEmails(pool, req.web.account.id) ? "" : productBox(emails)}
     const ready = on && may.ok;
     if (ready && !(await agreed(pool, a.id)) && !classes.length) return agreementPage(req, res);
     const year = String(form.year ?? "");
-    const make = !on ? `<p>New classes are switched off for now. Classes you already have still work.</p>`
+    const make = !on ? `<p>New classes are switched off for now. Classes you already have can't be used in the apps until this is back on.</p>`
       : !may.ok ? `<p>${esc(WHY_NOT[may.reason])}</p>`
       : !(await agreed(pool, a.id)) ? `<p>The class agreement has changed. Read and accept it before you make another class.</p><p><a class="kp-btn kp-primary lg-inline-btn" href="/account/classes/agree${esc(req.from.q)}">Read the agreement</a></p>`
       : classes.length >= MAX_CLASSES ? `<p>You have ${MAX_CLASSES} classes, which is the most you can have. Delete one you no longer use to make another.</p>`

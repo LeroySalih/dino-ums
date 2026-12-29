@@ -34,7 +34,7 @@ import { appForClient } from "./apps.js";
 import { withArticle } from "./schoolroles.js";
 import { checkLogin } from "./canary.js";
 import { usedTwoStep } from "./adminlogin.js";
-import { installation, requireFlow } from "./installation.js";
+import { appFlows, installation, requireAppFlow, requireFlow } from "./installation.js";
 import { checkSchoolForm, createSignedUpSchool } from "./schoolsignup.js";
 import { currentAgreementVersion } from "./agreements.js";
 import { isPupilAccount } from "./parents.js";
@@ -240,18 +240,19 @@ const parentsWelcome = () => { const on = installation(); return on.school || on
 // Where home accounts are on, /signup opens the wizard instead (src/wizard.js)
 // and only someone who signed in with no school lands here.
 // Shows only the ways in that are switched on (src/installation.js).
-function startPage(res, { app, returnTo, via, note }) {
+async function startPage(res, { app, returnTo, via, note }) {
+  const guest = app ? (await appFlows(pool, app.code))?.guest : installation().guest;
   const signedIn = via === "signin";
   const on = installation();
   page({ title: signedIn ? "Not part of a school yet" : on.school || on.teacher || on.teacherNoSchool ? "Accounts come from your school" : "New accounts are switched off", app, body: `
 ${note ? `<p class="kp-alert kp-alert-warning" role="status">${esc(note)}</p>` : ""}
-${on.school || on.teacher || on.teacherNoSchool ? "" : `<p class="kp-lead">Nobody can make a new account here for now. If you already have an account, sign in as usual.</p>`}
+${on.school || on.teacher || on.teacherNoSchool ? "" : `<p class="kp-lead">Nobody can make a new account here for now. If you already have one, you can still sign in to it here.</p>`}
 ${on.school ? `<p class="kp-lead"><strong>Teachers:</strong> your school invites you. Ask your school's admin to send an invitation to your school email address, then use the link in that email.</p>` : ""}
 ${on.teacherNoSchool ? `<p class="kp-lead"><strong>Teachers without a school here:</strong> make a class of your own. Your pupils get made-up names and PINs.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="${signedIn ? "/account/classes" : "/signup/class"}${esc(qs(app, returnTo))}">Make a class of my own</a>` : ""}
 ${on.teacher ? `<p class="kp-lead"><strong>Pupils:</strong> your teacher gives you a class link or a class code.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/join">I have a class code</a>` : ""}
-${on.guest ? `<p class="kp-hint">Without an account you can still use the apps as a guest. Nothing about you is kept.</p>` : ""}
+${guest ? `<p class="kp-hint">Without an account you can still use the apps as a guest. Nothing about you is kept.</p>` : ""}
 ${parentsWelcome() ? `<p class="kp-lead"><strong>Parents:</strong> make your own parent account, then link to your child with the code from their school.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/parent${qs(app, returnTo)}">Make a parent account</a>` : ""}
 ${on.school ? `<p class="kp-hint">Is your school new to mr-salih.org? A teacher who may sign for the school can <a class="kp-textlink" href="/signup/school">sign up the school</a>. We check every school by hand before it can invite teachers or take pupils.</p>` : ""}
@@ -358,7 +359,7 @@ signup.use("/invite", flowOn("school", "Invitations are switched off"));
 signup.use("/school", flowOn("school", "School sign-up is switched off"));
 signup.use("/class", flowOn("teacherNoSchool", "Classes without a school are switched off"));
 signup.use("/parent", (_req, res, go) => (parentsWelcome() ? go()
-  : messagePage(res, { status: 403, title: "Parent accounts are switched off", text: "New parent accounts are switched off for now. If you already have an account, sign in as usual.", link: { href: "/signup/existing", label: "Sign in" } })));
+  : messagePage(res, { status: 403, title: "Parent accounts are switched off", text: "New parent accounts are switched off for now. If you already have one, you can still sign in to it here.", link: { href: "/signup/existing", label: "Sign in" } })));
 
 signup.get("/", async (req, res) => startPage(res, await ctx(req)));
 // The old teacher sign-up page: there is none now.
@@ -670,7 +671,7 @@ export async function classForCode(db, code) {
  * The Keycloak user is made first; if anything after fails, it is removed.
  */
 export async function createJoiningPupil({ code, login, password, given, family, appCode = null, schoolId = null, kc = keycloak }) {
-  requireFlow("teacher");
+  await requireAppFlow(pool, "teacher", appCode ?? "ums");
   const cls = await classForCode(pool, code);
   if (!cls) throw fail(404, "no_such_class", "No class has that code. Check it with your teacher.");
   // GDPR rule 2: names only when the school asks for them, and never an email address.

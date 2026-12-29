@@ -22,7 +22,7 @@
 import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
-import { installation } from "./installation.js";
+import { appFlows, installation } from "./installation.js";
 import { recordAcceptance } from "./legal.js";
 import { EMAIL, findApp, grantAppAccess, loginFree, normaliseLogin, USERNAME } from "./signup.js";
 
@@ -65,14 +65,6 @@ export function passwordProblem(password, { login = null, email = null } = {}) {
   if (pw.length > 128) return "The password can't be longer than 128 characters.";
   if ([login, email, email?.split("@")[0]].filter(Boolean).includes(pw.toLowerCase())) return "The password can't be the username or email.";
   return null;
-}
-
-/** The app a self-signed-up pupil may use, or null (unknown app, or one that doesn't take them). */
-export async function selfSignupApp(db, appParam) {
-  const app = await findApp(db, appParam);
-  if (!app) return null;
-  const ok = (await db.query(`select 1 from app where code = $1 and self_signup and approved`, [app.code])).rowCount;
-  return ok ? app : null;
 }
 
 /**
@@ -124,17 +116,26 @@ export async function createSelfSignedUpPupil({ email, login, password, legalVer
 
 /**
  * SQL to add to a "which groups can this person sign in to" filter (alias g):
- * home groups. Not tied to the switches: one that is off stops new accounts,
- * and accounts already made keep working (docs/design/13-installations.md).
+ * home groups. Not tied to the switches: homeAppAllowed() below refuses the
+ * apps where the flow is off, and their own UMS pages stay open to them.
  */
 export const homeGroups = () => ` or g.kind = 'home'`;
 
 /** New home accounts can be made: a pupil signing up alone, or a parent for a child (GDPR day 7 and Dec 21). */
 export const homeAccountsOn = () => installation().selfSignup || installation().parentHomeAccounts;
 
-/** May a home account use this app? Only one the site admin ticked, and approved. */
-export async function homeAppAllowed(db, appCode) {
-  return (await db.query(`select 1 from app where code = $1 and self_signup and approved and status = 'active'`, [appCode])).rowCount > 0;
+/** SQL: the home group (alias g) belongs to a pupil who signed up alone, not to a child whose parent made the account. */
+export const aloneGroup = () => `exists (select 1 from person ap join account aa on aa.id = ap.account_id where ap.group_id = g.id and aa.self_signed_up_at is not null)`;
+
+/** Which flow a home group came in by: "pupil" (signed up alone) or "pupil_parent". */
+export async function homeFlow(db, groupId) {
+  return (await db.query(`select 1 from "group" g where g.id = $1 and ${aloneGroup()}`, [groupId])).rowCount ? "pupil" : "pupil_parent";
+}
+
+/** Does this app take home accounts, by one flow ("pupil" or "pupil_parent") or, with none named, by either? */
+export async function homeAppAllowed(db, appCode, flow = null) {
+  const f = await appFlows(db, appCode);
+  return Boolean(f && (flow ? f[flow] : f.pupil || f.pupil_parent));
 }
 
 /** Is this account a self-signed-up pupil's (and so may pick a school)? */

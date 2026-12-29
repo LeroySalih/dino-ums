@@ -15,7 +15,7 @@ Replace `<app>` with your app's name.
 | 403 | `signup_required` | Keycloak login exists, UMS account not finished | "Your account isn't finished. Ask your teacher." **No link to any sign-up page.** |
 | 403 | `account_not_active` | Account suspended or closed | "Your account is switched off. Ask your school." |
 | 403 | `app_holds_no_personal_data` | The app is set up in UMS as a no-personal-data app | Setup fault. Tell Leroy. |
-| 403 | `app_not_for_no_school` | The person is only in a class without a school, and your app isn't ticked for those | "This app doesn't take classes without a school." |
+| 403 | `app_not_for_no_school` | The person is only in a class without a school, while that flow is off for your app | "This app doesn't take classes without a school." |
 | 403 | `use_ums_class_page` | Making a class or pupil, or resetting a PIN or password, in a class without a school | Link the teacher to `details.url`. |
 | 403 | `class_code_closed` | A pupil of a class without a school whose teacher has closed the class code | "Your teacher has closed this class. Ask your teacher." |
 | 403 | `no_school` | Not in any verified school | "Your account isn't in a school that uses mr-salih.org apps." |
@@ -26,7 +26,8 @@ Replace `<app>` with your app's name.
 | 403 | `school_agreement_required` | No agreement yet; pupils and parents can't sign in | "Your school hasn't finished setting up yet. Ask your teacher." |
 | 403 | `app_not_enabled` | The school hasn't switched your app on (`details.app` names the app code UMS took your client to be) | "Your school hasn't switched on <app> yet. Ask your school admin." |
 | 403 | `parent_access_off` | A parent whose children's schools have all switched parent access off | "Your child's school has switched off parent access." |
-| 403 | `app_not_for_self_signup` | A pupil who signed up on their own, and your app doesn't take them | "<app> needs a school account. Ask your teacher if your school uses it." |
+| 403 | `school_flow_off` | A school's staff, pupil or parent, while School is off for your app | "Signing in with a school account is switched off for now." |
+| 403 | `app_not_for_self_signup` | An account made at home (by the pupil, or by a parent), while that flow is off for your app | "<app> needs a school account. Ask your teacher if your school uses it." |
 | 403 | `app_access_pending` | App needs approval and hasn't given it | "<app> hasn't let your account in yet." |
 | 403 | `app_access_revoked` | Access was taken away | "<app> no longer lets your account in." |
 
@@ -47,7 +48,7 @@ At **renewal**, any 403 ends the session: show the matching message, not just "s
 | 404 | `not_found` | No such thing **in this group** (also used for other groups' ids) | Treat as gone. |
 | 403 | `school_read_only` | Agreement ended: no writes | Show the read-only banner ([03-context-token.md](03-context-token.md)). |
 | 403 | `school_agreement_required` | Pupil features before the agreement | "Your school needs to sign its data agreement in UMS first." |
-| 403 | `teacher_flow_off` | Joining a class by code, or making PIN-card pupils, while Teacher is switched off on this installation | "New pupils can't join classes at the moment." |
+| 403 | `teacher_flow_off` | Joining a class by code, or making PIN-card pupils, while Teacher is switched off, for all apps or for yours | "New pupils can't join classes at the moment." |
 | 403 | `school_flow_off` | Inviting staff, or accepting an invitation, while School is switched off on this installation | "New staff can't be added at the moment." |
 | 403 | `school_not_verified` | Making a class in a school that isn't verified | "Your school isn't verified yet." |
 | 403 | `adult_account_required` | A pupil's account tried to pay, start a trial or link as a parent | Hide the action for pupils. "Ask a parent or your school." |
