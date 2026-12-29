@@ -1,0 +1,1 @@
+A school's or teacher's export can now include the work kept in the apps. A site admin switches it on for each app by typing its export address at Site admin > Apps.

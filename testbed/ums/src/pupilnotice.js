@@ -10,15 +10,17 @@
 // A pupil sees the notice at their first sign-in, and again when the notice
 // changes or when a parent or carer starts (or stops) being able to see their
 // progress. Apps get it as pupil_notice in POST /v1/context and GET /v1/me and
-// post /v1/me/pupil-notice/seen; or they send the pupil to
-// /account/pupil-notice?app=<code>&return_to=<url>, which does both.
+// post /v1/me/pupil-notice/seen; or they send the pupil to its show_url with
+// ?return_to=<url>, which does both.
 //
 // The text has two small additions to the legal Markdown:
 //   {{region}}, {{regulator}}       filled in from this installation (src/installation.js)
 //   ## Heading {icon=name}          the picture beside a section
 //   <!-- if schoolPickList --> ... <!-- end -->   a part shown only when that switch is on (one may be inside another)
 import express from "express";
+import { jwtVerify, SignJWT } from "jose";
 import { config } from "./config.js";
+import { signingKey } from "./keys.js";
 import { installation } from "./installation.js";
 import { legalText, renderMarkdown, shell, LEGAL_CSS, DINO_CSS_V, pageHeaders } from "./legal.js";
 import { audit } from "./people.js";
@@ -176,6 +178,36 @@ export async function pupilNoticeStatus(db, accountId) {
     parent_can_see: parentCanSee, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"],
     needs_showing: !seen, seen_at: seen?.seen_at ?? null,
   };
+}
+
+// --- shown straight after signing in to an app -------------------------------------
+//
+// UMS's own pages always ask for the password again, and a pupil with a card
+// or a class code has none to type there. So an app gets show_url with
+// pupil_notice: a page for this pupil and this app only, for 10 minutes, that
+// needs no sign-in. It shows the notice and whether a parent can see their
+// progress (no name), and can do nothing but record that they read it.
+const SHOW_TYP = "pupil-notice+jwt";
+export const SHOW_MINUTES = 10;
+
+/** pupil_notice for an app's answer: with show_url while the pupil still has to see it. */
+export async function noticeForApp(db, accountId, appCode) {
+  const st = await pupilNoticeStatus(db, accountId);
+  if (!st.applies || !st.needs_showing) return st;
+  const key = await signingKey();
+  const token = await new SignJWT({ app: appCode }).setProtectedHeader({ alg: "RS256", typ: SHOW_TYP, kid: key.kid })
+    .setIssuer(config.publicUrl).setAudience(`${config.publicUrl}/pupil-notice`).setSubject(accountId)
+    .setIssuedAt().setExpirationTime(`${SHOW_MINUTES}m`).sign(key.privateKey);
+  return { ...st, show_url: `${config.publicUrl}/pupil-notice/${token}` };
+}
+
+/** { accountId, app } from a show_url's token, or null when it is wrong or too old. */
+export async function readShowToken(token) {
+  try {
+    const key = await signingKey();
+    const { payload } = await jwtVerify(String(token), key.publicKey, { issuer: config.publicUrl, audience: `${config.publicUrl}/pupil-notice`, typ: SHOW_TYP, algorithms: ["RS256"] });
+    return { accountId: payload.sub, app: payload.app };
+  } catch { return null; }
 }
 
 /** Records that the pupil saw the notice they were shown. Returns the status after. */

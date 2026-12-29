@@ -282,6 +282,9 @@ cut by size.
 The same goes for Keycloak's own admin realm (`master`): every sign-in to the admin console, refused
 sign-in there and change to its admins is a high alert, yours too.
 
+Five wrong passwords lock a console login (`ConsoleLock.java`, set at each start): 1 minute at first, longer
+each time, up to 15 minutes, never for good. Wait, then sign in with the right password.
+
 A change made straight in Keycloak (the console, `kcadm`, our set-up scripts) is a high alert too, so expect
 one after running a script in `scripts/` or `uk/` that changes Keycloak.
 
