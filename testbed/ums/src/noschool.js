@@ -28,7 +28,7 @@ import * as keycloak from "./keycloak.js";
 import { removePerson } from "./removal.js";
 import { send } from "./mailer.js";
 import { audit, ensureClassMember, ensureMembership, ensurePerson, newPin } from "./people.js";
-import { NO_SCHOOL_LIMITS, installation, requireFlow } from "./installation.js";
+import { NO_SCHOOL_LIMITS, appFlows, installation, requireFlow } from "./installation.js";
 import { parseFrontMatter, renderMarkdown } from "./legal.js";
 import { isPupilAccount } from "./parents.js";
 import { madeUpNames, nameKey } from "./madeupnames.js";
@@ -72,9 +72,9 @@ export const deleteOn = (lastUsedAt) => new Date(new Date(lastUsedAt).getTime() 
 /** SQL to add to a "which groups can this person sign in to" filter (alias g), as homeGroups(). */
 export const noSchoolGroups = () => ` or g.kind = '${NO_SCHOOL}'`;
 
-/** Does this app take these classes? Only one the site admin ticked, and approved. */
+/** Does this app take these classes? Only while the flow is on for all apps and in this one. */
 export async function noSchoolAppAllowed(db, appCode) {
-  return (await db.query(`select 1 from app where code = $1 and no_school_classes and approved and status = 'active'`, [appCode])).rowCount > 0;
+  return Boolean((await appFlows(db, appCode))?.teacher_no_school);
 }
 
 /** Apps can't change these classes or their sign-ins: the teacher does that on UMS's page. */

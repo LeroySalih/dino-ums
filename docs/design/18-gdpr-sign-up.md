@@ -17,10 +17,10 @@ day 6 (parent codes and records, PR 76) and day 7 (self sign-up, PR 74).
 |---|---|---|---|
 | Guest | none: apps keep work in the browser | nothing (rule 27) | none |
 | School pupil | class link `/join/<code>` or code at `/signup/join` | id, username (or school ID), password, the class; names only if the school asks, email only if the school records them and the pupil gives one | school settings "Ask for names", "Record pupils' email addresses" (both off for new schools) |
-| Pupil 13+ alone | `/signup/pupil` | id, username, password, their own email address, the age check passed (method, age, time; never the answer), optional pick-list choice | Pupil, on the Installation page (off to start) |
+| Pupil 13+ alone | `/signup/pupil` | id, username, password, their own email address, the age check passed (method, age, time; never the answer), optional pick-list choice | Pupil, on the Sign In Flows page (off to start) |
 | Parent | `/signup/parent` (Keycloak registration, email always verified) | email, name, verified time, Terms acceptance | none |
 | Parent of a school pupil | `/account/link-child` with the school's single-use code, one per child | guardian link, parent acceptance record | school "Parent access" (on) |
-| Child under 13 at home | `/signup/parent`, or `/account/children/new` from a verified parent account | child: id, username, password; one home group, guardian link and acceptance record per child | Pupil + Parent, on the Installation page (off to start) |
+| Child under 13 at home | `/signup/parent`, or `/account/children/new` from a verified parent account | child: id, username, password; one home group, guardian link and acceptance record per child | Pupil + Parent, on the Sign In Flows page (off to start) |
 | Teacher, school already in UMS | school admin's invitation email | email, name, staff membership, Terms acceptance | school must be verified |
 | Teacher, new school | `/signup/school` | the school (unverified), the teacher as school admin, the data agreement record | none |
 

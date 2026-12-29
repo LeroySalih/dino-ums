@@ -44,7 +44,7 @@ before(async () => {
   ca._setKeycloak(kc); ha._setKeycloak(kc);
   _setSender(async (m) => { mails.push(m); return true; });
   appCode = `close-app-${Date.now()}`;
-  await pool.query(`insert into app (code, name, keycloak_client_id, approved, self_signup, purpose, data_used, return_urls) values ($1,'Sums App',$1,true,true,'p','d','{https://sums.example.test/}')`, [appCode]);
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved, self_signup, parent_home_accounts, purpose, data_used, return_urls) values ($1,'Sums App',$1,true,true,true,'p','d','{https://sums.example.test/}')`, [appCode]);
   const app = express();
   app.use(web);
   app.use((err, _req, res, _next) => res.status(err.status ?? 500).json({ error: err.message }));

@@ -107,8 +107,7 @@ Read `GET /v1/me/school-settings` ([04-api.md](04-api.md)).
 
 Pupils may use apps **signed out**, but school computers are shared.
 
-- DO let guests in only while `flows.guest` in `GET /v1/installation` is true. The site admin
-  switches it, and UMS can't stop your app by itself. Ask again at least every few minutes.
+- DO let guests in only while Guest is on for your app (section 7a). UMS can't stop guests by itself.
 - DO let a guest open a file to start, and download a file to save. Say: "Nothing is saved on
   this computer. Download your work before you close the page." Warn before leaving with
   unsaved work.
@@ -116,6 +115,39 @@ Pupils may use apps **signed out**, but school computers are shared.
   Non-personal settings (e.g. a theme or a bed size) may stay.
 - At sign-out, remove everything of that person from the browser, offering a download first
   for anything that never reached your server.
+
+## 7a. Sign-in flows: set only in UMS
+
+The site admin chooses which sign-in flows each app has at Site admin > **Sign In Flows** in UMS, and nowhere
+else (Leroy, 29 December 2026). Read your app's answer from
+`GET /v1/installation?app=<app code>` (no token):
+
+```json
+{ "app": "maths-ranger",
+  "flows": { "guest": false, "pupil": false, "pupil_parent": false, "teacher": false, "school": true, "teacher_no_school": false } }
+```
+
+| Flow | Who |
+|---|---|
+| `guest` | No account |
+| `pupil` | A pupil who made their own account |
+| `pupil_parent` | A child under 13 whose parent made the account, and that parent |
+| `school` | Staff, pupils and parents of a school |
+| `teacher_no_school` | A teacher without a school, and the pupils in their classes |
+| `teacher` | Only *joining* a school's class by link, code or pupil card. Those pupils then sign in with `school`. Ignore it if your app has no joining of its own |
+
+- DO use these as the final answer: they already combine the switch for all apps with the one for yours.
+- DON'T have switches for sign-in flows in your app, or admin pages that set them. You may show the answer,
+  with a link to `/admin/sign-in-flows` in UMS.
+- DO keep a flow shut that your app hasn't built, whatever UMS says.
+- DO check on your server, not only on the page, and ask UMS again once a minute.
+- DO treat no answer as **every flow off**: UMS can't be reached or is slow, any error, `404 unknown_app`, or a reply
+  without `app` (an older UMS). Don't use the last answer you had (Leroy, 29 December 2026).
+- DO stop guest work, and end the sessions of a flow, with a short message, when it goes off. UMS refuses those
+  people at the next `POST /v1/context`; a context token you already have works until it expires.
+- DO still let a site admin (`is_platform_admin` in `GET /v1/me`) sign in to your admin pages when every flow is off.
+- **Order of release:** UMS first, then the site admin ticks your app's flows, then your app's release that reads them.
+  Every flow starts off, so the other way round locks everyone out.
 
 ## 8. Exports and deletion
 

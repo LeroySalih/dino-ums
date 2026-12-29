@@ -15,10 +15,10 @@ are not trusted with more than that.
 
 ## Switches
 
-- **Teacher without a school** at Site admin > Installation, off everywhere to start
-  ([13-installations.md](13-installations.md)). Off stops new teachers, classes and pupils;
-  classes that exist still work, and their PINs can still be changed.
-- **Takes classes without a school** on each app (Site admin > Apps, `app.no_school_classes`), also
+- **Teacher without a school** at Site admin > Sign In Flows, for all apps, off everywhere to start
+  ([13-installations.md](13-installations.md)). Off stops new teachers, classes and pupils,
+  and no app takes the classes there are (Leroy, Dec 29 2026). Their PINs can still be changed.
+- The same flow ticked for each app on that page (`app.no_school_classes`), also
   off to start. Any other app doesn't see these groups and answers `403 app_not_for_no_school`.
 
 ## The teacher

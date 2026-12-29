@@ -169,3 +169,20 @@ a.adm-card:hover { border-color: var(--green); }
 .adm-body .lg-doc .ac-matrix tbody th { background: var(--card); }
 .adm-body .ac-matrix select:has(option[value="read"]:checked) { background-color: #eef4fb; }
 .adm-body .ac-matrix select:has(option[value="write"]:checked) { background-color: #e6f4ea; font-weight: 600; }
+
+/* Sign In Flows (src/siteadmin.js): flows down the side, apps across the top. An app's tick is faded while All apps is off. */
+.adm-body .sf-matrix thead th { white-space: normal; text-align: center; vertical-align: bottom; min-width: 84px; }
+.adm-body .sf-matrix th:first-child { position: sticky; left: 0; z-index: 1; text-align: start; min-width: 200px; }
+.adm-body .lg-doc .sf-matrix thead th:first-child { z-index: 2; }
+.adm-body .lg-doc .sf-matrix tbody th { background: var(--card); }
+.adm-body .sf-matrix td { text-align: center; }
+.adm-body .lg-doc .sf-matrix .sf-all { background: var(--green-soft); border-inline-end: 1px solid var(--border); }
+.adm-body .sf-hint { display: block; font-weight: 400; font-size: 13px; color: var(--muted); }
+.adm-body .lg-doc .sf-swipe { display: none; font-size: 13px; color: var(--muted); }
+.adm-body .sf-cell { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; cursor: pointer; }
+.adm-body .sf-matrix tr:has(.sf-all input:not(:checked)) td:not(.sf-all) { opacity: 0.45; }
+@media (max-width: 640px) {
+  .adm-body .sf-matrix th:first-child { min-width: 132px; max-width: 150px; }
+  .adm-body .sf-hint { display: none; }
+  .adm-body .lg-doc .sf-swipe { display: block; }
+}

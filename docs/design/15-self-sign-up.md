@@ -38,15 +38,13 @@ decides another (the GDPR doc says "method still to be decided").
 
 ### Apps
 
-Apps take self-signed-up pupils only when the site admin ticks **"Takes pupils
-who signed up on their own"** on `/admin/apps` (column `app.self_signup`; the
-connector and `PUT /v1/admin/apps/:code` take `self_signup` too). Each app decides whether
+Apps take self-signed-up pupils only while Pupil is on for all apps and ticked for the app at
+`/admin/sign-in-flows` (column `app.self_signup`; [13-installations.md](13-installations.md)). Each app decides whether
 that is free or paid; anything paid is bought by an adult (rule 7, day 6).
 
 `POST /v1/context` for a home account: one cap `{ "r": "home_pupil" }`,
 `data: "home"`, no school agreement needed. Refused with
-`403 app_not_for_self_signup` for an app that isn't ticked. Switching Pupil off
-later stops new accounts, not these.
+`403 app_not_for_self_signup` while either is off, also for accounts already made.
 `GET /v1/me/groups` lists the home group (`kind: "home"`, no schools),
 `GET /v1/me/apps` the ticked apps they use. Apps keep their settings private by
 default (rule 4).

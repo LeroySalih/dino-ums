@@ -54,7 +54,7 @@ before(async () => {
   wz._setKeycloak(kc); ha._setKeycloak(kc); ss._setKeycloak(kc); _setEndKeycloakSession(kc.deleteSession);
   _setSender(async (m) => { if (mailFails) throw new Error("smtp is down"); mails.push(m); return true; });
   appCode = `wiz-app-${Date.now()}`;
-  await pool.query(`insert into app (code, name, keycloak_client_id, approved, self_signup, purpose, data_used, return_urls) values ($1,'Sums App',$1,true,true,'p','d','{https://sums.example.test/}')`, [appCode]);
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved, self_signup, parent_home_accounts, guest, purpose, data_used, return_urls) values ($1,'Sums App',$1,true,true,true,true,'p','d','{https://sums.example.test/}')`, [appCode]);
   await pool.query(`insert into app (code, name, keycloak_client_id, approved, purpose, data_used, return_urls) values ($1,'School App',$1,true,'p','d','{https://school.example.test/}')`, [`${appCode}-school`]);
   const app = express();
   app.use("/signup", wz.wizard);
@@ -110,7 +110,7 @@ async function parentTo(b, step, { email = mailOf("parent"), login = uname("kid"
   if (step === "check") return { email, login };
   r = await b.post(linkIn(mails.at(-1)));
   assert.equal(r.to, "/signup/parent/password");
-  for (const [s, form] of [["password", { password: "garden-lamp-77" }], ["child", { login, year3: "yes" }], ["child-password", { password: PW }],
+  for (const [s, form] of [["password", { password: "garden-lamp-77" }], ["child", { login, age7: "yes" }], ["child-password", { password: PW }],
     ["agree", { relationship: "guardian", responsibility: ha.PERMISSION.version, agree: agree() }]]) {
     if (s === step) break;
     r = await b.post(`/signup/parent/${s}`, form);
@@ -377,7 +377,7 @@ test("Pupil + Parent from start to finish: the parent's email is checked first, 
   const child = await b.get("/signup/parent/child");
   assert.match(child.html, /Not their real name/);
   assert.doesNotMatch(child.html, /first name/i, "no name is asked for the child");
-  assert.equal((await b.post("/signup/parent/child", { login, year3: "yes" })).to, "/signup/parent/child-password");
+  assert.equal((await b.post("/signup/parent/child", { login, age7: "yes" })).to, "/signup/parent/child-password");
   assert.match((await b.post("/signup/parent/child-password", { password: login })).html, /can't be the username/);
   assert.equal((await b.post("/signup/parent/child-password", { password: PW })).to, "/signup/parent/agree");
 
@@ -423,7 +423,7 @@ test("Pupil + Parent from start to finish: the parent's email is checked first, 
   // Another child on the same parent account, with their own password and their own agreement.
   assert.equal((await b.post("/signup/parent/another")).to, "/signup/parent/child");
   assert.match((await b.get("/signup/parent/child")).html, /id="login"[^>]*value=""/);
-  await b.post("/signup/parent/child", { login: uname("kid"), year3: "yes" });
+  await b.post("/signup/parent/child", { login: uname("kid"), age7: "yes" });
   await b.post("/signup/parent/child-password", { password: PW });
   assert.equal((await b.post("/signup/parent/agree", { relationship: "father", responsibility: ha.PERMISSION.version, agree: agree() })).to, "/signup/parent/done");
   assert.equal((await ha.homeChildren(pool, parent.id)).length, 2);
@@ -475,7 +475,7 @@ test("a parent who has an account signs in and goes straight to the child, in 5 
   assert.equal((await c.get(`/test-callback?sub=${parent.keycloak_sub}&email=${email}`)).to, "/signup/parent/child");
   assert.match((await c.get("/signup/parent/child")).html, /Step 3 of 5/);
   const login = uname("kid");
-  await c.post("/signup/parent/child", { login, year3: "yes" });
+  await c.post("/signup/parent/child", { login, age7: "yes" });
   await c.post("/signup/parent/child-password", { password: PW });
   await c.post("/signup/parent/agree", { relationship: "mother", responsibility: ha.PERMISSION.version, agree: agree() });
   kc.endedSessions = [];
@@ -520,32 +520,32 @@ test("a parent's address that has an account already is refused, with the way to
   assert.match(r.html, /\/signup\/parent\/signin/);
 });
 
-// --- home accounts start at Year 3 (Leroy, Dec 28 2026) --------------------------------------------
+// --- home accounts start at 7 years old (Leroy, Dec 29 2026) --------------------------------------------
 
-test("a parent confirms each child is in Year 3 or above; the box starts empty and nothing about it is kept", async () => {
+test("a parent confirms each child is 7 years old or over; the box starts empty and nothing about it is kept", async () => {
   const b = browser();
   const { email } = await parentTo(b, "child");
   const page = await b.get("/signup/parent/child");
-  assert.match(page.html, /Home accounts are for children in Year 3 or above\./);
-  assert.match(page.html, /<input class="kp-checkbox" type="checkbox" name="year3" value="yes"><span>My child is in Year 3 or above\.<\/span>/);
+  assert.match(page.html, /Home accounts are for children 7 years old or over\./);
+  assert.match(page.html, /<input class="kp-checkbox" type="checkbox" name="age7" value="yes"><span>My child is 7 years old or over\.<\/span>/);
   const login = uname("kid");
   const no = await b.post("/signup/parent/child", { login });
   assert.equal(no.status, 400);
-  assert.match(no.html, /role="alert">Tick the box if your child is in Year 3 or above\. Younger children can't have a home account\./);
+  assert.match(no.html, /role="alert">Tick the box if your child is 7 years old or over\. Younger children can't have a home account\./);
   assert.match(no.html, new RegExp(`value="${login}"`), "the username typed stays");
   assert.doesNotMatch(no.html, /aria-invalid/, "the username isn't what is wrong");
   assert.equal((await b.get("/signup/parent/child-password")).to, "/signup/parent/child", "no way past it");
-  assert.match((await b.post("/signup/parent/child", { login: "no", year3: "yes" })).html, /name="year3" value="yes" checked/, "a tick stays when the username is wrong");
-  assert.equal((await b.post("/signup/parent/child", { login, year3: "yes" })).to, "/signup/parent/child-password");
-  assert.equal("year3" in wz.unseal(b.jar.get("ums_wizard"), (await rowOf(b)).sealed), false, "not kept, even while signing up");
+  assert.match((await b.post("/signup/parent/child", { login: "no", age7: "yes" })).html, /name="age7" value="yes" checked/, "a tick stays when the username is wrong");
+  assert.equal((await b.post("/signup/parent/child", { login, age7: "yes" })).to, "/signup/parent/child-password");
+  assert.equal("age7" in wz.unseal(b.jar.get("ums_wizard"), (await rowOf(b)).sealed), false, "not kept, even while signing up");
   await b.post("/signup/parent/child-password", { password: PW });
   await b.post("/signup/parent/agree", { relationship: "mother", responsibility: ha.PERMISSION.version, agree: agree() });
   await b.post("/signup/parent/another");
-  assert.doesNotMatch((await b.get("/signup/parent/child")).html, /name="year3"[^>]*checked/, "asked again for the next child");
+  assert.doesNotMatch((await b.get("/signup/parent/child")).html, /name="age7"[^>]*checked/, "asked again for the next child");
   const parent = await one(`select id from account where email = $1`, [email]);
   const kept = await pool.query(`select after from audit_log where actor_account_id = $1`, [parent.id]);
   assert.ok(kept.rowCount);
-  assert.doesNotMatch(JSON.stringify(kept.rows), /year/i);
+  assert.doesNotMatch(JSON.stringify(kept.rows), /year|age7/i);
 });
 
 // --- no name typed at Keycloak (Leroy, Dec 28 2026) ------------------------------------------------

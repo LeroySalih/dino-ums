@@ -40,7 +40,7 @@ import { newJoinCode, settleJoin } from "./classes.js";
 import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { addSchoolRole, isRoleKey, renameSchoolRole, requireSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles, SCHOOL_ROLES } from "./schoolroles.js";
 import { approveAppScopes, removeFieldGroup, schoolAccess, setAccessMode, setAccessRules, setAppScopes, setFieldGroup } from "./access.js";
-import { installation, requireFlow, savedSettings, saveSettings } from "./installation.js";
+import { SIGN_IN_FLOWS, installation, requireFlow, saveAppFlows, savedSettings, saveSettings } from "./installation.js";
 import { checkLogin } from "./canary.js";
 import { adminLoginProblem, usedTwoStep } from "./adminlogin.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
@@ -1444,7 +1444,7 @@ admin.post("/groups/:id/agreements/end", route("admin.agreement.end", async (db,
 
 admin.get("/apps", route("admin.read.apps", async (db) => {
   const rows = (await db.query(
-    `select a.code, a.name, a.status, a.data_mode, a.approved, a.self_signup, a.no_school_classes, a.purpose, a.data_used, a.access_policy, a.keycloak_client_id, a.return_urls, a.export_url, a.pupil_signup,
+    `select a.code, a.name, a.status, a.data_mode, a.approved, a.guest, a.self_signup, a.parent_home_accounts, a.teacher_flow, a.school_flow, a.no_school_classes, a.purpose, a.data_used, a.access_policy, a.keycloak_client_id, a.return_urls, a.export_url, a.pupil_signup,
             (select count(*) from school_app sa where sa.app_code = a.code and sa.enabled)::int as schools_on
        from app a where a.code not in ('ums','ums-admin') order by a.name`)).rows;
   return { apps: rows };
@@ -1461,9 +1461,7 @@ admin.post("/apps", route("admin.app.create", async (db, req, a) => {
 admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
   const code = need(req.params.code, "app code");
   const b = req.body ?? {};
-  const before = await one(db, `select code, name, approved, self_signup, no_school_classes, purpose, data_used, data_mode, keycloak_client_id, return_urls, export_url, pupil_signup from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
-  const selfSignup = typeof b.self_signup === "boolean" ? b.self_signup : before.self_signup;
-  const noSchool = typeof b.no_school_classes === "boolean" ? b.no_school_classes : before.no_school_classes;
+  const before = await one(db, `select code, name, approved, purpose, data_used, data_mode, keycloak_client_id, return_urls, export_url, pupil_signup from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
   const approved = typeof b.approved === "boolean" ? b.approved : before.approved;
   if (approved && before.data_mode !== "school_agreement") throw fail(409, "no_personal_data_app", "Apps that hold no personal data are not on the school list");
   const purpose = b.purpose === undefined ? before.purpose : (String(b.purpose).trim().slice(0, 500) || null);
@@ -1484,25 +1482,33 @@ admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
   }
   const exportUrl = b.export_url === undefined ? before.export_url : cleanExportUrl(b.export_url);
   const row = (await db.query(
-    `update app set approved = $2, purpose = $3, data_used = $4, name = $5, keycloak_client_id = $6, return_urls = $7, self_signup = $8, pupil_signup = $9, no_school_classes = $10, export_url = $11 where code = $1
-     returning code, name, keycloak_client_id, return_urls, export_url, approved, self_signup, no_school_classes, purpose, data_used, pupil_signup`,
-    [code, approved, purpose, dataUsed, name, clientId, returnUrls, selfSignup, pupilSignupValue(b.pupil_signup, before.pupil_signup), noSchool, exportUrl])).rows[0];
-  Object.assign(a, { targetType: "app", before: { approved: before.approved, self_signup: before.self_signup, no_school_classes: before.no_school_classes, client: before.keycloak_client_id, pupil_signup: before.pupil_signup, export_url: before.export_url },
-    after: { app: code, approved, self_signup: selfSignup, no_school_classes: noSchool, client: clientId, pupil_signup: row.pupil_signup, export_url: exportUrl } });
+    `update app set approved = $2, purpose = $3, data_used = $4, name = $5, keycloak_client_id = $6, return_urls = $7, pupil_signup = $8, export_url = $9 where code = $1
+     returning code, name, keycloak_client_id, return_urls, export_url, approved, purpose, data_used, pupil_signup`,
+    [code, approved, purpose, dataUsed, name, clientId, returnUrls, pupilSignupValue(b.pupil_signup, before.pupil_signup), exportUrl])).rows[0];
+  Object.assign(a, { targetType: "app", before: { approved: before.approved, client: before.keycloak_client_id, pupil_signup: before.pupil_signup, export_url: before.export_url },
+    after: { app: code, approved, client: clientId, pupil_signup: row.pupil_signup, export_url: exportUrl } });
   return { app: row };
 }));
 
-// The Installation page's settings. Web only: Claude can't open sign-up to children.
-webOnly("admin.read.installation", async (db, _req, a) => {
+// The Sign In Flows page: which flows are allowed for all apps, and which each
+// app uses. Web only: Claude can't open sign-up to children.
+webOnly("admin.read.sign_in_flows", async (db, _req, a) => {
   a.targetType = "installation";
-  return { saved_at: (await savedSettings(db))?.updated_at ?? null };
+  return { saved_at: (await savedSettings(db))?.updated_at ?? null,
+    apps: (await db.query(`select * from app where code not in ('ums','ums-admin') and status = 'active' order by lower(name), code`)).rows };
 });
 
 webOnly("admin.installation.update", async (db, req, a) => {
   const pick = ({ guest, selfSignup, minSignupAge, parentHomeAccounts, schoolPickList, teacher, school, teacherNoSchool }) => ({ guest, selfSignup, minSignupAge, parentHomeAccounts, schoolPickList, teacher, school, teacherNoSchool });
-  const want = pick(req.body);
-  Object.assign(a, { targetType: "installation", before: pick(installation()), after: want });
+  const want = pick(req.body), apps = req.body.apps ?? {};
+  // The audit row has only the apps that change.
+  const now = Object.fromEntries((await db.query(`select * from app where code = any($1) for update`, [Object.keys(apps)])).rows
+    .map((row) => [row.code, Object.fromEntries(SIGN_IN_FLOWS.map((f) => [f.api, row[f.column]]))]));
+  const changed = Object.keys(apps).filter((code) => !now[code] || Object.entries(apps[code]).some(([k, v]) => now[code][k] !== v));
+  const only = (from) => Object.fromEntries(changed.map((code) => [code, from[code]]));
+  Object.assign(a, { targetType: "installation", before: { ...pick(installation()), apps: only(now) }, after: { ...want, apps: only(apps) } });
   await saveSettings(db, want, req.adminAccountId);
+  await saveAppFlows(db, only(apps));
   return { saved: true };
 });
 

@@ -8,40 +8,50 @@ switch is never per school.
 
 Switches are kept in one of two places (Leroy, Dec 27 2026).
 
-**On the page, `/admin/installation`**, changed by a site admin with no redeploy:
-the five ways in, by their standard names, and Teacher without a school, plus Pupil's youngest age and the
-**school pick-list**.
+**On the page, Site admin > Sign In Flows (`/admin/sign-in-flows`)**, changed by a site admin with no redeploy
+(Leroy, Dec 29 2026; they were on the Installation page before). It is a matrix: a row for each flow, a column
+for **All apps**, and a column for each app. Pupil's youngest age and the **school pick-list** are below it.
+
+- **All apps on allows a flow.** It switches it on in no app: each app has its own tick.
+- **All apps off is off in every app**, whatever its tick says. The ticks are kept for later.
+- So a flow works in an app only where both are on (`flowWorks()` in `src/installation.js`). Every flow
+  but Guest also needs the app to be approved, and School also needs the school to switch the app on.
+- **Off stops everyone who uses that flow**, also people who already have an account (Leroy, Dec 29 2026;
+  until then off stopped new people only). `POST /v1/context` refuses them: `school_flow_off`,
+  `app_not_for_self_signup` or `app_not_for_no_school`. A context token already given out works until it
+  expires (15 minutes at most). UMS's own pages stay open to them: their account, export and closing it.
+- UMS is the only place these are set. Apps have no switches of their own for them; each reads its answer from
+  `GET /v1/installation?app=<app code>`, and treats no answer as every flow off (both Leroy, Dec 29 2026).
+- An app that keeps no personal data signs nobody in, so it has only Guest.
+- The app's ticks are columns of `app` (migration 059): `guest`, `self_signup` (Pupil), `parent_home_accounts`,
+  `teacher_flow`, `school_flow`, `no_school_classes`. They start off. Migration 059 kept School and Teacher on only for
+  an app a school already used, on a server where that flow was on, and gave Pupil + Parent the old
+  "takes accounts made at home" tick.
+- **When a server that schools already use gets this version** with School off, nobody from a school can sign in to
+  an app until a site admin switches School on for all apps and ticks each app.
 
 | Way in | On | Off |
 |---|---|---|
-| **Guest** | people use an app with no UMS account | the same, refused. UMS can't stop an app by itself: each app reads the switch from `GET /v1/installation` (`flows.guest`) and must follow it. UMS's own pages stop mentioning guests |
+| **Guest** | people use an app with no UMS account | the same, refused. UMS can't stop an app by itself: each app reads its answer from `GET /v1/installation?app=<app code>` (`flows.guest`) and must follow it. UMS's own pages stop mentioning guests |
 | **Pupil** | a pupil of at least the youngest age makes an account alone | `/signup/pupil` answers 404 |
 | **Pupil + Parent** | a verified parent sets up an account for a child under 13 | `/signup/parent` no longer sets up children |
-| **Teacher** | pupils join by a class link, class code or pupil card | `/join`, `POST /v1/classes/join` and `POST /v1/classes/{id}/pupils` are refused (`403 teacher_flow_off`) in every school |
-| **School** | a new school signs up, schools invite staff, the site admin makes users | `/signup/school`, sending and accepting invitations (also ones already sent) and "Make a user" are refused (`403 school_flow_off`) |
-| **Teacher without a school** | a teacher makes a class of made-up names of their own ([22-teacher-without-a-school.md](22-teacher-without-a-school.md)) | `/signup/class`, new classes and new pupils in them are refused (`403 teacher_no_school_flow_off`) |
+| **Teacher (joining a school's class)** | pupils join by a class link, class code or pupil card | `/join`, `POST /v1/classes/join` and `POST /v1/classes/{id}/pupils` are refused (`403 teacher_flow_off`) in every school. After joining, a pupil signs in with School |
+| **School** | a new school signs up, schools invite staff, the site admin makes users | `/signup/school`, sending and accepting invitations (also ones already sent) and "Make a user" are refused, and no app signs in a school's people (`403 school_flow_off`) |
+| **Teacher without a school** | a teacher makes a class of made-up names of their own ([22-teacher-without-a-school.md](22-teacher-without-a-school.md)) | `/signup/class`, new classes and new pupils in them are refused (`403 teacher_no_school_flow_off`), and no app takes the classes there are. One nobody uses for 90 days is still deleted |
 
 - **All of them are off in code in every country** (`PAGE_DEFAULTS` in
   `testbed/ums/src/installation.js`) until someone saves the page. `.env` has no
   say: `UMS_SELF_SIGNUP`, `UMS_SELF_SIGNUP_MIN_AGE`, `UMS_PARENT_HOME_ACCOUNTS`
   and `UMS_SCHOOL_PICK_LIST` are no longer read.
-- **Off stops new people only.** Whoever already has an account still signs in,
-  whichever way they came, and parents still look after their children's accounts
-  and plans. A teacher can still answer a pupil who had already asked to join.
-  (Our reading, for Leroy to confirm; until Dec 27 2026 Pupil and Pupil + Parent
-  also stopped sign-ins.)
-- **When a server that schools already use gets this version**, Teacher and School
-  are off too, so class links and staff invitations stop until a site admin
-  switches them on. Nobody who has an account is locked out.
 - A new parent account (`/signup/parent`) needs School, Teacher or Pupil + Parent on.
-- The saved values are the one row of `installation_settings` (migrations 042, 043
-  and 044), so they are in the database backup.
+- The values for all apps are the one row of `installation_settings` (migrations 042, 043
+  and 044), so they and the apps' ticks are in the database backup.
 - `scripts/preview.sh` switches them all on for the preview, unless the page was
   already saved there. `npm test` starts with Guest, Teacher and School on
   (`test/setup.mjs`); `test/all-flows-off.test.js` checks them off.
-- Switching a way in on or off asks first and says what changes. Every save is in
+- Saving asks first and says what changes, app by app, with a reminder of rule 27 where Guest goes on. Every save is in
   the audit log as `admin.installation.update`, with a warning sign. The Claude
-  connector can't do it.
+  connector can't do it, for all apps or for one.
 
 **In the installation's `deploy/.env`**, read when UMS starts: the admin connector
 and the region checks, because they protect the data itself. The page only shows
@@ -97,5 +107,5 @@ New accounts for a school's staff and pupils get the school's country, not a fix
 - **Pupil + Parent on:** a verified parent can set up a home account for a child under 13 from their own account, and buy a plan for it ([18-gdpr-sign-up.md](18-gdpr-sign-up.md)). Off: no such page.
 
 Apps can read the switches (not the hosting details) from
-`GET /v1/installation`, with no sign-in. Site admins see them all at
+`GET /v1/installation`, with no sign-in. Site admins see them at `/admin/sign-in-flows` and
 `/admin/installation`.

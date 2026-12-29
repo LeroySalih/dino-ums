@@ -1,0 +1,1 @@
+Site admin > Sign In Flows: choose which sign-in flows each app has, or switch one off for all apps. Off now also stops people who already have an account. After this update, tick the flows you use.

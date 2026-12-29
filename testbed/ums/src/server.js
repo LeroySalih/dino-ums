@@ -45,10 +45,10 @@ import * as keycloakAdmin from "./keycloak.js";
 import { myAccess, onePupil, requireAddPupils, requireReset, rosterThroughRules, setPupilField } from "./access.js";
 import { yearCapacity, yearClasses } from "./yearleaders.js";
 import { parseKeys } from "./fieldcrypt.js";
-import { describe, installation, loadInstallation, publicView, regionProblems } from "./installation.js";
+import { appFlows, appView, describe, installation, loadInstallation, publicView, regionProblems } from "./installation.js";
 import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
 import { runBootstrap } from "./platformadmin.js";
-import { homeGroups } from "./selfsignup.js";
+import { aloneGroup, homeGroups } from "./selfsignup.js";
 import { NO_SCHOOL, deleteOn, manageUrl, noSchoolAppAllowed, noSchoolGroups, refuseNoSchoolWrites, startClassSweep, touchClasses, usedByPupil } from "./noschool.js";
 import { sweepWizards, wizard } from "./wizard.js";
 
@@ -185,8 +185,13 @@ app.get("/health", async (_req, res) => {
 
 // This installation's switches (src/installation.js), so an app can tell
 // whether pupils may sign up on their own here, and from what age.
-app.get("/v1/installation", (_req, res) => {
-  res.set("Cache-Control", "no-store").json(publicView(installation()));
+// ?app=<app code>: the final answer for that app (all apps and the app itself).
+app.get("/v1/installation", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (req.query.app === undefined) return res.json(publicView(installation()));
+  const code = String(req.query.app), flows = await appFlows(pool, code);
+  if (!flows) throw fail(404, "unknown_app", "There is no app with that code");
+  res.json(appView(installation(), code, flows));
 });
 
 app.get("/.well-known/jwks.json", async (_req, res) => {
@@ -258,14 +263,15 @@ app.get("/v1/me/apps", keycloakAuth, async (req, res) => {
         -- Only apps switched on at one of the account's schools (Leroy, Dec 5 2026).
         and (exists (select 1 from person p join school s on s.group_id = p.group_id and s.status = 'active'
                       join school_app sa on sa.school_id = s.id and sa.app_code = a.code and sa.enabled
-                     where p.account_id = x.account_id and p.status = 'active' and a.approved)
+                     where p.account_id = x.account_id and p.status = 'active' and a.approved and a.school_flow and $2)
              -- Or, for a pupil who signed up alone, apps that take them (GDPR day 7).
-             or (a.self_signup and a.approved and exists (select 1 from person p join "group" g on g.id = p.group_id
-                      where p.account_id = x.account_id and p.status = 'active' and g.kind = 'home'))
+             or (a.approved and exists (select 1 from person p join "group" g on g.id = p.group_id
+                      where p.account_id = x.account_id and p.status = 'active' and g.kind = 'home'
+                        and case when ${aloneGroup()} then a.self_signup and $3 else a.parent_home_accounts and $4 end))
              -- Or, for classes without a school, apps that take them (src/noschool.js).
-             or (a.no_school_classes and a.approved and exists (select 1 from person p join "group" g on g.id = p.group_id
+             or (a.no_school_classes and $5 and a.approved and exists (select 1 from person p join "group" g on g.id = p.group_id
                       where p.account_id = x.account_id and p.status = 'active' and g.kind = 'no_school')))
-      order by x.granted_at`, [req.account.id])).rows;
+      order by x.granted_at`, [req.account.id, ...((i) => [i.school, i.selfSignup, i.parentHomeAccounts, i.teacherNoSchool])(installation())])).rows;
   res.json({ apps: rows });
 });
 

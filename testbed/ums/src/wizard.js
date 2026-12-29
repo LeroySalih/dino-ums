@@ -27,10 +27,10 @@ import { config } from "./config.js";
 import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
-import { installation } from "./installation.js";
+import { appFlows, installation } from "./installation.js";
 import { DINO_CSS_V, SIGNUP_CSS_V, currentVersions, pageHeaders, parseAgree } from "./legal.js";
 import { completeSignup, esc, findApp, hidden, loginFree, messagePage, normaliseLogin, qs, safeReturnTo, startKeycloak, tooMany } from "./signup.js";
-import { createSelfSignedUpPupil, emailProblem, homeAccountsOn, homeAppAllowed, oldEnough, passwordProblem, usernameProblem } from "./selfsignup.js";
+import { createSelfSignedUpPupil, emailProblem, homeAccountsOn, oldEnough, passwordProblem, usernameProblem } from "./selfsignup.js";
 import { PERMISSION, WHAT_WE_KEEP, checkChildForm, createHomeChild, verifiedParent } from "./homeaccounts.js";
 import { markPupilNoticeSeen, pupilNoticeStatus } from "./pupilnotice.js";
 import { send } from "./mailer.js";
@@ -242,7 +242,7 @@ const tick = (name, value, html, checked = false, hint = "") => `<label class="k
 const doc = (href, t) => `<a href="${href}" target="_blank" rel="noopener">${esc(t)}</a>`;
 const termsTick = (checked) => tick("agree", versionsValue(), `I agree to the ${doc("/legal/terms", "Terms and Conditions")} and I have read the ${doc("/legal/privacy", "Privacy Statement")}.`, checked);
 const TERMS_MISSING = "Tick the box to agree to the Terms and Conditions and the Privacy Statement.";
-const YEAR_3_MISSING = "Tick the box if your child is in Year 3 or above. Younger children can't have a home account.";
+const AGE_7_MISSING = "Tick the box if your child is 7 years old or over. Younger children can't have a home account.";
 const TOO_MANY = "Too many new accounts from here just now. Try again in a while.";
 
 // --- which step is open ------------------------------------------------------------------
@@ -281,8 +281,10 @@ const parentsOn = (_req, _res, go) => go(installation().parentHomeAccounts ? und
 async function from(req) {
   const src = req.method === "POST" ? { ...req.query, ...req.body } : req.query;
   const came = await findApp(pool, src.app);
-  const app = came && (await homeAppAllowed(pool, came.code)) ? came : null;
-  return { came, app, returnTo: safeReturnTo(came, src.return_to) };
+  const flows = came ? await appFlows(pool, came.code) : null;
+  const flow = req.path.startsWith("/pupil") ? "pupil" : req.path.startsWith("/parent") ? "pupil_parent" : null;
+  const app = flows && (flow ? flows[flow] : flows.pupil || flows.pupil_parent) ? came : null;
+  return { came, app, flows, returnTo: safeReturnTo(came, src.return_to) };
 }
 const goTo = (w, step) => `/signup/${w.flow}/${step}`;
 
@@ -297,9 +299,9 @@ wizard.get("/", async (req, res, go) => {
   wizardPage(req, res, { step: "who", title: "Who is this account for?", app: c.app, body: `
 ${c.came && !c.app ? `<p class="kp-alert kp-alert-warning" role="status">${esc(c.came.name)} doesn't take accounts made at home yet. You can make one now for the apps that do.</p>` : ""}
 <div class="wz-opts">
-${opt(inst.selfSignup, `/signup/pupil${q}`, "Me", "I am a pupil", ICON.one)}
+${opt(inst.selfSignup && (!c.app || c.flows.pupil), `/signup/pupil${q}`, "Me", "I am a pupil", ICON.one)}
 ${opt(false, "", "Me (with a class link)", "My teacher gave me a link", ICON.linked)}
-${opt(inst.parentHomeAccounts, `/signup/parent${q}`, "My child", "I am a parent or carer", ICON.two)}
+${opt(inst.parentHomeAccounts && (!c.app || c.flows.pupil_parent), `/signup/parent${q}`, "My child", "I am a parent or carer", ICON.two)}
 ${opt(inst.teacherNoSchool, `/signup/class${q}`, "My class", "I am a teacher", ICON.class)}
 ${opt(false, "", "My school", "I am a school admin", ICON.school)}
 </div>
@@ -310,7 +312,7 @@ ${opt(false, "", "My school", "I am a school admin", ICON.school)}
 
 /** Under the age: a parent is needed. Says no number, and nothing about the answer is kept. */
 function parentNeeded(req, res, c) {
-  const guest = installation().guest ? c.returnTo ?? c.came?.return_urls?.[0] ?? null : null;
+  const guest = c.flows?.guest ? c.returnTo ?? c.came?.return_urls?.[0] ?? null : null;
   const home = installation().parentHomeAccounts;
   wizardPage(req, res, { flow: "pupil", step: "age", stepText: " ", status: 403, title: "You need a parent or carer for this", app: c.app, body: `
 ${home ? `${lead("They can make an account for you from their own account. It takes them a few minutes, and they need their email.")}
@@ -611,17 +613,17 @@ ${form(goTo(w, "password"), passwordField("Your password", "At least 8 character
   },
   child: {
     show: (req, res, w, { error, typed } = {}) => wizardPage(req, res, { flow: "parent", list: listOf(w), step: "child", title: "Now your child", app: w.app, error, status: error ? 400 : 200,
-      body: `${lead("Home accounts are for children in Year 3 or above. Choose the username your child signs in with. It is not linked to a school or a class.")}
-${form(goTo(w, "child"), field({ id: "login", label: "Username for your child", value: typed?.login ?? w.data.login, hint: "3 to 30 letters, numbers, - or _. Not their real name.", error: error === YEAR_3_MISSING ? null : error, max: 30 }),
-    tick("year3", "yes", "My child is in Year 3 or above.", typed?.year3), next())}
+      body: `${lead("Home accounts are for children 7 years old or over. Choose the username your child signs in with. It is not linked to a school or a class.")}
+${form(goTo(w, "child"), field({ id: "login", label: "Username for your child", value: typed?.login ?? w.data.login, hint: "3 to 30 letters, numbers, - or _. Not their real name.", error: error === AGE_7_MISSING ? null : error, max: 30 }),
+    tick("age7", "yes", "My child is 7 years old or over.", typed?.age7), next())}
 <p><a class="kp-textlink" href="/account/link-child">My child's school gave me a code</a></p>` }),
     async save(req, w) {
       const login = normaliseLogin(req.body?.login);
       // Asked for each child and never kept: UMS holds no ages or school years (rule 2).
-      const year3 = req.body?.year3 === "yes";
+      const age7 = req.body?.age7 === "yes";
       const error = usernameProblem(login) ?? ((await loginFree(pool, login, kcClient)) ? null : "That username is already used. Pick another.")
-        ?? (year3 ? null : YEAR_3_MISSING);
-      if (error) return { error, typed: { login: login.slice(0, 254), year3 } };
+        ?? (age7 ? null : AGE_7_MISSING);
+      if (error) return { error, typed: { login: login.slice(0, 254), age7 } };
       // A new username may be the password chosen before.
       await save(w, { login, ...(w.data.password && passwordProblem(w.data.password, { login }) ? { password: null } : {}) });
     },
