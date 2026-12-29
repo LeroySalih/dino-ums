@@ -180,7 +180,7 @@ test("parent sign-up needs a verified email; the account is an adult's with the 
 test("home accounts for children: only with the switch on, only from a verified parent; one home group, link and record per child", async () => {
   const kc = fakeKeycloak();
   const parent = await adult();
-  const args = { parent, login: uname("child"), password: "child-pass-1", relationship: "mother", responsibility: true, versions: versions(), kc, sendMail: async () => true };
+  const args = { parent, login: uname("child"), password: "child-pass-1", relationship: "mother", responsibility: ha.PERMISSION.version, versions: versions(), kc, sendMail: async () => true };
   inst._setInstallation(SA);
   await assert.rejects(ha.createHomeChild(args), { code: "parent_home_accounts_off" });
   inst._setInstallation(UK);
@@ -224,7 +224,7 @@ test("home accounts for children: only with the switch on, only from a verified 
 test("home data goes 90 days after a paid plan lapses, only after a reminder to the parent; renewing stops it", async () => {
   inst._setInstallation(UK);
   const parent = await adult();
-  const c = await ha.createHomeChild({ parent, login: uname("lapse"), password: "child-pass-1", relationship: "father", responsibility: true, versions: versions(), kc: fakeKeycloak() });
+  const c = await ha.createHomeChild({ parent, login: uname("lapse"), password: "child-pass-1", relationship: "father", responsibility: ha.PERMISSION.version, versions: versions(), kc: fakeKeycloak() });
   const day = 86_400_000, now = new Date();
   await pool.query(`insert into subscription (group_id, plan_code, status, source, starts_at, ends_at, ended_reason)
                     values ($1,'pro','expired','paddle', now() - interval '400 days', now() - interval '100 days', 'paid_period_lapsed')`, [c.group_id]);
@@ -249,7 +249,7 @@ test("home data goes 90 days after a paid plan lapses, only after a reminder to 
   assert.equal(await one(`select id from account where id = $1`, [c.account_id]), undefined, "the child's account goes");
   assert.ok(await one(`select id from account where id = $1`, [parent.id]), "the parent's account stays");
   // A renewed plan stops it.
-  const d = await ha.createHomeChild({ parent, login: uname("renew"), password: "child-pass-1", relationship: "father", responsibility: true, versions: versions(), kc: fakeKeycloak() });
+  const d = await ha.createHomeChild({ parent, login: uname("renew"), password: "child-pass-1", relationship: "father", responsibility: ha.PERMISSION.version, versions: versions(), kc: fakeKeycloak() });
   await pool.query(`insert into subscription (group_id, plan_code, status, source, starts_at, ends_at) values ($1,'pro','expired','paddle', now() - interval '400 days', now() - interval '100 days')`, [d.group_id]);
   await pool.query(`update subscription set status = 'cancelled' where group_id = $1 and source = 'default'`, [d.group_id]);
   await pool.query(`insert into subscription (group_id, plan_code, status, source, starts_at) values ($1,'pro','active','paddle', now())`, [d.group_id]);
@@ -364,6 +364,6 @@ test("older pupils: school pupils from Year 9, pupils who signed up alone yes, c
   assert.equal(await ha.isOlderPupil(pool, p.person_id), true);
   assert.equal(ha.OLDER_PUPIL_FROM_YEAR, 9);
   inst._setInstallation(UK);
-  const c = await ha.createHomeChild({ parent: await adult(), login: uname("hc"), password: "child-pass-1", relationship: "other", responsibility: true, versions: versions(), kc: fakeKeycloak() });
+  const c = await ha.createHomeChild({ parent: await adult(), login: uname("hc"), password: "child-pass-1", relationship: "other", responsibility: ha.PERMISSION.version, versions: versions(), kc: fakeKeycloak() });
   assert.equal(await ha.isOlderPupil(pool, c.person_id), false);
 });

@@ -31,7 +31,7 @@ import { installation } from "./installation.js";
 import { DINO_CSS_V, SIGNUP_CSS_V, currentVersions, pageHeaders, parseAgree } from "./legal.js";
 import { completeSignup, esc, findApp, hidden, loginFree, messagePage, normaliseLogin, qs, safeReturnTo, startKeycloak, tooMany } from "./signup.js";
 import { createSelfSignedUpPupil, emailProblem, homeAccountsOn, homeAppAllowed, oldEnough, passwordProblem, usernameProblem } from "./selfsignup.js";
-import { checkChildForm, createHomeChild, verifiedParent } from "./homeaccounts.js";
+import { PERMISSION, WHAT_WE_KEEP, checkChildForm, createHomeChild, verifiedParent } from "./homeaccounts.js";
 import { markPupilNoticeSeen, pupilNoticeStatus } from "./pupilnotice.js";
 import { send } from "./mailer.js";
 import { endWebSession } from "./websession.js";
@@ -237,7 +237,8 @@ ${hint ? `<span class="kp-hint" id="${id}-h">${esc(hint)}</span>` : ""}</div>`;
 const passwordField = (label, hint, error) => `${field({ id: "password", label, type: "password", hint, auto: "new-password", error, max: 128 })}
 <label class="kp-check wz-show" hidden><input class="kp-checkbox" type="checkbox" data-show-password="password"><span>Show password</span></label>`;
 const versionsValue = () => { const v = currentVersions(); return `terms:${v.terms};privacy:${v.privacy}`; };
-const tick = (name, value, html, checked = false) => `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="${name}" value="${esc(value)}"${checked ? " checked" : ""}><span>${html}</span></label>`;
+const tick = (name, value, html, checked = false, hint = "") => `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="${name}" value="${esc(value)}"${checked ? " checked" : ""}${hint ? ` aria-describedby="${name}-h"` : ""}><span>${html}</span></label>${hint ? `
+<p class="kp-hint" id="${name}-h">${esc(hint)}</p>` : ""}`;
 const doc = (href, t) => `<a href="${href}" target="_blank" rel="noopener">${esc(t)}</a>`;
 const termsTick = (checked) => tick("agree", versionsValue(), `I agree to the ${doc("/legal/terms", "Terms and Conditions")} and I have read the ${doc("/legal/privacy", "Privacy Statement")}.`, checked);
 const TERMS_MISSING = "Tick the box to agree to the Terms and Conditions and the Privacy Statement.";
@@ -640,14 +641,16 @@ ${form(goTo(w, "child-password"), passwordField("Password for your child", "At l
       const rel = (v, t) => `<label class="wz-rel"><input type="radio" name="relationship" value="${v}"${typed.relationship === v ? " checked" : ""}><span>${t}</span></label>`;
       wizardPage(req, res, { flow: "parent", list: listOf(w), step: "agree", title: "Check and agree", app: w.app, back: `${goTo(w, "child-password")}?back`, error, status: error ? 400 : 200, body: `
 <div class="wz-check"><span><span class="wz-muted">Username</span> <strong>${esc(w.data.login)}</strong></span><a class="kp-textlink" href="${goTo(w, "child")}?back" aria-label="Change the username">Change</a></div>
+<p>${esc(WHAT_WE_KEEP)}</p>
+<p>${doc("/legal/pupils/ks2", "Read the privacy notice for ages 7 to 11 with your child")}</p>
 ${facts("You can see your child's progress. We tell your child that.", "Other pupils can't see their work or scores.", "You can end this at any time. Your child's sign-in stops at once, and we delete their data 90 days later.")}
 ${form(goTo(w, "agree"), `<fieldset class="wz-rels"><legend class="kp-label">I am the child's</legend><div>${rel("mother", "Mother")}${rel("father", "Father")}${rel("guardian", "Guardian")}${rel("other", "Other carer")}</div></fieldset>`,
-    tick("responsibility", "yes", "I have parental responsibility for this child, and I agree for them.", typed.responsibility === "yes"), termsTick(typed.agreed), next("Set up my child's account"))}` });
+    tick("responsibility", PERMISSION.version, esc(PERMISSION.box), typed.responsibility === PERMISSION.version, PERMISSION.help), termsTick(typed.agreed), next("Set up my child's account"))}` });
     },
     async save(req, w) {
       const b = req.body ?? {};
       const versions = parseAgree(b.agree);
-      const typed = { relationship: String(b.relationship ?? ""), responsibility: b.responsibility === "yes" ? "yes" : "", agreed: Boolean(versions) };
+      const typed = { relationship: String(b.relationship ?? ""), responsibility: b.responsibility === PERMISSION.version ? PERMISSION.version : "", agreed: Boolean(versions) };
       const error = checkChildForm({ login: w.data.login, password: w.data.password, ...typed }) ?? (versions ? null : TERMS_MISSING);
       if (error) return { error, typed };
       if (tooMany(req.ip)) return { error: TOO_MANY, typed };

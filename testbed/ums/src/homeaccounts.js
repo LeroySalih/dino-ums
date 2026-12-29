@@ -40,6 +40,19 @@ export const HOME_LAPSE_DAYS = 90;
 /** And never sooner than this many days after the reminder email. */
 export const HOME_REMINDER_NOTICE_DAYS = 14;
 
+/**
+ * What a parent ticks for a child's home account, and the line under the box
+ * (both agreed by Leroy, Dec 28 2026). The version goes in the permission
+ * record: change it whenever a word of `box` or `help` changes.
+ */
+export const PERMISSION = Object.freeze({
+  version: "2026-12-28",
+  box: "I have parental responsibility for this child, and I give permission for them to have an account and use the apps at home.",
+  help: "Parental responsibility means the legal rights and duties a parent has for a child. Not every carer or step-parent has it. If you are not sure, ask someone who does to set up the account.",
+});
+/** What we keep, why and for how long, shown before the parent agrees (approved by Leroy, Dec 28 2026). */
+export const WHAT_WE_KEEP = "We keep your child's username, a scrambled password, their work and marks, and when they sign in. We use them so that your child can learn at home. We delete them 90 days after you end your permission.";
+
 let kcClient = keycloak;
 /** Tests only: a stand-in Keycloak (null puts the real one back). */
 export const _setKeycloak = (k) => { kcClient = k ?? keycloak; };
@@ -54,12 +67,16 @@ export async function verifiedParent(db, account) {
   return { ok: true };
 }
 
-/** The problem with a child's account before it is made, or null. */
+/**
+ * The problem with a child's account before it is made, or null.
+ * `responsibility` is the version of the wording the parent ticked: an older
+ * one doesn't count, so the record always names the words they saw.
+ */
 export function checkChildForm({ login, password, relationship, responsibility }) {
   const typed = usernameProblem(login) ?? passwordProblem(password, { login });
   if (typed) return typed;
   if (!RELATIONSHIPS.includes(String(relationship ?? ""))) return "Choose how you are related to the child.";
-  if (responsibility !== true && responsibility !== "yes") return "Tick the box to confirm you have parental responsibility for the child.";
+  if (responsibility !== PERMISSION.version) return "Tick the box to confirm you have parental responsibility for the child and give your permission.";
   return null;
 }
 
@@ -79,8 +96,11 @@ function childMadeText(groupId) {
 
 /**
  * A verified parent sets up a home account for their child. `versions` are the
- * Terms and Privacy versions the parent ticked (today's). The parent gets an
- * email about it (`emailed` says if it went). Returns ids.
+ * Terms and Privacy versions the parent ticked (today's), `responsibility` the
+ * version of the permission wording. The parent gets an email about it
+ * (`emailed` says if it went). The permission record has no IP address: it
+ * proves the permission without one (Leroy, Dec 28 2026). `ip` is for the
+ * record of the Terms. Returns ids.
  */
 export async function createHomeChild({ parent, login, password, relationship, responsibility, versions, ip = null, appCode = null, kc = kcClient, sendMail = send }) {
   const inst = installation();
@@ -117,9 +137,9 @@ export async function createHomeChild({ parent, login, password, relationship, r
          values ($1,$2,$3,'active',$1, now(), 'home_account', now()) returning id`, [parentPerson.id, childPerson.id, relationship])).rows[0];
       const rec = (await db.query(
         `insert into parent_acceptance (account_id, guardian_person_id, pupil_person_id, group_id, guardianship_id, relationship,
-                                        terms_version, privacy_version, responsibility, confirmed_via, via, ip)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,true,'home_account',$9,$10) returning id`,
-        [parent.id, parentPerson.id, childPerson.id, group.id, g.id, relationship, versions.terms, versions.privacy, appCode ?? "ums", ip])).rows[0];
+                                        terms_version, privacy_version, permission_version, responsibility, confirmed_via, via)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,true,'home_account',$10) returning id`,
+        [parent.id, parentPerson.id, childPerson.id, group.id, g.id, relationship, versions.terms, versions.privacy, responsibility, appCode ?? "ums"])).rows[0];
       await recordAcceptance(db, { accountId: parent.id, versions, via: appCode ?? "ums", context: "home_child", ip });
       if (appCode) await grantAppAccess(db, child.id, appCode, "signup");
       await audit(db, { actorAccount: parent.id, actorPerson: parentPerson.id, capacity: "guardian", via: appCode ?? "ums", groupId: group.id,
@@ -143,7 +163,7 @@ export async function homeChildren(db, parentAccountId) {
     `select g.id as group_id, ca.username, ca.id as account_id, gs.relationship, gs.linked_at,
             (select s.plan_code from subscription s where s.group_id = g.id and s.status = 'active' order by (s.scope = '*') desc, s.starts_at desc limit 1) as plan_code,
             (select s.source = 'paddle' from subscription s where s.group_id = g.id and s.status = 'active' and s.source = 'paddle' limit 1) as paid,
-            g.delete_after
+            g.delete_after, g.home_paused_at as paused_at
        from "group" g join person pp on pp.group_id = g.id and pp.account_id = $1
        join guardianship gs on gs.guardian_person_id = pp.id and gs.status = 'active'
        join person cp on cp.id = gs.pupil_person_id and cp.group_id = g.id
@@ -198,7 +218,7 @@ export const HOME_END_DAYS = 90;
 /** Home accounts this parent ended that are not deleted yet. */
 export async function endedHomeChildren(db, parentAccountId) {
   return (await db.query(
-    `select g.id as group_id, ca.username, ca.id as account_id, g.home_ended_at, g.delete_after
+    `select g.id as group_id, ca.username, ca.id as account_id, g.home_ended_at, g.delete_after, g.home_paused_at as paused_at
        from "group" g join person cp on cp.group_id = g.id
        join account ca on ca.id = cp.account_id and ca.home_parent_account_id = $1
       where g.kind = 'home' and g.home_ended_at is not null order by g.home_ended_at`, [parentAccountId])).rows;
@@ -215,7 +235,7 @@ export const cancelPaddlePlan = (id) => paddleApi("POST", `/subscriptions/${id}/
  */
 export async function markHomeEnded(db, { parentAccountId, groupId, ip = null, now = new Date() }) {
   const c = (await db.query(
-    `select g.id as group_id, ca.id as account_id, ca.keycloak_sub, pa.email::text as parent_email, pp.id as parent_person_id, cp.id as child_person_id
+    `select g.id as group_id, g.home_paused_at as paused_at, ca.id as account_id, ca.keycloak_sub, pa.email::text as parent_email, pp.id as parent_person_id, cp.id as child_person_id
        from "group" g join person cp on cp.group_id = g.id
        join account ca on ca.id = cp.account_id and ca.home_parent_account_id = $1
        join account pa on pa.id = $1 join person pp on pp.group_id = g.id and pp.account_id = pa.id
@@ -253,7 +273,9 @@ export async function endHomeChild({ parentAccountId, groupId, ip = null, now = 
   }
   await Promise.resolve(sendMail({ to: r.parent_email, subject: "You ended your permission for your child's account",
     text: `You ended your permission for a home account you set up for your child on mr-salih.org. Your child can't sign in to it any more.\n\n`
-      + `We delete the account and its data on ${r.deleteAfter.toISOString().slice(0, 10)}. Until then you can download the data: ${config.publicUrl}/account\n\n`
+      + (r.paused_at ? `The account is paused, so we don't delete anything until the pause ends. After that we delete the account and its data, on ${r.deleteAfter.toISOString().slice(0, 10)} at the earliest.`
+        : `We delete the account and its data on ${r.deleteAfter.toISOString().slice(0, 10)}.`)
+      + ` Until then you can download the data: ${config.publicUrl}/account\n\n`
       + `If you did not do this, tell us at privacy@mr-salih.org.\n\nThis is a service email about your account.\n` }))
     .catch((e) => console.error("[home] email to parent:", e.message));
   return { group_id: r.group_id, account_id: r.account_id, delete_after: r.deleteAfter, plan };
@@ -262,14 +284,14 @@ export async function endHomeChild({ parentAccountId, groupId, ip = null, now = 
 /**
  * Deletes home accounts whose parent ended their permission HOME_END_DAYS ago.
  * Always on: the parent was told it happens (UMS_HOME_LAPSE_JOBS is only about
- * lapsed plans).
+ * lapsed plans). A paused account waits until it is restarted.
  */
 export async function runEndedHomes({ now = new Date(), deleteLogin = null, log = () => {} } = {}) {
-  const due = (await pool.query(`select id from "group" where kind = 'home' and home_ended_at is not null and delete_after <= $1`, [now])).rows;
+  const due = (await pool.query(`select id from "group" where kind = 'home' and home_ended_at is not null and home_paused_at is null and delete_after <= $1`, [now])).rows;
   const deleted = [];
   for (const g of due) {
     const subs = await tx(async (db) => {
-      const row = (await db.query(`select id, home_ended_at from "group" where id = $1 and home_ended_at is not null and delete_after <= $2 for update`, [g.id, now])).rows[0];
+      const row = (await db.query(`select id, home_ended_at from "group" where id = $1 and home_ended_at is not null and home_paused_at is null and delete_after <= $2 for update`, [g.id, now])).rows[0];
       if (!row) return null;
       const accounts = (await db.query(
         `select a.id from person p join account a on a.id = p.account_id where p.group_id = $1 and a.home_parent_account_id is not null
@@ -288,11 +310,65 @@ export async function runEndedHomes({ now = new Date(), deleteLogin = null, log 
   return { deleted };
 }
 
+// --- paused while adults disagree (Leroy, Dec 28 2026) ---------------------------------
+
+/** The home account a parent made for this person, or null: { group_id, account_id, keycloak_sub, status, paused_at, ended_at, delete_after }. */
+export async function homeAccountOf(db, personId, { lock = false } = {}) {
+  return (await db.query(
+    `select g.id as group_id, a.id as account_id, a.keycloak_sub, a.status, g.home_paused_at as paused_at, g.home_ended_at as ended_at, g.delete_after
+       from person p join "group" g on g.id = p.group_id and g.kind = 'home' join account a on a.id = p.account_id and a.home_parent_account_id is not null
+      where p.id = $1${lock ? " for update of g, a" : ""}`, [personId])).rows[0] ?? null;
+}
+
+/**
+ * A site admin pauses a child's home account while someone disputes the
+ * permission: the child can't sign in, and nothing is deleted until
+ * restartHomeChild, even if the parent ends their permission. In the caller's
+ * transaction; Keycloak last, so if it can't be reached nothing changes.
+ */
+export async function pauseHomeChild(db, personId, { now = new Date(), kc = kcClient } = {}) {
+  const h = await homeAccountOf(db, personId, { lock: true });
+  if (!h) throw fail(404, "not_a_home_child", "Only a home account that a parent made for a child can be paused");
+  if (h.paused_at) throw fail(409, "already_paused", "This account is already paused");
+  await db.query(`update "group" set home_paused_at = $2 where id = $1`, [h.group_id, now]);
+  if (h.status === "active") {
+    await db.query(`select set_config('ums.archive_reason', 'home_paused', true)`); // read by the feed's trigger (migration 054)
+    await db.query(`update account set status = 'suspended' where id = $1`, [h.account_id]);
+    await db.query(`select set_config('ums.archive_reason', '', true)`);
+  } else {
+    // Already switched off (the parent ended their permission): apps still need to know to keep the work.
+    await db.query(`insert into account_change (person_id, group_id, change, reason, apps) values ($1,$2,'archived','home_paused',person_apps($2,$3))`, [personId, h.group_id, h.account_id]);
+  }
+  await db.query(`delete from web_session where account_id = $1`, [h.account_id]);
+  await kc.setEnabled(h.keycloak_sub, false);
+  await kc.endUserSessions(h.keycloak_sub);
+  return { group_id: h.group_id, account_id: h.account_id, paused_at: now };
+}
+
+/**
+ * Ends the pause. The child can sign in again, unless the parent ended their
+ * permission: then the account stays closed, and is deleted once its date has come.
+ */
+export async function restartHomeChild(db, personId, { kc = kcClient } = {}) {
+  const h = await homeAccountOf(db, personId, { lock: true });
+  if (!h) throw fail(404, "not_a_home_child", "Only a home account that a parent made for a child can be restarted");
+  if (!h.paused_at) throw fail(409, "not_paused", "This account isn't paused");
+  await db.query(`update "group" set home_paused_at = null where id = $1`, [h.group_id]);
+  // Nobody could sign in during the pause, so it doesn't count as time unused (rule 13).
+  await db.query(`delete from inactive_account_flag where account_id = $1`, [h.account_id]);
+  const signIn = !h.ended_at;
+  if (signIn) {
+    await db.query(`update account set status = 'active' where id = $1`, [h.account_id]);
+    await kc.setEnabled(h.keycloak_sub, true);
+  }
+  return { group_id: h.group_id, account_id: h.account_id, sign_in: signIn, delete_after: h.ended_at ? h.delete_after : null };
+}
+
 // --- 90 days after a paid subscription lapses (rule 13) -------------------------------
 
 /**
  * Home groups whose paid subscription has lapsed: no active Paddle
- * subscription, and one that ended. Reads only. For each: when it lapsed,
+ * subscription, and one that ended. Not the paused ones. Reads only. For each: when it lapsed,
  * when the data goes, whether the reminder has gone, and what is due now.
  */
 export async function planHomeLapses(db, now = new Date()) {
@@ -305,7 +381,7 @@ export async function planHomeLapses(db, now = new Date()) {
                     and not exists (select 1 from group_role r where r.person_id = p.id)
                     and not exists (select 1 from person o where o.account_id = p.account_id and o.group_id <> g.id)) as child_accounts
        from "group" g join subscription s on s.group_id = g.id and s.source = 'paddle' and s.status <> 'active' and s.ends_at is not null
-      where g.kind = 'home' and g.status = 'active'
+      where g.kind = 'home' and g.status = 'active' and g.home_paused_at is null
         and not exists (select 1 from subscription a where a.group_id = g.id and a.source = 'paddle' and a.status = 'active')
       group by g.id
      having max(s.ends_at) <= $1`, [now])).rows;

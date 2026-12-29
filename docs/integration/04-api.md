@@ -420,6 +420,8 @@ A person's token is refused (`403 app_token_required`). Answer:
 - A teacher without a school who closes their account (added Dec 28 2026) is `archived` with every one of their pupils,
   reason `login_suspended`, and `POST /v1/context` answers `403 account_not_active` for them. The `removed` rows come
   within 90 days. If they change their mind first, each gets a `restored` row, so delete nothing on `archived`.
+- A child's home account that a site admin paused in a dispute (added Dec 28 2026) is `archived` with reason `home_paused`:
+  no sign-in, but **keep all their work**, however long it takes, until a `restored` or `removed` row comes.
 - You see only people whose school had your app switched on, whose login used your app, or, for a class
   without a school, everyone in it while your app takes such classes. If a site admin unticks your app for them
   later, you still get the rows for the pupils of every teacher who has used your app, so that nothing is left behind.
