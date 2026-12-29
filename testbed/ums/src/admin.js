@@ -24,6 +24,7 @@ import { setLoginStatus } from "./closeaccount.js";
 import * as keycloak from "./keycloak.js";
 import { reopenAccount } from "./noschool.js";
 import { homeAccountOf, pauseHomeChild, restartHomeChild } from "./homeaccounts.js";
+import { changeEmailText, changeEmails, checkChangeEmail, parentCount, queueChangeEmail } from "./parentemails.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { rightsSummary, sendDataLink } from "./rights.js";
 import { send as sendMail } from "./mailer.js";
@@ -766,6 +767,20 @@ for (const [action, change] of [["admin.home.pause", pauseHomeChild], ["admin.ho
     return r;
   });
 }
+
+// Emails to parents about a change (src/parentemails.js): from the site admin page only.
+webOnly("admin.read.parent_emails", async (db) => ({ emails: await changeEmails(db), parents: await parentCount(db) }));
+webOnly("admin.parent_email.check", async (db, req) => {
+  const e = checkChangeEmail(req.body);
+  return { email: e, text: changeEmailText(e), parents: await parentCount(db) };
+});
+webOnly("admin.parent_email.send", async (db, req, a) => {
+  const e = checkChangeEmail(req.body);
+  Object.assign(a, { targetType: "parent_change_email", targetId: e.id });
+  const r = await queueChangeEmail(db, e, { createdBy: req.adminAccountId });
+  a.after = { important: e.important, starts_on: e.starts_on, parents: r.parents };
+  return r;
+});
 
 // Removing a person (duplicates and mistakes; see src/removal.js). The preview
 // changes nothing; the removal needs confirm: true and refuses with the same

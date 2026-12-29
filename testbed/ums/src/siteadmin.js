@@ -10,6 +10,7 @@
 //   /admin/apps               the approved-app list
 //   /admin/people             find people (id + first name + family initial only)
 //   /admin/people/:id         one person
+//   /admin/parent-emails      email every parent about a change (src/parentemails.js)
 //   /admin/audit              recent changes
 //
 // Every read and change runs through adminOp() in src/admin.js: the same
@@ -23,6 +24,7 @@
 // Changes that are hard to undo, or that send email, ask to confirm first.
 // Making logins, changing names and passwords (Users tab) use actions that only
 // these pages have; the Claude connector can't (see webOnly in src/admin.js).
+import { randomUUID } from "node:crypto";
 import express from "express";
 import { pool } from "./db.js";
 import { appsNotSyncing, heartbeatStatus, ntfyStatus } from "./alerts.js";
@@ -31,6 +33,7 @@ import { describe, installation, loadInstallation } from "./installation.js";
 import { list as listCanaries } from "./canary.js";
 import { adminLoginProblem } from "./adminlogin.js";
 import { pickReport } from "./selfsignup.js";
+import { earliestStart, longDay, MAX_TRIES, NOTICE_DAYS, RETRY_MINUTES, sendSoon } from "./parentemails.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
 import { whatsNew } from "./whatsnew.js";
@@ -1318,6 +1321,54 @@ siteAdmin.post("/admin/people/:id/erase", handle(async (req, res) => {
 <p><a class="kp-btn kp-primary lg-inline-btn" href="/admin/people">Find people</a></p>` });
 }));
 
+// --- emails to parents about a change (GDPR rule 25; src/parentemails.js) ----------
+
+async function parentEmailsPage(req, res, { typed = {}, error = null, status = 200 } = {}) {
+  const { emails, parents } = await op(req, "admin.read.parent_emails");
+  const kind = (v, label, hint) => `<label class="kp-check"><input type="radio" name="kind" value="${v}" required${typed.kind === v ? " checked" : ""}><span><strong>${label}</strong><br>${hint}</span></label>`;
+  page(res, { status, title: "Emails to parents", body: `<h1 class="lg-h1">Emails to parents</h1>
+${notice(req.query.done === "sent" ? "The email is on its way. Reload this page to see how many have gone." : "")}
+${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
+<p>Tell parents about a change to our terms, our privacy statement or the apps. The email goes to every parent with an open account who agreed to our terms: ${plural(parents, "parent", "parents")} now. Never use it for adverts.</p>
+<form class="kp-form" method="post" action="/admin/parent-emails">${csrfField(req)}${hidden("id", typed.id ?? randomUUID())}
+<fieldset class="kp-field"><legend class="kp-label">How big is the change?</legend>
+${kind("small", "Small", "It can start at any time.")}
+${kind("important", "Important", `An important change to the terms. It must start at least ${NOTICE_DAYS} days after the email.`)}</fieldset>
+<div class="kp-field"><label class="kp-label" for="starts_on">Starts on</label><input class="kp-input" id="starts_on" name="starts_on" type="date" value="${esc(typed.starts_on)}" aria-describedby="starts_on-h">
+<span class="kp-hint" id="starts_on-h">Needed for an important change: ${longDay(earliestStart())} or later. The email says this date.</span></div>
+<div class="kp-field"><label class="kp-label" for="subject">Subject</label><input class="kp-input" id="subject" name="subject" required maxlength="120" value="${esc(typed.subject)}"></div>
+<div class="kp-field"><label class="kp-label" for="body">What changes</label><textarea class="kp-input" id="body" name="body" rows="10" required maxlength="5000" aria-describedby="body-h">${esc(typed.body)}</textarea>
+<span class="kp-hint" id="body-h">Plain words. The start date, how to reach us and why they get this email are added below it.</span></div>
+<button class="kp-btn kp-primary" type="submit">Check the email</button></form>
+<h2>Sent before</h2>
+${emails.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">When</th><th scope="col">Subject</th><th scope="col">Change</th><th scope="col">Starts on</th><th scope="col">Sent</th><th scope="col">Waiting</th><th scope="col">Failed</th></tr></thead><tbody>
+${emails.map((e) => `<tr><td>${when(e.created_at)}</td><td>${esc(e.subject)}</td><td>${e.important ? "Important" : "Small"}</td><td>${esc(e.starts_on ?? "")}</td><td>${e.sent}</td><td>${e.waiting}</td><td>${e.failed}</td></tr>`).join("")}
+</tbody></table></div>
+<p class="lg-small">An email that can't be sent is tried ${MAX_TRIES} times, ${RETRY_MINUTES} minutes apart, and then counts as failed.</p>` : "<p>None yet.</p>"}` });
+}
+
+siteAdmin.get("/admin/parent-emails", handle((req, res) => parentEmailsPage(req, res)));
+
+siteAdmin.post("/admin/parent-emails", handle(async (req, res) => {
+  const { id, kind, starts_on, subject, body } = req.body;
+  const typed = { id, kind, starts_on, subject, body };
+  try {
+    if (req.body.confirm !== "yes") {
+      const c = await op(req, "admin.parent_email.check", { body: typed });
+      if (!c.parents) return await parentEmailsPage(req, res, { typed, status: 409, error: "There are no parents to email." });
+      confirmFirst(req, res, { title: `Send this to ${plural(c.parents, "parent", "parents")}?`, back: "/admin/parent-emails", button: "Send it",
+        lines: ["It can't be called back once it is sent.", `Subject: ${c.email.subject}`, ...c.text.trim().split(/\n+/)] });
+      return;
+    }
+    await op(req, "admin.parent_email.send", { body: typed });
+  } catch (e) {
+    if (!e.status || e.status >= 500) throw e;
+    return await parentEmailsPage(req, res, { typed: e.code === "already_sent" ? {} : typed, status: e.status, error: e.message });
+  }
+  sendSoon();
+  res.redirect(303, "/admin/parent-emails?done=sent");
+}));
+
 // --- retention (GDPR rule 13; src/retentionjobs.js) --------------------------------
 
 siteAdmin.get("/admin/retention", handle(async (req, res) => {
@@ -1423,7 +1474,6 @@ siteAdmin.post("/admin/installation", handle(async (req, res) => {
 // --- what's new -----------------------------------------------------------------
 
 // A line for each change to UMS, from the files in whats-new/ (src/whatsnew.js).
-const longDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 siteAdmin.get("/admin/whats-new", handle(async (_req, res) => {
   page(res, { title: "What's new", body: `<h1 class="lg-h1">What&#39;s new</h1>
 <p>Changes to UMS, newest first. This server has every change listed here. The date is when the change was finished, so this server may have got it later.</p>

@@ -1,0 +1,1 @@
+Site admins can email every parent about a change, at Site admin > Emails to parents. An important change must start at least 30 days after the email.
