@@ -22,7 +22,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/notices` | KC | anyone signed in | Unseen sign-in notices |
 | `POST /v1/me/notices/seen` | KC | anyone signed in | Mark notices seen |
 | `POST /v1/me/pupil-notice/seen` | KC | pupils | The pupil saw the privacy notice (`pupil_notice` in `GET /v1/me` and `POST /v1/context`) |
-| `GET /v1/installation` | none | anyone | Which ways in are switched on here: `flows` = `{ guest, pupil, pupil_parent, teacher, school, teacher_no_school }`, each true or false; `country` (`"GB"`, `"SA"`, or `null` when none is set) and `show_monitoring_notice` (true for the UK and for `null`: show pupils the notice in [06-rules.md](06-rules.md)); `teacher_no_school` = `{ enabled, max_classes, max_pupils, unused_delete_days }` |
+| `GET /v1/installation?app=<app code>` | none | anyone | Which sign-in flows your app has ([06-rules.md](06-rules.md) section 7a). Without `app`, the switches for all apps, which are not your app's answer. `app` = your app code; `flows` = `{ guest, pupil, pupil_parent, teacher, school, teacher_no_school }`, each true or false; `country` (`"GB"`, `"SA"`, or `null` when none is set) and `show_monitoring_notice` (true for the UK and for `null`: show pupils the notice in [06-rules.md](06-rules.md)); `teacher_no_school` = `{ enabled, max_classes, max_pupils, unused_delete_days }` |
 | `GET /v1/legal` | none | anyone | Versions and links of the Terms, Privacy Statement and pupil notices |
 | `GET /v1/me/apps` | KC | anyone signed in | Apps this account uses |
 | `GET /v1/me/export` | KC | anyone signed in | The person's own UMS data (JSON) |

@@ -55,7 +55,8 @@ echo "== Starting (Keycloak takes a few minutes on its first start)"
 compose up -d --remove-orphans --wait --wait-timeout 600
 
 # Every way in (Guest, Pupil, Pupil + Parent, Teacher, School, Teacher without a school) starts off everywhere; the preview starts
-# with them all on, to try them. Only until someone saves Site admin > Installation here: that choice is kept.
+# with them all on, to try them. Only until someone saves Site admin > Sign In Flows here: that choice is kept.
+# (The apps' own ticks: src/previewlogins.js and src/previewapps.js.)
 if [[ "$(compose exec -T postgres psql -U postgres -d ums -qtAc "insert into installation_settings (self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, guest, teacher, school, teacher_no_school)
     values (true, 13, true, true, true, true, true, true) on conflict do nothing returning 1" | tr -d '[:space:]')" == 1 ]]; then
   compose restart ums    # UMS reads the saved settings as it starts

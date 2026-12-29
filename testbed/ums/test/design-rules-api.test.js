@@ -3,6 +3,7 @@
 // the country apps read (rule 35).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { schoolFlowsOn } from "./flows.mjs";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -44,7 +45,7 @@ async function call(who, method, path, body) {
 }
 
 before(async () => {
-  await migrate({ log: () => {} });
+  await migrate({ log: () => {} }); await schoolFlowsOn(pool);
   await pool.query(`insert into installation_settings (guest, teacher, school, self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, teacher_no_school)
                     select true, true, true, false, 13, false, false, false where not exists (select 1 from installation_settings)`);
   const app = express(); app.use(express.json(), express.urlencoded({ extended: false }));

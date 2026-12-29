@@ -2,6 +2,7 @@
 // school admin pages. Against a throwaway *_test database.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { schoolFlowsOn } from "./flows.mjs";
 import { randomUUID, createHash, randomBytes } from "node:crypto";
 import express from "express";
 
@@ -39,7 +40,7 @@ async function school({ verified = true } = {}) {
   return { groupId: g, school: s, admin, teacher, ctx };
 }
 
-before(async () => { await migrate({ log: () => {} }); });
+before(async () => { await migrate({ log: () => {} }); await schoolFlowsOn(pool); });
 after(async () => { await pool.end(); });
 
 test("no agreement: staff can set up, but no pupil joins", async () => {

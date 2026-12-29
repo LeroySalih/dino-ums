@@ -5,6 +5,7 @@
 // made-up school. Safe to run again; a school's own later choice is kept.
 import { createApp } from "./apps.js";
 import { setAppScopes, approveAppScopes } from "./access.js";
+import { SIGN_IN_FLOWS, saveAppFlows } from "./installation.js";
 
 const bad = (what) => new Error(`preview app: ${what}`);
 /** One app from its file. The checks keep live addresses and odd values out. */
@@ -60,6 +61,9 @@ export async function connectUms(db, apps) {
     // An app the migrations made has its live address: the preview's own replaces it here.
     await db.query(`update app set approved = true, keycloak_client_id = $2, return_urls = $3 where code = $1`, [code, a.client, [`${a.origin}/`]]);
     if (!a.schools) continue;
+    // Every sign-in flow, to try them; only the first time, so a choice made at Site admin > Sign In Flows is kept.
+    if (!(await db.query(`select 1 from school_app where app_code = $1`, [code])).rowCount)
+      await saveAppFlows(db, { [code]: Object.fromEntries(SIGN_IN_FLOWS.map((f) => [f.api, true])) });
     if (!(await db.query(`select 1 from app_scope where app_code = $1`, [code])).rowCount) await setAppScopes(db, { appCode: code, scopes, actor });
     const asked = (await db.query(`select group_key as field_group, actions from app_scope where app_code = $1`, [code])).rows;
     for (const s of schools) {

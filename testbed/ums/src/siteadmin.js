@@ -29,7 +29,7 @@ import express from "express";
 import { pool } from "./db.js";
 import { appsNotSyncing, heartbeatStatus, ntfyStatus } from "./alerts.js";
 import { config } from "./config.js";
-import { describe, installation, loadInstallation, localToday } from "./installation.js";
+import { SIGN_IN_FLOWS, describe, flowFits, flowWorks, installation, loadInstallation, localToday } from "./installation.js";
 import { list as listCanaries } from "./canary.js";
 import { adminLoginProblem } from "./adminlogin.js";
 import { pickReport } from "./selfsignup.js";
@@ -189,7 +189,7 @@ const handle = (fn) => async (req, res, next) => {
         : m ? (/^users\/[0-9a-f-]{36}\//i.test(m[2] ?? "") ? `/admin/schools/${m[1]}/${m[2].split("/").slice(0, 2).join("/")}`
           : /^classes\/[0-9a-f-]{36}/i.test(m[2] ?? "") ? `/admin/schools/${m[1]}/${m[2].split("/").slice(0, 2).join("/")}`
           : `/admin/schools/${m[1]}?tab=${tabForPath(m[2])}`)
-        : /^\/admin\/(apps|installation)/.exec(req.originalUrl)?.[0] ?? "/admin";
+        : /^\/admin\/(apps|installation|sign-in-flows)/.exec(req.originalUrl)?.[0] ?? "/admin";
       return problem(res, { status: e.status, text: e.message, back });
     }
     next(e);
@@ -261,7 +261,7 @@ const TABS = [
   ["school", "School"], ["agreement", "Data agreement"], ["settings", "Settings and breach contact"], ["licences", "Licences"], ["apps", "Apps"],
   ["roles", "Roles"], ["staff", "Staff invitations"], ["classes", "Classes"], ["users", "Users"], ["members", "Class membership"],
 ];
-const SCHOOL_OFF = `<p class="kp-alert kp-alert-warning">New school accounts are switched off. Switch School on at <a href="/admin/installation">Installation</a> first.</p>`;
+const SCHOOL_OFF = `<p class="kp-alert kp-alert-warning">New school accounts are switched off. Switch School on at <a href="/admin/sign-in-flows">Sign In Flows</a> first.</p>`;
 const TAB_KEYS = new Set(TABS.map(([k]) => k));
 const tabOf = (v) => (TAB_KEYS.has(v) ? v : "school");
 /** Which tab a change under /admin/schools/:id/... returns to. */
@@ -1094,10 +1094,9 @@ ${notice(done)}
 <p>Schools can switch on only approved apps. An approved app needs a purpose and the data it uses: school admins see both. Apps that keep no personal data are not on the list.</p>
 ${apps.map((a) => `<section class="sa-app"><h2>${esc(a.name)} <span class="lg-small">${esc(a.code)}</span></h2>
 <p>${a.approved ? "<strong>Approved</strong>" : "Not approved"} · ${a.data_mode === "school_agreement" ? "keeps personal data under a school agreement" : "keeps no personal data"} · ${esc(a.status)} · switched on at ${a.schools_on} school${a.schools_on === 1 ? "" : "s"}</p>
+<p class="lg-small">Sign-in flows: ${esc(FLOWS.filter((f) => flowWorks(a, f)).map((f) => f.name).join(", ") || "none")}. Change them at <a href="/admin/sign-in-flows">Sign In Flows</a>.</p>
 ${a.data_mode === "school_agreement" ? `<form class="kp-form" method="post" action="/admin/apps/${encodeURIComponent(a.code)}">${csrf}
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"${a.approved ? " checked" : ""}><span>Approved for schools</span></label>
-<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="self_signup" value="yes"${a.self_signup ? " checked" : ""}><span>Takes accounts made at home: Pupil and Pupil + Parent (no school)</span></label>
-<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="no_school_classes" value="yes"${a.no_school_classes ? " checked" : ""}><span>Takes classes of teachers without a school</span></label>
 <div class="kp-field"><label class="kp-label" for="purpose-${esc(a.code)}">Purpose</label><textarea class="kp-input" id="purpose-${esc(a.code)}" name="purpose" maxlength="500" rows="2">${esc(a.purpose ?? "")}</textarea></div>
 <div class="kp-field"><label class="kp-label" for="data-${esc(a.code)}">Data used</label><textarea class="kp-input" id="data-${esc(a.code)}" name="data_used" maxlength="1000" rows="3">${esc(a.data_used ?? "")}</textarea></div>
 ${pupilSignupField(a.code, a.pupil_signup)}
@@ -1140,8 +1139,6 @@ siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
   if (cur?.approved && !approved && confirmFirst(req, res, { title: "Take the app off the approved list?", back: "/admin/apps", button: "Take it off",
     lines: [`Schools can no longer switch on ${cur.name}.`] })) return;
   const body = { approved, purpose: req.body.purpose ?? "", data_used: req.body.data_used ?? "" };
-  body.self_signup = req.body.self_signup === "yes";
-  body.no_school_classes = req.body.no_school_classes === "yes";
   if (typeof req.body.pupil_signup === "string") body.pupil_signup = req.body.pupil_signup;
   if (typeof req.body.keycloak_client_id === "string") body.keycloak_client_id = req.body.keycloak_client_id;
   if (typeof req.body.export_url === "string") body.export_url = req.body.export_url;
@@ -1438,55 +1435,104 @@ ${r.recent_runs.map((x) => `<tr><td>${when(x.ran_at)}</td><td>${esc(x.mode)}</td
 </tbody></table></div>` : "<p>None yet.</p>"}` });
 }));
 
-// --- installation ---------------------------------------------------------------
+// --- sign in flows --------------------------------------------------------------
 
-// This installation's switches (src/installation.js). The ways in are
-// changed here (Leroy, Dec 27 2026) and apply at once; the ones that protect
-// the data itself are shown, but set only in the server's deploy/.env.
-const FLOWS = [
-  // [field, setting, name, hint, going on, going off]
-  ["guest", "guest", "Guest", "People use an app with no UMS account. UMS can't stop an app by itself: each app has to follow this switch.",
-    () => "Guest goes on: apps that follow this switch let people in with no account.", "Guest goes off: apps that follow this switch stop letting people in with no account."],
-  ["self_signup", "selfSignup", "Pupil", "A pupil makes an account on their own.",
-    (w) => `Pupil goes on: anyone who says they are ${w.minSignupAge} or over can make an account on their own.`, "Pupil goes off: nobody can make an account on their own."],
-  ["parent_home_accounts", "parentHomeAccounts", "Pupil + Parent", "A parent sets up an account at home for a child under 13.",
-    () => "Pupil + Parent goes on: any parent can set up an account at home for a child under 13.", "Pupil + Parent goes off: parents can't set up accounts at home."],
-  ["teacher", "teacher", "Teacher", "Pupils join with a teacher's class link, class code or pupil card.",
-    () => "Teacher goes on: pupils can join with a class link, class code or pupil card.", "Teacher goes off: class links, class codes and new pupil cards stop working in every school."],
-  ["school", "school", "School", "A new school signs up, a school invites its staff, and accounts are made for a school's people.",
-    () => "School goes on: new schools can sign up, and schools can invite staff.", "School goes off: no new schools, staff invitations stop working (also those already sent), and no new users are made."],
-  ["teacher_no_school", "teacherNoSchool", "Teacher without a school", "A teacher makes a class of made-up names with PINs, with no school behind it (GDPR rule 25). A class nobody uses for 90 days is deleted.",
-    () => "Teacher without a school goes on: any adult with an email address can make classes of made-up names.", "Teacher without a school goes off: no new teachers, classes or pupils without a school. Classes that exist still work."],
-];
+// A matrix of the sign-in flows and the apps (Leroy, Dec 29 2026). "All apps"
+// allows a flow; each app then has its own switch. Off for all apps is off in
+// every app, whatever its own switch says. Changes apply at once.
+const FLOW_TEXT = {
+  // name, what it is, for all apps going on, for all apps going off
+  guest: ["Guest", "People use an app with no account.", null, null],
+  pupil: ["Pupil", "A pupil makes an account on their own.",
+    (w) => `Pupil accounts: anyone who says they are ${w.minSignupAge} or over can make one.`, "Pupil accounts: nobody can make one."],
+  pupil_parent: ["Pupil + Parent", "A parent makes an account at home for a child under 13.",
+    () => "Pupil + Parent accounts: any parent can make one for a child.", "Pupil + Parent accounts: nobody can make one."],
+  teacher: ["Teacher (joining a school's class)", "Pupils join a class in their school with a class link, class code or pupil card. After that they sign in with School.",
+    () => "Joining a school's class: class links, class codes and new pupil cards work.", "Joining a school's class: class links, class codes and new pupil cards stop working in every school."],
+  school: ["School", "Staff, pupils and parents of a school. Schools sign up and invite their staff.",
+    () => "Schools: new schools can sign up, and schools can invite staff.", "Schools: no new schools, staff invitations stop working (also those already sent), and no new users are made."],
+  teacher_no_school: ["Teacher without a school", "A teacher makes a class of made-up names with PINs, with no school behind it (GDPR rule 25).",
+    () => "Teacher without a school: any adult with an email address can make classes of made-up names.",
+    "Teacher without a school: no new teachers, classes or pupils. A class nobody uses for 90 days is still deleted, also while this is off."],
+};
+const FLOWS = SIGN_IN_FLOWS.map((f) => { const [name, hint, on, off] = FLOW_TEXT[f.api]; return { ...f, name, hint, on, off }; });
+const flowField = (app, flow) => `app:${app.code}:${flow.api}`;
 
-siteAdmin.get("/admin/installation", handle(async (req, res) => {
+siteAdmin.get("/admin/sign-in-flows", handle(async (req, res) => {
   const inst = installation();
-  const { saved_at: savedAt } = await op(req, "admin.read.installation");
-  const canaries = await listCanaries(pool);
-  const report = inst.schoolPickList ? await pickReport(pool) : null;
-  const tick = (name, on, label, hint) => `<div class="kp-field"><label class="kp-check"><input class="kp-checkbox" type="checkbox" name="${name}" value="yes"${on ? " checked" : ""} aria-describedby="${name}-hint"><span><strong>${label}</strong></span></label>
-<p class="kp-hint" id="${name}-hint">${hint}</p></div>`;
-  const flow = (field) => { const [, key, name, hint] = FLOWS.find((f) => f[0] === field); return tick(field, inst[key], name, hint); };
-  page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
+  const { saved_at: savedAt, apps } = await op(req, "admin.read.sign_in_flows");
+  const box = (name, on, label) => `<label class="sf-cell"><input type="checkbox" name="${esc(name)}" value="yes"${on ? " checked" : ""} aria-label="${esc(label)}"></label>`;
+  page(res, { title: "Sign In Flows", body: `<h1 class="lg-h1">Sign In Flows</h1>
 ${notice(req.query.done === "saved" ? "Saved. The change is already working." : "")}
-<p>UMS runs once per country. These settings are for the whole installation, never for one school.</p>
-${facts([["Installation", esc(inst.name === "uk" ? "United Kingdom (uk)" : inst.name === "sa" ? "Saudi Arabia (sa)" : inst.name)], ["Data region", esc(inst.dataRegion)]])}
-<h2 id="ways-in">Ways in</h2>
-<p class="lg-small">${savedAt ? `Last saved on this page ${when(savedAt)}. `
-    : "Nobody has saved this page yet. Every way in stays off until you switch it on here."}</p>
-<p>A way in that is off stops new people only. People who already have an account can still sign in.</p>
-<form class="kp-form" method="post" action="/admin/installation">${csrfField(req)}
-${flow("guest")}
-${flow("self_signup")}
+<p>Choose how people get into each app. <strong>All apps</strong> on allows a flow, and then you tick the apps that use it. <strong>All apps</strong> off switches the flow off in every app, and the ticks are kept for later.</p>
+<p>Off stops everyone who uses that flow, also people who already have an account. They can still open UMS itself.</p>
+<p class="lg-small">${savedAt ? `Last saved ${when(savedAt)}.` : "Nobody has saved this page yet. Every flow stays off until you switch it on here."}</p>
+<form method="post" action="/admin/sign-in-flows">${csrfField(req)}
+<p class="sf-swipe">Swipe the table sideways to see every app.</p>
+<div class="lg-tablewrap"><table class="sf-matrix"><thead><tr><th scope="col">Flow</th><th scope="col" class="sf-all">All apps</th>${apps.map((a) =>
+    `<th scope="col">${esc(a.name)}${a.data_mode === "school_agreement" && !a.approved ? `<br><span class="adm-badge is-warn">Not approved</span>` : ""}</th>`).join("")}</tr></thead><tbody>
+${FLOWS.map((f) => `<tr><th scope="row">${esc(f.name)}<span class="sf-hint">${esc(f.hint)}</span></th><td class="sf-all">${box(`all:${f.api}`, inst[f.key], `${f.name}: all apps`)}</td>${apps.map((a) =>
+    `<td>${flowFits(a, f) ? box(flowField(a, f), a[f.column], `${f.name}: ${a.name}`) : `<span title="Keeps no personal data, so nobody signs in">–</span>`}</td>`).join("")}</tr>`).join("\n")}
+</tbody></table></div>
+<p class="kp-alert kp-alert-warning"><strong>Before you tick Guest for an app:</strong> it must already show guests the Childline notice and the line that nothing is saved, and clear their work when they leave. If it uses AI, its AI settings must be finished too (GDPR rule 27).</p>
+<h2>Pupil accounts</h2>
+<div class="kp-form">
 <div class="kp-field"><label class="kp-label" for="min-age">Youngest age for Pupil</label><select class="kp-input" id="min-age" name="self_signup_min_age">
 ${[13, 14, 15, 16, 17, 18].map((n) => `<option value="${n}"${n === inst.minSignupAge ? " selected" : ""}>${n}</option>`).join("")}</select></div>
-${tick("school_pick_list", inst.schoolPickList, "School pick-list for Pupil accounts", "The pupil may choose their school from a list. You see only counts, for schools with 10 or more. Does nothing while Pupil is off.")}
-${flow("parent_home_accounts")}
-${flow("teacher")}
-${flow("school")}
-${flow("teacher_no_school")}
-<button class="kp-btn kp-primary" type="submit">Save</button></form>
-<p class="lg-small">An app takes Pupil and Pupil + Parent accounts, and classes without a school, only once each is ticked on the <a href="/admin/apps">Apps</a> page.</p>
+<div class="kp-field"><label class="kp-check"><input class="kp-checkbox" type="checkbox" name="school_pick_list" value="yes"${inst.schoolPickList ? " checked" : ""} aria-describedby="pick-hint"><span><strong>School pick-list for Pupil accounts</strong></span></label>
+<p class="kp-hint" id="pick-hint">The pupil may choose their school from a list. You see only counts, for schools with 10 or more. Does nothing while Pupil is off.</p></div>
+<button class="kp-btn kp-primary" type="submit">Save</button></div></form>
+<h2>Good to know</h2>
+<ul><li>An app opens only the flows it has built, whatever is ticked here.</li>
+<li>UMS refuses sign-ins itself. Guests never reach UMS, so each app has to follow the Guest tick.</li>
+<li>Every flow except Guest also needs the app to be approved at <a href="/admin/apps">Apps</a>. For School, each school also switches the app on.</li>
+<li>Site admins can always sign in to UMS.</li></ul>` });
+}));
+
+const nameList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
+
+siteAdmin.post("/admin/sign-in-flows", handle(async (req, res) => {
+  const b = req.body, inst = installation();
+  const { apps } = await op(req, "admin.read.sign_in_flows");
+  const want = { minSignupAge: Number(b.self_signup_min_age), schoolPickList: b.school_pick_list === "yes",
+    ...Object.fromEntries(FLOWS.map((f) => [f.key, b[`all:${f.api}`] === "yes"])),
+    apps: Object.fromEntries(apps.map((a) => [a.code, Object.fromEntries(FLOWS.filter((f) => flowFits(a, f)).map((f) => [f.api, b[flowField(a, f)] === "yes"]))])) };
+  // What changes for people, flow by flow: a tick alone may change nothing yet.
+  const lines = FLOWS.flatMap((f) => {
+    const opens = [], closes = [], waits = [];
+    for (const a of apps.filter((x) => flowFits(x, f))) {
+      const next = { ...a, [f.column]: want.apps[a.code][f.api] };
+      const was = flowWorks(a, f, inst), will = flowWorks(next, f, want);
+      if (was !== will) (will ? opens : closes).push(a.name);
+      else if (!will && next[f.column] && !a[f.column]) waits.push(a.name);
+    }
+    return [
+      want[f.key] !== inst[f.key] && (want[f.key] ? f.on?.(want) : f.off),
+      opens.length && `${f.name} goes on in ${nameList(opens)}.`,
+      opens.length && f.key === "guest" && `Check first that ${nameList(opens)} already shows guests the Childline notice and the line that nothing is saved, and clears their work (GDPR rule 27).`,
+      closes.length && `${f.name} goes off in ${nameList(closes)}${f.key === "guest" || f.key === "teacher" ? "" : ", also for people who already have an account"}.`,
+      want[f.key] && !inst[f.key] && !opens.length && `${f.name} is allowed, but no app uses it yet.`,
+      waits.length && `${f.name} is ticked for ${nameList(waits)}, but stays off until ${want[f.key] ? "the app is approved" : "All apps is on"}.`,
+    ].filter(Boolean);
+  });
+  if (lines.length && confirmFirst(req, res, { title: "Change the sign-in flows?", lines: [...lines, "This works at once."], back: "/admin/sign-in-flows", button: "Yes, change it" })) return;
+  await op(req, "admin.installation.update", { body: want });
+  await loadInstallation(pool);
+  res.redirect(303, "/admin/sign-in-flows?done=saved");
+}));
+
+// --- installation ---------------------------------------------------------------
+
+// What this installation is (src/installation.js). The switches that protect
+// the data itself are shown, but set only in the server's deploy/.env.
+siteAdmin.get("/admin/installation", handle(async (req, res) => {
+  const inst = installation();
+  const canaries = await listCanaries(pool);
+  const report = inst.schoolPickList ? await pickReport(pool) : null;
+  page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
+<p>UMS runs once per country. These settings are for the whole installation, never for one school.</p>
+${facts([["Installation", esc(inst.name === "uk" ? "United Kingdom (uk)" : inst.name === "sa" ? "Saudi Arabia (sa)" : inst.name)], ["Data region", esc(inst.dataRegion)]])}
+<p>How people get into the apps is set at <a href="/admin/sign-in-flows">Sign In Flows</a>.</p>
 <h2 id="server-settings">Set on the server only</h2>
 <p>These protect the data, so they are changed only in the server's settings file (<code>deploy/.env</code>), followed by a redeploy.</p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Switch</th><th scope="col">Here</th><th scope="col">GDPR rule</th><th scope="col">Setting</th></tr></thead><tbody>
@@ -1506,18 +1552,6 @@ ${facts([["One-time code needed", config.admin.twoStep ? "On" : "Off (UMS_ADMIN_
 ${canaries.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Kind</th><th scope="col">Label</th><th scope="col">Planted</th><th scope="col">Used</th></tr></thead><tbody>
 ${canaries.map((c) => `<tr><td>${esc(c.kind)}</td><td>${esc(c.label)}</td><td>${when(c.created_at)}</td><td>${c.seen_count ? `<strong>${c.seen_count} times, last ${when(c.last_seen_at)}</strong>` : "Never"}</td></tr>`).join("")}
 </tbody></table></div>` : `<p><strong>None planted yet.</strong></p>`}` });
-}));
-
-siteAdmin.post("/admin/installation", handle(async (req, res) => {
-  const b = req.body, inst = installation();
-  const want = { minSignupAge: Number(b.self_signup_min_age), schoolPickList: b.school_pick_list === "yes",
-    ...Object.fromEntries(FLOWS.map(([field, key]) => [key, b[field] === "yes"])) };
-  const lines = FLOWS.filter(([, key]) => want[key] !== inst[key]).map(([, key, , , on, off]) => (want[key] ? on(want) : off));
-  if (lines.length) lines.push("People who already have an account can still sign in.", "This works at once, for the whole installation.");
-  if (lines.length && confirmFirst(req, res, { title: "Change the ways in?", lines, back: "/admin/installation", button: "Yes, change it" })) return;
-  await op(req, "admin.installation.update", { body: want });
-  await loadInstallation(pool);
-  res.redirect(303, "/admin/installation?done=saved");
 }));
 
 // --- what's new -----------------------------------------------------------------
