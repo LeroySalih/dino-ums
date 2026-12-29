@@ -6,13 +6,13 @@ import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.services.resource.RealmResourceProvider;
 import org.keycloak.services.resource.RealmResourceProviderFactory;
 
-public class ClosedAccountResourceProviderFactory implements RealmResourceProviderFactory {
-    public static final String ID = "closed-account";
+public class SuspendedAccountResourceProviderFactory implements RealmResourceProviderFactory {
+    public static final String ID = "suspended-account";
 
     @Override public String getId() { return ID; }
     @Override public RealmResourceProvider create(KeycloakSession session) {
         return new RealmResourceProvider() {
-            @Override public Object getResource() { return new ClosedAccountResource(session); }
+            @Override public Object getResource() { return new SuspendedAccountResource(session); }
             @Override public void close() { }
         };
     }

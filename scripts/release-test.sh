@@ -200,10 +200,10 @@ compose exec -T ums sh -c 'cat >/tmp/pin-lock.mjs && node /tmp/pin-lock.mjs "$1"
   || fail "5 wrong tries do not lock every way to sign in"
 ok "5 wrong tries lock a pupil card, a class code, a username and an email sign-in"
 
-# An account we closed because the child is under 13 says so, after the right password only.
-compose exec -T ums sh -c 'cat >/tmp/closed-account.mjs && node /tmp/closed-account.mjs "$1" http://keycloak:8080' _ "$login" <scripts/release-test/closed-account.mjs \
-  || fail "a closed under-13 account doesn't sign in, or doesn't answer, as it should"
-ok "a closed under-13 account shows why after the right password, and to nobody else"
+# An account we suspended because the child is under 13 says so, after the right password only.
+compose exec -T ums sh -c 'cat >/tmp/suspended-account.mjs && node /tmp/suspended-account.mjs "$1" http://keycloak:8080' _ "$login" <scripts/release-test/suspended-account.mjs \
+  || fail "a suspended under-13 account doesn't sign in, or doesn't answer, as it should"
+ok "a suspended under-13 account shows why after the right password, and to nobody else"
 
 # ---------------------------------------------------------------- 4. the UK set-up scripts
 # deploy/uk/2-install.sh's Keycloak and UMS steps (deploy/uk/lib-setup.sh), run twice on this

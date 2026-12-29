@@ -1,30 +1,21 @@
-// A child under 13 who signed up alone (design rules 10, 13 and 29; Leroy,
-// Dec 29 2026; docs/design/18-gdpr-sign-up.md).
+// A child under 13 who signed up alone (Leroy, Dec 29 2026;
+// docs/design/18-gdpr-sign-up.md). That breaks our terms, so a site admin
+// suspends the account on the person's page, and can unsuspend it if it was a
+// mistake.
 //
-// A site admin closes the account on the person's page. Sign-in stops at once,
-// here and in every app. We send no email and delete the child's address
-// straight away. After the right username and password the child sees why, and
-// that a parent can ask us to move their work (the page is Keycloak's:
-// ClosedAccountSignIn in testbed/keycloak/extension). ASK_DAYS later the
-// account is deleted (runClosedAccounts, src/closeaccount.js), unless a site
-// admin noted that a parent asked.
+// Sign-in stops at once, here and in every app. We send no email. After the
+// right password the child sees why and whom to email (the page is Keycloak's:
+// SuspendedAccountSignIn in testbed/keycloak/extension). The account, the work
+// and the email address are kept for HOME_END_DAYS. If nobody unsuspends the
+// account by then, runClosedAccounts (closeaccount.js) deletes it.
 //
 // The functions run in the caller's transaction, with Keycloak last, so that if
 // it can't be reached nothing changes.
 import * as keycloak from "./keycloak.js";
 import { closeCheck, setLoginStatus } from "./closeaccount.js";
+import { HOME_END_DAYS } from "./homeaccounts.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
-const DAY = 86_400_000;
-
-/** A parent has this many days to ask for the child's work to be moved. */
-export const ASK_DAYS = 30;
-
-/** The last day a parent can ask (as 2027-01-28, UTC), and when the account goes: once that day is over. */
-export function askBy(now = new Date()) {
-  const day = new Date(now.getTime() + ASK_DAYS * DAY).toISOString().slice(0, 10);
-  return { day, deleteAfter: new Date(Date.parse(day) + DAY) };
-}
 
 /** The account of a person who signed up alone, or null for anyone else. */
 export async function aloneAccountOf(db, personId, { lock = false } = {}) {
@@ -33,50 +24,40 @@ export async function aloneAccountOf(db, personId, { lock = false } = {}) {
       where p.id = $1${lock ? " for update of a" : ""}`, [personId])).rows[0] ?? null;
 }
 
-async function closedAccount(db, personId) {
+/** No sign-in, until unsuspendUnderThirteen; deleted HOME_END_DAYS later. */
+export async function suspendUnderThirteen(db, personId, { now = new Date(), kc = keycloak } = {}) {
   const a = await aloneAccountOf(db, personId, { lock: true });
-  if (a?.close_reason !== "under_13") throw fail(409, "not_closed", "This account wasn't closed because the child is under 13");
-  return a;
-}
-
-/** Closes it: no sign-in, no email address, deleted ASK_DAYS later. */
-export async function closeUnderThirteen(db, personId, { now = new Date(), kc = keycloak } = {}) {
-  const a = await aloneAccountOf(db, personId, { lock: true });
-  if (!a) throw fail(404, "not_signed_up_alone", "Only an account that a pupil made alone can be closed here");
-  if (a.closed_at) throw fail(409, "already_closed", "This account is closed already");
+  if (!a) throw fail(404, "not_signed_up_alone", "Only an account that a pupil made alone can be suspended here");
+  if (a.under_13_suspended_at) throw fail(409, "already_suspended", "This account is suspended already");
+  if (a.closed_at) throw fail(409, "already_closed", "The pupil has closed this account");
   const may = await closeCheck(db, a);
   if (!may.ok) throw fail(409, may.reason, "This pupil has a place in a school, so the school decides about the account. Ask the school first");
-  const { day, deleteAfter } = askBy(now);
-  await db.query(
-    `update account set status = 'suspended', closed_at = $2, delete_after = $3, close_reason = 'under_13', move_asked_at = null, email = null, email_verified_at = null
-      where id = $1`, [a.id, now, deleteAfter]);
+  const deleteAfter = new Date(now.getTime() + HOME_END_DAYS * 86_400_000);
+  // Tells apps to keep the work until UMS says restored or removed (docs/integration/04-api.md), and nothing about age.
+  await db.query(`select set_config('ums.archive_reason', 'home_paused', true)`);
+  await db.query(`update account set status = 'suspended', under_13_suspended_at = $2, closed_at = $2, delete_after = $3 where id = $1`, [a.id, now, deleteAfter]);
+  await db.query(`select set_config('ums.archive_reason', '', true)`);
   await db.query(`delete from web_session where account_id = $1`, [a.id]);
-  await db.query(`delete from signup_wizard where account_id = $1`, [a.id]); // may still hold the address
+  await db.query(`delete from inactive_account_flag where account_id = $1`, [a.id]); // or an older flag could delete it sooner (rule 13)
   try {
-    await kc.setClosedUnderThirteen(a.keycloak_sub, day);
+    await kc.setSuspendedUnderThirteen(a.keycloak_sub, true);
     await kc.setEnabled(a.keycloak_sub, false);
     await kc.endUserSessions(a.keycloak_sub);
-    await kc.setEmail(a.keycloak_sub, null); // last: it is the one step that can't be taken back
   } catch (e) {
     if (a.status === "active") await kc.setEnabled(a.keycloak_sub, true).catch((x) => console.error("[under-13] switch a login back on:", x.message));
-    await kc.setClosedUnderThirteen(a.keycloak_sub, null).catch((x) => console.error("[under-13] take the message back:", x.message));
+    await kc.setSuspendedUnderThirteen(a.keycloak_sub, false).catch((x) => console.error("[under-13] take the message back:", x.message));
     throw e;
   }
-  return { account_id: a.id, group_id: a.group_id, ask_by: day, delete_after: deleteAfter };
+  return { account_id: a.id, group_id: a.group_id, delete_after: deleteAfter };
 }
 
-/** A parent asked for the work to be moved (true), so nothing is deleted; or no longer (false). */
-export async function setMoveAsked(db, personId, asked, { now = new Date() } = {}) {
-  const a = await closedAccount(db, personId);
-  await db.query(`update account set move_asked_at = $2 where id = $1`, [a.id, asked ? now : null]);
-  return { account_id: a.id, group_id: a.group_id, move_asked: asked, delete_after: a.delete_after };
-}
-
-/** Closed by mistake: the pupil can sign in again. The email address is gone for good. */
-export async function reopenUnderThirteen(db, personId, { kc = keycloak } = {}) {
-  const a = await closedAccount(db, personId);
+/** It was a mistake: the pupil signs in as before and finds their work. Nothing is deleted. */
+export async function unsuspendUnderThirteen(db, personId, { kc = keycloak } = {}) {
+  const a = await aloneAccountOf(db, personId, { lock: true });
+  if (!a?.under_13_suspended_at) throw fail(409, "not_suspended", "This account isn't suspended because the pupil is under 13");
   await setLoginStatus(db, a.id, "active");
+  await db.query(`update account set under_13_suspended_at = null where id = $1`, [a.id]);
   await kc.setEnabled(a.keycloak_sub, true);
-  await kc.setClosedUnderThirteen(a.keycloak_sub, null);
+  await kc.setSuspendedUnderThirteen(a.keycloak_sub, false);
   return { account_id: a.id, group_id: a.group_id };
 }

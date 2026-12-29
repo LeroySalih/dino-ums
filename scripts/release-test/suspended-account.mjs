@@ -1,14 +1,14 @@
-// A child under 13 who made an account alone, which we closed (Leroy, Dec 29 2026), on a real
-// Keycloak: only the right password shows why, and the address no longer signs in. Runs inside
+// A child under 13 who made an account alone, which we suspended (Leroy, Dec 29 2026), on a real
+// Keycloak: only the right password shows why. Runs inside
 // the ums container (scripts/release-test.sh):
-//   node closed-account.mjs <sign-in URL, as /account/sign-in gives it> <Keycloak's address in here>
+//   node suspended-account.mjs <sign-in URL, as /account/sign-in gives it> <Keycloak's address in here>
 // The pupil is made up and deleted at the end. Prints one line per check; a failure exits 1.
 import { randomBytes } from "node:crypto";
 
 const [, , signIn, keycloakAt] = process.argv;
 const kc = await import(`${process.env.UMS_SRC ?? "/app/src"}/keycloak.js`);
-const username = "zzclosed-one", email = "zzclosed1@example.invalid", password = randomBytes(18).toString("hex");
-const WHY = "This account is closed because we found out that you are under 13. If you want to keep your work, ask your parent or carer to email privacy@mr-salih.org by 28 January 2027. They can make an account for you, and we can move your work to it. If nobody asks by then, we delete your account and your work.";
+const username = "zzsuspended-one", email = "zzsuspended1@example.invalid", password = randomBytes(18).toString("hex");
+const WHY = "This account is suspended because we think you are under 13. Our terms say you must be 13 or over to make your own account. If this is a mistake, email privacy@mr-salih.org and we can open it again.";
 const WRONG = "That email, username or password is not right.";
 
 const inside = (url) => { const u = new URL(url); return keycloakAt + u.pathname + u.search; };
@@ -29,22 +29,21 @@ const check = (what, ok) => { if (!ok) failed = true; console.log(`${ok ? "ok  "
 const id = await kc.createUser({ username, email, password: { value: password } });
 try {
   check("before: the username and the address both sign in", (await attempt(username, password)).in && (await attempt(email, password)).in);
-  // As closeUnderThirteen (src/underthirteen.js) does it.
-  await kc.setClosedUnderThirteen(id, "2027-01-28");
+  // As suspendUnderThirteen (src/underthirteen.js) does it.
+  await kc.setSuspendedUnderThirteen(id, true);
   await kc.setEnabled(id, false);
   await kc.endUserSessions(id);
-  await kc.setEmail(id, null);
   const user = await kc.getUser(id);
-  check("closed: Keycloak holds no address", !user.email && user.enabled === false);
+  check("suspended: Keycloak keeps the address", user.email === email && user.enabled === false);
   const right = await attempt(username, password);
-  check("closed: the right password shows why, with the date", !right.in && right.html.includes(WHY));
+  check("suspended: the right password shows why", !right.in && right.html.includes(WHY));
   const wrong = await attempt(username, "000000");
-  check("closed: a wrong password says nothing about it", !wrong.in && wrong.html.includes(WRONG) && !wrong.html.includes("under 13"));
+  check("suspended: a wrong password says nothing about it", !wrong.in && wrong.html.includes(WRONG) && !wrong.html.includes("under 13"));
   const byEmail = await attempt(email, password);
-  check("closed: the deleted address gets the ordinary answer", !byEmail.in && byEmail.html.includes(WRONG) && !byEmail.html.includes("under 13"));
+  check("suspended: the address with the right password shows why too", !byEmail.in && byEmail.html.includes(WHY));
   await kc.setEnabled(id, true);
-  await kc.setClosedUnderThirteen(id, null);
-  check("opened again: the username signs in", (await attempt(username, password)).in);
+  await kc.setSuspendedUnderThirteen(id, false);
+  check("unsuspended: the username and the address both sign in", (await attempt(username, password)).in && (await attempt(email, password)).in);
   await kc.setEnabled(id, false);
   check("switched off for another reason: no word about age", !(await attempt(username, password)).html.includes("under 13"));
 } finally {

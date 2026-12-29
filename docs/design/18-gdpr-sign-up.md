@@ -128,28 +128,24 @@ older from **Year 9** (their year group, else their class's; unknown = no), a
 
 ### A child under 13 who signed up alone (rules 10, 13, 29; Leroy, Dec 29 2026)
 
-UMS can't find these by itself: someone tells us. A site admin then opens the
-pupil's page (Site admin, People) and presses "Close: the pupil is under 13"
-(`src/underthirteen.js`, migration 058).
+UMS can't find these by itself: someone tells us. It breaks our terms, so a site
+admin opens the pupil's page (Site admin, People) and presses "Suspend: the
+pupil is under 13" (`src/underthirteen.js`, migration 058).
 
-- Sign-in stops at once, here and in every app. **No email is sent**, and the
-  child's address is deleted at once, in UMS and in Keycloak.
-- At their next sign-in the child sees why, in words Leroy approved (Keycloak
-  theme, `dinoClosedUnder13`), with the last day a parent can ask us to move the
-  work: 30 days after closing. The page comes **only after the right password**
-  (`ClosedAccountSignIn` in the Keycloak extension), so nobody else learns the
-  child's age. A child who types the deleted address instead of the username
-  gets the ordinary "not right" answer, as for any address we don't hold.
-- Once that day is over the account is deleted, with the apps' work
-  (`removed` in the changes feed). If a parent asks first, a site admin presses
-  "A parent asked for the work" and nothing is deleted until that is taken back,
-  or until the admin deletes the account by hand after the move.
-- Moving the work is not built: each app has to do it. Apps delete a closed
-  account's work 90 days after closing, so a move must be done by then.
-- Closed by mistake: "open it again" on the same page. The address is gone.
-- Keycloak's own sign-in events can hold a typed address for up to 30 days, and
-  backups hold it until they roll over.
-- Pupils aged 13 or over still give an email address, to reset their password.
+- Sign-in stops at once, here and in every app. **No email is sent.**
+- At their next sign-in the child sees why (Keycloak theme,
+  `dinoSuspendedUnder13`), and whom to email if it is a mistake. The page comes
+  **only after the right password** (`SuspendedAccountSignIn` in the Keycloak
+  extension), so nobody else learns the child's age.
+- **The account, the work and the email address are kept for 90 days** (Leroy,
+  Dec 29 2026). The address stays so that the pupil can reset their password if
+  the account is unsuspended. Apps get `archived` with the reason `home_paused`,
+  which tells them to keep the work until `restored` or `removed`.
+- **Unsuspend** on the same page: the pupil signs in as before and finds their
+  work, and nothing is deleted.
+- **If nobody unsuspends it within 90 days**, the sweep for closed accounts
+  (`runClosedAccounts`) deletes the account, and apps get `removed`.
+- The work is not moved to a parent's account. A parent can make a new account.
 
 ### Emails to parents about a change (rule 25; Leroy, Dec 28 2026)
 

@@ -1,2 +1,2 @@
 org.mrsalih.keycloak.PupilPinAuthenticatorFactory
-org.mrsalih.keycloak.ClosedAccountSignInFactory
+org.mrsalih.keycloak.SuspendedAccountSignInFactory

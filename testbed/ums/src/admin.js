@@ -23,7 +23,7 @@ import { audit, renamePerson, resetPin } from "./people.js";
 import { setLoginStatus } from "./closeaccount.js";
 import * as keycloak from "./keycloak.js";
 import { reopenAccount } from "./noschool.js";
-import { aloneAccountOf, closeUnderThirteen, reopenUnderThirteen, setMoveAsked } from "./underthirteen.js";
+import { aloneAccountOf, suspendUnderThirteen, unsuspendUnderThirteen } from "./underthirteen.js";
 import { homeAccountOf, pauseHomeChild, restartHomeChild } from "./homeaccounts.js";
 import { changeEmailText, changeEmails, checkChangeEmail, parentCount, queueChangeEmail } from "./parentemails.js";
 import { planRemoval, removePerson } from "./removal.js";
@@ -763,13 +763,11 @@ webOnly("admin.read.signed_up_alone", async (db, req, a) => {
   const id = uuid(req.params.id, "person id");
   Object.assign(a, { targetType: "person", targetId: id });
   const s = await aloneAccountOf(db, id);
-  return { alone: s && { status: s.status, closed_at: s.closed_at, under_13: s.close_reason === "under_13", delete_after: s.delete_after, move_asked_at: s.move_asked_at } };
+  return { alone: s && { status: s.status, closed_at: s.closed_at, suspended_at: s.under_13_suspended_at, delete_after: s.delete_after } };
 });
 for (const [action, change] of [
-  ["admin.under_13.close", (db, id) => closeUnderThirteen(db, id, { kc: kcUsers })],
-  ["admin.under_13.move_asked", (db, id) => setMoveAsked(db, id, true)],
-  ["admin.under_13.move_not_asked", (db, id) => setMoveAsked(db, id, false)],
-  ["admin.under_13.reopen", (db, id) => reopenUnderThirteen(db, id, { kc: kcUsers })],
+  ["admin.under_13.suspend", (db, id) => suspendUnderThirteen(db, id, { kc: kcUsers })],
+  ["admin.under_13.unsuspend", (db, id) => unsuspendUnderThirteen(db, id, { kc: kcUsers })],
 ]) {
   webOnly(action, async (db, req, a) => {
     const id = uuid(req.params.id, "person id");
@@ -1125,7 +1123,7 @@ admin.post("/memberships", route("admin.membership.create", async (db, req, a) =
 admin.post("/accounts/:id/status", route("admin.account.change", async (db, req, a) => {
   const id = uuid(req.params.id, "account id");
   const status = oneOf(req.body?.status, "status", ["active", "suspended"], { required: true });
-  const acc = await one(db, `select id, keycloak_sub, status, close_reason from account where id = $1 for update`, [id], "account");
+  const acc = await one(db, `select id, keycloak_sub, status, under_13_suspended_at from account where id = $1 for update`, [id], "account");
   if (acc.id === req.adminAccountId) throw fail(409, "self", "You cannot change your own account here");
   Object.assign(a, { targetType: "account", targetId: id, before: { status: acc.status }, after: { status } });
   if (!["active", "suspended"].includes(acc.status)) throw fail(409, "bad_state", `Account is ${acc.status}`);
@@ -1135,8 +1133,8 @@ admin.post("/accounts/:id/status", route("admin.account.change", async (db, req,
   if (status === "active" && paused) {
     throw fail(409, "home_paused", "This home account is paused. Restart it on the child's page in Site admin, People");
   }
-  if (status === "active" && acc.close_reason === "under_13") {
-    throw fail(409, "closed_under_13", "This account was closed because the child is under 13. Reopen it on the person's page in Site admin, People");
+  if (status === "active" && acc.under_13_suspended_at) {
+    throw fail(409, "suspended_under_13", "This account is suspended because the pupil is under 13. Unsuspend it on the person's page in Site admin, People");
   }
   await setLoginStatus(db, id, status);
   await keycloak.setEnabled(acc.keycloak_sub, status === "active");

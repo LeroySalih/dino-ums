@@ -1,0 +1,1 @@
+Site admins can suspend the account of a child under 13 who signed up alone, on their page under People, and unsuspend it. If nobody does, it is deleted after 90 days.
