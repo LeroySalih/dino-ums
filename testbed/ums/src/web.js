@@ -19,6 +19,8 @@
 // Signed-in pages use the admin frame with the left menu (src/adminshell.js).
 // Sign-in is required for everything but /school-check. Forms carry the
 // session's csrf value; cookies are SameSite=Lax as well.
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import express from "express";
 import { pool, tx } from "./db.js";
 import { capsFor } from "./caps.js";
@@ -29,11 +31,12 @@ import { appsCsv, confirmEmailCheck, currentAgreementVersion, endAgreement, find
 import { agreementView, schoolAccess } from "./schools.js";
 import { endWebSession, readWebSession, safeNext, sweepWebSessions } from "./websession.js";
 import { findApp, safeReturnTo, startKeycloak } from "./signup.js";
-import { markPupilNoticeSeen, notice, noticeHtml, pupilNoticeStatus } from "./pupilnotice.js";
+import { SHOW_MINUTES, markPupilNoticeSeen, notice, noticeHtml, pupilNoticeStatus, readShowToken } from "./pupilnotice.js";
 import * as keycloak from "./keycloak.js";
 import { markNoticesSeen, unseenNotices } from "./notices.js";
 import { agreementState } from "./agreements.js";
-import { findExport, requestSchoolExport, requestTeacherExport, selfExport, useExport } from "./exports.js";
+import { appsForExport, askApps, closeParts, exportJson } from "./appexports.js";
+import { findExport, planAppExports, requestSchoolExport, requestTeacherExport, selfExport, useExport } from "./exports.js";
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 import { decideJoin } from "./classes.js";
 import { capacityForClass } from "./caps.js";
@@ -45,6 +48,8 @@ import { setYearLeader, yearLeaderChoices, yearLeaders } from "./yearleaders.js"
 import { findPupilEmails, setChildPassword, setPupilEmail } from "./pupilemail.js";
 import { isSelfSignedUp, myPick, pickSchool, removePick, searchDirectory } from "./selfsignup.js";
 import { installation } from "./installation.js";
+import { isPilotRunning } from "./pilot.js";
+import { noteCrossSchool } from "./crossschool.js";
 import { RELATIONSHIPS, cancelParentCode, CODE_DAYS, createParentCode, findPupils, isPupilAccount, myChildren, redeemWithLimit, removeParentLink, schoolParentLinks } from "./parents.js";
 import { acceptanceStatus, agreeBox, currentVersions, homeTermsDue, parseAgree, recordAcceptance } from "./legal.js";
 import { HOME_END_DAYS, HOME_LAPSE_DAYS, endHomeChild, endedHomeChildren, homeChildren, verifiedParent } from "./homeaccounts.js";
@@ -59,11 +64,10 @@ export { sweepWebSessions };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const day = (d) => (d ? (d instanceof Date ? new Date(d.getTime() - d.getTimezoneOffset() * 60000) : new Date(d)).toISOString().slice(0, 10) : "");
 const longDay = (d) => (d ? new Date(`${day(d)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "");
-const riyadhToday = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const web = express.Router();
-web.use(["/account", "/school", "/school-check", "/export"], express.urlencoded({ extended: false, limit: "64kb" }));
+web.use(["/account", "/school", "/school-check", "/export", "/pupil-notice"], express.urlencoded({ extended: false, limit: "64kb" }));
 
 // Icon buttons (~32px, Leroy Dec 11 2026), the same line icons as site admin.
 const icon = (d) => `<svg class="sa-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${d}</svg>`;
@@ -130,32 +134,77 @@ ${ended ? `<p>You're signed out of your mr-salih.org account, here and in the ap
 });
 
 // The pupil privacy notice, at a pupil's first sign-in (GDPR rule 20, Dec 20 2026).
-// Apps can send a pupil here (?app=<code>&return_to=<url>) instead of showing
-// pupil_notice themselves; the pupil comes back to the app after "I've read it".
+// Apps send a pupil to pupil_notice.show_url (/pupil-notice/<token>, src/pupilnotice.js)
+// right after sign-in, which needs no second sign-in. This page is for a pupil who
+// is signed in to UMS itself; it also takes ?app=<code>&return_to=<url>.
 async function pupilNoticeBack(src) {
   const app = await findApp(pool, src.app);
   return safeReturnTo(app, src.return_to) ?? "/account";
+}
+
+/** The notice as a pupil sees it at sign-in: { title, body }. action = where "I've read it" goes, with these hidden fields. */
+function noticeToRead(st, me, action, hidden) {
+  // Someone with a home account reads the parts about it, also where new ones are switched off.
+  const inst = installation();
+  const n = notice(st.key_stage, { ...inst, selfSignup: inst.selfSignup || Boolean(me.self_signed_up_at), parentHomeAccounts: inst.parentHomeAccounts || Boolean(me.home_parent_account_id) });
+  return { title: n.title, body: `<article class="lg-doc pn-doc">
+<p class="dino-eyebrow">Before you start</p>
+<h1 class="lg-h1">${esc(n.title)}</h1>
+<p class="pn-parent" role="status"><strong>${esc(st.parent_text)}</strong></p>
+${noticeHtml(n)}
+<form method="post" action="${esc(action)}">
+${Object.entries({ ...hidden, key_stage: st.key_stage, version: st.version, parent_can_see: st.parent_can_see ? "yes" : "no" })
+    .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v ?? "")}">`).join("\n")}
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">I've read it</button>
+<a href="${esc(st.sheet_url)}">Print it</a></form>
+</article>` };
 }
 
 web.get("/account/pupil-notice", signedIn, async (req, res) => {
   const st = await pupilNoticeStatus(pool, req.web.account.id);
   const back = await pupilNoticeBack(req.query);
   if (!st.applies) return res.redirect(303, back);
-  // Someone with a home account reads the parts about it, also where new ones are switched off.
-  const inst = installation(), me = req.web.account;
-  const n = notice(st.key_stage, { ...inst, selfSignup: inst.selfSignup || Boolean(me.self_signed_up_at), parentHomeAccounts: inst.parentHomeAccounts || Boolean(me.home_parent_account_id) });
-  page(res, { title: n.title, formTo: back, body: `<article class="lg-doc pn-doc">
-<p class="dino-eyebrow">Before you start</p>
-<h1 class="lg-h1">${esc(n.title)}</h1>
-<p class="pn-parent" role="status"><strong>${esc(st.parent_text)}</strong></p>
-${noticeHtml(n)}
-<form method="post" action="/account/pupil-notice"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
-<input type="hidden" name="key_stage" value="${esc(st.key_stage)}"><input type="hidden" name="version" value="${esc(st.version)}">
-<input type="hidden" name="parent_can_see" value="${st.parent_can_see ? "yes" : "no"}">
-<input type="hidden" name="app" value="${esc(req.query.app ?? "")}"><input type="hidden" name="return_to" value="${esc(req.query.return_to ?? "")}">
-<button class="kp-btn kp-primary lg-inline-btn" type="submit">I've read it</button>
-<a href="${esc(st.sheet_url)}">Print it</a></form>
-</article>` });
+  page(res, { ...noticeToRead(st, req.web.account, "/account/pupil-notice", { csrf: req.web.csrf, app: req.query.app, return_to: req.query.return_to }), formTo: back });
+});
+
+// pupil_notice.show_url: an app sends its pupil here right after sign-in, with
+// ?return_to=<one of the app's addresses>. No sign-in: the token says which
+// pupil and app (src/pupilnotice.js). Without a right return_to the pupil goes
+// to the app's first address.
+async function noticeVisit(req, res) {
+  const t = await readShowToken(req.params.token);
+  const app = t && await findApp(pool, t.app);
+  const me = app && (await pool.query(`select id, self_signed_up_at, home_parent_account_id from account where id = $1 and status = 'active'`, [t.accountId])).rows[0];
+  if (!me) {
+    shell(res, { title: "Page out of date", status: 410, noStore: true, body: `<article class="lg-doc"><h1 class="lg-h1">This page is out of date</h1>
+<p>It works for ${SHOW_MINUTES} minutes. Go back to your app and sign in again.</p></article>` });
+    return null;
+  }
+  const back = safeReturnTo(app, req.body?.return_to ?? req.query.return_to) ?? app.return_urls?.[0] ?? null;
+  return { app, me, back, st: await pupilNoticeStatus(pool, me.id) };
+}
+/** Back to the app, or a page that says so when UMS has no address for it. */
+const noticeDone = (res, v) => (v.back ? res.redirect(303, v.back)
+  : shell(res, { title: "Thank you", noStore: true, body: `<article class="lg-doc"><h1 class="lg-h1">Thank you</h1><p>You can go back to ${esc(v.app.name)} now.</p></article>` }));
+
+web.get("/pupil-notice/:token", async (req, res) => {
+  const v = await noticeVisit(req, res);
+  if (!v) return;
+  if (!v.st.applies || !v.st.needs_showing) return noticeDone(res, v);
+  shell(res, { ...noticeToRead(v.st, v.me, `/pupil-notice/${req.params.token}`, { return_to: v.back }), noStore: true, formTo: v.back });
+});
+web.post("/pupil-notice/:token", async (req, res) => {
+  const v = await noticeVisit(req, res);
+  if (!v) return;
+  const b = req.body ?? {};
+  try {
+    await tx((db) => markPupilNoticeSeen(db, v.me.id, { key_stage: b.key_stage, version: b.version, parent_can_see: b.parent_can_see === "yes" }, { via: v.app.code }));
+  } catch (e) {
+    // The notice changed while it was open: show the new one.
+    if (e.code === "not_current_version") return res.redirect(303, `/pupil-notice/${req.params.token}?${new URLSearchParams({ return_to: v.back ?? "" })}`);
+    if (e.code !== "not_a_pupil") throw e;
+  }
+  noticeDone(res, v);
 });
 
 web.post("/account/pupil-notice", signedIn, async (req, res) => {
@@ -455,6 +504,7 @@ web.post("/account/join-requests/:classId/:personId", signedIn, async (req, res)
   if (!ok.test(req.params.classId) || !ok.test(req.params.personId)) return message(res, { status: 404, title: "Not found", text: "No such request." });
   const cls = (await pool.query(`select school_id from class where id = $1`, [req.params.classId])).rows[0];
   const ctx = cls ? await ctxFor(req.web.account, cls.school_id) : null;
+  if (!ctx) await noteCrossSchool(pool, { accountId: req.web.account.id, via: "ums", target: { type: "class", id: req.params.classId }, code: "join_request" });
   if (!ctx) return message(res, { status: 403, title: "Not your class", text: "Only the class's teachers or a school admin can decide." });
   const approve = req.body.decision === "approve";
   try {
@@ -468,9 +518,9 @@ web.post("/account/join-requests/:classId/:personId", signedIn, async (req, res)
 
 /** One line for a school's status: rollout, verification and data agreement. */
 export function schoolStatus(s) {
-  const pilotOn = s.rollout === "pilot" && (!s.pilot_until || day(s.pilot_until) >= riyadhToday());
+  const pilotOn = isPilotRunning(s);
   const rollout = pilotOn ? `Pilot${s.pilot_until ? ` until ${longDay(s.pilot_until)}` : ""}`
-    : s.rollout === "pilot" ? `Pilot ended ${longDay(s.pilot_until)}` : "School-wide";
+    : s.rollout === "pilot" && s.pilot_until && installation().schoolPilots ? `Pilot ended ${longDay(s.pilot_until)}` : "School-wide";
   const verified = { verified: "verified", unverified: "not verified yet", rejected: "not verified" }[s.verification] ?? s.verification;
   const st = s.data?.state;
   const agreement = st === "active" ? `data agreement in force${s.data.agreement?.is_interim ? " (interim)" : ""}`
@@ -486,6 +536,7 @@ async function schoolPageAccess(req, res) {
   if (!UUID.test(req.params.id)) { message(res, { status: 404, title: "Not found", text: "No such school." }); return null; }
   const ctx = await ctxFor(req.web.account, req.params.id);
   const access = ctx ? await schoolAccess(pool, ctx, req.params.id).catch(() => null) : null;
+  if (!access) await noteCrossSchool(pool, { accountId: req.web.account.id, personId: ctx?.sub, via: "ums", target: { type: "school", id: req.params.id }, code: "school_page" });
   if (!access || access.role !== "admin") {
     message(res, { status: 403, title: "School admins only", text: "Only the school's admins can open this page.", link: { href: "/account", label: "My account" } });
     return null;
@@ -593,7 +644,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const rules = await accessSettings(pool, school.id);
   const settings = await schoolSettings(pool, school.id);
   const breach = await breachContact(pool, school.id);
-  const sections = SCHOOL_SECTIONS.filter(([k]) => (k !== "classes" || limited.length) && (k !== "emails" || settings.values.join_ask_email));
+  const sections = SCHOOL_SECTIONS.filter(([k]) => (k !== "classes" || limited.length) && (k !== "emails" || settings.values.pupil_emails));
   const keys = new Set(sections.map(([k]) => k));
   const wanted = String(req.query.section ?? DONE_SECTION[req.query.done] ?? "overview");
   const section = keys.has(wanted) ? wanted : "overview";
@@ -613,7 +664,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const BODY = {
     overview: () => `<p>Everything ${esc(school.name)}'s school admins look after. Open a part to see it in full and change it.</p>
 ${school.verification !== "verified" ? `<p class="lg-small">mr-salih.org checks the school's website and an email on its own domain.</p>` : ""}
-${school.rollout === "pilot" ? `<h2>Pilot</h2>
+${school.rollout === "pilot" && installation().schoolPilots ? `<h2>Pilot</h2>
 <p>${esc(school.name)} is running a pilot${school.pilot_until ? ` until ${esc(longDay(school.pilot_until))}` : ""}. All classes can use the apps as normal during the pilot. After the pilot, the school needs to be verified and to sign the data agreement, and then it carries on as before.</p>` : ""}
 <div class="adm-cards">
 <a class="adm-card" href="${href("agreement")}"><strong>Data agreement</strong><span>${esc(STATE_TEXT[ag.state])}</span>${ag.needs_new_version ? `<span><strong>A new version is ready to sign.</strong></span>` : ""}</a>
@@ -685,7 +736,7 @@ ${roleList.map((x) => `<tr><td><form class="sa-rename" method="post" action="/sc
 <button class="kp-btn kp-primary sa-icon-btn" type="submit" aria-label="Add the role" title="Add the role">${ICON.plus}</button></form>`,
 
     export: () => `<h2>Export</h2>
-<p>Export everything UMS keeps about ${esc(school.name)}: people, classes, memberships, agreements and activity, as JSON. Work kept in each app is exported from that app.</p>
+<p>Export everything UMS keeps about ${esc(school.name)}: people, classes, memberships, agreements and activity, as JSON. The page you open from the link says which apps' work is in it too.</p>
 <p>We email you a link that works once, for 24 hours. To open it you sign in again with your password and an authenticator app code (you can set one up then). Every export that is downloaded is emailed to all of the school's admins.</p>
 <form method="post" action="/school/${school.id}/exports">${csrf}<button class="kp-btn kp-primary lg-inline-btn" type="submit">Email me an export link</button></form>`,
   };
@@ -704,8 +755,8 @@ ${await BODY[section]()}
 
 const PART_TITLE = { pupils: ["Pupils", "Every pupil at the school gets these. Pupils can't change them. They start at the most private setting."],
   parents: ["Parents", "Parents link to a pupil only with a single-use code the school gives them."],
-  data_use: ["How mr-salih.org may use the school's data", "Anonymised use is on unless you switch it off. Use that names the school needs you to switch it on."],
-  join: ["Joining a class", "A pupil who opens a class link or types a class code makes an account with a username and a password. Ask for more only if the school needs it."] };
+  data_use: ["How mr-salih.org may use the school's data", "Both are off unless you switch them on. You can switch them off again at any time."],
+  join: ["What the school keeps about pupils", "A pupil who opens a class link or types a class code makes an account with a username and a password. Add more only if the school needs it."] };
 
 function settingsSummary(v) {
   const pupils = ["leaderboards", "rankings", "sharing"].filter((k) => v[k]).length;
@@ -1173,28 +1224,59 @@ function confirmPage(res, token) {
 <p><a class="kp-btn kp-primary lg-inline-btn" href="/account/confirm?next=${encodeURIComponent(`/export/${token}`)}">Sign in with my code</a></p></article>` });
 }
 
+/** An app didn't answer: nothing was downloaded, and the link still works. */
+function exportMissing(req, res, names) {
+  const list = esc(names.join(", "));
+  const form = (extra, label, kind) => `<form method="post" action="/export/${esc(req.params.token)}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">${extra}
+<button class="kp-btn ${kind} lg-inline-btn" type="submit">${label}</button></form>`;
+  page(res, { title: "Some work is missing", status: 502, body: `<article class="lg-doc"><h1 class="lg-h1">Some work is missing</h1>
+<p class="kp-alert kp-alert-warning" role="alert">We couldn't get the work kept in ${list}. Nothing has been downloaded, and your link still works.</p>
+<p>Try again now, or in an hour. You can also download the export without that work. The link then stops working, so you need a new one to get the rest.</p>
+${form("", "Try again", "kp-primary")}
+${form('<input type="hidden" name="without" value="yes">', `Download without ${list}`, "kp-secondary")}</article>` });
+}
+
 web.get("/export/:token", signedIn, async (req, res) => {
   const f = await findExport(pool, req.params.token);
   if (f.error) return message(res, { status: f.error === "not_found" ? 404 : 410, title: "Link can't be used", text: EXPORT_GONE[f.error], link: { href: "/account", label: "My account" } });
   if (f.export.account_id !== req.web.account.id) return message(res, { status: 403, title: "Different account", text: "Sign out, then sign in with the account that asked for this export." });
   if (!recentMfa(req.web)) return confirmPage(res, req.params.token);
   const school = f.export.kind === "school";
+  const apps = await appsForExport(pool, f.export);
   page(res, { title: "Download your export", body: `<article class="lg-doc"><h1 class="lg-h1">Download your ${school ? "school" : "class"} export</h1>
-<p>${school ? "Everything UMS keeps about the school." : `${f.export.class_ids.length} class${f.export.class_ids.length === 1 ? "" : "es"}.`} The link works once: keep the file safe, it has pupils' details. The school's admins are told when it is downloaded.</p>
+<p>${school ? "Everything UMS keeps about the school." : `${f.export.class_ids.length} class${f.export.class_ids.length === 1 ? "" : "es"}.`} ${apps.length ? `The work kept in ${esc(apps.map((a) => a.name).join(", "))} is in it too. Work kept in any other app is exported from that app.` : "Work kept in each app is exported from that app."}</p>
+<p>${apps.length ? "It can take a few minutes to start. " : ""}The link works once: keep the file safe, it has pupils' details. The school's admins are told when it is downloaded.</p>
 <form method="post" action="/export/${esc(req.params.token)}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Download</button></form></article>` });
 });
 
 web.post("/export/:token", signedIn, async (req, res) => {
   if (!recentMfa(req.web)) return confirmPage(res, req.params.token);
-  let out;
+  const who = { token: req.params.token, accountId: req.web.account.id };
+  let out, parts = [];
   try {
-    out = await tx((db) => useExport(db, { token: req.params.token, accountId: req.web.account.id }));
+    // The apps' work first (src/appexports.js). The link is used up only when the download starts.
+    const { apps, ask } = await planAppExports(pool, who);
+    parts = await askApps(apps, ask);
+    const missing = parts.filter((p) => !p.ok).map((p) => p.name);
+    if (missing.length && req.body.without !== "yes") {
+      await closeParts(parts);
+      return exportMissing(req, res, missing);
+    }
+    out = await tx((db) => useExport(db, { ...who, parts }));
   } catch (e) {
+    await closeParts(parts);
     if (!e.code?.startsWith("export_")) throw e;
     return message(res, { status: e.status, title: "Link can't be used", text: ["export_other_account", "export_not_admin"].includes(e.code) ? e.message : EXPORT_GONE[e.code.slice(7)] ?? e.message });
   }
-  res.set("Cache-Control", "no-store").attachment(out.filename).json(out.data);
+  res.set("Cache-Control", "no-store").attachment(out.filename).type("json");
+  try {
+    await pipeline(Readable.from(exportJson(out.data, parts)), res);
+  } catch (e) {
+    console.error("[exports] download broke off:", e.message);   // the browser shows it as failed
+  } finally {
+    await closeParts(parts);
+  }
 });
 
 // --- parents: single-use link codes (GDPR rule 11, Leroy Dec 20 2026; src/parents.js) ----------

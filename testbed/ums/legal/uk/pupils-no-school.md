@@ -2,7 +2,7 @@
 title: How we look after your data
 audience: Pupils in the class of a teacher without a school
 version: 2
-effective: 28 December 2026
+effective: 29 December 2026
 ---
 ## You get a made-up name {icon=hello}
 

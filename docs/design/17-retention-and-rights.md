@@ -10,7 +10,7 @@ dashboard). Built in `testbed/ums`: migration `036_retention_and_changes.sql`,
 |---|---|---|---|
 | A school's data after its agreement ends | 12 months read-only, then deleted | `school_data` | `src/retention.js` (unchanged, runs by itself unless `UMS_RETENTION_AUTO_DELETE=false`) |
 | Activity events | 2 years | `activity` | deleted by date |
-| Audit log (ids and counts only) and sweep records | 6 years | `audit` | deleted by date |
+| Audit log (ids and counts only) and sweep records | 6 years | `audit` | deleted by date; the database refuses any other change or an earlier delete (migration 057) |
 | The apps' archived and removed feed | 400 days | `change_feed` | deleted by date |
 | A class place someone left | 90 days | `class_places` | the `class_member` row goes |
 | Pupils and staff who left every school | 90 days after leaving | `leavers` | the whole person goes, as `remove_person` (login too, if it has no other person). Blocked ones (e.g. only owner of a group) are listed, never forced |
@@ -46,6 +46,7 @@ admin, school admin, connector, archive, retention, clean-up):
 | `removed` | `removed_by_admin`, `rights_request`, `left_school_90_days`, `inactive_2_years`, `school_data_deleted` | the person is deleted from UMS |
 | `removed` | `class_unused_90_days`, `class_deleted`, `class_pupil_removed`, `class_teacher_removed` | a class without a school, one pupil in it or its teacher is deleted. The first two also carry `class_id` |
 | `class_removed` | `class_unused_90_days`, `class_deleted` | the class `class_id` itself is deleted, one row after its pupils' rows, also when it had none. `person_id` is its teacher, who stays |
+| `group_removed` | `school_data_deleted`, `removed` | the whole school (`group_id`) is deleted, one row after its people's rows. `person_id` is all zeros: nobody (Dec 29 2026) |
 
 Each row keeps ids only (person, group, school, role) and the apps that may
 hold a copy: those switched on at a school in the person's group, plus those

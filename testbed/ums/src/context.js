@@ -17,7 +17,8 @@ import { NO_SCHOOL, noSchoolAppAllowed, noSchoolGroups, requireOpenClass } from 
 
 const fail = (status, code, message, details) => Object.assign(new Error(message), { status, code }, details ? { details } : {});
 
-export const SCHOOL_GROUP = `g.kind in ('school','organisation') and exists (select 1 from school vs where vs.group_id = g.id
+/** SQL: group g is a school in use. Read at each call: whether a pilot counts is a setting. */
+export const schoolGroup = () => `g.kind in ('school','organisation') and exists (select 1 from school vs where vs.group_id = g.id
   and ${schoolOpen("vs")} and not vs.is_personal and vs.status = 'active')`;
 
 /**
@@ -30,7 +31,7 @@ export async function contextFor(db, { account, appCode, groupId }) {
   if (appRow?.data_mode === "no_personal_data") throw fail(403, "app_holds_no_personal_data", "This app does not sign people in through UMS");
   let persons = (await db.query(
     `select p.*, g.kind as group_kind from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}${noSchoolGroups()}) and not ${cutOffByArchive("p")}`,
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${schoolGroup()}${homeGroups()}${noSchoolGroups()}) and not ${cutOffByArchive("p")}`,
     [account.id])).rows;
   // A teacher's own classes without a school count only for apps that take them;
   // with nothing else to sign in to, the refusal below says so.

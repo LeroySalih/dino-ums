@@ -38,6 +38,11 @@ case "$PREVIEW_URL" in
   https://ums.mr-salih.org*|https://auth.mr-salih.org*) echo "ERROR: PREVIEW_URL in $envf is the live address" >&2; exit 1 ;;
 esac
 
+# A small server (prev-uk, 4 GB): Keycloak gets a limit, so it can't crowd out the other previews.
+if (( $(awk '/^MemTotal/{print $2}' /proc/meminfo) < 6 * 1024 * 1024 )); then
+  export PREVIEW_KC_MEMORY="${PREVIEW_KC_MEMORY:-1400m}" PREVIEW_KC_HEAP_PERCENT="${PREVIEW_KC_HEAP_PERCENT:-45}"
+fi
+
 compose() { docker compose -p ums-preview --env-file "$envf" -f deploy/preview.compose.yml "$@"; }
 
 docker network inspect dino-app >/dev/null 2>&1 || docker network create dino-app >/dev/null
@@ -88,6 +93,8 @@ if [[ "$(accounts)" == 0 ]]; then
 fi
 compose exec -T ums node scripts/preview-logins.js
 compose exec -T ums npm run --silent seed:extra
+# Other previews on this server that sign in through this one (prev-uk).
+bash deploy/preview/connect-apps.sh
 n="$(accounts)"
 [[ "$n" -gt 0 ]] && echo "OK  made-up data ($n accounts)" || { echo "FAILED  no accounts in the preview database"; exit 1; }
 admins="$(compose exec -T postgres psql -U postgres -d ums -tAc "select coalesce(string_agg(email, ','), '') from account where is_platform_admin" | tr -d '[:space:]')"

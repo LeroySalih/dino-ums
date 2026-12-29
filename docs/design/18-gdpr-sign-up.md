@@ -26,18 +26,17 @@ day 6 (parent codes and records, PR 76) and day 7 (self sign-up, PR 74).
 
 ## 1. What a class join asks for (rule 2)
 
-Two school settings, in the school admin's "Privacy and parents" section,
-part "Joining a class": **Ask for names** (`school.join_ask_names`) and
-**Record pupils' email addresses** (`school.join_ask_email`). Both start off for new
-schools: the join page asks only for a username (or school ID) and a password,
-and UMS drops names or refuses an email (`400 email_not_offered`) even if a
-form sends them. Schools already in UMS keep asking for names (what their join
-page did before) but stop offering email until an admin switches it on.
-Apps see both under `join` in `GET /v1/me/school-settings`. A pupil with no
+The join page asks only for a username (or school ID) and a password. It never asks
+for an email address and refuses one as the username (`400 email_not_offered`); no
+setting changes that. Two school settings, in the school admin's "Privacy and
+parents" section, both off for new schools: **Ask for names** (`school.join_ask_names`)
+adds names to the join page (UMS drops names a form sends when it is off), and
+**Record pupils' email addresses** (`school.pupil_emails`) lets school admins add one
+for a pupil. Schools that were in UMS before keep asking for names.
+Apps see the first under `join` in `GET /v1/me/school-settings`. A pupil with no
 name shows to the teacher on Join requests as "Username: ...".
 
-With email addresses on, the join page has an optional email box (an email may
-still be typed as the login instead), and the school page has a **Pupil emails**
+With email addresses on, the school page has a **Pupil emails**
 section where a school admin adds, changes or removes one pupil's address
 (`src/pupilemail.js`; audited as `person.email`, never with the address). It
 refuses a login that is also staff, a parent or in another group, because
@@ -124,6 +123,26 @@ older from **Year 9** (their year group, else their class's; unknown = no), a
 - Apps: a child's home account signs in like a self-signed-up pupil (only apps
   ticked "takes pupils who signed up on their own"), also after Pupil + Parent
   is switched off for new accounts.
+
+### Emails to parents about a change (rule 25; Leroy, Dec 28 2026)
+
+A site admin writes the email at Site admin, Emails to parents
+(`/admin/parent-emails`, `src/parentemails.js`, migration 055), sees it exactly
+as parents will, and sends it.
+
+- **Small** change: starts at any time. **Important** change to the terms: the
+  start date must be at least 30 days after the email. The page, the server and
+  the database all refuse an earlier one.
+- It goes to every parent with an open account who agreed to our terms, parents
+  of school pupils too. A child made by a parent has no address, so the parent
+  is told. Pupils who signed up alone, and staff, are not emailed from here.
+- The list of parents is fixed when the email is sent. Someone who signs up
+  later agrees to the terms of that day, so is not emailed.
+- UMS sends in the background, one row per parent, so a restart only delays the
+  rest and nobody is sent it again. A refused email is tried 5 times, 10 minutes apart; the page
+  then counts it as failed, and a person must follow it up.
+- Not built: putting the new terms live on the start date. That is still a
+  deploy with a new version, which asks everyone to agree at their next sign-in.
 
 ## 4. Parents of school pupils (rule 11)
 

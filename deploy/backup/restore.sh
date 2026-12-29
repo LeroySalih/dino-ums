@@ -18,6 +18,12 @@ if ls "$dir"/*.age >/dev/null 2>&1; then
     || { echo "restore: could not decrypt with that key; nothing was changed."; exit 1; }
 fi
 
+# Who has been deleted until now: the backup brings them back (GDPR rule 31).
+# On a new server there is no UMS database yet, and nothing to save.
+if [ "$(psql -d postgres -tAc "select count(*) from pg_database where datname = 'ums'")" = 1 ]; then
+  save_deleted || echo "restore: WARNING: could not read who was deleted since the last nightly backup. Delete them again by hand (the rights log has the requests)."
+fi
+
 for db in keycloak ums; do
   echo "restore: $db"
   psql -v ON_ERROR_STOP=1 -d postgres -c "drop database if exists $db with (force)" -c "create database $db owner $db"

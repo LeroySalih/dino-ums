@@ -19,6 +19,7 @@
 // The audit log is kept (ids and counts only). Unverified schools are listed
 // but kept: they are waiting for Leroy's check.
 
+import { noteSchoolsRemoved } from "./changes.js";
 import { audit } from "./people.js";
 
 const LEFTOVER = `kind in ('solo_teacher','personal')`;
@@ -119,6 +120,8 @@ export async function deleteGroupsAndAccounts(db, G, A) {
   const P = (await q(`select id from person where group_id = any($1::uuid[])`)).rows.map((r) => r.id);
   const pq = (sql) => db.query(sql, [P]);
 
+  const schoolsRemoved = await noteSchoolsRemoved(db, G);
+
   // Links to these people from rows that stay.
   await pq(`update membership set decided_by = null where decided_by = any($1::uuid[])`);
   await pq(`update class_member set added_by = null where added_by = any($1::uuid[])`);
@@ -166,6 +169,7 @@ export async function deleteGroupsAndAccounts(db, G, A) {
   if (await has("school_app")) await q(`delete from school_app where school_id in (select id from school where group_id = any($1::uuid[]))`);
   await q(`delete from school where group_id = any($1::uuid[])`);
   await q(`delete from "group" where id = any($1::uuid[])`);
+  await schoolsRemoved();
 
   const subs = (await db.query(`select keycloak_sub from account where id = any($1::uuid[]) and keycloak_sub is not null`, [A])).rows.map((r) => r.keycloak_sub);
   const aq = (sql) => db.query(sql, [A]);

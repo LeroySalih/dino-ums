@@ -1,0 +1,1 @@
+Pupils are never asked for an email address when they join a class. Only school admins can add one. Pupils' names are now optional when staff add them.

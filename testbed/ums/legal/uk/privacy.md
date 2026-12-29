@@ -1,7 +1,7 @@
 ---
 title: Privacy Statement
-version: 2026-12-28-uk-2
-effective: 28 December 2026
+version: 2026-12-29-uk-3
+effective: 29 December 2026
 ---
 This statement is for people who have an account on ums.mr-salih.uk, or who are thinking of making one. It covers accounts for home and accounts for school. There are shorter versions for pupils on the "For pupils" page.
 
@@ -41,7 +41,7 @@ We need the details on the sign-up form to give you an account.
 
 ## 4. Children under 13
 
-A child under 13 can have a home account only if a parent or carer makes it and gives permission. We email the parent each time a child's account is made. If we find that a child under 13 made an account on their own, we close it and offer to move their work to a parent's account.
+A child under 13 can have a home account only if a parent or carer makes it and gives permission. We email the parent each time a child's account is made. If we think that a child under 13 made an account on their own, we suspend it. If this is a mistake, they can ask us to open it again. If nobody asks within 90 days, we delete the account and their work.
 
 The parent can end permission at any time, in their account or by emailing privacy@mr-salih.org. The child's sign-in stops at once, and we delete their information 90 days later.
 

@@ -99,7 +99,7 @@ test("region checks: hosting and backups must both be declared in the data regio
 
 test("apps see only the switches, not where the servers are", () => {
   const v = inst.publicView(inst.readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" }));
-  assert.deepEqual(v, { installation: "uk", flows: { guest: false, pupil: false, pupil_parent: false, teacher: false, school: false, teacher_no_school: false }, self_signup: { enabled: false, min_age: 13 }, parent_home_accounts: false, school_pick_list: false,
+  assert.deepEqual(v, { installation: "uk", country: "GB", show_monitoring_notice: true, flows: { guest: false, pupil: false, pupil_parent: false, teacher: false, school: false, teacher_no_school: false }, self_signup: { enabled: false, min_age: 13 }, parent_home_accounts: false, school_pick_list: false,
     teacher_no_school: { enabled: false, max_classes: 10, max_pupils: 40, unused_delete_days: 90 } });
 });
 

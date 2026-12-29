@@ -1,0 +1,1 @@
+After a backup is restored, everyone who was deleted since it was made is deleted again before UMS opens.
