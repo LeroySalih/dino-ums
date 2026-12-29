@@ -65,6 +65,7 @@ services:
     # Keycloak rebuilds itself for it as it starts. --import-realm creates the realm on first
     # start only (scripts/preview.sh --reset starts again from nothing).
     command: ["start", "--import-realm"]
+    mem_limit: ${PREVIEW_KC_MEMORY:-0}   # 0: no limit. scripts/preview.sh sets one on a small server
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
@@ -88,7 +89,7 @@ services:
       UMS_PUBLIC_URL: ${PREVIEW_URL}
       UMS_SIGNUP_CLIENT_SECRET: ${PREVIEW_SIGNUP_SECRET}
       UMS_SIGNUP_URL: ${PREVIEW_URL}/signup
-      JAVA_OPTS_KC_HEAP: -XX:MaxRAMPercentage=25 -XX:InitialRAMPercentage=10
+      JAVA_OPTS_KC_HEAP: -XX:MaxRAMPercentage=${PREVIEW_KC_HEAP_PERCENT:-25} -XX:InitialRAMPercentage=10
     volumes:
       - ./keycloak/realm:/opt/keycloak/data/import:ro   # the live realm file, as on live
     depends_on:

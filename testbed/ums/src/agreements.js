@@ -19,6 +19,7 @@
 // does not change the data state.
 import { createHash, randomBytes } from "node:crypto";
 import { config } from "./config.js";
+import { installation } from "./installation.js";
 import { audit } from "./people.js";
 import { schoolAgreement } from "./legal.js";
 import { send } from "./mailer.js";
@@ -47,10 +48,10 @@ export async function agreementState(db, groupId, now = new Date()) {
   if (!ended) {
     // Never signed, but running a pilot (Leroy, Dec 5 2026): pupils allowed
     // until the pilot's end date (src/pilot.js).
-    const pilot = (await db.query(
+    const pilot = !installation().schoolPilots ? { open_ended: null } : (await db.query(
       `select bool_or(pilot_until is null) as open_ended, max(pilot_until) as until from school
         where group_id = $1 and not is_personal and rollout = 'pilot'
-          and (pilot_until is null or pilot_until >= ($2::timestamptz at time zone 'Asia/Riyadh')::date)`, [groupId, now])).rows[0];
+          and (pilot_until is null or pilot_until >= ($2::timestamptz at time zone '${installation().timeZone}')::date)`, [groupId, now])).rows[0];
     const running = pilot.open_ended !== null;
     if (running) return { state: "pilot", agreement: null, needs_new_version: false, read_only_until: null, delete_after: null, pilot_until: pilot.open_ended ? null : pilot.until };
     return { state: "none", agreement: null, needs_new_version: false, read_only_until: null, delete_after: null };

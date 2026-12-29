@@ -34,7 +34,7 @@ import { appForClient } from "./apps.js";
 import { withArticle } from "./schoolroles.js";
 import { checkLogin } from "./canary.js";
 import { usedTwoStep } from "./adminlogin.js";
-import { installation, requireFlow } from "./installation.js";
+import { appFlows, installation, requireAppFlow, requireFlow } from "./installation.js";
 import { checkSchoolForm, createSignedUpSchool } from "./schoolsignup.js";
 import { currentAgreementVersion } from "./agreements.js";
 import { isPupilAccount } from "./parents.js";
@@ -47,14 +47,6 @@ const kcJwks = createRemoteJWKSet(new URL(`${kc.internalUrl}/realms/${kc.realm}/
 const callbackUrl = () => `${config.publicUrl}/signup/callback`;
 const COOKIE = "ums_signup";
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
-
-// Countries offered on the teacher form.
-export const COUNTRIES = [
-  ["SA", "Saudi Arabia"], ["AE", "United Arab Emirates"], ["BH", "Bahrain"], ["KW", "Kuwait"], ["OM", "Oman"],
-  ["QA", "Qatar"], ["EG", "Egypt"], ["JO", "Jordan"], ["GB", "United Kingdom"], ["IE", "Ireland"], ["US", "United States"],
-  ["ZZ", "Somewhere else"],
-];
-const COUNTRY_CODES = new Set(COUNTRIES.map(([c]) => c));
 
 // --- the rules, usable without HTTP (tests call these) ----------------------
 
@@ -139,7 +131,7 @@ export async function completeSignup(db, { session, user }) {
   if (taken) throw fail(409, "email_in_use", "An account with this email already exists");
 
   const given = user.given_name ?? null, family = user.family_name ?? null;
-  const country = session.country_code ?? "SA";
+  const country = session.country_code ?? installation().dataRegion;
   const account = (await db.query(
     `insert into account (keycloak_sub, email, display_name, country_code, email_verified_at) values ($1,$2,$3,$4, case when $5 then now() end) returning *`,
     [user.sub, user.email, [given, family].filter(Boolean).join(" ") || null, country, user.email_verified === true])).rows[0];
@@ -248,18 +240,19 @@ const parentsWelcome = () => { const on = installation(); return on.school || on
 // Where home accounts are on, /signup opens the wizard instead (src/wizard.js)
 // and only someone who signed in with no school lands here.
 // Shows only the ways in that are switched on (src/installation.js).
-function startPage(res, { app, returnTo, via, note }) {
+async function startPage(res, { app, returnTo, via, note }) {
+  const guest = app ? (await appFlows(pool, app.code))?.guest : installation().guest;
   const signedIn = via === "signin";
   const on = installation();
   page({ title: signedIn ? "Not part of a school yet" : on.school || on.teacher || on.teacherNoSchool ? "Accounts come from your school" : "New accounts are switched off", app, body: `
 ${note ? `<p class="kp-alert kp-alert-warning" role="status">${esc(note)}</p>` : ""}
-${on.school || on.teacher || on.teacherNoSchool ? "" : `<p class="kp-lead">Nobody can make a new account here for now. If you already have an account, sign in as usual.</p>`}
+${on.school || on.teacher || on.teacherNoSchool ? "" : `<p class="kp-lead">Nobody can make a new account here for now. If you already have one, you can still sign in to it here.</p>`}
 ${on.school ? `<p class="kp-lead"><strong>Teachers:</strong> your school invites you. Ask your school's admin to send an invitation to your school email address, then use the link in that email.</p>` : ""}
 ${on.teacherNoSchool ? `<p class="kp-lead"><strong>Teachers without a school here:</strong> make a class of your own. Your pupils get made-up names and PINs.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="${signedIn ? "/account/classes" : "/signup/class"}${esc(qs(app, returnTo))}">Make a class of my own</a>` : ""}
 ${on.teacher ? `<p class="kp-lead"><strong>Pupils:</strong> your teacher gives you a class link or a class code.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/join">I have a class code</a>` : ""}
-${on.guest ? `<p class="kp-hint">Without an account you can still use the apps as a guest. Nothing about you is kept.</p>` : ""}
+${guest ? `<p class="kp-hint">Without an account you can still use the apps as a guest. Nothing about you is kept.</p>` : ""}
 ${parentsWelcome() ? `<p class="kp-lead"><strong>Parents:</strong> make your own parent account, then link to your child with the code from their school.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/parent${qs(app, returnTo)}">Make a parent account</a>` : ""}
 ${on.school ? `<p class="kp-hint">Is your school new to mr-salih.org? A teacher who may sign for the school can <a class="kp-textlink" href="/signup/school">sign up the school</a>. We check every school by hand before it can invite teachers or take pupils.</p>` : ""}
@@ -366,7 +359,7 @@ signup.use("/invite", flowOn("school", "Invitations are switched off"));
 signup.use("/school", flowOn("school", "School sign-up is switched off"));
 signup.use("/class", flowOn("teacherNoSchool", "Classes without a school are switched off"));
 signup.use("/parent", (_req, res, go) => (parentsWelcome() ? go()
-  : messagePage(res, { status: 403, title: "Parent accounts are switched off", text: "New parent accounts are switched off for now. If you already have an account, sign in as usual.", link: { href: "/signup/existing", label: "Sign in" } })));
+  : messagePage(res, { status: 403, title: "Parent accounts are switched off", text: "New parent accounts are switched off for now. If you already have one, you can still sign in to it here.", link: { href: "/signup/existing", label: "Sign in" } })));
 
 signup.get("/", async (req, res) => startPage(res, await ctx(req)));
 // The old teacher sign-up page: there is none now.
@@ -395,7 +388,6 @@ signup.get("/invite/:token", async (req, res) => {
 ${req.query.agree === "missing" ? `<p class="kp-alert kp-alert-error" role="alert">Tick the box to agree to the Terms and Conditions and the Privacy Statement.</p>` : ""}
 <p class="kp-lead">You're invited to join <strong>${esc(inv.school_name)}</strong> as ${esc(role)}. Use <strong>${esc(inv.email)}</strong>, the address the invitation went to.</p>
 <form class="kp-form" method="post" action="/signup">${hidden(null, null, { invite: req.params.token })}
-<input type="hidden" name="country" value="SA">
 ${agreeBox()}
 <button class="kp-btn kp-primary" type="submit" name="kind" value="teacher">Create my account</button>
 <button class="kp-btn kp-secondary" type="submit" name="kind" value="existing">I already have an account</button></form>
@@ -479,7 +471,6 @@ signup.post("/", async (req, res) => {
     if (!versions) return classTeacherPage(res, { ...c, error: "Tick the box to agree to the Terms and Conditions and the Privacy Statement." });
     return startKeycloak(res, { kind, ...c, via: null, legalVersions: versions, ip: req.ip });
   }
-  const country = COUNTRY_CODES.has(b.country) ? b.country : null;
   const legalVersions = parseAgree(b.agree);
   // Only a school invitation makes a new account. School staff tick the
   // Terms box on the invitation page, for a new or an existing account.
@@ -487,7 +478,7 @@ signup.post("/", async (req, res) => {
     if (!installation().school) return res.redirect(303, `/signup/invite/${encodeURIComponent(c.invite.token)}`);
     if (!legalVersions) return res.redirect(303, `/signup/invite/${encodeURIComponent(c.invite.token)}?agree=missing`);
     if (kind === "existing") return startKeycloak(res, { kind, ...c, invitation: c.invite.invitation, legalVersions, ip: req.ip });
-    return startKeycloak(res, { kind, country: country ?? "SA", ...c, invitation: c.invite.invitation, legalVersions, ip: req.ip });
+    return startKeycloak(res, { kind, country: c.invite.invitation.school_country ?? installation().dataRegion, ...c, invitation: c.invite.invitation, legalVersions, ip: req.ip });
   }
   return startPage(res, c);
 });
@@ -618,12 +609,10 @@ signup.post("/child-password", async (req, res) => {
 //
 // Leroy, Dec 4: pupils use the apps without an account until a teacher asks
 // them to join a class. The class link (/join/<code>) or the code opens this
-// page. The pupil picks a username or an email (unique across UMS) and a
-// password, and may add an email where the school records them (Leroy, Dec 23
-// 2026). Pupil accounts get no email check. UMS makes the Keycloak user
-// (username = what they typed; an email goes on it marked as confirmed, so
-// "Forgot your password?" can reach it and Keycloak never asks to verify it), the account, a person in the class's group and the place in
-// the class.
+// page. The pupil picks a username (unique across UMS) or their school ID, and a
+// password. They are never asked for an email address, and can't use one as the
+// username (GDPR rule 2; Dec 23 2026). UMS makes the Keycloak user, the account, a
+// person in the class's group and the place in the class.
 
 export const USERNAME = /^[a-z0-9_-]{3,30}$/;            // no dots: PIN logins are <school>.<code>
 export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -647,11 +636,10 @@ export const schoolIdLogin = (schoolCode, id) => `${String(schoolCode).toLowerCa
 /**
  * The problem with a new pupil's form, or null. `askNames` (the school asks
  * for names) makes first and last name required; without it they are not
- * asked at all (GDPR rule 2). `allowEmail` (the school offers email sign-in)
- * lets the login be an email address, or an optional `email` beside a username;
- * without it only a username or school ID.
+ * asked at all (GDPR rule 2). A pupil's login is never an email address; only
+ * `allowEmail` (staff made by the site admin) lets it be one.
  */
-export function checkPupilForm({ login, password, password2, given, family, email = "", schoolId = null, askNames = true, allowEmail = true }) {
+export function checkPupilForm({ login, password, password2, given, family, schoolId = null, askNames = true, allowEmail = false }) {
   if (askNames && !given?.trim()) return "Type your first name.";
   if (askNames && !family?.trim()) return "Type your last name.";
   if (schoolId == null && !allowEmail && login.includes("@")) return "Pick a username, not an email address. Usernames are 3 to 30 letters, numbers, - or _.";
@@ -659,10 +647,6 @@ export function checkPupilForm({ login, password, password2, given, family, emai
     if (!SCHOOL_ID.test(schoolId)) return "A school ID is 2 to 20 letters, numbers or - (no spaces).";
   } else if (login.includes("@") ? !EMAIL.test(login) || login.length > 254 : !USERNAME.test(login)) {
     return login.includes("@") ? "That email address doesn't look right." : "Usernames are 3 to 30 letters, numbers, - or _ (no spaces).";
-  }
-  if (allowEmail && email) {
-    if (!EMAIL.test(email) || email.length > 254) return "That email address doesn't look right.";
-    if (schoolId == null && login.includes("@") && login !== email) return "You typed two different email addresses. Type only one.";
   }
   if (String(password ?? "").length < 8) return "Your password needs at least 8 characters.";
   if (password !== password2) return "The two passwords are different.";
@@ -676,7 +660,7 @@ export async function classForCode(db, code) {
   const c = String(code ?? "").trim().toUpperCase();
   if (!/^[A-Z0-9]{4,12}$/.test(c)) return null;
   return (await db.query(
-    `select c.*, s.name as school_name, s.short_code as school_code, s.join_ask_names, s.join_ask_email
+    `select c.*, s.name as school_name, s.short_code as school_code, s.join_ask_names, s.country_code as school_country
        from class c join school s on s.id = c.school_id
       where c.join_code = $1 and c.status = 'active' and c.join_policy <> 'closed' and s.status = 'active'
         and ${schoolOpen("s")} and not s.is_personal`, [c])).rows[0] ?? null;
@@ -686,30 +670,25 @@ export async function classForCode(db, code) {
  * Makes a pupil's account from the join page and puts them in the class.
  * The Keycloak user is made first; if anything after fails, it is removed.
  */
-export async function createJoiningPupil({ code, login, password, given, family, email = null, appCode = null, schoolId = null, kc = keycloak }) {
-  requireFlow("teacher");
+export async function createJoiningPupil({ code, login, password, given, family, appCode = null, schoolId = null, kc = keycloak }) {
+  await requireAppFlow(pool, "teacher", appCode ?? "ums");
   const cls = await classForCode(pool, code);
   if (!cls) throw fail(404, "no_such_class", "No class has that code. Check it with your teacher.");
-  // GDPR rule 2: only what the school asks for. Names only when it asks for
-  // them; an email (as the login or beside it) only when it records them.
+  // GDPR rule 2: names only when the school asks for them, and never an email address.
   if (!cls.join_ask_names) { given = null; family = null; }
-  email = cls.join_ask_email ? normaliseLogin(email) || null : null;
-  if (!schoolId && !cls.join_ask_email && String(login).includes("@")) throw fail(400, "email_not_offered", "Pick a username, not an email address.");
+  if (!schoolId && String(login).includes("@")) throw fail(400, "email_not_offered", "Pick a username, not an email address.");
   if (schoolId) {
     login = schoolIdLogin(cls.school_code, schoolId);
     const taken = (await pool.query(`select 1 from membership where school_id = $1 and pupil_code = $2`, [cls.school_id, normaliseLogin(schoolId)])).rowCount;
     if (taken) throw fail(409, "login_taken", "That school ID already has an account. Sign in with it, or check the ID with your teacher.");
   }
-  if (!(await loginFree(pool, login, kc))) throw fail(409, "login_taken", "That username or email is already used. Pick another, or sign in if it's yours.");
-  if (!schoolId && login.includes("@")) email = login;
-  else if (email && !(await loginFree(pool, email, kc))) throw fail(409, "email_taken", "That email address is already used. Leave it out, or sign in if the account is yours.");
-  const kcId = await kc.createUser({ username: login, email: email ?? undefined, firstName: given ?? undefined, lastName: family ?? undefined, password: { value: password } });
+  if (!(await loginFree(pool, login, kc))) throw fail(409, "login_taken", "That username is already used. Pick another, or sign in if it's yours.");
+  const kcId = await kc.createUser({ username: login, firstName: given ?? undefined, lastName: family ?? undefined, password: { value: password } });
   try {
     return await tx(async (db) => {
-      const isEmail = !schoolId && login.includes("@");
       const account = (await db.query(
-        `insert into account (keycloak_sub, email, username, display_name, country_code) values ($1,$2,$3,$4,'SA') returning *`,
-        [kcId, email, isEmail ? null : login, [given, family].filter(Boolean).join(" ") || null])).rows[0];
+        `insert into account (keycloak_sub, username, display_name, country_code) values ($1,$2,$3,$4) returning *`,
+        [kcId, login, [given, family].filter(Boolean).join(" ") || null, cls.school_country ?? installation().dataRegion])).rows[0];
       await db.query(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,$4)`,
         [account.id, cls.group_id, given, family]);
       if (appCode) await grantAppAccess(db, account.id, appCode, "signup");
@@ -719,7 +698,7 @@ export async function createJoiningPupil({ code, login, password, given, family,
           [joined.person_id, cls.school_id, normaliseLogin(schoolId)]);
       }
       await audit(db, { actorAccount: account.id, capacity: "self", via: appCode ?? "ums", groupId: cls.group_id,
-        action: "signup.pupil_join", targetType: "account", targetId: account.id, after: { class: cls.id, login: schoolId ? "school_id" : isEmail ? "email" : "username", names: Boolean(given), email: Boolean(email) } });
+        action: "signup.pupil_join", targetType: "account", targetId: account.id, after: { class: cls.id, login: schoolId ? "school_id" : "username", names: Boolean(given) } });
       return { account_id: account.id, login, ...joined };
     });
   } catch (e) {
@@ -766,12 +745,10 @@ ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : 
 ${cls.join_ask_names ? `<div class="kp-field"><label class="kp-label" for="given">First name</label><input class="kp-input" id="given" name="given_name" required maxlength="60" autocomplete="given-name" value="${esc(form.given_name)}"></div>
 <div class="kp-field"><label class="kp-label" for="family">Last name</label><input class="kp-input" id="family" name="family_name" required maxlength="60" autocomplete="family-name" value="${esc(form.family_name)}"></div>` : ""}
 <fieldset class="kp-field"><legend class="kp-label">Sign in with</legend>
-<label class="kp-check"><input type="radio" name="login_type" value="username"${form.login_type !== "school_id" ? " checked" : ""}><span>${cls.join_ask_email ? "A username or email" : "A username"}</span></label>
+<label class="kp-check"><input type="radio" name="login_type" value="username"${form.login_type !== "school_id" ? " checked" : ""}><span>A username</span></label>
 <label class="kp-check"><input type="radio" name="login_type" value="school_id"${form.login_type === "school_id" ? " checked" : ""}><span>My school ID</span></label></fieldset>
-<div class="kp-field"><label class="kp-label" for="login">${cls.join_ask_email ? "Username, email or school ID" : "Username or school ID"}</label><input class="kp-input${cls.join_ask_email ? " kp-email" : ""}" id="login" name="login" required maxlength="${cls.join_ask_email ? 254 : 30}" autocapitalize="none" spellcheck="false" autocomplete="username" value="${esc(form.login)}">
+<div class="kp-field"><label class="kp-label" for="login">Username or school ID</label><input class="kp-input" id="login" name="login" required maxlength="30" autocapitalize="none" spellcheck="false" autocomplete="username" value="${esc(form.login)}">
 <span class="kp-hint">Nobody else can have the same one. With a school ID you sign in as ${esc(cls.school_code)}.<em>your ID</em>.</span></div>
-${cls.join_ask_email ? `<div class="kp-field"><label class="kp-label" for="email">Email (you don't have to)</label><input class="kp-input kp-email" id="email" name="email" type="email" maxlength="254" autocapitalize="none" spellcheck="false" autocomplete="email" value="${esc(form.email)}">
-<span class="kp-hint">If you forget your password, we can email you a link to choose a new one.</span></div>` : ""}
 <div class="kp-field"><label class="kp-label" for="pw">Password</label><input class="kp-input" id="pw" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
 <div class="kp-field"><label class="kp-label" for="pw2">Type it again</label><input class="kp-input" id="pw2" name="password2" type="password" required minlength="8" autocomplete="new-password"></div>
 <p class="kp-hint">Your teacher agreed to our <a href="/legal/terms" target="_blank" rel="noopener">Terms</a> for this class. <a href="/legal/pupils" target="_blank" rel="noopener">How we look after your data</a> tells you what we keep about you, in simple words.</p>
@@ -846,19 +823,19 @@ signup.post("/join/:code", async (req, res) => {
   const closed = await notTakingPupils(cls);
   if (closed) return messagePage(res, { app: c.app, status: 403, title: "Not open yet", text: closed });
   const b = req.body ?? {};
-  const form = { login: normaliseLogin(b.login), login_type: b.login_type === "school_id" ? "school_id" : "username", email: normaliseLogin(b.email),
+  const form = { login: normaliseLogin(b.login), login_type: b.login_type === "school_id" ? "school_id" : "username",
     given_name: String(b.given_name ?? "").trim().slice(0, 60), family_name: String(b.family_name ?? "").trim().slice(0, 60) };
   const schoolId = form.login_type === "school_id" ? form.login : null;
-  const problem = checkPupilForm({ login: form.login, password: b.password, password2: b.password2, given: form.given_name, family: form.family_name, email: form.email, schoolId,
-    askNames: cls.join_ask_names, allowEmail: cls.join_ask_email });
+  const problem = checkPupilForm({ login: form.login, password: b.password, password2: b.password2, given: form.given_name, family: form.family_name, schoolId,
+    askNames: cls.join_ask_names });
   if (problem) return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: problem, form });
   if (tooMany(req.ip)) return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: "Too many new accounts from here just now. Try again in a while.", form });
   try {
     const joined = await createJoiningPupil({ code: cls.join_code, login: form.login, password: b.password,
-      given: form.given_name, family: form.family_name, email: form.email, appCode: c.app?.code ?? null, schoolId });
+      given: form.given_name, family: form.family_name, appCode: c.app?.code ?? null, schoolId });
     classJoinedPage(res, { app: c.app, returnTo: c.returnTo ?? c.app?.return_urls?.[0] ?? null, joined, login: joined.login });
   } catch (e) {
-    if (e.code === "login_taken" || e.code === "email_taken" || e.code === "no_such_class" || e.code === "email_not_offered" || e.code === "password_refused") return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: e.message, form });
+    if (e.code === "login_taken" || e.code === "no_such_class" || e.code === "email_not_offered" || e.code === "password_refused") return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: e.message, form });
     if (/keycloak create user .*: 400/.test(e.message)) return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: "That password isn't allowed. Try a longer one.", form });
     throw e;
   }

@@ -1,0 +1,1 @@
+School admins now get an email when a parent uses a code to link to a pupil. It says how many new links there are and holds no names. The list is on the school's Parents page.

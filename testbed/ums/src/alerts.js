@@ -21,7 +21,12 @@
 //     clearing them for more than 30 in 10 minutes (high), data
 //     deletion sweeps, pupil data rules switched off, and any canary.* row
 //     (bait records and keys, GDPR day 2)
-//   - who can sign up being changed for the whole installation (warn)
+//   - the sign-in flows being changed (warn)
+//   - more than 30 pupils deleted, archived or moved by one person in 10 minutes
+//     (high, rule 15; pupilsFlag, below)
+//   - 20 or more failed sign-ins from one address across 5 or more usernames in
+//     10 minutes (high, rule 15; src/keycloakevents.js)
+//   - an app that has not read the archived accounts for 24 hours (high, rule 15; below)
 //   - no heartbeat for 30 minutes (below)
 // A new school signing up is no warning sign and gets no flag, but is sent on
 // the same channels, because it waits for Leroy to verify it (Dec 22 2026).
@@ -43,6 +48,9 @@ export const LIMITS = Object.freeze({
   crossSchoolGroups: 3,      // people reads in this many school groups in an hour
   massWarn: 25, massHigh: 200,
   clearedIn10Minutes: 30,    // pupil details cleared for more pupils than this by one person is high
+  pupilsIn10Minutes: 30,     // more pupils than this deleted, archived or moved by one person is high (rule 15)
+  failedSignIns: 20, failedUsernames: 5, // from one address in 10 minutes is high (rule 15)
+  appSyncHours: 24,          // an app that has not read the archived accounts for this long is high (rule 15)
   heartbeatMinutes: 15,
   silentMinutes: 30,         // no heartbeat for this long is high (rule 15)
 });
@@ -85,10 +93,41 @@ async function pupilFieldFlag(db, e) {
 }
 
 /**
+ * More than 30 pupils deleted, archived or moved by one person in 10 minutes
+ * (rule 15). Triggers note every pupil changed (migration 052); this puts the
+ * audit row's actor on those from this transaction, then counts. Flagged as the
+ * count passes the limit, not on every row after it.
+ */
+async function pupilsFlag(db, e) {
+  if (!e.actorAccount || (e.outcome ?? "ok") !== "ok") return null;
+  const mine = (await db.query(
+    `update pupil_change set actor_account_id = $1
+      where txid = pg_current_xact_id_if_assigned() and occurred_at = now() and actor_account_id is null returning id`, [e.actorAccount])).rows.map((r) => r.id);
+  if (!mine.length) return null;
+  // One at a time per person, so changes made at the same moment are all counted.
+  await db.query(`select pg_advisory_xact_lock(hashtextextended('pupil-change:' || $1::text, 0))`, [e.actorAccount]);
+  const n = (await db.query(
+    `select count(distinct person_id)::int as total, count(distinct person_id) filter (where not id = any($2::bigint[]))::int as before
+       from pupil_change where actor_account_id = $1 and occurred_at > now() - interval '10 minutes'`, [e.actorAccount, mine])).rows[0];
+  if (n.before > LIMITS.pupilsIn10Minutes || n.total <= LIMITS.pupilsIn10Minutes) return null;
+  return { flag: "high", reason: `mass change: ${n.total} pupils deleted, archived or moved in 10 minutes by one person` };
+}
+
+/** Changes to who, or which app, can see pupils' data (src/access.js). */
+const ACCESS_CHANGES = ["access.mode", "access.rules", "access.field_group", "access.field_group.remove", "access.app_scopes", "access.app_approval"];
+
+/** The flag for an audit row about to be written: { flag, reason } or null. */
+export async function flagFor(db, e) {
+  const pupils = await pupilsFlag(db, e), other = await rowFlag(db, e);
+  if (pupils && other?.flag === "high") return { flag: "high", reason: `${other.reason}; ${pupils.reason}` };
+  return pupils ?? other;
+}
+
+/**
  * The flag for an audit row about to be written: { flag, reason } or null.
  * `db` is the connection writing the row, so counts include this transaction.
  */
-export async function flagFor(db, e) {
+async function rowFlag(db, e) {
   if (e.flag) return { flag: e.flag, reason: e.flagReason ?? "flagged" };
   const a = e.action;
   if (a === "system.heartbeat") return null;
@@ -138,7 +177,14 @@ export async function flagFor(db, e) {
     }
     return null;
   }
-  if (a === "admin.installation.update") return { flag: "warn", reason: "who can sign up was changed for the whole installation" };
+  if (a === "admin.installation.update") return { flag: "warn", reason: "the sign-in flows were changed" };
+  if (a === "access.cross_school") {
+    const before = await count(db, `select count(*)::int n from audit_log where actor_account_id = $1 and action = $2 and flag = 'high'
+                                     and occurred_at > now() - interval '10 minutes'`, [e.actorAccount, a]);
+    return { flag: before ? "warn" : "high", reason: `refused: a ${e.targetType} at a school that is not theirs` };
+  }
+  if (a === "school.breach_contact") return { flag: "warn", reason: "a school's breach contact was changed" };
+  if (ACCESS_CHANGES.includes(a) && !(a === "access.mode" && e.after?.mode === "off")) return { flag: "warn", reason: "who can see pupils' data was changed" };
   if (a.startsWith("canary.")) return { flag: "high", reason: "a canary record or key was used" };
   if (a === "retention.delete" || a.startsWith("cleanup.")) return { flag: "high", reason: "school data deleted" };
   if ((a === "access.mode" || a === "admin.access.mode") && e.after?.mode === "off") return { flag: "high", reason: "pupil data rules switched off" };
@@ -278,6 +324,47 @@ export async function sendTest({ sendMail = send, webhook = postWebhook, ntfy = 
   return out;
 }
 
+// --- apps that stop syncing ---------------------------------------------------------------
+
+/**
+ * Approved apps that people use and that have not read the archived and removed
+ * accounts (GET /v1/apps/changes) for 24 hours. One that never has counts from
+ * when it was first used. Apps that keep no personal data have nothing to sync.
+ */
+export async function appsNotSyncing(db) {
+  return (await db.query(
+    `select a.code, a.name, a.changes_read_at, a.sync_alerted_at from app a
+      cross join lateral (select min(t) as first_used from (
+        select sa.changed_at as t from school_app sa join school s on s.id = sa.school_id where sa.app_code = a.code and sa.enabled and s.status = 'active'
+        union all select x.granted_at from app_access x where x.app_code = a.code and x.status = 'active') u) u
+      where a.code not in ('ums','ums-admin') and a.status = 'active' and a.approved and a.data_mode = 'school_agreement'
+        and u.first_used is not null and coalesce(a.changes_read_at, u.first_used) < now() - make_interval(hours => $1)
+      order by a.code`, [LIMITS.appSyncHours])).rows;
+}
+
+/** Writes a high flag for each app that has newly stopped syncing, once until it syncs again. Returns their codes. */
+export async function flagAppsNotSyncing(db) {
+  const flagged = [];
+  for (const a of await appsNotSyncing(db)) {
+    if (a.sync_alerted_at) continue;
+    // One statement, so the mark and the row are saved together.
+    const r = await db.query(
+      `with marked as (update app set sync_alerted_at = now() where code = $1 and sync_alerted_at is null returning code)
+       insert into audit_log (capacity, via_app, action, outcome, after, flag, flag_reason)
+       select 'system', 'ums', 'app.not_syncing', 'error', $2, 'high', $3 from marked`,
+      [a.code, JSON.stringify({ app: a.code, last_read_at: a.changes_read_at }),
+        `app ${a.code} has ${a.changes_read_at ? `not read the archived accounts for ${LIMITS.appSyncHours} hours` : "never read the archived accounts"}`]);
+    if (r.rowCount) flagged.push(a.code);
+  }
+  return flagged;
+}
+
+/** Deletes the short-lived rows that only count the last minutes (migration 052). */
+export async function sweepCounts(db) {
+  await db.query(`delete from pupil_change where occurred_at < now() - interval '1 day'`);
+  await db.query(`delete from failed_sign_in where occurred_at < now() - interval '1 day'`);
+}
+
 // --- heartbeat -------------------------------------------------------------------------
 
 /**
@@ -342,7 +429,11 @@ export function heart(db, { now = Date.now, timeoutMs = BEAT_TIMEOUT_MS, ...chan
   };
 }
 
-/** Starts the heartbeat (every 15 minutes) and the alert sender (every 30 seconds). */
+/**
+ * Starts the heartbeat (every 15 minutes), the alert sender (every 30 seconds)
+ * and the check for apps that stopped syncing (every hour; the first an hour
+ * after the start, so apps can sync again after UMS was down).
+ */
 export function startAlerts(pool) {
   const { problem } = ntfyStatus();
   if (problem) console.error(`[alerts] ntfy is off: ${problem}`);
@@ -350,4 +441,6 @@ export function startAlerts(pool) {
   const go = async () => { setTimeout(go, await beatOnce()).unref(); };
   go();
   setInterval(() => sendAlerts(pool).catch((e) => console.error("[alerts] send:", e.message)), config.alerts.sendSeconds * 1000).unref();
+  setInterval(() => flagAppsNotSyncing(pool).catch((e) => console.error("[alerts] apps:", e.message)), 3600_000).unref();
+  setInterval(() => sweepCounts(pool).catch((e) => console.error("[alerts] sweep:", e.message)), 3600_000).unref();
 }

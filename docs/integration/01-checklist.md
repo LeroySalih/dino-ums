@@ -24,11 +24,13 @@ Your app cannot do these. Ask Leroy and wait for them.
   only for clients the table doesn't name.
 - [ ] **A3. Switched on at a school.** The school admin switches the app on at
   `/school/<id>` (or Leroy uses the connector's `set_school_app`). Apps start **off** at every school.
-- [ ] **A4. Classes (optional).** The school admin chooses which classes the app covers.
+- [ ] **A4. Sign-in flows.** UMS site admin, `/admin/sign-in-flows`: tick the flows your app has built, in its column.
+  They all start **off**, and each also needs **All apps** on. Your app reads them ([06-rules.md](06-rules.md) section 7a).
+- [ ] **A5. Classes (optional).** The school admin chooses which classes the app covers.
   Not chosen = every class is covered.
 
-Until A1 to A3 are done, every sign-in through UMS is refused (`401 bad_token`,
-`403 unknown_client` or `403 app_not_enabled`).
+Until A1 to A4 are done, every sign-in through UMS is refused (`401 bad_token`,
+`403 unknown_client`, `403 app_not_enabled` or `403 school_flow_off`).
 
 ## B. Your app's settings
 
@@ -62,7 +64,7 @@ APP_BASE_URL=https://<app>.mr-salih.org
 - [ ] **C7b.** Home accounts: at sign-in, when `GET /v1/me` says `legal.needs_acceptance`, send the person to
   `legal.accept_url` with `?app=&return_to=`, or ask them yourself ([04-api.md](04-api.md))
 - [ ] **C7a.** Pupils: when `pupil_notice.needs_showing`, show the pupil privacy notice first
-  (send them to `/account/pupil-notice?app=&return_to=`, or show it and post
+  (send them to `pupil_notice.show_url` with `?return_to=`, or show it and post
   `/v1/me/pupil-notice/seen`), and link "How we look after your data" to `/legal/pupils`
   ([02-sign-in.md](02-sign-in.md#the-pupil-privacy-notice)).
 - [ ] **C8.** Before the context token expires (15 min): refresh the Keycloak token, then
@@ -101,15 +103,18 @@ APP_BASE_URL=https://<app>.mr-salih.org
 
 ## F. Data you own (your app) — see [06-rules.md](06-rules.md)
 
-- [ ] **F1.** Exports of your app's own work: pupil (own work), teacher (own classes),
-  school admin (whole school). They must work in `read_only` too. Audit each export (ids only).
+- [ ] **F1.** A pupil's download of their own work. It must work in `read_only` too. Audit each export (ids only).
+- [ ] **F1b.** Teachers' and schools' exports: answer UMS's signed request
+  ([04-api.md](04-api.md#your-apps-part-of-an-export)) and never offer a direct download (design rule 14). Then ask Leroy to
+  set your export address at Site admin > Apps.
 - [ ] **F2.** Deletion: an admin command that deletes everything for a UMS `person_id`, and
   for a UMS `group_id`, printing counts.
-- [ ] **F2b.** Changes feed: a scheduled job (at least daily) that reads `GET /v1/apps/changes`
+- [ ] **F2b.** Changes feed: a scheduled job (every hour) that reads `GET /v1/apps/changes`
   with your app's client-credentials token, archives `archived` people, restores `restored`
-  ones and runs F2 for `removed` ones. Store `next_after`. Test it against the fake UMS.
+  ones, runs F2 for `removed` ones, and F2 for the whole `group_id` on `group_removed`. Store `next_after`. Test it against the fake UMS.
 - [ ] **F2c.** Retention: delete your own activity older than 2 years and logs older than
-  6 years, and pupil work 90 days after the feed archived them (unless their school exported it).
+  6 years, and pupil work 90 days after the feed archived them (unless their school exported it), but
+  keep it while the reason is `home_paused` ([04-api.md](04-api.md)).
 - [ ] **F2d.** A **Report a concern** link on every page to `https://ums.mr-salih.org/concern`.
 - [ ] **F3.** Guests: signed-out use keeps nothing in `localStorage`, `sessionStorage`,
   IndexedDB or cookies. Open a file to start, download a file to save. Warn before leaving

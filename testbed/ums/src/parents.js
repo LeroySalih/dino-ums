@@ -15,7 +15,9 @@
 // Pupil accounts can't link as parents, and can't pay (rule 7, isPupilAccount).
 import express from "express";
 import { createHash, randomInt } from "node:crypto";
+import { config } from "./config.js";
 import { query, tx } from "./db.js";
+import { send } from "./mailer.js";
 import { audit, ensurePerson } from "./people.js";
 import { requirePupilData, requireWritable } from "./agreements.js";
 import { currentVersions, recordAcceptance } from "./legal.js";
@@ -158,14 +160,14 @@ export async function redeemParentCode(db, { account, code, relationship, respon
      values ($1,$2,$3,'active',$4, now(), 'school_code', now())
      on conflict (guardian_person_id, pupil_person_id) do update
        set status = 'active', relationship = excluded.relationship, confirmed_by = excluded.confirmed_by,
-           confirmed_at = now(), confirmed_via = 'school_code', linked_at = now()
+           confirmed_at = now(), confirmed_via = 'school_code', linked_at = now(), school_told_at = null
      returning id`, [person.id, pupil.id, rel, c.created_by])).rows[0];
   await db.query(`update parent_link_code set used_at = now(), used_by_account = $2, guardianship_id = $3 where id = $1`, [c.id, account.id, g.id]);
   const rec = (await db.query(
     `insert into parent_acceptance (account_id, guardian_person_id, pupil_person_id, group_id, school_id, guardianship_id, relationship,
-                                    terms_version, privacy_version, responsibility, confirmed_via, link_code_id, via, ip)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,true,'school_code',$10,$11,$12) returning id, accepted_at`,
-    [account.id, person.id, pupil.id, c.group_id, c.school_id, g.id, rel, versions.terms, versions.privacy, c.id, via, ip])).rows[0];
+                                    terms_version, privacy_version, responsibility, confirmed_via, link_code_id, via)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,true,'school_code',$10,$11) returning id, accepted_at`,
+    [account.id, person.id, pupil.id, c.group_id, c.school_id, g.id, rel, versions.terms, versions.privacy, c.id, via])).rows[0]; // no IP address: the permission is proved without one (Leroy, Dec 29 2026)
   await recordAcceptance(db, { accountId: account.id, versions, via, context: "parent_link", ip });
   await audit(db, { actorAccount: account.id, actorPerson: person.id, capacity: "self", via, groupId: c.group_id,
     action: "parent_code.redeem", targetType: "guardianship", targetId: g.id,
@@ -191,6 +193,43 @@ export async function redeemWithLimit(args) {
     }
     throw e;
   }
+}
+
+/**
+ * Emails each school's admins about parent links they haven't been told of (school data agreement
+ * 14.3, design rule 11): one email per school with how many and a link to the list, no names. If no
+ * email could be sent, the links stay due and the next run tries again. Returns how many schools were told.
+ */
+export async function tellSchoolsOfLinks({ tx: run = tx, sendMail = send, publicUrl = config.publicUrl } = {}) {
+  const schools = await run(async (db) => (await db.query(
+    `select s.id, s.name, array_agg(distinct g.id) as links from guardianship g
+       join parent_link_code k on k.guardianship_id = g.id and k.used_at = g.linked_at join school s on s.id = k.school_id
+      where g.school_told_at is null and g.status = 'active' and g.confirmed_via = 'school_code' and s.status = 'active'
+      group by s.id, s.name`)).rows);
+  let told = 0;
+  for (const s of schools) {
+    const admins = await run(async (db) => (await db.query(
+      `select distinct a.email::text as email from membership m join person p on p.id = m.person_id join account a on a.id = p.account_id
+        where m.school_id = $1 and m.role = 'school_admin' and m.status = 'active' and p.status = 'active' and a.status = 'active' and a.email is not null`, [s.id])).rows);
+    const n = s.links.length;
+    let sent = false;
+    for (const { email: to } of admins) {
+      sent = (await sendMail({ to, subject: `${n === 1 ? "A parent has" : `${n} parents have`} linked to ${n === 1 ? "a pupil" : "pupils"} at ${s.name}`,
+        text: `${n === 1 ? "A parent or carer has used a code" : `Parents or carers have used ${n} codes`} from ${s.name} to link to ${n === 1 ? "a pupil" : "pupils"}. A linked parent can see their child's progress.\n\n`
+          + `Check who is linked, and remove any link that is wrong: ${publicUrl}/school/${s.id}?section=parents\n\n`
+          + `This is a service email to the school's admins on mr-salih.org.\n` })
+        .catch((e) => { console.error("[parents] email:", e.message); return false; })) || sent;
+    }
+    if (!sent) continue;
+    await run((db) => db.query(`update guardianship set school_told_at = now() where id = any($1)`, [s.links]));
+    told++;
+  }
+  return told;
+}
+
+/** Tells schools about new parent links every 10 minutes, so many links at once make one email. */
+export function startParentLinkEmails() {
+  setInterval(() => tellSchoolsOfLinks().catch((e) => console.error("[parents] telling schools:", e.message)), 600_000).unref();
 }
 
 /** The parents linked to the school's pupils, and the open codes. Names as first name + initial. */

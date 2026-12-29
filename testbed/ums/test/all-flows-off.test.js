@@ -21,7 +21,7 @@ const { adminOp } = await import("../src/admin.js");
 const { contextFor } = await import("../src/context.js");
 const { currentVersions, legalRoutes } = await import("../src/legal.js");
 const { createSelfSignedUpPupil } = await import("../src/selfsignup.js");
-const { createHomeChild } = await import("../src/homeaccounts.js");
+const { PERMISSION, createHomeChild } = await import("../src/homeaccounts.js");
 
 const OFF = inst.readInstallation({});
 const on = (...keys) => inst._setInstallation({ ...OFF, ...Object.fromEntries(keys.map((k) => [k, true])) });
@@ -165,19 +165,45 @@ test("apps read every way in from GET /v1/installation's view", () => {
   assert.deepEqual(inst.publicView(inst.installation()).flows, { guest: true, pupil: false, pupil_parent: false, teacher: false, school: true, teacher_no_school: false });
 });
 
-test("all off: people who already have an account still sign in to apps, whichever way they came", async () => {
+test("a flow that is off, for all apps or in one app, stops the people who already have an account too (Leroy, Dec 29 2026)", async () => {
   const { s, g, cls, code, pupil, waiting } = await school();
-  await pool.query(`update app set self_signup = true where code = $1`, [code]);
   on("selfSignup", "parentHomeAccounts");
   const alone = await createSelfSignedUpPupil({ email: `${uniq()}@example.test`, login: uniq(), password: "long-enough", legalVersions: currentVersions(), kc });
   const parent = await one(`insert into account (keycloak_sub, email, email_verified_at) values ($1,$2,now()) returning *`, [randomUUID(), `${uniq()}@example.test`]);
-  const child = await createHomeChild({ parent, login: uniq(), password: "child-pass-1", relationship: "mother", responsibility: true, versions: currentVersions(), kc, sendMail: async () => true });
-  on();
+  const child = await createHomeChild({ parent, login: uniq(), password: "child-pass-1", relationship: "mother", responsibility: PERMISSION.version, versions: currentVersions(), kc, sendMail: async () => true });
   const acc = (id) => one(`select * from account where id = $1`, [id]);
-  assert.equal((await contextFor(pool, { account: pupil.account, appCode: code })).groupId, g);
-  assert.equal((await contextFor(pool, { account: await acc(alone.account_id), appCode: code })).groupId, alone.group_id);
-  assert.equal((await contextFor(pool, { account: await acc(child.account_id), appCode: code })).groupId, child.group_id);
-  // The child can still ask for a new password, and a teacher can answer a pupil who had already asked to join.
+  // Each person, the flow they came by, its setting for all apps, and the refusal.
+  const people = [[pupil.account, g, "school", "school", "school_flow_off"],
+    [await acc(alone.account_id), alone.group_id, "pupil", "selfSignup", "app_not_for_self_signup"],
+    [await acc(child.account_id), child.group_id, "pupil_parent", "parentHomeAccounts", "app_not_for_self_signup"],
+    [parent, child.group_id, "pupil_parent", "parentHomeAccounts", "app_not_for_self_signup"]];
+  const none = { guest: false, pupil: false, pupil_parent: false, teacher: false, school: false, teacher_no_school: false };
+  const all = Object.fromEntries(Object.keys(none).map((k) => [k, true]));
+  for (const [account, group, flow, key, refusal] of people) {
+    const enter = () => contextFor(pool, { account, appCode: code });
+    await inst.saveAppFlows(pool, { [code]: { ...none, [flow]: true } });
+    on(key);
+    assert.equal((await enter()).groupId, group, `${flow}: on for all apps and in this one`);
+    on(...FLOW_KEYS.filter((k) => k !== key));
+    await inst.saveAppFlows(pool, { [code]: all });
+    await assert.rejects(enter(), { status: 403, code: refusal }, `${flow}: off for all apps`);
+    on(...FLOW_KEYS);
+    await inst.saveAppFlows(pool, { [code]: { ...all, [flow]: false } });
+    await assert.rejects(enter(), { status: 403, code: refusal }, `${flow}: off in this app`);
+  }
+  on();
+  // UMS's own pages stay open: a child can ask for a new password, and a teacher can answer a pupil who had already asked to join.
   assert.equal((await get("/signup/child-password")).status, 200);
   assert.equal((await tx((db) => settleJoin(db, { cls: { ...cls, school_id: s.id }, personId: waiting.personId, approve: true }))).status, "active");
+});
+
+test("Teacher off in one app: no joining by code or new pupil cards through it, but UMS's own join page works", async () => {
+  const { cls, code } = await school();
+  on("teacher", "school");
+  const join = async (via) => tx(async (db) => joinClass(db, { account: await account(), joinCode: cls.join_code, via }));
+  await assert.rejects(join(code), { status: 403, code: "teacher_flow_off" });
+  await assert.rejects(requireAddPupils(pool, { ctx: { aud: code }, cls, capacity: "teacher:class:x" }), { status: 403, code: "teacher_flow_off" });
+  assert.equal((await join("ums")).status, "pending");
+  await inst.saveAppFlows(pool, { [code]: { teacher: true } });
+  assert.equal((await join(code)).status, "pending");
 });

@@ -22,7 +22,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/notices` | KC | anyone signed in | Unseen sign-in notices |
 | `POST /v1/me/notices/seen` | KC | anyone signed in | Mark notices seen |
 | `POST /v1/me/pupil-notice/seen` | KC | pupils | The pupil saw the privacy notice (`pupil_notice` in `GET /v1/me` and `POST /v1/context`) |
-| `GET /v1/installation` | none | anyone | Which ways in are switched on here: `flows` = `{ guest, pupil, pupil_parent, teacher, school, teacher_no_school }`, each true or false; `teacher_no_school` = `{ enabled, max_classes, max_pupils, unused_delete_days }` |
+| `GET /v1/installation?app=<app code>` | none | anyone | Which sign-in flows your app has ([06-rules.md](06-rules.md) section 7a). Without `app`, the switches for all apps, which are not your app's answer. `app` = your app code; `flows` = `{ guest, pupil, pupil_parent, teacher, school, teacher_no_school }`, each true or false; `country` (`"GB"`, `"SA"`, or `null` when none is set) and `show_monitoring_notice` (true for the UK and for `null`: show pupils the notice in [06-rules.md](06-rules.md)); `teacher_no_school` = `{ enabled, max_classes, max_pupils, unused_delete_days }` |
 | `GET /v1/legal` | none | anyone | Versions and links of the Terms, Privacy Statement and pupil notices |
 | `GET /v1/me/apps` | KC | anyone signed in | Apps this account uses |
 | `GET /v1/me/export` | KC | anyone signed in | The person's own UMS data (JSON) |
@@ -156,10 +156,10 @@ children's schools). Only the school changes them, in UMS.
 { "schools": [ { "school_id": "…",
   "pupils": { "leaderboards": false, "rankings": false, "sharing": false },
   "parents": { "access": true, "averages": { "on": false, "min_group": 10, "average_only": true } },
-  "data_use": { "anonymised": true, "identifiable": false },
+  "data_use": { "anonymised": false, "identifiable": false, "min_pupils": 10 },
   "join": { "names": false, "email": false } } ],
   "home": null,
-  "pupil": { "older": false, "older_from_year": 9 } }
+  "pupil": { "older": false, "older_from_year": 9, "in_totals": false } }
 ```
 
 - `pupils`: leaderboards, rankings and showing a pupil's work to other pupils. All start
@@ -168,14 +168,18 @@ children's schools). Only the school changes them, in UMS.
   children out of `/v1/me/children` and the token).
 - `parents.averages`: show parents a class or school average only when `on`, only for groups
   of `min_group` or more pupils, and only the average (no rankings, highest or lowest).
-- `data_use`: use the school's data anonymised and combined only while `anonymised` is true;
+- `data_use`: count the school's data in anonymous totals only while `anonymised` is true (off until the
+  school opts in). Never name a school, and never make a total of fewer than `min_pupils` pupils;
   anything that names the school only while `identifiable` is true.
-- `join`: whether the school's class joins ask for names, and offer email sign-in (both off to start).
+- `join`: whether the school's class joins ask for names (off to start). `email` is always `false`:
+  joining never asks a pupil for an email address.
 - `home`: for a home account (no school), `{ "pupils": { leaderboards, rankings, sharing } }`,
   always all `false`: nobody can switch them on for a home account. `schools` is then `[]`.
 - `no_school`: in a class without a school, `{ "pupils": { … all false }, "teacher_messages": false,
   "data_use": { "anonymised": false, "identifiable": false } }`, else
   `null`. `schools` is then `[]`.
+- `pupil.in_totals`: whether this pupil's work may go into anonymous totals: `false` until the school opts in,
+  and `false` if the pupil or a parent objected. Leave them out of every total made while it is `false`.
 - `pupil.older`: show the older-pupil notice, and any setting a pupil may change themselves, only
   when `true` (school pupils from Year 9; UMS holds no ages).
 - Re-read at each renewal. Don't store it.
@@ -340,7 +344,8 @@ For debugging and for hiding buttons; UMS checks again on every call.
 
 ### `POST /v1/classes/{id}/pupils` (PIN-card pupils)
 
-Body: one object or a list (1 to 60): `{ "given_name": "Ali", "family_name": "Example", "pupil_id": "AE12" }`.
+Body: one object or a list (1 to 60): `{ "given_name": "Ali", "family_name": "Example", "pupil_id": "AE12" }`. All three
+are optional: `{}` makes a pupil with no name and an id UMS picks. Ask for a name only if the school needs it.
 `201 { "pupils": [ { "person_id": "…", "school_code": "westfield", "pupil_id": "AE12", "username": "westfield.ae12", "pin": "123456" } ], "note": "PINs are shown once. Print the cards now." }`.
 Show the PINs once for printing. Never store or log them. At a school whose access rules are on, the person needs
 `create` on `given_name` (and on `family_name` or `family_initial`, if you send a family name) through your app;
@@ -362,7 +367,8 @@ No body. `{ "username": "westfield.ae12", "pin": "654321", "note": "Shown once. 
 Body `{ "school_id"?: "…", "class_ids"?: ["…"] }`. `202 { "export": { "id", "classes", "expires_at" }, "emailed_to": "a***@school.example" }`.
 UMS emails a single-use 24-hour link to the teacher's **school** address. Opening it needs a fresh
 sign-in with the password and an authenticator app code, and every download is emailed to the
-school's admins (GDPR rule 14). This is the UMS part only; your app exports its own work itself.
+school's admins (GDPR rule 14). The file also has your app's work if UMS has your export address: see
+[Your app's part of an export](#your-apps-part-of-an-export).
 
 ### `POST /v1/schools/{id}/exports`
 
@@ -377,7 +383,8 @@ never receives the data. The old `GET /v1/schools/{id}/export` answers `410 expo
 ### `GET /v1/apps/changes?after=<id>&limit=500`
 
 GDPR rule 13 (Leroy, Dec 20 2026): when UMS archives or removes a person, your app does the
-same to its own copy. Poll this at least **once a day** (hourly is fine) from your server.
+same to its own copy. Poll this **every hour** from your server. If your
+app hasn't read it for 24 hours, UMS sends mr-salih.org an alert (design rule 15).
 
 Get the token from Keycloak with your app's own client (it needs **Service accounts** on; ask
 Leroy, checklist A1):
@@ -419,7 +426,54 @@ A person's token is refused (`403 app_token_required`). Answer:
 - A teacher without a school who closes their account (added Dec 28 2026) is `archived` with every one of their pupils,
   reason `login_suspended`, and `POST /v1/context` answers `403 account_not_active` for them. The `removed` rows come
   within 90 days. If they change their mind first, each gets a `restored` row, so delete nothing on `archived`.
+- A home account that a site admin paused or suspended (added Dec 28 2026) is `archived` with reason `home_paused`:
+  no sign-in, but **keep all their work**, however long it takes, until a `restored` or `removed` row comes.
+- A whole school deleted (added Dec 29 2026): after the `removed` rows of its people comes **one** row for the school:
+
+  ```json
+  { "id": 1050, "occurred_at": "2026-12-29T04:00:00Z", "person_id": "00000000-0000-0000-0000-000000000000",
+    "group_id": "<the school's group>", "school_id": null, "role": null, "class_id": null,
+    "change": "group_removed", "reason": "school_data_deleted" }
+  ```
+
+  Delete **everything** you still hold for that `group_id`: tests teachers made, set work, settings. Go by
+  `change`, not by `reason`. `person_id` is all zeros and is nobody. A trust with several schools in one group is
+  one row. You get it if your app was ever switched on at the school, or anyone there used it. Schools deleted
+  before a server has this version have no such row.
 - You see only people whose school had your app switched on, whose login used your app, or, for a class
   without a school, everyone in it while your app takes such classes. If a site admin unticks your app for them
   later, you still get the rows for the pupils of every teacher who has used your app, so that nothing is left behind.
   Rows hold ids only. UMS keeps them for about 400 days, so don't stop polling for longer.
+
+### Your app's part of an export
+
+A school's or teacher's bulk export is only ever UMS's emailed link (design rule 14), so your app never offers one
+itself. When someone opens their link and presses Download, UMS asks your app for its part and puts it in the same file,
+under `apps.<your app code>`. A site admin sets your address at Site admin > Apps > Sign-in settings > **Export
+address** (each country's UMS has its own). UMS then calls it, server to server:
+
+```http
+POST https://<your app>/api/ums/export
+Content-Type: application/json
+
+{ "request": "<token>" }
+```
+
+The token is a JWT signed like a context token (RS256, same JWKS). Check the signature and all of these:
+
+| Part | Value |
+|---|---|
+| header `typ` | `app-export+jwt`; refuse any other, such as a person's context token |
+| `iss`, `aud` | as in a context token (`aud` is your app code) |
+| `sub` | person id of whoever asked for the export |
+| `grp` | the group id |
+| `jti` | new each time: accept it once |
+| `exp` | 2 minutes away |
+| `scope` | `school` (everything of the group) or `classes` |
+| `classes` | only for `classes`: `[{ "id": "<class id>", "pupils": ["<person id>", …] }]`, the classes the teacher teaches and the pupils in them now |
+
+Answer `200`, `Content-Type: application/json`, with one JSON object. Stream it if it is large; UMS takes up to 500 MB and
+waits 2 minutes in all. If you can't finish, break the connection, so that UMS doesn't take half for the whole. On
+anything else UMS tells the person that your app's work is missing, and their link still works. UMS may ask again
+with a new token, so log each request (ids only).
+For a whole school UMS asks every app that was ever switched on or off there; for classes, only apps that are on.

@@ -35,7 +35,7 @@ original outline.
 | Method | Path | Purpose |
 |---|---|---|
 | ~~POST~~ | ~~`/v1/signup/teacher`~~ | Retired Dec 5, 2026: no solo teacher groups. Staff join from a verified school's invitation (08-sign-up.md). |
-| GET | `/v1/installation` | No sign-in. This installation's switches: `{ installation, self_signup: { enabled, min_age }, parent_home_accounts, school_pick_list, flows, teacher_no_school }` (13-installations.md). |
+| GET | `/v1/installation` | No sign-in. This installation's switches: `{ installation, self_signup: { enabled, min_age }, parent_home_accounts, school_pick_list, flows, teacher_no_school }` (13-installations.md). With `?app=<app code>`: that app's own final answers, and `app`; `404 unknown_app`. |
 | POST | `/v1/signup/pupil` | Not built. Only where the installation has self sign-up on; checks age against `min_age` without storing a birth date (GDPR rule 2). |
 | POST | `/v1/consents` | `{ guardian_email }` → emails the parent a consent link |
 | GET / POST | `/v1/consents/{token}` | The parent's page: view what is asked, `grant` or `refuse` |
@@ -75,7 +75,7 @@ original outline.
 | GET | `/v1/classes/{id}/members?role=` | Teachers and pupils, with names (staff callers only) |
 | POST | `/v1/classes/{id}/members` | Add existing persons |
 | DELETE | `/v1/classes/{id}/members/{person_id}` | Remove from class (does not end the school membership) |
-| POST | `/v1/classes/{id}/pupils` | Create pupils with PIN logins, one or many (`[{ given_name, family_name, pupil_id? }]`). Returns pupil IDs and PINs once, for cards. |
+| POST | `/v1/classes/{id}/pupils` | Create pupils with PIN logins, one or many (`[{ given_name?, family_name?, pupil_id? }]`). Returns pupil IDs and PINs once, for cards. |
 | POST | `/v1/classes/{id}/pupils/import` | CSV upload, same result |
 | POST | `/v1/classes/join` | `{ join_code, school_code }` by a signed-in pupil. Makes a person in the class's group if needed. `open` joins now; `approval` waits. |
 | POST | `/v1/classes/{id}/join-requests/{person_id}/approve` · `/reject` | Teacher decides |

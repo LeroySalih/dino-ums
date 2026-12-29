@@ -19,6 +19,8 @@
 // Signed-in pages use the admin frame with the left menu (src/adminshell.js).
 // Sign-in is required for everything but /school-check. Forms carry the
 // session's csrf value; cookies are SameSite=Lax as well.
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import express from "express";
 import { pool, tx } from "./db.js";
 import { capsFor } from "./caps.js";
@@ -29,11 +31,12 @@ import { appsCsv, confirmEmailCheck, currentAgreementVersion, endAgreement, find
 import { agreementView, schoolAccess } from "./schools.js";
 import { endWebSession, readWebSession, safeNext, sweepWebSessions } from "./websession.js";
 import { findApp, safeReturnTo, startKeycloak } from "./signup.js";
-import { markPupilNoticeSeen, notice, noticeHtml, pupilNoticeStatus } from "./pupilnotice.js";
+import { SHOW_MINUTES, markPupilNoticeSeen, notice, noticeHtml, pupilNoticeStatus, readShowToken } from "./pupilnotice.js";
 import * as keycloak from "./keycloak.js";
 import { markNoticesSeen, unseenNotices } from "./notices.js";
 import { agreementState } from "./agreements.js";
-import { findExport, requestSchoolExport, requestTeacherExport, selfExport, useExport } from "./exports.js";
+import { appsForExport, askApps, closeParts, exportJson } from "./appexports.js";
+import { findExport, planAppExports, requestSchoolExport, requestTeacherExport, selfExport, useExport } from "./exports.js";
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
 import { decideJoin } from "./classes.js";
 import { capacityForClass } from "./caps.js";
@@ -45,6 +48,8 @@ import { setYearLeader, yearLeaderChoices, yearLeaders } from "./yearleaders.js"
 import { findPupilEmails, setChildPassword, setPupilEmail } from "./pupilemail.js";
 import { isSelfSignedUp, myPick, pickSchool, removePick, searchDirectory } from "./selfsignup.js";
 import { installation } from "./installation.js";
+import { isPilotRunning } from "./pilot.js";
+import { noteCrossSchool } from "./crossschool.js";
 import { RELATIONSHIPS, cancelParentCode, CODE_DAYS, createParentCode, findPupils, isPupilAccount, myChildren, redeemWithLimit, removeParentLink, schoolParentLinks } from "./parents.js";
 import { acceptanceStatus, agreeBox, currentVersions, homeTermsDue, parseAgree, recordAcceptance } from "./legal.js";
 import { HOME_END_DAYS, HOME_LAPSE_DAYS, endHomeChild, endedHomeChildren, homeChildren, verifiedParent } from "./homeaccounts.js";
@@ -59,11 +64,10 @@ export { sweepWebSessions };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const day = (d) => (d ? (d instanceof Date ? new Date(d.getTime() - d.getTimezoneOffset() * 60000) : new Date(d)).toISOString().slice(0, 10) : "");
 const longDay = (d) => (d ? new Date(`${day(d)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "");
-const riyadhToday = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const web = express.Router();
-web.use(["/account", "/school", "/school-check", "/export"], express.urlencoded({ extended: false, limit: "64kb" }));
+web.use(["/account", "/school", "/school-check", "/export", "/pupil-notice"], express.urlencoded({ extended: false, limit: "64kb" }));
 
 // Icon buttons (~32px, Leroy Dec 11 2026), the same line icons as site admin.
 const icon = (d) => `<svg class="sa-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${d}</svg>`;
@@ -130,32 +134,77 @@ ${ended ? `<p>You're signed out of your mr-salih.org account, here and in the ap
 });
 
 // The pupil privacy notice, at a pupil's first sign-in (GDPR rule 20, Dec 20 2026).
-// Apps can send a pupil here (?app=<code>&return_to=<url>) instead of showing
-// pupil_notice themselves; the pupil comes back to the app after "I've read it".
+// Apps send a pupil to pupil_notice.show_url (/pupil-notice/<token>, src/pupilnotice.js)
+// right after sign-in, which needs no second sign-in. This page is for a pupil who
+// is signed in to UMS itself; it also takes ?app=<code>&return_to=<url>.
 async function pupilNoticeBack(src) {
   const app = await findApp(pool, src.app);
   return safeReturnTo(app, src.return_to) ?? "/account";
+}
+
+/** The notice as a pupil sees it at sign-in: { title, body }. action = where "I've read it" goes, with these hidden fields. */
+function noticeToRead(st, me, action, hidden) {
+  // Someone with a home account reads the parts about it, also where new ones are switched off.
+  const inst = installation();
+  const n = notice(st.key_stage, { ...inst, selfSignup: inst.selfSignup || Boolean(me.self_signed_up_at), parentHomeAccounts: inst.parentHomeAccounts || Boolean(me.home_parent_account_id) });
+  return { title: n.title, body: `<article class="lg-doc pn-doc">
+<p class="dino-eyebrow">Before you start</p>
+<h1 class="lg-h1">${esc(n.title)}</h1>
+<p class="pn-parent" role="status"><strong>${esc(st.parent_text)}</strong></p>
+${noticeHtml(n)}
+<form method="post" action="${esc(action)}">
+${Object.entries({ ...hidden, key_stage: st.key_stage, version: st.version, parent_can_see: st.parent_can_see ? "yes" : "no" })
+    .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v ?? "")}">`).join("\n")}
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">I've read it</button>
+<a href="${esc(st.sheet_url)}">Print it</a></form>
+</article>` };
 }
 
 web.get("/account/pupil-notice", signedIn, async (req, res) => {
   const st = await pupilNoticeStatus(pool, req.web.account.id);
   const back = await pupilNoticeBack(req.query);
   if (!st.applies) return res.redirect(303, back);
-  // Someone with a home account reads the parts about it, also where new ones are switched off.
-  const inst = installation(), me = req.web.account;
-  const n = notice(st.key_stage, { ...inst, selfSignup: inst.selfSignup || Boolean(me.self_signed_up_at), parentHomeAccounts: inst.parentHomeAccounts || Boolean(me.home_parent_account_id) });
-  page(res, { title: n.title, formTo: back, body: `<article class="lg-doc pn-doc">
-<p class="dino-eyebrow">Before you start</p>
-<h1 class="lg-h1">${esc(n.title)}</h1>
-<p class="pn-parent" role="status"><strong>${esc(st.parent_text)}</strong></p>
-${noticeHtml(n)}
-<form method="post" action="/account/pupil-notice"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
-<input type="hidden" name="key_stage" value="${esc(st.key_stage)}"><input type="hidden" name="version" value="${esc(st.version)}">
-<input type="hidden" name="parent_can_see" value="${st.parent_can_see ? "yes" : "no"}">
-<input type="hidden" name="app" value="${esc(req.query.app ?? "")}"><input type="hidden" name="return_to" value="${esc(req.query.return_to ?? "")}">
-<button class="kp-btn kp-primary lg-inline-btn" type="submit">I've read it</button>
-<a href="${esc(st.sheet_url)}">Print it</a></form>
-</article>` });
+  page(res, { ...noticeToRead(st, req.web.account, "/account/pupil-notice", { csrf: req.web.csrf, app: req.query.app, return_to: req.query.return_to }), formTo: back });
+});
+
+// pupil_notice.show_url: an app sends its pupil here right after sign-in, with
+// ?return_to=<one of the app's addresses>. No sign-in: the token says which
+// pupil and app (src/pupilnotice.js). Without a right return_to the pupil goes
+// to the app's first address.
+async function noticeVisit(req, res) {
+  const t = await readShowToken(req.params.token);
+  const app = t && await findApp(pool, t.app);
+  const me = app && (await pool.query(`select id, self_signed_up_at, home_parent_account_id from account where id = $1 and status = 'active'`, [t.accountId])).rows[0];
+  if (!me) {
+    shell(res, { title: "Page out of date", status: 410, noStore: true, body: `<article class="lg-doc"><h1 class="lg-h1">This page is out of date</h1>
+<p>It works for ${SHOW_MINUTES} minutes. Go back to your app and sign in again.</p></article>` });
+    return null;
+  }
+  const back = safeReturnTo(app, req.body?.return_to ?? req.query.return_to) ?? app.return_urls?.[0] ?? null;
+  return { app, me, back, st: await pupilNoticeStatus(pool, me.id) };
+}
+/** Back to the app, or a page that says so when UMS has no address for it. */
+const noticeDone = (res, v) => (v.back ? res.redirect(303, v.back)
+  : shell(res, { title: "Thank you", noStore: true, body: `<article class="lg-doc"><h1 class="lg-h1">Thank you</h1><p>You can go back to ${esc(v.app.name)} now.</p></article>` }));
+
+web.get("/pupil-notice/:token", async (req, res) => {
+  const v = await noticeVisit(req, res);
+  if (!v) return;
+  if (!v.st.applies || !v.st.needs_showing) return noticeDone(res, v);
+  shell(res, { ...noticeToRead(v.st, v.me, `/pupil-notice/${req.params.token}`, { return_to: v.back }), noStore: true, formTo: v.back });
+});
+web.post("/pupil-notice/:token", async (req, res) => {
+  const v = await noticeVisit(req, res);
+  if (!v) return;
+  const b = req.body ?? {};
+  try {
+    await tx((db) => markPupilNoticeSeen(db, v.me.id, { key_stage: b.key_stage, version: b.version, parent_can_see: b.parent_can_see === "yes" }, { via: v.app.code }));
+  } catch (e) {
+    // The notice changed while it was open: show the new one.
+    if (e.code === "not_current_version") return res.redirect(303, `/pupil-notice/${req.params.token}?${new URLSearchParams({ return_to: v.back ?? "" })}`);
+    if (e.code !== "not_a_pupil") throw e;
+  }
+  noticeDone(res, v);
 });
 
 web.post("/account/pupil-notice", signedIn, async (req, res) => {
@@ -186,6 +235,7 @@ web.get("/account/welcome", signedIn, async (req, res) => {
 <ul class="wz-facts"><li>We keep your username, your password and your work.</li><li>Your parent can see your progress.</li><li>Other pupils can't see your work or your scores.</li></ul>
 <p class="kp-lead">Worried about something? Talk to an adult you trust.</p>
 <p><a href="${esc(st.url)}" target="_blank" rel="noopener">Read more about your data</a></p>
+<p><a href="/legal/pupils/ks3-5" target="_blank" rel="noopener">Are you 11 or over? Read the notice for ages 11 to 18</a></p>
 <form class="kp-form" method="post" action="/account/pupil-notice">${field("csrf", req.web.csrf)}${field("key_stage", st.key_stage)}${field("version", st.version)}${field("parent_can_see", st.parent_can_see ? "yes" : "no")}${field("app", app?.code ?? "")}${field("return_to", target ?? "")}
 <button class="kp-btn kp-primary" type="submit">${target ? `Go to ${esc(app.name)}` : "Go to my account"}</button></form>` });
 });
@@ -206,6 +256,7 @@ web.get("/account", signedIn, async (req, res) => {
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const done = { export_sent: `We emailed a link to ${req.query.to ?? "your school address"}. It works once, for 24 hours, after you sign in with your authenticator app code.`,
     parent: "Your parent account is ready.", home_ended: `You ended your permission. Your child can't sign in any more, and we delete their data ${HOME_END_DAYS} days from today. We have sent you an email about it.`,
+    home_ended_paused: "You ended your permission. Your child can't sign in any more. The account is paused, so nothing is deleted until the pause ends. We have sent you an email about it.",
     home_ended_plan: "You ended your permission and your child can't sign in any more, but we couldn't stop the paid plan. Email privacy@mr-salih.org and we will stop it for you." }[req.query.done];
   const teaching = schools.filter((s) => s.roles.includes("teacher"));
   const staffAt = schools.filter((s) => s.roles.includes("teacher") || s.roles.includes("school_admin"));
@@ -240,8 +291,8 @@ ${staffAt.length ? `<h2>Pupils waiting to join</h2>
 ${selfMade && installation().schoolPickList ? `<h2>My school (optional)</h2>
 <p>${pick ? `You chose <strong>${esc(pick.name)}</strong>${pick.town ? `, ${esc(pick.town)}` : ""}. ` : "You haven't chosen a school. "}<a href="/account/school">${pick ? "Change or remove it" : "Choose a school"}</a></p>` : ""}
 ${children.length || home.length || ended.length ? `<h2>My children</h2><ul>${children.map((c) => `<li><strong>${esc(c.name)}</strong>${c.schools ? `, ${esc(c.schools)}` : ""} <span class="lg-small">(${esc(c.relationship)}, linked ${day(c.linked_at)})</span></li>`).join("")}
-${home.map((h) => `<li><strong>${esc(h.username)}</strong>, home account${h.paid ? ` <span class="lg-small">(paid plan)</span>` : ""} · <a href="/account/children/${h.group_id}">Password and permission</a></li>`).join("")}
-${ended.map((h) => `<li><strong>${esc(h.username)}</strong>, home account: you ended your permission. Deleted on ${longDay(h.delete_after)} · <a href="/account/children/${h.group_id}/data.json">Download the data</a></li>`).join("")}</ul>` : ""}
+${home.map((h) => `<li><strong>${esc(h.username)}</strong>, home account${h.paid ? ` <span class="lg-small">(paid plan)</span>` : ""}${h.paused_at ? " (paused)" : ""} · <a href="/account/children/${h.group_id}">Password and permission</a></li>`).join("")}
+${ended.map((h) => `<li><strong>${esc(h.username)}</strong>, home account: you ended your permission. ${h.paused_at ? "The account is paused, so nothing is deleted yet" : `Deleted on ${longDay(h.delete_after)}`} · <a href="/account/children/${h.group_id}/data.json">Download the data</a></li>`).join("")}</ul>` : ""}
 ${isPupil ? "" : `<p><a href="/account/link-child">Link to my child with a code from the school</a> (one code for each child)</p>
 ${parentOk ? `<p><a href="/account/children/new">Set up an account for my child at home</a></p>` : ""}`}
 ${pn.applies && pn.parent_can_see ? `<p class="pn-parent" role="status"><strong>${esc(pn.parent_text)}</strong></p>` : ""}
@@ -322,7 +373,7 @@ web.get("/account/close", signedIn, async (req, res) => {
 <ul><li>You can't sign in from now on, here or in any app. You can't undo this.</li>
 ${kids.length ? `<li>The home account${kids.length === 1 ? "" : "s"} you set up for your ${kids.length === 1 ? "child" : "children"} (${kids.map((k) => esc(k.username)).join(", ")}) close${kids.length === 1 ? "s" : ""} too.</li>` : ""}
 ${atSchool ? "<li>You are no longer linked to your child at their school. Your child's school account stays.</li>" : ""}
-<li>We delete everything in ${HOME_END_DAYS} days. Until then you can't make a new account with the same ${may.pupil ? "username or email address" : "email address"}.</li>
+<li>We delete everything in ${HOME_END_DAYS} days${kids.some((k) => k.paused_at) ? ", but nothing while a child's account is paused" : ""}. Until then you can't make a new account with the same ${may.pupil ? "username or email address" : "email address"}.</li>
 <li>If you want to keep anything, download it first: <a href="/account/my-data.json">your data</a>${kids.map((k) => `, <a href="/account/children/${k.group_id}/data.json">${esc(k.username)}'s data</a>`).join("")}. Work made in an app is downloaded from that app.</li>
 ${kids.some((k) => k.paid) ? "<li>Any paid plan stops today.</li>" : ""}</ul>
 <form method="post" action="/account/close"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
@@ -340,7 +391,7 @@ web.post("/account/close", signedIn, async (req, res) => {
   }
   await endWebSession(pool, req, res);
   shell(res, { title: "Account closed", noStore: true, body: `<article class="lg-doc"><h1 class="lg-h1">Your account is closed</h1>
-<p>You're signed out, here and in our apps. We delete ${r.children ? "your account, your children's home accounts" : "your account"} and everything in ${r.children ? "them" : "it"} on ${longDay(r.delete_after)}.</p>
+<p>You're signed out, here and in our apps. We delete ${r.children ? "your account, your children's home accounts" : "your account"} and everything in ${r.children ? "them" : "it"} on ${longDay(r.delete_after)}${r.paused ? ", or later if a child's account is still paused then" : ""}.</p>
 <p>Until then you can ask us for a copy of your data: <a href="mailto:${esc(config.privacyEmail)}">${esc(config.privacyEmail)}</a>.</p>
 ${r.plan === "not_cancelled" ? `<p class="kp-alert kp-alert-warning" role="alert">We couldn't stop the paid plan. Email ${esc(config.privacyEmail)} and we will stop it for you.</p>` : ""}
 <p><a class="kp-btn kp-primary lg-inline-btn" href="/">Home</a></p></article>` });
@@ -453,6 +504,7 @@ web.post("/account/join-requests/:classId/:personId", signedIn, async (req, res)
   if (!ok.test(req.params.classId) || !ok.test(req.params.personId)) return message(res, { status: 404, title: "Not found", text: "No such request." });
   const cls = (await pool.query(`select school_id from class where id = $1`, [req.params.classId])).rows[0];
   const ctx = cls ? await ctxFor(req.web.account, cls.school_id) : null;
+  if (!ctx) await noteCrossSchool(pool, { accountId: req.web.account.id, via: "ums", target: { type: "class", id: req.params.classId }, code: "join_request" });
   if (!ctx) return message(res, { status: 403, title: "Not your class", text: "Only the class's teachers or a school admin can decide." });
   const approve = req.body.decision === "approve";
   try {
@@ -466,9 +518,9 @@ web.post("/account/join-requests/:classId/:personId", signedIn, async (req, res)
 
 /** One line for a school's status: rollout, verification and data agreement. */
 export function schoolStatus(s) {
-  const pilotOn = s.rollout === "pilot" && (!s.pilot_until || day(s.pilot_until) >= riyadhToday());
+  const pilotOn = isPilotRunning(s);
   const rollout = pilotOn ? `Pilot${s.pilot_until ? ` until ${longDay(s.pilot_until)}` : ""}`
-    : s.rollout === "pilot" ? `Pilot ended ${longDay(s.pilot_until)}` : "School-wide";
+    : s.rollout === "pilot" && s.pilot_until && installation().schoolPilots ? `Pilot ended ${longDay(s.pilot_until)}` : "School-wide";
   const verified = { verified: "verified", unverified: "not verified yet", rejected: "not verified" }[s.verification] ?? s.verification;
   const st = s.data?.state;
   const agreement = st === "active" ? `data agreement in force${s.data.agreement?.is_interim ? " (interim)" : ""}`
@@ -484,6 +536,7 @@ async function schoolPageAccess(req, res) {
   if (!UUID.test(req.params.id)) { message(res, { status: 404, title: "Not found", text: "No such school." }); return null; }
   const ctx = await ctxFor(req.web.account, req.params.id);
   const access = ctx ? await schoolAccess(pool, ctx, req.params.id).catch(() => null) : null;
+  if (!access) await noteCrossSchool(pool, { accountId: req.web.account.id, personId: ctx?.sub, via: "ums", target: { type: "school", id: req.params.id }, code: "school_page" });
   if (!access || access.role !== "admin") {
     message(res, { status: 403, title: "School admins only", text: "Only the school's admins can open this page.", link: { href: "/account", label: "My account" } });
     return null;
@@ -591,7 +644,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const rules = await accessSettings(pool, school.id);
   const settings = await schoolSettings(pool, school.id);
   const breach = await breachContact(pool, school.id);
-  const sections = SCHOOL_SECTIONS.filter(([k]) => (k !== "classes" || limited.length) && (k !== "emails" || settings.values.join_ask_email));
+  const sections = SCHOOL_SECTIONS.filter(([k]) => (k !== "classes" || limited.length) && (k !== "emails" || settings.values.pupil_emails));
   const keys = new Set(sections.map(([k]) => k));
   const wanted = String(req.query.section ?? DONE_SECTION[req.query.done] ?? "overview");
   const section = keys.has(wanted) ? wanted : "overview";
@@ -611,7 +664,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const BODY = {
     overview: () => `<p>Everything ${esc(school.name)}'s school admins look after. Open a part to see it in full and change it.</p>
 ${school.verification !== "verified" ? `<p class="lg-small">mr-salih.org checks the school's website and an email on its own domain.</p>` : ""}
-${school.rollout === "pilot" ? `<h2>Pilot</h2>
+${school.rollout === "pilot" && installation().schoolPilots ? `<h2>Pilot</h2>
 <p>${esc(school.name)} is running a pilot${school.pilot_until ? ` until ${esc(longDay(school.pilot_until))}` : ""}. All classes can use the apps as normal during the pilot. After the pilot, the school needs to be verified and to sign the data agreement, and then it carries on as before.</p>` : ""}
 <div class="adm-cards">
 <a class="adm-card" href="${href("agreement")}"><strong>Data agreement</strong><span>${esc(STATE_TEXT[ag.state])}</span>${ag.needs_new_version ? `<span><strong>A new version is ready to sign.</strong></span>` : ""}</a>
@@ -683,7 +736,7 @@ ${roleList.map((x) => `<tr><td><form class="sa-rename" method="post" action="/sc
 <button class="kp-btn kp-primary sa-icon-btn" type="submit" aria-label="Add the role" title="Add the role">${ICON.plus}</button></form>`,
 
     export: () => `<h2>Export</h2>
-<p>Export everything UMS keeps about ${esc(school.name)}: people, classes, memberships, agreements and activity, as JSON. Work kept in each app is exported from that app.</p>
+<p>Export everything UMS keeps about ${esc(school.name)}: people, classes, memberships, agreements and activity, as JSON. The page you open from the link says which apps' work is in it too.</p>
 <p>We email you a link that works once, for 24 hours. To open it you sign in again with your password and an authenticator app code (you can set one up then). Every export that is downloaded is emailed to all of the school's admins.</p>
 <form method="post" action="/school/${school.id}/exports">${csrf}<button class="kp-btn kp-primary lg-inline-btn" type="submit">Email me an export link</button></form>`,
   };
@@ -702,8 +755,8 @@ ${await BODY[section]()}
 
 const PART_TITLE = { pupils: ["Pupils", "Every pupil at the school gets these. Pupils can't change them. They start at the most private setting."],
   parents: ["Parents", "Parents link to a pupil only with a single-use code the school gives them."],
-  data_use: ["How mr-salih.org may use the school's data", "Anonymised use is on unless you switch it off. Use that names the school needs you to switch it on."],
-  join: ["Joining a class", "A pupil who opens a class link or types a class code makes an account with a username and a password. Ask for more only if the school needs it."] };
+  data_use: ["How mr-salih.org may use the school's data", "Both are off unless you switch them on. You can switch them off again at any time."],
+  join: ["What the school keeps about pupils", "A pupil who opens a class link or types a class code makes an account with a username and a password. Add more only if the school needs it."] };
 
 function settingsSummary(v) {
   const pupils = ["leaderboards", "rankings", "sharing"].filter((k) => v[k]).length;
@@ -1171,28 +1224,59 @@ function confirmPage(res, token) {
 <p><a class="kp-btn kp-primary lg-inline-btn" href="/account/confirm?next=${encodeURIComponent(`/export/${token}`)}">Sign in with my code</a></p></article>` });
 }
 
+/** An app didn't answer: nothing was downloaded, and the link still works. */
+function exportMissing(req, res, names) {
+  const list = esc(names.join(", "));
+  const form = (extra, label, kind) => `<form method="post" action="/export/${esc(req.params.token)}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">${extra}
+<button class="kp-btn ${kind} lg-inline-btn" type="submit">${label}</button></form>`;
+  page(res, { title: "Some work is missing", status: 502, body: `<article class="lg-doc"><h1 class="lg-h1">Some work is missing</h1>
+<p class="kp-alert kp-alert-warning" role="alert">We couldn't get the work kept in ${list}. Nothing has been downloaded, and your link still works.</p>
+<p>Try again now, or in an hour. You can also download the export without that work. The link then stops working, so you need a new one to get the rest.</p>
+${form("", "Try again", "kp-primary")}
+${form('<input type="hidden" name="without" value="yes">', `Download without ${list}`, "kp-secondary")}</article>` });
+}
+
 web.get("/export/:token", signedIn, async (req, res) => {
   const f = await findExport(pool, req.params.token);
   if (f.error) return message(res, { status: f.error === "not_found" ? 404 : 410, title: "Link can't be used", text: EXPORT_GONE[f.error], link: { href: "/account", label: "My account" } });
   if (f.export.account_id !== req.web.account.id) return message(res, { status: 403, title: "Different account", text: "Sign out, then sign in with the account that asked for this export." });
   if (!recentMfa(req.web)) return confirmPage(res, req.params.token);
   const school = f.export.kind === "school";
+  const apps = await appsForExport(pool, f.export);
   page(res, { title: "Download your export", body: `<article class="lg-doc"><h1 class="lg-h1">Download your ${school ? "school" : "class"} export</h1>
-<p>${school ? "Everything UMS keeps about the school." : `${f.export.class_ids.length} class${f.export.class_ids.length === 1 ? "" : "es"}.`} The link works once: keep the file safe, it has pupils' details. The school's admins are told when it is downloaded.</p>
+<p>${school ? "Everything UMS keeps about the school." : `${f.export.class_ids.length} class${f.export.class_ids.length === 1 ? "" : "es"}.`} ${apps.length ? `The work kept in ${esc(apps.map((a) => a.name).join(", "))} is in it too. Work kept in any other app is exported from that app.` : "Work kept in each app is exported from that app."}</p>
+<p>${apps.length ? "It can take a few minutes to start. " : ""}The link works once: keep the file safe, it has pupils' details. The school's admins are told when it is downloaded.</p>
 <form method="post" action="/export/${esc(req.params.token)}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Download</button></form></article>` });
 });
 
 web.post("/export/:token", signedIn, async (req, res) => {
   if (!recentMfa(req.web)) return confirmPage(res, req.params.token);
-  let out;
+  const who = { token: req.params.token, accountId: req.web.account.id };
+  let out, parts = [];
   try {
-    out = await tx((db) => useExport(db, { token: req.params.token, accountId: req.web.account.id }));
+    // The apps' work first (src/appexports.js). The link is used up only when the download starts.
+    const { apps, ask } = await planAppExports(pool, who);
+    parts = await askApps(apps, ask);
+    const missing = parts.filter((p) => !p.ok).map((p) => p.name);
+    if (missing.length && req.body.without !== "yes") {
+      await closeParts(parts);
+      return exportMissing(req, res, missing);
+    }
+    out = await tx((db) => useExport(db, { ...who, parts }));
   } catch (e) {
+    await closeParts(parts);
     if (!e.code?.startsWith("export_")) throw e;
     return message(res, { status: e.status, title: "Link can't be used", text: ["export_other_account", "export_not_admin"].includes(e.code) ? e.message : EXPORT_GONE[e.code.slice(7)] ?? e.message });
   }
-  res.set("Cache-Control", "no-store").attachment(out.filename).json(out.data);
+  res.set("Cache-Control", "no-store").attachment(out.filename).type("json");
+  try {
+    await pipeline(Readable.from(exportJson(out.data, parts)), res);
+  } catch (e) {
+    console.error("[exports] download broke off:", e.message);   // the browser shows it as failed
+  } finally {
+    await closeParts(parts);
+  }
 });
 
 // --- parents: single-use link codes (GDPR rule 11, Leroy Dec 20 2026; src/parents.js) ----------
@@ -1355,12 +1439,12 @@ ${req.query.done === "password" ? `<p class="kp-alert kp-alert-success" role="st
 ${h.delete_after ? `<p class="kp-alert kp-alert-warning" role="status">The paid plan has ended. Renew it, or download the data, before ${day(h.delete_after)}.</p>` : ""}
 <p>Signs in with the username <strong>${esc(h.username)}</strong>. Set up ${day(h.linked_at)}.</p>
 <p>You can see your child's progress, and we tell your child that. Other pupils can't see their work or scores.</p>
-<h2 id="password">New password</h2>
+${h.paused_at ? `<p class="kp-alert kp-alert-warning" role="status">This account is paused. Your child can't sign in, and nothing is deleted while it is paused. Questions? Email ${esc(config.privacyEmail)}.</p>` : `<h2 id="password">New password</h2>
 <p>Has your child forgotten their password? Choose a new one here and give it to them.</p>
 <form class="kp-form" method="post" action="/account/children/${h.group_id}/password" autocomplete="off">${csrf}
 <div class="kp-field"><label class="kp-label" for="pw">New password for your child</label><input class="kp-input" id="pw" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
 <div class="kp-field"><label class="kp-label" for="pw2">Type it again</label><input class="kp-input" id="pw2" name="password2" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
-<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Set the password</button></form>
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Set the password</button></form>`}
 <h2>Plan</h2>
 ${h.paid ? `<p>A paid plan.</p>
 <p class="lg-small">If a paid plan ends and isn't renewed, we email you, and the account and its data are deleted ${HOME_LAPSE_DAYS} days after the plan ended.</p>`
@@ -1368,7 +1452,7 @@ ${h.paid ? `<p>A paid plan.</p>
 <h2>Data</h2>
 <p><a href="/account/children/${h.group_id}/data.json">Download this account's data</a>. Work made in an app is downloaded from that app.</p>
 <h2 id="end">End your permission</h2>
-<p>You can end your permission at any time. Your child's sign-in stops at once, and we delete their data ${HOME_END_DAYS} days later.</p>
+<p>You can end your permission at any time. Your child's sign-in stops at once, and we delete their data ${HOME_END_DAYS} days later${h.paused_at ? ", but not while the account is paused" : ""}.</p>
 <p><a class="kp-btn kp-secondary lg-inline-btn" href="/account/children/${h.group_id}/end">End my permission</a></p>
 </article>` });
 });
@@ -1381,7 +1465,7 @@ web.get("/account/children/:gid/end", signedIn, async (req, res) => {
 <p class="lg-small"><a href="/account/children/${h.group_id}">Back</a></p>
 <h1 class="lg-h1">End your permission for ${esc(h.username)}?</h1>
 <ul><li>Your child can't sign in from now on, here or in any app. You can't undo this.</li>
-<li>We delete the account and its data in ${HOME_END_DAYS} days. Until then you can download the data.</li>
+<li>We delete the account and its data in ${HOME_END_DAYS} days${h.paused_at ? ", but not while the account is paused" : ""}. Until then you can download the data.</li>
 <li>Work made in an app is downloaded from that app. Do that first, while your child can still sign in.</li>
 ${h.paid ? "<li>The paid plan stops today.</li>" : ""}</ul>
 <form method="post" action="/account/children/${h.group_id}/end"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
@@ -1392,7 +1476,7 @@ web.post("/account/children/:gid/end", signedIn, async (req, res) => {
   const h = await myHomeChild(req);
   if (!h) return message(res, { status: 404, title: "Not found", text: "No such home account.", link: { href: "/account", label: "My account" } });
   const r = await endHomeChild({ parentAccountId: req.web.account.id, groupId: h.group_id, ip: req.ip ?? null });
-  res.redirect(303, `/account?done=${r.plan === "not_cancelled" ? "home_ended_plan" : "home_ended"}`);
+  res.redirect(303, `/account?done=${r.plan === "not_cancelled" ? "home_ended_plan" : h.paused_at ? "home_ended_paused" : "home_ended"}`);
 });
 
 web.post("/account/children/:gid/password", signedIn, async (req, res) => {

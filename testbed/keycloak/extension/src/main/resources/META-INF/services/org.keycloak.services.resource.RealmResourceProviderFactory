@@ -1,1 +1,3 @@
 org.mrsalih.keycloak.PupilPinAdminResourceProviderFactory
+org.mrsalih.keycloak.SavedEventsResourceProviderFactory
+org.mrsalih.keycloak.SuspendedAccountResourceProviderFactory

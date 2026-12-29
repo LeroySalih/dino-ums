@@ -86,7 +86,7 @@ async function school({ approve = ["basic", "sign_in", "additional"], mode = "on
     admin: await person("admin", "school_admin"), parent: await person("parent") };
   await pool.query(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status, confirmed_at) values ($1,$2,'mother','active',now())`, [p.parent, p.p1]);
   const app = `s2x${++n}x${Date.now()}`;
-  await pool.query(`insert into app (code, name, keycloak_client_id, approved) values ($1,'S2 App',$1,true)`, [app]);
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved, teacher_flow, school_flow) values ($1,'S2 App',$1,true,true,true)`, [app]);
   await pool.query(`insert into school_app (school_id, app_code) values ($1,$2)`, [s.id, app]);
   for (const k of ["basic", "sign_in", "sensitive", "additional"]) await pool.query(`insert into app_scope (app_code, group_key, actions) values ($1,$2,$3)`, [app, k, ALL]);
   for (const k of approve) await pool.query(`insert into school_app_scope (school_id, app_code, group_key, actions) values ($1,$2,$3,$4)`, [s.id, app, k, ALL]);
@@ -268,7 +268,8 @@ test("names: school admins change them through the rules, teachers can't", async
   await t.set("admin", "p1", "family_name", "Newname", { kc });
   assert.deepEqual(await one(`select given_name, family_name from person where id = $1`, [t.p.p1]), { given_name: "Ada", family_name: "Newname" });
   assert.deepEqual(calls.at(-1)[1], { firstName: "Ada", lastName: "Newname" });
-  await assert.rejects(t.set("admin", "p1", "given_name", null, { kc }), refused("bad_request"));
+  await t.set("admin", "p1", "given_name", null, { kc }); // a pupil needs no name (GDPR rule 2)
+  assert.equal((await one(`select given_name from person where id = $1`, [t.p.p1])).given_name, null);
   await assert.rejects(t.set("admin", "p1", "username", "x", { kc }), refused("not_found"));
 });
 

@@ -1,6 +1,7 @@
 // Central sign-up, app access and teacher-made classes, against a throwaway *_test database.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { schoolFlowsOn } from "./flows.mjs";
 import { randomUUID } from "node:crypto";
 
 process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
@@ -16,7 +17,7 @@ let n = 0;
 const user = (extra = {}) => ({ sub: randomUUID(), email: `su${++n}-${Date.now()}@example.test`, email_verified: true, given_name: "Sam", family_name: "Lee", ...extra });
 const session = (kind, extra = {}) => ({ kind, app_code: "material-shop", country_code: "SA", ...extra });
 
-before(async () => { await migrate({ log: () => {} }); });
+before(async () => { await migrate({ log: () => {} }); await schoolFlowsOn(pool); });
 after(async () => { await pool.end(); });
 
 test("return_to must sit under one of the app's URLs", () => {
@@ -239,7 +240,8 @@ test("pupil form checks: names, username or email, password", () => {
   assert.match(su.checkPupilForm({ ...ok, login: "sa" }), /3 to 30/);
   assert.match(su.checkPupilForm({ ...ok, login: "school.ab12" }), /3 to 30/);
   assert.match(su.checkPupilForm({ ...ok, login: "x@y" }), /email/);
-  assert.equal(su.checkPupilForm({ ...ok, login: "sara@example.test" }), null);
+  assert.match(su.checkPupilForm({ ...ok, login: "sara@example.test" }), /not an email/);
+  assert.equal(su.checkPupilForm({ ...ok, login: "sara@example.test", allowEmail: true }), null, "staff made by a site admin");
   assert.match(su.checkPupilForm({ ...ok, password2: "different!" }), /different/);
   assert.match(su.checkPupilForm({ ...ok, password: "short", password2: "short" }), /8 characters/);
   assert.match(su.checkPupilForm({ ...ok, password: "sara_k", password2: "sara_k" }), /8 characters|username/);
@@ -267,14 +269,11 @@ test("a pupil makes an account from the class link, waits for the teacher, then 
   assert.equal(kc.users.size, 1);
 });
 
-test("an email already used by a teacher cannot be a pupil login", async () => {
+test("an email address can't be a pupil login", async () => {
   const ctx = await teacherCtx();
   const c = await tx((db) => cl.createClass(db, { ctx, name: "Email class", joinPolicy: "open" }));
   const teacherEmail = (await pool.query(`select email from account where id = $1`, [ctx.acct])).rows[0].email;
-  // Email sign-in only where the school offers it (GDPR rule 2, off by default).
   await assert.rejects(su.createJoiningPupil({ code: c.join_code, login: teacherEmail, password: "pupil-pass-1", kc: fakeKeycloak() }), { code: "email_not_offered" });
-  await pool.query(`update school set join_ask_email = true where id = (select school_id from class where id = $1)`, [c.id]);
-  await assert.rejects(su.createJoiningPupil({ code: c.join_code, login: teacherEmail, password: "pupil-pass-1", given: "A", family: "B", kc: fakeKeycloak() }), { code: "login_taken" });
 });
 
 test("a failed join removes the Keycloak user it made", async () => {

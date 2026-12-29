@@ -6,11 +6,43 @@
 // and the made-up DINO Leroy), and ends the earlier BISAK school admin leroysalih@bisak-test.org's
 // place there, so an existing preview database needs no reset.
 import { config } from "./config.js";
-import { ensureEmailAccount, ensurePerson, ensureMembership } from "./people.js";
+import { ensureEmailAccount, ensurePerson, ensureMembership, ensureClassMember } from "./people.js";
 
 export const SITE_ADMIN = "leroy@mr-salih-test.org";
 export const SCHOOL_ADMIN = "leroy@bisak-test.org";
 const OLD_SCHOOL_ADMINS = ["leroysalih@bisak-test.org"];
+
+// The made-up school that Maths Ranger's preview keeps its starting tests and answers for, by these
+// ids (maths-ranger server/previewSeed.mjs, and the only group its preview lets in). Same ids here, so
+// that preview works with this UMS and still does after a reset. Teacher t01 and pupil p01.
+export const TEST_SCHOOL = {
+  group: "d036ae02-aa03-48df-98d4-6c56d9a5e2b8", classId: "3da7ae1c-0ad0-4817-867a-0e3877cdcdab",
+  people: [
+    { id: "b4795c55-d5fd-4ac6-9b5c-f70045abaaef", role: "teacher", email: "t01@bisak-test.org", given: "Tess", family: "Hawthorne" },
+    { id: "c9b7c80e-a5db-4ecb-89a8-15b847278dfc", role: "pupil", email: "p01@bisak-test.org", given: "Piper", family: "Larkspur", pupilCode: "p01" },
+  ],
+};
+export async function setPreviewTestSchool(db, { password, ensureAccount = ensureEmailAccount }) {
+  const t = TEST_SCHOOL;
+  let school = (await db.query(`select * from school where group_id = $1`, [t.group])).rows[0];
+  if (!school) {
+    await db.query(`insert into "group" (id, kind, name, country_code) values ($1, 'school', 'BISAK (Test)', 'SA')`, [t.group]);
+    await db.query(`insert into subscription (group_id, plan_code, status) values ($1, 'school', 'active')`, [t.group]);
+    school = (await db.query(
+      `insert into school (group_id, name, short_code, country_code, verification, verified_at, is_test)
+       values ($1, 'BISAK (Test)', 'bisak-test', 'SA', 'verified', now(), true) returning *`, [t.group])).rows[0];
+    await db.query(`insert into school_sign_in_method (school_id, method, enabled) values ($1,'email_password',true), ($1,'pupil_pin',true)`, [school.id]);
+    await db.query(`insert into class (id, school_id, group_id, name, code, subject, year_group, academic_year)
+                    values ($1, $2, $3, '26-6H', '26-6H', 'Maths', 6, 2026)`, [t.classId, school.id, t.group]);
+  }
+  for (const p of t.people) {
+    const { account } = await ensureAccount(db, { email: p.email, firstName: p.given, lastName: p.family, password: { value: password } });
+    await ensurePerson(db, { id: p.id, accountId: account.id, groupId: t.group, given: p.given, family: p.family });
+    await ensureMembership(db, { personId: p.id, schoolId: school.id, role: p.role, pupilCode: p.pupilCode ?? null });
+    await ensureClassMember(db, { classId: t.classId, personId: p.id, role: p.role });
+  }
+  return { schoolId: school.id };
+}
 
 export async function setPreviewLogins(db, { password, publicUrl = config.publicUrl, ensureAccount = ensureEmailAccount }) {
   const site = (await ensureAccount(db, { email: SITE_ADMIN, firstName: "Leroy", lastName: "Salih", password: { value: password } })).account;
@@ -40,9 +72,9 @@ export async function setPreviewLogins(db, { password, publicUrl = config.public
   await db.query(`insert into app_scope (app_code, group_key, actions) values
     ('dino', 'basic', '{create,read}'), ('dino', 'sign_in', '{read,update}'), ('dino', 'sensitive', '{create,read,update,delete}'),
     ('dino', 'additional', '{create,read,update,delete}')`);
-  // DINO-lite takes home accounts, to try the sign-up wizard (/signup?app=dino); the
+  // DINO-lite takes every sign-in flow, to try the sign-up wizard (/signup?app=dino); the
   // return address lets the wizard's last screen go back to it. It takes classes
   // without a school too (/account/classes?app=dino).
-  await db.query(`update app set approved = true, self_signup = true, no_school_classes = true, return_urls = $1 where code = 'dino'`, [[`${publicUrl}/dino/`]]);
+  await db.query(`update app set approved = true, self_signup = true, no_school_classes = true, guest = true, parent_home_accounts = true, teacher_flow = true, school_flow = true, return_urls = $1 where code = 'dino'`, [[`${publicUrl}/dino/`]]);
   return { siteAdminId: site.id, schoolId: school.id };
 }

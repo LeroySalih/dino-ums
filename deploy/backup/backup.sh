@@ -51,6 +51,9 @@ keep_minutes=$(( ${BACKUP_KEEP_DAYS:-14} * 1440 - 720 ))
 find /backups -mindepth 1 -maxdepth 1 -type d -name '20*Z' -mmin +"$keep_minutes" \
   -exec sh -c 'echo "backup: removing old $1"; rm -rf "${1:?}"' _ {} \;
 
+# Who was deleted, for after a restore (GDPR rule 31). The backup above is fine without it.
+save_deleted || echo "backup: WARNING: could not update deleted-people.csv" >&2
+
 # Optional second copy, e.g. user@backup.example.sa:/srv/ums-backups
 if [ -n "${BACKUP_RSYNC_TARGET:-}" ]; then
   rsync -a --delete --exclude '.partial-*' \

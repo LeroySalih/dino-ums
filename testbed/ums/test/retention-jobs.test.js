@@ -4,6 +4,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import express from "express";
 
 process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
@@ -247,6 +248,11 @@ test("old billing goes after 6 years; the Retention plan also counts records and
   assert.ok(await one(`select 1 from paddle_event where event_id = $1`, [`${pe}-new`]));
   assert.ok(job(r.plan, "agreements").note.includes("records.js"));
   assert.ok(job(r.plan, "home_data").note.includes("UMS_HOME_LAPSE_JOBS"));
+});
+
+test("the live stack passes both deletion settings to UMS, on preview until they are set", () => {
+  const compose = readFileSync(new URL("../../../deploy/docker-compose.yml", import.meta.url), "utf8");
+  for (const k of ["UMS_RETENTION_JOBS", "UMS_HOME_LAPSE_JOBS"]) assert.ok(compose.includes(`${k}: \${${k}:-preview}`), k);
 });
 
 test("inactive login in a home account: the parent who set it up is emailed", async () => {

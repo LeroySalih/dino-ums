@@ -208,16 +208,17 @@ link to send yourself. `scripts/enable-signup.sh off` turns registration off aga
 ## This installation's switches
 
 UMS runs once per country (Leroy, Dec 20 2026). `UMS_INSTALLATION` in `.env`
-picks the preset: `sa` (the default, and what this server has always done) or
-`uk`. Any single switch can be set on its own; see `.env.example` and
+picks the preset: `sa` (what the Saudi server has always done) or `uk`. Always set it: without it
+UMS runs as `sa` but apps show the UK sign-in notice (GDPR rule 35). Any single switch can be set on its own; see `.env.example` and
 `docs/design/13-installations.md`. Site admin shows them at
 `/admin/installation`. The ways in (Guest, Pupil, Pupil + Parent, Teacher, School
-and Teacher without a school) are not in `.env`: they are all off until a site admin switches them on at that
-page. After the first deploy with this change, also on a server schools already
-use, switch on Teacher and School there, or class links and staff invitations stop.
+and Teacher without a school) are not in `.env`: they are all off until a site admin switches them on at
+`/admin/sign-in-flows`, for all apps and then app by app. On a server schools use, switch on Teacher and School
+for all apps and tick each app straight after the deploy, or nobody from a school can sign in to an app.
 
 - `UMS_ADMIN_CONNECTOR=off` makes UMS refuse every connector call
   (`403 admin_connector_off`). The UK preset has it off.
+- `UMS_SCHOOL_PILOTS=on` lets a school run a pilot before it is checked. The UK preset has it off.
 - `UMS_REGION_CHECKS=on` (UK preset) needs `UMS_HOSTING_REGION` and
   `UMS_BACKUP_REGION` set to the data region (`GB`), or UMS won't start and the
   deploy rolls back.
@@ -270,11 +271,19 @@ admin connector is not covered: it uses an offline session, which Keycloak ends 
 
 Nothing to run on the server. Keycloak's saved sign-in events hold IP addresses. The extension
 (`SavedEvents.java`) sets each time Keycloak starts what it saves (sign-ins, wrong passwords, lockouts, and
-changes by admins without their details) and for how long: 30 days. Keycloak then deletes older ones itself,
-about every 15 minutes. UMS copies them into its audit log first, every minute, and keeps them 6 years
-(`src/keycloakevents.js`, docs/design/20-exports-and-alerts.md). If the copy fails for 24 hours it is a high
+changes by admins without their details). UMS copies them into its audit log every minute and keeps them 6
+years (`src/keycloakevents.js`, docs/design/20-exports-and-alerts.md). Once the first full copy is done,
+UMS tells Keycloak, which from then on deletes events older than 30 days, about every 15 minutes. So a
+server that has kept its events for ever loses none; its Keycloak log says "saved events are kept until UMS
+has copied them all", then "UMS has copied the saved events". If the copy fails for 24 hours it is a high
 alert: put it right within 30 days, or events are lost. This doesn't cover the containers' logs, which are
 cut by size.
+
+The same goes for Keycloak's own admin realm (`master`): every sign-in to the admin console, refused
+sign-in there and change to its admins is a high alert, yours too.
+
+Five wrong passwords lock a console login (`ConsoleLock.java`, set at each start): 1 minute at first, longer
+each time, up to 15 minutes, never for good. Wait, then sign in with the right password.
 
 A change made straight in Keycloak (the console, `kcadm`, our set-up scripts) is a high alert too, so expect
 one after running a script in `scripts/` or `uk/` that changes Keycloak.
@@ -500,7 +509,12 @@ scripts/restore.sh 20261203T233000Z    # asks you to type "restore", then for th
 
 It checks the key can decrypt the backup before changing anything, then stops
 Caddy, Keycloak and UMS, checks the checksums, replaces both databases and the
-signing key with the backup's, and starts everything again. Anything changed
+signing key with the backup's. Before UMS opens again, it deletes again everyone
+who was deleted after that backup was made (GDPR rule 31): the backup folder's
+`deleted-people.csv` lists their ids, when and why, and is updated by every
+nightly backup and just before a restore. With more than 30 people it asks first,
+in case the restore is there to undo those deletions. If this step stops, UMS
+stays closed: sort it out and run `scripts/delete-again.sh`. Anything else changed
 after that backup is lost. To read the key from a file instead of pasting:
 `scripts/restore.sh -k /path/to/ums-backup-key.txt <timestamp>` (and delete
 the file afterwards).
@@ -518,6 +532,9 @@ On a new server (the old one is gone):
    docker compose up -d postgres
    scripts/restore.sh <timestamp>
    ```
+
+A new server has only the list from the last copy. For anyone deleted after that, look
+at the rights log and the privacy mailbox, and delete them again before the school uses it.
 
 Try a full restore on a spare server now and then, so you know the backups
 and your key work end to end.

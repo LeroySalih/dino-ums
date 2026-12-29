@@ -77,16 +77,16 @@ test("both versions load, with a picture per section and a box per app, in simpl
   assert.ok(avg("ks2") < avg("ks3-5"));
 });
 
-test("the installation fills in where the data is and who to complain to, and the pick-list part follows its switch", () => {
+test("the installation fills in where the data is and who to complain to, and a part follows its switch", () => {
   const sa = readInstallation({ UMS_INSTALLATION: "sa" });
-  const uk = { ...readInstallation({ UMS_INSTALLATION: "uk" }), selfSignup: true, schoolPickList: true };
+  const uk = { ...readInstallation({ UMS_INSTALLATION: "uk" }), selfSignup: true };
   const k3sa = pn.notice("ks3-5", sa).source, k3uk = pn.notice("ks3-5", uk).source;
   assert.match(k3sa, /servers in Saudi Arabia/);
   assert.match(k3sa, /SDAIA/);
   assert.doesNotMatch(k3sa, /pick from a list/);
   assert.match(k3uk, /runs our server in the UK/);
   assert.match(k3uk, /Information Commissioner's Office/);
-  assert.match(k3uk, /pick your school from a list/);
+  assert.match(k3uk, /## Making your own account at home/);
   assert.equal(pn.applyInstallation("a<!-- if selfSignup -->\nB\n<!-- end -->\nc", sa), "ac");
 });
 
@@ -236,4 +236,43 @@ test("the UK installation shows UK hosting on the pupil's screen", async () => {
   } finally {
     _setInstallation(was);
   }
+});
+
+test("straight after signing in to an app: show_url needs no sign-in, works for that pupil only, and goes back to the app", async () => {
+  const S = await school({ classYear: 5 });
+  const pupil = await person(S), teacher = await person(S, { role: "teacher" });
+  const code = `pn-app-${Date.now()}`;
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved, return_urls) values ($1,'Pn App',$1,true,'{https://pn.test/}')`, [code]);
+  const visit = (url, form) => fetch(base + new URL(url).pathname + new URL(url).search, form
+    ? { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form) } : { redirect: "manual" });
+
+  assert.equal((await pn.noticeForApp(pool, teacher.acc.id, code)).show_url, undefined, "not a pupil");
+  const st = await pn.noticeForApp(pool, pupil.acc.id, code);
+  assert.equal(st.needs_showing, true);
+  const url = `${st.show_url}?return_to=${encodeURIComponent("https://pn.test/tests/4")}`;
+  const r = await visit(url);
+  assert.equal(r.status, 200, "no sign-in asked for");
+  assert.match(r.headers.get("cache-control"), /no-store/);
+  const html = await r.text();
+  assert.ok(html.includes(st.parent_text), "says whether a parent can see their progress");
+  assert.ok(!html.includes("Ari"), "no name");
+
+  const read = { key_stage: st.key_stage, version: st.version, parent_can_see: "no", return_to: "https://pn.test/tests/4" };
+  assert.match((await visit(st.show_url, { ...read, version: "old" })).headers.get("location"), /\/pupil-notice\//, "an old version is shown again");
+  assert.equal((await visit(st.show_url, { ...read, return_to: "https://evil.test/" })).headers.get("location"), "https://pn.test/", "only the app's own addresses");
+  const seen = await one(`select via from pupil_notice_seen where account_id = $1`, [pupil.acc.id]);
+  assert.equal(seen.via, code);
+  const after = await pn.noticeForApp(pool, pupil.acc.id, code);
+  assert.equal(after.needs_showing, false);
+  assert.equal(after.show_url, undefined, "nothing to send the pupil to any more");
+  assert.equal((await visit(url)).headers.get("location"), "https://pn.test/tests/4", "already read: straight back");
+
+  // A parent who can now see their progress: shown again, and says so.
+  const parent = await person(S, { role: "teacher" });
+  await pool.query(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status, can_view_progress) values ($1,$2,'mother','active',true)`, [parent.p, pupil.p]);
+  const again = await pn.noticeForApp(pool, pupil.acc.id, code);
+  assert.match(await (await visit(again.show_url)).text(), /Your parent or carer can see how you are getting on/);
+
+  assert.equal((await visit(`${st.show_url}x`)).status, 410, "a changed token");
+  assert.equal((await visit(`${base}/pupil-notice/nonsense`)).status, 410);
 });

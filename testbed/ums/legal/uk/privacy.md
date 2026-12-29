@@ -1,7 +1,7 @@
 ---
 title: Privacy Statement
-version: 2026-12-28-uk-2
-effective: 28 December 2026
+version: 2026-12-29-uk-4
+effective: 29 December 2026
 ---
 This statement is for people who have an account on ums.mr-salih.uk, or who are thinking of making one. It covers accounts for home and accounts for school. There are shorter versions for pupils on the "For pupils" page.
 
@@ -13,7 +13,7 @@ Our data protection lead looks after personal data. Email privacy@mr-salih.org w
 
 ## 2. Who is in charge of your information
 
-- **Home accounts: we are.** This covers a parent's account, a child's account that a parent makes, and an account that a pupil aged 13 or over makes on their own. The law calls us the "controller".
+- **Home accounts: we are.** This covers a parent's account, a child's account that a parent makes, and an account that a pupil 13 years old or over makes on their own. The law calls us the "controller".
 - **School accounts: the school is.** We look after pupil and staff accounts for the school, under a data agreement, and follow its instructions. Ask the school first if you want to see, correct or delete that information. We help it do this.
 - **Accounts of teachers without a school: we are.** This covers a teacher who signs up in their own capacity, not for a school. The pupils in the teacher's class have their own notice.
 - **Our own records: we are.** This covers security records, records of what people agreed to, payments and emails you send us.
@@ -25,8 +25,8 @@ Sections 3 to 9 are about home accounts, accounts of teachers without a school, 
 | What we do | Information | Our lawful basis | How long we keep it |
 |---|---|---|---|
 | Run a parent's account | Your name, email address, scrambled password, relationship to your child and settings | Contract with you | Until you close it, then 90 days |
-| Run a child's account that a parent made | Username, scrambled password, answers, drawn working, marks and feedback. We never ask for the child's email address | Legitimate interests: letting a child learn and revise at home. For a child under 13, only with a parent's permission | Until the parent ends permission or closes the account, then 90 days |
-| Run an account that a pupil aged 13 or over made | Username, email address, scrambled password, answers, drawn working, marks and feedback. We ask your age, but keep only a note that you said you are 13 or over | Legitimate interests: letting you learn and revise at home | Until you close it, then 90 days |
+| Run a child's account that a parent made | Username, scrambled password, answers, drawn working, marks and feedback. We never ask for the child's email address | Legitimate interests: letting a child learn and revise at home. For a child under 13 years old, only with a parent's permission | Until the parent ends permission or closes the account, then 90 days |
+| Run an account that a pupil 13 years old or over made | Username, email address, scrambled password, answers, drawn working, marks and feedback. We ask your age, but keep only a note that you said you are 13 years old or over | Legitimate interests: letting you learn and revise at home | Until you close it, then 90 days |
 | Run the account of a teacher without a school | Your name, email address, scrambled password and the classes you make | Contract with you | Until you close it, then 90 days |
 | Email a teacher without a school about our apps, only if they ticked the box | Your name and email address, that you ticked the box, and when | Your consent | Until you unsubscribe. We then keep only your email address, so that we do not email you again |
 | Show progress | When someone signs in, and what they start and finish | Legitimate interests: showing a pupil, and the parent who made the account, how they are doing | 2 years, or until the account is deleted if that is sooner |
@@ -39,13 +39,13 @@ If nobody signs in to a home account for 2 years, we email the parent, or the pu
 
 We need the details on the sign-up form to give you an account.
 
-## 4. Children under 13
+## 4. Children under 13 years old
 
-A child under 13 can have a home account only if a parent or carer makes it and gives permission. We email the parent each time a child's account is made. If we find that a child under 13 made an account on their own, we close it and offer to move their work to a parent's account.
+A child under 13 years old can have a home account only if a parent or carer makes it and gives permission. We email the parent each time a child's account is made. If we think that a child under 13 years old made an account on their own, we suspend it. If this is a mistake, they can ask us to open it again. If nobody asks within 90 days, we delete the account and their work.
 
 The parent can end permission at any time, in their account or by emailing privacy@mr-salih.org. The child's sign-in stops at once, and we delete their information 90 days later.
 
-When the child turns 13, the account stays with the parent's account. We do not turn it into an account of the child's own without the parent. A pupil aged 13 or over can choose to sign up on their own, and that is a new, separate account.
+When the child turns 13, the account stays with the parent's account. We do not turn it into an account of the child's own without the parent. A pupil 13 years old or over can choose to sign up on their own, and that is a new, separate account.
 
 ## 5. Emails we send
 
@@ -90,7 +90,7 @@ If you agreed to emails about our apps, you can change your mind at any time. Th
 
 To close an account or use any of these rights, email privacy@mr-salih.org. We answer within one month. It is free. We may ask you to sign in or to write from the email address on the account, so that we know it is you.
 
-Children have these rights too. From about 12, they can ask us themselves. A parent can ask for a younger child.
+Children have these rights too. From about 12 years old, they can ask us themselves. A parent can ask for a younger child.
 
 ## 9. If you are unhappy
 

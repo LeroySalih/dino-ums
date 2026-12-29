@@ -140,20 +140,19 @@ test("an email address that already has an account is refused, with the way back
 
 // --- apps -------------------------------------------------------------------------
 
-test("apps take self-signed-up pupils only once ticked, also after Pupil is switched off", async () => {
-  inst._setInstallation(UK);
-  const code = `self-app-${++n}`;
+test("apps take home accounts only while the flow is ticked for them and on for all apps", async () => {
+  inst._setInstallation({ ...UK, parentHomeAccounts: false });
+  const code = `self-app-${++n}-${Date.now()}`;
   await pool.query(`insert into app (code, name, keycloak_client_id, approved, purpose, data_used) values ($1,'Self app',$1,true,'p','d')`, [code]);
   assert.equal(await ss.homeAppAllowed(pool, code), false);
-  const accId = (await one(`insert into account (keycloak_sub, email, is_platform_admin) values ($1,$2,true) returning id`, [randomUUID(), `sa${n}@example.test`])).id;
-  await adminOp("admin.app.update", { accountId: accId, params: { code }, body: { self_signup: true } });
-  assert.equal(await ss.homeAppAllowed(pool, code), true);
-  assert.equal((await adminOp("admin.read.apps", { accountId: accId })).apps.find((a) => a.code === code).self_signup, true);
-
-  // Switched off: people who already have such an account keep the app, until the site admin unticks it.
+  await inst.saveAppFlows(pool, { [code]: { pupil: true, pupil_parent: true } });
+  assert.equal(await ss.homeAppAllowed(pool, code, "pupil"), true);
+  assert.equal(await ss.homeAppAllowed(pool, code, "pupil_parent"), false, "ticked, but off for all apps");
+  assert.equal(await ss.homeAppAllowed(pool, code), true, "either");
   inst._setInstallation(SA);
-  assert.equal(await ss.homeAppAllowed(pool, code), true);
-  await adminOp("admin.app.update", { accountId: accId, params: { code }, body: { self_signup: false } });
+  assert.equal(await ss.homeAppAllowed(pool, code), false, "off for all apps is off in every app");
+  inst._setInstallation(UK);
+  await inst.saveAppFlows(pool, { [code]: { pupil: false, pupil_parent: false } });
   assert.equal(await ss.homeAppAllowed(pool, code), false);
 });
 

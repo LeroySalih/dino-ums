@@ -38,6 +38,11 @@ case "$PREVIEW_URL" in
   https://ums.mr-salih.org*|https://auth.mr-salih.org*) echo "ERROR: PREVIEW_URL in $envf is the live address" >&2; exit 1 ;;
 esac
 
+# A small server (prev-uk, 4 GB): Keycloak gets a limit, so it can't crowd out the other previews.
+if (( $(awk '/^MemTotal/{print $2}' /proc/meminfo) < 6 * 1024 * 1024 )); then
+  export PREVIEW_KC_MEMORY="${PREVIEW_KC_MEMORY:-1400m}" PREVIEW_KC_HEAP_PERCENT="${PREVIEW_KC_HEAP_PERCENT:-45}"
+fi
+
 compose() { docker compose -p ums-preview --env-file "$envf" -f deploy/preview.compose.yml "$@"; }
 
 docker network inspect dino-app >/dev/null 2>&1 || docker network create dino-app >/dev/null
@@ -50,7 +55,8 @@ echo "== Starting (Keycloak takes a few minutes on its first start)"
 compose up -d --remove-orphans --wait --wait-timeout 600
 
 # Every way in (Guest, Pupil, Pupil + Parent, Teacher, School, Teacher without a school) starts off everywhere; the preview starts
-# with them all on, to try them. Only until someone saves Site admin > Installation here: that choice is kept.
+# with them all on, to try them. Only until someone saves Site admin > Sign In Flows here: that choice is kept.
+# (The apps' own ticks: src/previewlogins.js and src/previewapps.js.)
 if [[ "$(compose exec -T postgres psql -U postgres -d ums -qtAc "insert into installation_settings (self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, guest, teacher, school, teacher_no_school)
     values (true, 13, true, true, true, true, true, true) on conflict do nothing returning 1" | tr -d '[:space:]')" == 1 ]]; then
   compose restart ums    # UMS reads the saved settings as it starts
@@ -88,6 +94,8 @@ if [[ "$(accounts)" == 0 ]]; then
 fi
 compose exec -T ums node scripts/preview-logins.js
 compose exec -T ums npm run --silent seed:extra
+# Other previews on this server that sign in through this one (prev-uk).
+bash deploy/preview/connect-apps.sh
 n="$(accounts)"
 [[ "$n" -gt 0 ]] && echo "OK  made-up data ($n accounts)" || { echo "FAILED  no accounts in the preview database"; exit 1; }
 admins="$(compose exec -T postgres psql -U postgres -d ums -tAc "select coalesce(string_agg(email, ','), '') from account where is_platform_admin" | tr -d '[:space:]')"

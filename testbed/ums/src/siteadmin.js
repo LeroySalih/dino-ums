@@ -10,6 +10,7 @@
 //   /admin/apps               the approved-app list
 //   /admin/people             find people (id + first name + family initial only)
 //   /admin/people/:id         one person
+//   /admin/parent-emails      email every parent about a change (src/parentemails.js)
 //   /admin/audit              recent changes
 //
 // Every read and change runs through adminOp() in src/admin.js: the same
@@ -23,14 +24,17 @@
 // Changes that are hard to undo, or that send email, ask to confirm first.
 // Making logins, changing names and passwords (Users tab) use actions that only
 // these pages have; the Claude connector can't (see webOnly in src/admin.js).
+import { randomUUID } from "node:crypto";
 import express from "express";
 import { pool } from "./db.js";
-import { heartbeatStatus, ntfyStatus } from "./alerts.js";
+import { appsNotSyncing, heartbeatStatus, ntfyStatus } from "./alerts.js";
 import { config } from "./config.js";
-import { describe, installation, loadInstallation } from "./installation.js";
+import { SIGN_IN_FLOWS, describe, flowFits, flowWorks, installation, loadInstallation, localToday } from "./installation.js";
 import { list as listCanaries } from "./canary.js";
 import { adminLoginProblem } from "./adminlogin.js";
 import { pickReport } from "./selfsignup.js";
+import { HOME_END_DAYS } from "./homeaccounts.js";
+import { earliestStart, longDay, MAX_TRIES, NOTICE_DAYS, RETRY_MINUTES, sendSoon } from "./parentemails.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
 import { whatsNew } from "./whatsnew.js";
@@ -185,7 +189,7 @@ const handle = (fn) => async (req, res, next) => {
         : m ? (/^users\/[0-9a-f-]{36}\//i.test(m[2] ?? "") ? `/admin/schools/${m[1]}/${m[2].split("/").slice(0, 2).join("/")}`
           : /^classes\/[0-9a-f-]{36}/i.test(m[2] ?? "") ? `/admin/schools/${m[1]}/${m[2].split("/").slice(0, 2).join("/")}`
           : `/admin/schools/${m[1]}?tab=${tabForPath(m[2])}`)
-        : /^\/admin\/(apps|installation)/.exec(req.originalUrl)?.[0] ?? "/admin";
+        : /^\/admin\/(apps|installation|sign-in-flows)/.exec(req.originalUrl)?.[0] ?? "/admin";
       return problem(res, { status: e.status, text: e.message, back });
     }
     next(e);
@@ -257,7 +261,7 @@ const TABS = [
   ["school", "School"], ["agreement", "Data agreement"], ["settings", "Settings and breach contact"], ["licences", "Licences"], ["apps", "Apps"],
   ["roles", "Roles"], ["staff", "Staff invitations"], ["classes", "Classes"], ["users", "Users"], ["members", "Class membership"],
 ];
-const SCHOOL_OFF = `<p class="kp-alert kp-alert-warning">New school accounts are switched off. Switch School on at <a href="/admin/installation">Installation</a> first.</p>`;
+const SCHOOL_OFF = `<p class="kp-alert kp-alert-warning">New school accounts are switched off. Switch School on at <a href="/admin/sign-in-flows">Sign In Flows</a> first.</p>`;
 const TAB_KEYS = new Set(TABS.map(([k]) => k));
 const tabOf = (v) => (TAB_KEYS.has(v) ? v : "school");
 /** Which tab a change under /admin/schools/:id/... returns to. */
@@ -342,7 +346,7 @@ ${facts([["Contact", b.contact === "person" ? esc(b.people[0]?.name ?? "") : `Sc
   },
 
   school: ({ s, base, csrf }) => {
-    const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+    const today = localToday();
     return `<h2>Verification</h2>
 <p>To verify, the school needs a website, its own email domain and a confirmed address on that domain. Check the website yourself first.</p>
 <ul>
@@ -367,14 +371,14 @@ ${["verified", "rejected", "unverified"].map((v) => `<option value="${v}"${v ===
 <div class="kp-field"><label class="kp-label" for="note">Note (optional)</label><input class="kp-input" id="note" name="note" maxlength="300" value="${esc(s.verification_note ?? "")}"></div>
 <button class="kp-btn kp-primary" type="submit">Save decision</button></form>
 
-<h2>Pilot or school-wide</h2>
+${!installation().schoolPilots ? "" : `<h2>Pilot or school-wide</h2>
 <p>During a pilot, all classes work as normal without verification or a data agreement. After its last day, the school needs both.</p>
 <form class="kp-form" method="post" action="${base}/rollout">${csrf}
 <fieldset class="sa-radios"><legend class="kp-label">Status</legend>
 <label class="kp-check"><input type="radio" name="rollout" value="pilot"${s.rollout === "pilot" ? " checked" : ""}><span>Pilot</span></label>
 <label class="kp-check"><input type="radio" name="rollout" value="school_wide"${s.rollout !== "pilot" ? " checked" : ""}><span>School-wide</span></label></fieldset>
 <div class="kp-field"><label class="kp-label" for="pilot_until">Last day of the pilot (blank = no end date)</label><input class="kp-input" id="pilot_until" name="pilot_until" type="date" value="${esc(day(s.pilot_until))}" min="${today}"></div>
-<button class="kp-btn kp-primary" type="submit">Save</button></form>
+<button class="kp-btn kp-primary" type="submit">Save</button></form>`}
 ${s.status === "archived" ? "" : `<h2>Archive the school</h2>
 <p>For a school that has left, or a test school you no longer need. Its classes are disabled, its staff and pupils can't use it, and it is hidden from the Schools list. Nothing is deleted, and you can unarchive it.</p>
 <form class="kp-form" method="post" action="${base}/archive">${csrf}${hidden("back", base)}
@@ -383,7 +387,7 @@ ${s.status === "archived" ? "" : `<h2>Archive the school</h2>
   },
 
   agreement: ({ r, ag, base, csrf }) => {
-    const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+    const today = localToday();
     return `<h2>Data agreement</h2>
 <p><strong>${esc(DATA[ag.state] ?? ag.state)}</strong>${ag.read_only_until ? `, read-only until ${day(ag.read_only_until)}` : ""}.
 ${ag.current ? ` Version ${esc(ag.current.version)}${ag.current.is_interim ? " (interim)" : ""}, ${ag.current.method === "recorded" ? "recorded" : "signed online"} ${day(ag.current.signed_at)}, signer's role ${esc(ag.current.signer_role)}.` : ""}
@@ -458,7 +462,7 @@ ${iconSubmit("plus", "Add the role", `Add a role at ${s.name}`, "kp-primary")}</
   staff: ({ s, r, base, csrf, nm, inUse }) => `<h2>School admins and staff invitations</h2>
 <p>School admins: ${r.school_admins.length ? r.school_admins.map((p) => `<a href="${base}/users/${esc(p.person_id)}">${esc(p.name)}</a>`).join(", ") : "none yet"}.</p>
 <p>An invitation lets someone join with a login they already have, or make one. To make a login for them yourself, use the Users tab.</p>
-${!installation().school ? SCHOOL_OFF : !isSchoolOpen(s) ? `<p class="kp-alert kp-alert-warning">Verify the school, or start its pilot, before inviting staff.</p>` : `<form class="kp-form" method="post" action="${base}/invitations">${csrf}
+${!installation().school ? SCHOOL_OFF : !isSchoolOpen(s) ? `<p class="kp-alert kp-alert-warning">Verify the school, ${installation().schoolPilots ? "or start its pilot, " : ""}before inviting staff.</p>` : `<form class="kp-form" method="post" action="${base}/invitations">${csrf}
 <div class="kp-field"><label class="kp-label" for="inv_email">Email (on the school's domain where it has one)</label><input class="kp-input" id="inv_email" name="email" type="email" required maxlength="200"></div>
 <div class="kp-field"><label class="kp-label" for="inv_role">Role</label><select class="kp-input" id="inv_role" name="role">
 ${inUse.filter((k) => k !== "pupil").map((k) => `<option value="${esc(k)}"${k === "teacher" ? " selected" : ""}>${esc(nm(k))}</option>`).join("")}</select></div>
@@ -514,11 +518,11 @@ ${classes.map((c) => `<tr data-label="${esc([c.code, c.name, c.subject].filter(B
 <details><summary>Make a user</summary>
 ${!installation().school ? SCHOOL_OFF : s.verification !== "verified" ? `<p class="kp-alert kp-alert-warning">People can be added here only in a verified school.</p>` : `<p>Makes a login and puts the person in this school at once. Someone who already has a login (at another school, say) can't be made again: send them a staff invitation instead.</p>
 <form class="kp-form" method="post" action="${base}/users" autocomplete="off">${csrf}
-<div class="kp-field"><label class="kp-label" for="u_given">First name</label><input class="kp-input" id="u_given" name="given_name" required maxlength="80"></div>
-<div class="kp-field"><label class="kp-label" for="u_family">Family name</label><input class="kp-input" id="u_family" name="family_name" required maxlength="80"></div>
+<div class="kp-field"><label class="kp-label" for="u_given">First name (not needed for a pupil)</label><input class="kp-input" id="u_given" name="given_name" maxlength="80"></div>
+<div class="kp-field"><label class="kp-label" for="u_family">Family name (not needed for a pupil)</label><input class="kp-input" id="u_family" name="family_name" maxlength="80"></div>
 <div class="kp-field"><label class="kp-label" for="u_role">Role</label><select class="kp-input" id="u_role" name="role">
 ${[...inUse.filter((k) => k === "teacher" || k === "pupil"), ...inUse.filter((k) => k !== "teacher" && k !== "pupil")].map((k) => `<option value="${esc(k)}">${esc(nm(k))}</option>`).join("")}</select></div>
-<div class="kp-field"><label class="kp-label" for="u_login">Login: an email address, or a username (3 to 30 letters, numbers, - or _)</label><input class="kp-input" id="u_login" name="login" required maxlength="254" autocapitalize="none" spellcheck="false"></div>
+<div class="kp-field"><label class="kp-label" for="u_login">Login: a username (3 to 30 letters, numbers, - or _), or an email address for staff</label><input class="kp-input" id="u_login" name="login" required maxlength="254" autocapitalize="none" spellcheck="false"></div>
 <div class="kp-field"><label class="kp-label" for="u_pw">Password (at least 8 characters)</label><input class="kp-input" id="u_pw" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="temporary" value="yes" checked><span>They choose a new password the first time they sign in</span></label>
 <button class="kp-btn kp-primary" type="submit">Make the user</button></form>`}</details>
@@ -980,8 +984,8 @@ siteAdmin.post("/admin/schools/:id/verification", handle(async (req, res) => {
   const name = await schoolName(req);
   const decision = req.body.decision;
   const text = { verified: `Mark ${name} as verified. You have checked its website and its email domain.`,
-    rejected: `Reject ${name}. Its staff and pupils can't use it until it is verified (or while a pilot runs).`,
-    unverified: `Set ${name} back to not verified. Its staff and pupils can't use it unless a pilot is running.` }[decision];
+    rejected: `Reject ${name}. Its staff and pupils can't use it until it is verified${installation().schoolPilots ? " (or while a pilot runs)" : ""}.`,
+    unverified: `Set ${name} back to not verified. Its staff and pupils can't use it${installation().schoolPilots ? " unless a pilot is running" : ""}.` }[decision];
   if (text && confirmFirst(req, res, { title: "Change verification?", back: schoolBase(req), lines: [text] })) return;
   await op(req, "admin.school.verify", { params: { id: req.params.id }, body: { decision, note: req.body.note } });
   res.redirect(303, `${schoolBase(req)}?tab=school&done=verification`);
@@ -1090,16 +1094,16 @@ ${notice(done)}
 <p>Schools can switch on only approved apps. An approved app needs a purpose and the data it uses: school admins see both. Apps that keep no personal data are not on the list.</p>
 ${apps.map((a) => `<section class="sa-app"><h2>${esc(a.name)} <span class="lg-small">${esc(a.code)}</span></h2>
 <p>${a.approved ? "<strong>Approved</strong>" : "Not approved"} · ${a.data_mode === "school_agreement" ? "keeps personal data under a school agreement" : "keeps no personal data"} · ${esc(a.status)} · switched on at ${a.schools_on} school${a.schools_on === 1 ? "" : "s"}</p>
+<p class="lg-small">Sign-in flows: ${esc(FLOWS.filter((f) => flowWorks(a, f)).map((f) => f.name).join(", ") || "none")}. Change them at <a href="/admin/sign-in-flows">Sign In Flows</a>.</p>
 ${a.data_mode === "school_agreement" ? `<form class="kp-form" method="post" action="/admin/apps/${encodeURIComponent(a.code)}">${csrf}
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="approved" value="yes"${a.approved ? " checked" : ""}><span>Approved for schools</span></label>
-<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="self_signup" value="yes"${a.self_signup ? " checked" : ""}><span>Takes accounts made at home: Pupil and Pupil + Parent (no school)</span></label>
-<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="no_school_classes" value="yes"${a.no_school_classes ? " checked" : ""}><span>Takes classes of teachers without a school</span></label>
 <div class="kp-field"><label class="kp-label" for="purpose-${esc(a.code)}">Purpose</label><textarea class="kp-input" id="purpose-${esc(a.code)}" name="purpose" maxlength="500" rows="2">${esc(a.purpose ?? "")}</textarea></div>
 <div class="kp-field"><label class="kp-label" for="data-${esc(a.code)}">Data used</label><textarea class="kp-input" id="data-${esc(a.code)}" name="data_used" maxlength="1000" rows="3">${esc(a.data_used ?? "")}</textarea></div>
 ${pupilSignupField(a.code, a.pupil_signup)}
 <details><summary>Sign-in settings</summary>
 <div class="kp-field"><label class="kp-label" for="client-${esc(a.code)}">Keycloak client id</label><input class="kp-input" id="client-${esc(a.code)}" name="keycloak_client_id" maxlength="80" value="${esc(a.keycloak_client_id ?? "")}"></div>
 <div class="kp-field"><label class="kp-label" for="urls-${esc(a.code)}">Addresses UMS may send people back to after sign-up (one per line)</label><textarea class="kp-input" id="urls-${esc(a.code)}" name="return_urls" rows="2">${esc((a.return_urls ?? []).join("\n"))}</textarea></div>
+<div class="kp-field"><label class="kp-label" for="export-${esc(a.code)}">Export address (UMS asks here for the app's work when a school or teacher opens an export link; blank = it doesn't ask)</label><input class="kp-input" id="export-${esc(a.code)}" name="export_url" type="url" maxlength="200" value="${esc(a.export_url ?? "")}" placeholder="https://app.mr-salih.org/api/ums/export"></div>
 </details>
 <button class="kp-btn kp-secondary" type="submit">Save</button></form>` : ""}</section>`).join("")}
 
@@ -1135,10 +1139,9 @@ siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
   if (cur?.approved && !approved && confirmFirst(req, res, { title: "Take the app off the approved list?", back: "/admin/apps", button: "Take it off",
     lines: [`Schools can no longer switch on ${cur.name}.`] })) return;
   const body = { approved, purpose: req.body.purpose ?? "", data_used: req.body.data_used ?? "" };
-  body.self_signup = req.body.self_signup === "yes";
-  body.no_school_classes = req.body.no_school_classes === "yes";
   if (typeof req.body.pupil_signup === "string") body.pupil_signup = req.body.pupil_signup;
   if (typeof req.body.keycloak_client_id === "string") body.keycloak_client_id = req.body.keycloak_client_id;
+  if (typeof req.body.export_url === "string") body.export_url = req.body.export_url;
   if (typeof req.body.return_urls === "string") body.return_urls = req.body.return_urls.split(/\s+/).filter(Boolean);
   try {
     await op(req, "admin.app.update", { params: { code: req.params.code }, body });
@@ -1190,10 +1193,13 @@ siteAdmin.get("/admin/people/:id", handle(async (req, res) => {
   const p = r.person;
   const { login } = await op(req, "admin.read.person_login", { params: { id: req.params.id }, query: { login: "no" } });
   const rights = await op(req, "admin.read.person_rights", { params: { id: req.params.id } });
+  const { alone } = await op(req, "admin.read.signed_up_alone", { params: { id: req.params.id } });
   page(res, { title: p.name, body: `<p class="lg-small"><a href="/admin/people">Find people</a></p>
 <h1 class="lg-h1">${esc(p.name)}</h1>
 <p><code>${esc(p.person_id)}</code> · ${esc(p.status)}${p.left_at ? ` (left ${day(p.left_at)})` : ""} · added ${day(p.created_at)}</p>
 ${signInSection(login, { isPlatformAdmin: p.is_platform_admin, groups: p.groups_for_this_account })}
+${r.home ? homeSection(req, p, r.home) : ""}
+${alone ? aloneSection(req, p, alone) : ""}
 ${r.group_roles.length ? `<p>Group roles: ${esc(r.group_roles.join(", "))}</p>` : ""}
 <h2>Schools</h2>
 ${r.memberships.length ? `<ul>${r.memberships.map((m) => `<li>${m.school_id ? `<a href="/admin/schools/${m.school_id}">${esc(m.school)}</a>` : esc(m.school)}: ${esc(m.role_name ?? ROLE[m.role] ?? m.role)}, ${esc(m.status)}${m.year_group ? `, year ${esc(m.year_group)}` : ""}</li>`).join("")}</ul>` : "<p>None.</p>"}
@@ -1207,13 +1213,14 @@ ${rightsSection(req, p, rights)}` });
 // --- rights requests (GDPR rule 21; src/rights.js) ------------------------------
 
 const PERSON_DONE = { data_link: "Email sent: a link to sign in and download their data.", data_link_unsent: "Email is not set up on this server, so nothing was sent.",
-  name: "Name saved." };
+  name: "Name saved.", totals_out: "Saved: this pupil is left out of anonymous totals.", totals_in: "Saved: this pupil no longer objects to anonymous totals.", paused: "The account is paused. The child can't sign in, and nothing is deleted until you restart it.",
+  restarted: "The account is restarted. The child can sign in again.", restarted_ended: "The pause is over. The parent has ended their permission, so the child still can't sign in." };
 
 function rightsSection(req, p, r) {
   const me = `/admin/people/${p.person_id}`, csrf = csrfField(req);
   const h = r.holds;
   return `<h2 id="rights">Rights request</h2>
-${notice(PERSON_DONE[req.query.done])}
+${HOME_DONE.includes(req.query.done) || Object.hasOwn(ALONE_DONE, req.query.done ?? "") ? "" : notice(PERSON_DONE[req.query.done])}
 <p>For a request from this person (school pupils ask through their school). UMS holds: ${esc([
     `${h.memberships} school role${h.memberships === 1 ? "" : "s"}`, `${h.class_places} class place${h.class_places === 1 ? "" : "s"}`,
     `${h.guardian_links} guardian link${h.guardian_links === 1 ? "" : "s"}`, `${h.activity_events} activity event${h.activity_events === 1 ? "" : "s"}`,
@@ -1230,10 +1237,85 @@ ${r.login.has_email ? `<form method="post" action="${me}/data-link">${csrf}
 <div class="kp-field"><label class="kp-label" for="r_family">New family name</label><input class="kp-input" id="r_family" name="family_name" maxlength="80" placeholder="Unchanged"></div>
 <button class="kp-btn kp-secondary" type="submit">Save the name</button></form>
 <p class="lg-small">Roles and classes are corrected on their page at each school.</p>
+<h3>Anonymous totals</h3>
+<form method="post" action="${me}/totals">${csrf}
+<p>${r.no_anonymous_totals ? "This pupil, or their parent, objected: they are left out of future anonymous totals."
+    : "If this pupil, or their parent, objects to anonymous totals, leave them out. Totals are only made for schools that opted in."}</p>
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit" name="objects" value="${r.no_anonymous_totals ? "no" : "yes"}">${r.no_anonymous_totals ? "They no longer object" : "Leave them out of totals"}</button></form>
 <h3>Delete everywhere</h3>
 <p>Deletes this person from UMS and tells every app to delete its copy. It can't be undone.</p>
 <p><a class="kp-btn kp-secondary lg-inline-btn" href="${me}/erase">Check what would be deleted</a></p>`;
 }
+
+// --- a child under 13 who signed up alone (src/underthirteen.js) ------------------
+
+const ALONE_DONE = { under13_suspended: "The account is suspended. The child sees why at their next sign-in.",
+  under13_unsuspended: "The pupil can sign in again and finds their work. Nothing will be deleted." };
+
+function aloneSection(req, p, s) {
+  const button = (what, label) => `<form method="post" action="/admin/people/${p.person_id}/under-13/${what}">${csrfField(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">${label}</button></form>`;
+  return `<h2 id="alone">Signed up alone</h2>
+${notice(Object.hasOwn(ALONE_DONE, req.query.done ?? "") ? ALONE_DONE[req.query.done] : "")}
+${s.suspended_at ? `<p class="kp-alert kp-alert-warning">Suspended on ${day(s.suspended_at)} because the pupil is under 13. They can't sign in. If nobody unsuspends the account, it and the work are deleted on ${longDay(new Date(s.delete_after).toISOString().slice(0, 10))}.</p>
+${button("unsuspend", "Unsuspend the account")}`
+    : s.closed_at ? `<p>This pupil closed their account on ${day(s.closed_at)}.</p>`
+      : `<p>Pupils must be 13 or over to make an account alone. If you find out that this pupil is under 13, suspend the account.</p>
+${button("suspend", "Suspend: the pupil is under 13")}`}`;
+}
+
+const UNDER_13 = {
+  suspend: { op: "admin.under_13.suspend", done: "under13_suspended", title: "Suspend this account?", button: "Suspend it",
+    lines: ["The child can't sign in, here or in any app, until you unsuspend the account. When they try, they see why.",
+      `The account, the email address and the work are kept for ${HOME_END_DAYS} days. If nobody unsuspends the account by then, they are deleted.`, "UMS emails nobody."] },
+  unsuspend: { op: "admin.under_13.unsuspend", done: "under13_unsuspended", title: "Unsuspend this account?", button: "Unsuspend it",
+    lines: ["Only if the pupil is 13 or over. They sign in as before and find their work. If they forgot their password, \"Forgot your password?\" emails them.", "The account is no longer due to be deleted."] },
+};
+
+siteAdmin.post("/admin/people/:id/under-13/:what", handle(async (req, res) => {
+  const w = Object.hasOwn(UNDER_13, req.params.what) ? UNDER_13[req.params.what] : null;
+  if (!w || !UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  if (confirmFirst(req, res, { ...w, back: `/admin/people/${req.params.id}#alone` })) return;
+  await op(req, w.op, { params: { id: req.params.id } });
+  res.redirect(303, `/admin/people/${req.params.id}?done=${w.done}#alone`);
+}));
+
+// --- pausing a child's home account in a dispute (src/homeaccounts.js) ------------
+
+const HOME_DONE = ["paused", "restarted", "restarted_ended"];
+
+function homeSection(req, p, h) {
+  const me = `/admin/people/${p.person_id}`;
+  return `<h2 id="home">Home account</h2>
+${HOME_DONE.includes(req.query.done) ? notice(PERSON_DONE[req.query.done]) : ""}
+<p>A parent made this account for a child.${h.ended_at ? ` The parent ended their permission on ${day(h.ended_at)}. ${h.paused_at ? "It is not deleted while it is paused." : `It is deleted on ${day(h.delete_after)}.`}` : ""}</p>
+${h.paused_at ? `<p class="kp-alert kp-alert-warning">Paused since ${when(h.paused_at)}. The child can't sign in, and nothing is deleted.</p>
+<form method="post" action="${me}/restart">${csrfField(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Restart the account</button></form>`
+    : `<p>If someone says the adult who gave permission was not entitled to, pause the account while you find out.</p>
+<form method="post" action="${me}/pause">${csrfField(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Pause the account</button></form>`}`;
+}
+
+siteAdmin.post("/admin/people/:id/pause", handle(async (req, res) => {
+  if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  const back = `/admin/people/${req.params.id}#home`;
+  if (confirmFirst(req, res, { title: "Pause this account?", back, button: "Pause it",
+    lines: ["The child can't sign in, here or in any app, until you restart the account.",
+      "Nothing is deleted while it is paused, even if the parent ends their permission.",
+      "UMS emails nobody. Write to both adults yourself, and note what happened in the rights request log."] })) return;
+  await op(req, "admin.home.pause", { params: { id: req.params.id } });
+  res.redirect(303, `/admin/people/${req.params.id}?done=paused#home`);
+}));
+
+siteAdmin.post("/admin/people/:id/restart", handle(async (req, res) => {
+  if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  const back = `/admin/people/${req.params.id}#home`;
+  const { home } = await op(req, "admin.read.person", { params: { id: req.params.id } });
+  if (confirmFirst(req, res, { title: "Restart this account?", back, button: "Restart it",
+    lines: home?.ended_at ? ["The parent ended their permission, so the child still can't sign in.",
+      `The account and its data are deleted on ${day(home.delete_after)}, or within a day if that date has passed. That can't be undone.`]
+      : ["The child can sign in again, with the same username and password."] })) return;
+  const r = await op(req, "admin.home.restart", { params: { id: req.params.id } });
+  res.redirect(303, `/admin/people/${req.params.id}?done=${r.sign_in ? "restarted" : "restarted_ended"}#home`);
+}));
 
 siteAdmin.post("/admin/people/:id/data-link", handle(async (req, res) => {
   if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
@@ -1241,6 +1323,13 @@ siteAdmin.post("/admin/people/:id/data-link", handle(async (req, res) => {
     lines: ["UMS emails the login's own address a link to sign in and download their data. Send it only for a request from this person."] })) return;
   const r = await op(req, "admin.person.data_link", { params: { id: req.params.id } });
   res.redirect(303, `/admin/people/${req.params.id}?done=${r.sent ? "data_link" : "data_link_unsent"}#rights`);
+}));
+
+siteAdmin.post("/admin/people/:id/totals", handle(async (req, res) => {
+  if (!UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  const objects = req.body.objects === "yes";
+  await op(req, "admin.person.totals_objection", { params: { id: req.params.id }, body: { objects } });
+  res.redirect(303, `/admin/people/${req.params.id}?done=${objects ? "totals_out" : "totals_in"}#rights`);
 }));
 
 siteAdmin.post("/admin/people/:id/names", handle(async (req, res) => {
@@ -1278,6 +1367,54 @@ siteAdmin.post("/admin/people/:id/erase", handle(async (req, res) => {
 <p><a class="kp-btn kp-primary lg-inline-btn" href="/admin/people">Find people</a></p>` });
 }));
 
+// --- emails to parents about a change (GDPR rule 25; src/parentemails.js) ----------
+
+async function parentEmailsPage(req, res, { typed = {}, error = null, status = 200 } = {}) {
+  const { emails, parents } = await op(req, "admin.read.parent_emails");
+  const kind = (v, label, hint) => `<label class="kp-check"><input type="radio" name="kind" value="${v}" required${typed.kind === v ? " checked" : ""}><span><strong>${label}</strong><br>${hint}</span></label>`;
+  page(res, { status, title: "Emails to parents", body: `<h1 class="lg-h1">Emails to parents</h1>
+${notice(req.query.done === "sent" ? "The email is on its way. Reload this page to see how many have gone." : "")}
+${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
+<p>Tell parents about a change to our terms, our privacy statement or the apps. The email goes to every parent with an open account who agreed to our terms: ${plural(parents, "parent", "parents")} now. Never use it for adverts.</p>
+<form class="kp-form" method="post" action="/admin/parent-emails">${csrfField(req)}${hidden("id", typed.id ?? randomUUID())}
+<fieldset class="kp-field"><legend class="kp-label">How big is the change?</legend>
+${kind("small", "Small", "It can start at any time.")}
+${kind("important", "Important", `An important change to the terms. It must start at least ${NOTICE_DAYS} days after the email.`)}</fieldset>
+<div class="kp-field"><label class="kp-label" for="starts_on">Starts on</label><input class="kp-input" id="starts_on" name="starts_on" type="date" value="${esc(typed.starts_on)}" aria-describedby="starts_on-h">
+<span class="kp-hint" id="starts_on-h">Needed for an important change: ${longDay(earliestStart())} or later. The email says this date.</span></div>
+<div class="kp-field"><label class="kp-label" for="subject">Subject</label><input class="kp-input" id="subject" name="subject" required maxlength="120" value="${esc(typed.subject)}"></div>
+<div class="kp-field"><label class="kp-label" for="body">What changes</label><textarea class="kp-input" id="body" name="body" rows="10" required maxlength="5000" aria-describedby="body-h">${esc(typed.body)}</textarea>
+<span class="kp-hint" id="body-h">Plain words. The start date, how to reach us and why they get this email are added below it.</span></div>
+<button class="kp-btn kp-primary" type="submit">Check the email</button></form>
+<h2>Sent before</h2>
+${emails.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">When</th><th scope="col">Subject</th><th scope="col">Change</th><th scope="col">Starts on</th><th scope="col">Sent</th><th scope="col">Waiting</th><th scope="col">Failed</th></tr></thead><tbody>
+${emails.map((e) => `<tr><td>${when(e.created_at)}</td><td>${esc(e.subject)}</td><td>${e.important ? "Important" : "Small"}</td><td>${esc(e.starts_on ?? "")}</td><td>${e.sent}</td><td>${e.waiting}</td><td>${e.failed}</td></tr>`).join("")}
+</tbody></table></div>
+<p class="lg-small">An email that can't be sent is tried ${MAX_TRIES} times, ${RETRY_MINUTES} minutes apart, and then counts as failed.</p>` : "<p>None yet.</p>"}` });
+}
+
+siteAdmin.get("/admin/parent-emails", handle((req, res) => parentEmailsPage(req, res)));
+
+siteAdmin.post("/admin/parent-emails", handle(async (req, res) => {
+  const { id, kind, starts_on, subject, body } = req.body;
+  const typed = { id, kind, starts_on, subject, body };
+  try {
+    if (req.body.confirm !== "yes") {
+      const c = await op(req, "admin.parent_email.check", { body: typed });
+      if (!c.parents) return await parentEmailsPage(req, res, { typed, status: 409, error: "There are no parents to email." });
+      confirmFirst(req, res, { title: `Send this to ${plural(c.parents, "parent", "parents")}?`, back: "/admin/parent-emails", button: "Send it",
+        lines: ["It can't be called back once it is sent.", `Subject: ${c.email.subject}`, ...c.text.trim().split(/\n+/)] });
+      return;
+    }
+    await op(req, "admin.parent_email.send", { body: typed });
+  } catch (e) {
+    if (!e.status || e.status >= 500) throw e;
+    return await parentEmailsPage(req, res, { typed: e.code === "already_sent" ? {} : typed, status: e.status, error: e.message });
+  }
+  sendSoon();
+  res.redirect(303, "/admin/parent-emails?done=sent");
+}));
+
 // --- retention (GDPR rule 13; src/retentionjobs.js) --------------------------------
 
 siteAdmin.get("/admin/retention", handle(async (req, res) => {
@@ -1298,55 +1435,104 @@ ${r.recent_runs.map((x) => `<tr><td>${when(x.ran_at)}</td><td>${esc(x.mode)}</td
 </tbody></table></div>` : "<p>None yet.</p>"}` });
 }));
 
-// --- installation ---------------------------------------------------------------
+// --- sign in flows --------------------------------------------------------------
 
-// This installation's switches (src/installation.js). The ways in are
-// changed here (Leroy, Dec 27 2026) and apply at once; the ones that protect
-// the data itself are shown, but set only in the server's deploy/.env.
-const FLOWS = [
-  // [field, setting, name, hint, going on, going off]
-  ["guest", "guest", "Guest", "People use an app with no UMS account. UMS can't stop an app by itself: each app has to follow this switch.",
-    () => "Guest goes on: apps that follow this switch let people in with no account.", "Guest goes off: apps that follow this switch stop letting people in with no account."],
-  ["self_signup", "selfSignup", "Pupil", "A pupil makes an account on their own.",
-    (w) => `Pupil goes on: anyone who says they are ${w.minSignupAge} or over can make an account on their own.`, "Pupil goes off: nobody can make an account on their own."],
-  ["parent_home_accounts", "parentHomeAccounts", "Pupil + Parent", "A parent sets up an account at home for a child under 13.",
-    () => "Pupil + Parent goes on: any parent can set up an account at home for a child under 13.", "Pupil + Parent goes off: parents can't set up accounts at home."],
-  ["teacher", "teacher", "Teacher", "Pupils join with a teacher's class link, class code or pupil card.",
-    () => "Teacher goes on: pupils can join with a class link, class code or pupil card.", "Teacher goes off: class links, class codes and new pupil cards stop working in every school."],
-  ["school", "school", "School", "A new school signs up, a school invites its staff, and accounts are made for a school's people.",
-    () => "School goes on: new schools can sign up, and schools can invite staff.", "School goes off: no new schools, staff invitations stop working (also those already sent), and no new users are made."],
-  ["teacher_no_school", "teacherNoSchool", "Teacher without a school", "A teacher makes a class of made-up names with PINs, with no school behind it (GDPR rule 25). A class nobody uses for 90 days is deleted.",
-    () => "Teacher without a school goes on: any adult with an email address can make classes of made-up names.", "Teacher without a school goes off: no new teachers, classes or pupils without a school. Classes that exist still work."],
-];
+// A matrix of the sign-in flows and the apps (Leroy, Dec 29 2026). "All apps"
+// allows a flow; each app then has its own switch. Off for all apps is off in
+// every app, whatever its own switch says. Changes apply at once.
+const FLOW_TEXT = {
+  // name, what it is, for all apps going on, for all apps going off
+  guest: ["Guest", "People use an app with no account.", null, null],
+  pupil: ["Pupil", "A pupil makes an account on their own.",
+    (w) => `Pupil accounts: anyone who says they are ${w.minSignupAge} or over can make one.`, "Pupil accounts: nobody can make one."],
+  pupil_parent: ["Pupil + Parent", "A parent makes an account at home for a child under 13.",
+    () => "Pupil + Parent accounts: any parent can make one for a child.", "Pupil + Parent accounts: nobody can make one."],
+  teacher: ["Teacher (joining a school's class)", "Pupils join a class in their school with a class link, class code or pupil card. After that they sign in with School.",
+    () => "Joining a school's class: class links, class codes and new pupil cards work.", "Joining a school's class: class links, class codes and new pupil cards stop working in every school."],
+  school: ["School", "Staff, pupils and parents of a school. Schools sign up and invite their staff.",
+    () => "Schools: new schools can sign up, and schools can invite staff.", "Schools: no new schools, staff invitations stop working (also those already sent), and no new users are made."],
+  teacher_no_school: ["Teacher without a school", "A teacher makes a class of made-up names with PINs, with no school behind it (GDPR rule 25).",
+    () => "Teacher without a school: any adult with an email address can make classes of made-up names.",
+    "Teacher without a school: no new teachers, classes or pupils. A class nobody uses for 90 days is still deleted, also while this is off."],
+};
+const FLOWS = SIGN_IN_FLOWS.map((f) => { const [name, hint, on, off] = FLOW_TEXT[f.api]; return { ...f, name, hint, on, off }; });
+const flowField = (app, flow) => `app:${app.code}:${flow.api}`;
 
-siteAdmin.get("/admin/installation", handle(async (req, res) => {
+siteAdmin.get("/admin/sign-in-flows", handle(async (req, res) => {
   const inst = installation();
-  const { saved_at: savedAt } = await op(req, "admin.read.installation");
-  const canaries = await listCanaries(pool);
-  const report = inst.schoolPickList ? await pickReport(pool) : null;
-  const tick = (name, on, label, hint) => `<div class="kp-field"><label class="kp-check"><input class="kp-checkbox" type="checkbox" name="${name}" value="yes"${on ? " checked" : ""} aria-describedby="${name}-hint"><span><strong>${label}</strong></span></label>
-<p class="kp-hint" id="${name}-hint">${hint}</p></div>`;
-  const flow = (field) => { const [, key, name, hint] = FLOWS.find((f) => f[0] === field); return tick(field, inst[key], name, hint); };
-  page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
+  const { saved_at: savedAt, apps } = await op(req, "admin.read.sign_in_flows");
+  const box = (name, on, label) => `<label class="sf-cell"><input type="checkbox" name="${esc(name)}" value="yes"${on ? " checked" : ""} aria-label="${esc(label)}"></label>`;
+  page(res, { title: "Sign In Flows", body: `<h1 class="lg-h1">Sign In Flows</h1>
 ${notice(req.query.done === "saved" ? "Saved. The change is already working." : "")}
-<p>UMS runs once per country. These settings are for the whole installation, never for one school.</p>
-${facts([["Installation", esc(inst.name === "uk" ? "United Kingdom (uk)" : inst.name === "sa" ? "Saudi Arabia (sa)" : inst.name)], ["Data region", esc(inst.dataRegion)]])}
-<h2 id="ways-in">Ways in</h2>
-<p class="lg-small">${savedAt ? `Last saved on this page ${when(savedAt)}. `
-    : "Nobody has saved this page yet. Every way in stays off until you switch it on here."}</p>
-<p>A way in that is off stops new people only. People who already have an account can still sign in.</p>
-<form class="kp-form" method="post" action="/admin/installation">${csrfField(req)}
-${flow("guest")}
-${flow("self_signup")}
+<p>Choose how people get into each app. <strong>All apps</strong> on allows a flow, and then you tick the apps that use it. <strong>All apps</strong> off switches the flow off in every app, and the ticks are kept for later.</p>
+<p>Off stops everyone who uses that flow, also people who already have an account. They can still open UMS itself.</p>
+<p class="lg-small">${savedAt ? `Last saved ${when(savedAt)}.` : "Nobody has saved this page yet. Every flow stays off until you switch it on here."}</p>
+<form method="post" action="/admin/sign-in-flows">${csrfField(req)}
+<p class="sf-swipe">Swipe the table sideways to see every app.</p>
+<div class="lg-tablewrap"><table class="sf-matrix"><thead><tr><th scope="col">Flow</th><th scope="col" class="sf-all">All apps</th>${apps.map((a) =>
+    `<th scope="col">${esc(a.name)}${a.data_mode === "school_agreement" && !a.approved ? `<br><span class="adm-badge is-warn">Not approved</span>` : ""}</th>`).join("")}</tr></thead><tbody>
+${FLOWS.map((f) => `<tr><th scope="row">${esc(f.name)}<span class="sf-hint">${esc(f.hint)}</span></th><td class="sf-all">${box(`all:${f.api}`, inst[f.key], `${f.name}: all apps`)}</td>${apps.map((a) =>
+    `<td>${flowFits(a, f) ? box(flowField(a, f), a[f.column], `${f.name}: ${a.name}`) : `<span title="Keeps no personal data, so nobody signs in">–</span>`}</td>`).join("")}</tr>`).join("\n")}
+</tbody></table></div>
+<p class="kp-alert kp-alert-warning"><strong>Before you tick Guest for an app:</strong> it must already show guests the Childline notice and the line that nothing is saved, and clear their work when they leave. If it uses AI, its AI settings must be finished too (GDPR rule 27).</p>
+<h2>Pupil accounts</h2>
+<div class="kp-form">
 <div class="kp-field"><label class="kp-label" for="min-age">Youngest age for Pupil</label><select class="kp-input" id="min-age" name="self_signup_min_age">
 ${[13, 14, 15, 16, 17, 18].map((n) => `<option value="${n}"${n === inst.minSignupAge ? " selected" : ""}>${n}</option>`).join("")}</select></div>
-${tick("school_pick_list", inst.schoolPickList, "School pick-list for Pupil accounts", "The pupil may choose their school from a list. You see only counts, for schools with 10 or more. Does nothing while Pupil is off.")}
-${flow("parent_home_accounts")}
-${flow("teacher")}
-${flow("school")}
-${flow("teacher_no_school")}
-<button class="kp-btn kp-primary" type="submit">Save</button></form>
-<p class="lg-small">An app takes Pupil and Pupil + Parent accounts, and classes without a school, only once each is ticked on the <a href="/admin/apps">Apps</a> page.</p>
+<div class="kp-field"><label class="kp-check"><input class="kp-checkbox" type="checkbox" name="school_pick_list" value="yes"${inst.schoolPickList ? " checked" : ""} aria-describedby="pick-hint"><span><strong>School pick-list for Pupil accounts</strong></span></label>
+<p class="kp-hint" id="pick-hint">The pupil may choose their school from a list. You see only counts, for schools with 10 or more. Does nothing while Pupil is off.</p></div>
+<button class="kp-btn kp-primary" type="submit">Save</button></div></form>
+<h2>Good to know</h2>
+<ul><li>An app opens only the flows it has built, whatever is ticked here.</li>
+<li>UMS refuses sign-ins itself. Guests never reach UMS, so each app has to follow the Guest tick.</li>
+<li>Every flow except Guest also needs the app to be approved at <a href="/admin/apps">Apps</a>. For School, each school also switches the app on.</li>
+<li>Site admins can always sign in to UMS.</li></ul>` });
+}));
+
+const nameList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
+
+siteAdmin.post("/admin/sign-in-flows", handle(async (req, res) => {
+  const b = req.body, inst = installation();
+  const { apps } = await op(req, "admin.read.sign_in_flows");
+  const want = { minSignupAge: Number(b.self_signup_min_age), schoolPickList: b.school_pick_list === "yes",
+    ...Object.fromEntries(FLOWS.map((f) => [f.key, b[`all:${f.api}`] === "yes"])),
+    apps: Object.fromEntries(apps.map((a) => [a.code, Object.fromEntries(FLOWS.filter((f) => flowFits(a, f)).map((f) => [f.api, b[flowField(a, f)] === "yes"]))])) };
+  // What changes for people, flow by flow: a tick alone may change nothing yet.
+  const lines = FLOWS.flatMap((f) => {
+    const opens = [], closes = [], waits = [];
+    for (const a of apps.filter((x) => flowFits(x, f))) {
+      const next = { ...a, [f.column]: want.apps[a.code][f.api] };
+      const was = flowWorks(a, f, inst), will = flowWorks(next, f, want);
+      if (was !== will) (will ? opens : closes).push(a.name);
+      else if (!will && next[f.column] && !a[f.column]) waits.push(a.name);
+    }
+    return [
+      want[f.key] !== inst[f.key] && (want[f.key] ? f.on?.(want) : f.off),
+      opens.length && `${f.name} goes on in ${nameList(opens)}.`,
+      opens.length && f.key === "guest" && `Check first that ${nameList(opens)} already shows guests the Childline notice and the line that nothing is saved, and clears their work (GDPR rule 27).`,
+      closes.length && `${f.name} goes off in ${nameList(closes)}${f.key === "guest" || f.key === "teacher" ? "" : ", also for people who already have an account"}.`,
+      want[f.key] && !inst[f.key] && !opens.length && `${f.name} is allowed, but no app uses it yet.`,
+      waits.length && `${f.name} is ticked for ${nameList(waits)}, but stays off until ${want[f.key] ? "the app is approved" : "All apps is on"}.`,
+    ].filter(Boolean);
+  });
+  if (lines.length && confirmFirst(req, res, { title: "Change the sign-in flows?", lines: [...lines, "This works at once."], back: "/admin/sign-in-flows", button: "Yes, change it" })) return;
+  await op(req, "admin.installation.update", { body: want });
+  await loadInstallation(pool);
+  res.redirect(303, "/admin/sign-in-flows?done=saved");
+}));
+
+// --- installation ---------------------------------------------------------------
+
+// What this installation is (src/installation.js). The switches that protect
+// the data itself are shown, but set only in the server's deploy/.env.
+siteAdmin.get("/admin/installation", handle(async (req, res) => {
+  const inst = installation();
+  const canaries = await listCanaries(pool);
+  const report = inst.schoolPickList ? await pickReport(pool) : null;
+  page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
+<p>UMS runs once per country. These settings are for the whole installation, never for one school.</p>
+${facts([["Installation", esc(inst.name === "uk" ? "United Kingdom (uk)" : inst.name === "sa" ? "Saudi Arabia (sa)" : inst.name)], ["Data region", esc(inst.dataRegion)]])}
+<p>How people get into the apps is set at <a href="/admin/sign-in-flows">Sign In Flows</a>.</p>
 <h2 id="server-settings">Set on the server only</h2>
 <p>These protect the data, so they are changed only in the server's settings file (<code>deploy/.env</code>), followed by a redeploy.</p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Switch</th><th scope="col">Here</th><th scope="col">GDPR rule</th><th scope="col">Setting</th></tr></thead><tbody>
@@ -1368,22 +1554,9 @@ ${canaries.map((c) => `<tr><td>${esc(c.kind)}</td><td>${esc(c.label)}</td><td>${
 </tbody></table></div>` : `<p><strong>None planted yet.</strong></p>`}` });
 }));
 
-siteAdmin.post("/admin/installation", handle(async (req, res) => {
-  const b = req.body, inst = installation();
-  const want = { minSignupAge: Number(b.self_signup_min_age), schoolPickList: b.school_pick_list === "yes",
-    ...Object.fromEntries(FLOWS.map(([field, key]) => [key, b[field] === "yes"])) };
-  const lines = FLOWS.filter(([, key]) => want[key] !== inst[key]).map(([, key, , , on, off]) => (want[key] ? on(want) : off));
-  if (lines.length) lines.push("People who already have an account can still sign in.", "This works at once, for the whole installation.");
-  if (lines.length && confirmFirst(req, res, { title: "Change the ways in?", lines, back: "/admin/installation", button: "Yes, change it" })) return;
-  await op(req, "admin.installation.update", { body: want });
-  await loadInstallation(pool);
-  res.redirect(303, "/admin/installation?done=saved");
-}));
-
 // --- what's new -----------------------------------------------------------------
 
 // A line for each change to UMS, from the files in whats-new/ (src/whatsnew.js).
-const longDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 siteAdmin.get("/admin/whats-new", handle(async (_req, res) => {
   page(res, { title: "What's new", body: `<h1 class="lg-h1">What&#39;s new</h1>
 <p>Changes to UMS, newest first. This server has every change listed here. The date is when the change was finished, so this server may have got it later.</p>
@@ -1399,6 +1572,7 @@ siteAdmin.get("/admin/audit", handle(async (req, res) => {
   const flag = ["any", "warn", "high"].includes(req.query.flag) ? req.query.flag : "";
   const { entries } = await op(req, "admin.read.audit", { query: { action, outcome, flag, limit: 100 } });
   const hb = await heartbeatStatus(pool);
+  const stale = await appsNotSyncing(pool);
   const FLAG = { warn: "Warning", high: "High: alerted" };
   const ntfy = ntfyStatus();
   const channels = [ntfy.on && "ntfy", config.alerts.email && "email", config.alerts.webhook && "webhook"].filter(Boolean);
@@ -1407,7 +1581,8 @@ siteAdmin.get("/admin/audit", handle(async (req, res) => {
 <p class="kp-alert ${hb.ok ? "kp-alert-success" : "kp-alert-warning"}" role="status">${hb.ok
     ? `The log is writing: newest entry ${when(hb.last_event_at)}. UMS adds a heartbeat entry every 15 minutes.`
     : `There has been no heartbeat${hb.last_heartbeat_at ? ` since ${when(hb.last_heartbeat_at)}` : " yet"}. A gap of 30 minutes is a high alert.`}</p>
-<p>Warning signs are flagged as they are written: bulk exports (high from the second one from a school in 24 hours), people read across schools, refused site admin sign-ins, sign-ins from a new address, locked accounts, changes made straight in Keycloak, mass changes and deletions. High ones, and new schools signing up, are sent at once. ${channels.length ? `Alerts go to: <strong>${channels.join(", ")}</strong>.` : "<strong>No alert channel is set up</strong>, so they only go to the server log."}${ntfy.problem ? ` ntfy is off: ${esc(ntfy.problem)}.` : ""}</p>
+${stale.length ? `<p class="kp-alert kp-alert-warning" role="status">Apps that have not read the archived accounts for 24 hours: <strong>${stale.map((a) => esc(a.name)).join(", ")}</strong>.</p>
+` : ""}<p>Warning signs are flagged as they are written: bulk exports (high from the second one from a school in 24 hours), people read across schools, refused site admin sign-ins, sign-ins from a new address, many failed sign-ins from one address, locked accounts, apps that stop reading the archived accounts, changes made straight in Keycloak, mass changes and deletions. High ones, and new schools signing up, are sent at once. ${channels.length ? `Alerts go to: <strong>${channels.join(", ")}</strong>.` : "<strong>No alert channel is set up</strong>, so they only go to the server log."}${ntfy.problem ? ` ntfy is off: ${esc(ntfy.problem)}.` : ""}</p>
 <form class="sa-filter" method="get" action="/admin/audit">
 <label class="kp-label" for="action">Action starts with</label><input class="kp-input" id="action" name="action" value="${esc(action)}" maxlength="60" placeholder="admin.school">
 <label class="kp-label" for="outcome">Outcome</label><select class="kp-input" id="outcome" name="outcome">

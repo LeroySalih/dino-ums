@@ -1,7 +1,8 @@
 // Who gets a context token (POST /v1/context), kept apart from the HTTP route
 // so the checks can be tested without Keycloak.
 //
-// The checks, in order: the app signs people in at all, the account has an
+// The checks, in order: the app signs people in at all, the person's sign-in flow is
+// on for all apps and in this one (/admin/sign-in-flows), the account has an
 // active person in a verified (or pilot) school group, the school's data
 // agreement allows it, and the school has switched the app on. Which classes
 // an app's licence covers (GET /v1/me/classes `licensed`) is NOT one of the
@@ -11,13 +12,15 @@ import { schoolOpen } from "./pilot.js";
 import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
 import { audit } from "./people.js";
 import { archivedOnly, cutOffByArchive } from "./archive.js";
-import { homeAppAllowed, homeGroups } from "./selfsignup.js";
+import { homeAppAllowed, homeFlow, homeGroups } from "./selfsignup.js";
+import { appFlows } from "./installation.js";
 import { parentAccessBlocked } from "./schoolsettings.js";
 import { NO_SCHOOL, noSchoolAppAllowed, noSchoolGroups, requireOpenClass } from "./noschool.js";
 
 const fail = (status, code, message, details) => Object.assign(new Error(message), { status, code }, details ? { details } : {});
 
-export const SCHOOL_GROUP = `g.kind in ('school','organisation') and exists (select 1 from school vs where vs.group_id = g.id
+/** SQL: group g is a school in use. Read at each call: whether a pilot counts is a setting. */
+export const schoolGroup = () => `g.kind in ('school','organisation') and exists (select 1 from school vs where vs.group_id = g.id
   and ${schoolOpen("vs")} and not vs.is_personal and vs.status = 'active')`;
 
 /**
@@ -30,7 +33,7 @@ export async function contextFor(db, { account, appCode, groupId }) {
   if (appRow?.data_mode === "no_personal_data") throw fail(403, "app_holds_no_personal_data", "This app does not sign people in through UMS");
   let persons = (await db.query(
     `select p.*, g.kind as group_kind from person p join "group" g on g.id = p.group_id
-      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${SCHOOL_GROUP}${homeGroups()}${noSchoolGroups()}) and not ${cutOffByArchive("p")}`,
+      where p.account_id = $1 and p.status = 'active' and g.status = 'active' and (${schoolGroup()}${homeGroups()}${noSchoolGroups()}) and not ${cutOffByArchive("p")}`,
     [account.id])).rows;
   // A teacher's own classes without a school count only for apps that take them;
   // with nothing else to sign in to, the refusal below says so.
@@ -57,11 +60,13 @@ export async function contextFor(db, { account, appCode, groupId }) {
   // A self-signed-up pupil (GDPR day 7, src/selfsignup.js): no school, so no
   // school agreement; only apps that take pupils who signed up alone.
   const home = person.group_kind === "home";
-  if (home && !(await homeAppAllowed(db, appCode))) throw refuse(fail(403, "app_not_for_self_signup", "This app doesn't take pupils who signed up on their own"));
+  if (home && !(await homeAppAllowed(db, appCode, await homeFlow(db, groupId)))) throw refuse(fail(403, "app_not_for_self_signup", "This app doesn't take accounts made at home"));
   // Classes without a school (src/noschool.js): the teacher accepted the class agreement instead.
   const noSchool = person.group_kind === NO_SCHOOL;
   if (noSchool && !takesNoSchool) throw refuse(fail(403, "app_not_for_no_school", "This app doesn't take classes without a school"));
   if (noSchool) { try { await requireOpenClass(db, person.id); } catch (e) { throw refuse(e); } }
+  // Everyone else comes from a school: refused while School is off (Leroy, Dec 29 2026).
+  if (!home && !noSchool && !(await appFlows(db, appCode))?.school) throw refuse(fail(403, "school_flow_off", `Signing in with a school account is switched off for this app (${appCode})`, { app: appCode }));
   const dataState = home ? { state: "home" } : noSchool ? { state: NO_SCHOOL } : await agreementState(db, groupId);
   if (dataState.state === "expired") throw refuse(fail(403, "school_data_expired", "This school's data agreement ended over a year ago"));
   const staff = (await db.query(

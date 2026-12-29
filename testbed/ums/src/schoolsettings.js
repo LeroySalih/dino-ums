@@ -9,6 +9,9 @@ import { audit } from "./people.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
+/** No anonymous total covers fewer pupils than this (rule 11). */
+export const TOTALS_MIN_PUPILS = 10;
+
 /** Parents see class or school averages only for groups this big, and only the average. */
 export const PARENT_AVERAGE_MIN_GROUP = 10;
 
@@ -27,16 +30,17 @@ export const SETTINGS = [
     label: "Parent access", help: "Parents linked to a pupil can see that pupil's work and progress in the apps." },
   { key: "parent_averages", column: "parent_averages", default: false, part: "parents",
     label: "Class and school averages for parents", help: `Parents also see the class or school average, only for groups of ${PARENT_AVERAGE_MIN_GROUP} or more pupils, and only the average (no rankings, highest or lowest scores).` },
-  { key: "anonymised_use", column: "anonymised_use", default: true, part: "data_use",
-    label: "Anonymised use", help: "mr-salih.org may use the school's data with nobody named, combined with other schools, to improve the apps." },
+  { key: "anonymised_use", column: "anonymised_use", default: false, part: "data_use",
+    label: "Share anonymous totals", help: `mr-salih.org may make totals from the school's data, to compare results between schools and improve the apps. In return, your school gets the totals of the other schools that share theirs (we are still building this comparison). No school is named, and no total covers fewer than ${TOTALS_MIN_PUPILS} pupils.` },
   { key: "identifiable_use", column: "identifiable_use", default: false, part: "data_use",
     label: "Identifiable use", help: "mr-salih.org may use results that name the school (for example, the school's own learning-gains results)." },
   // What a class link or join code asks a pupil for (GDPR rule 2, Leroy Dec 21 2026):
-  // a username and a password, nothing more, unless the school switches these on.
+  // a username and a password, and names only if the school switches that on. It
+  // never asks for an email address (Dec 23 2026): only school staff can add one.
   { key: "join_ask_names", column: "join_ask_names", default: false, part: "join",
     label: "Ask for names", help: "Pupils type their first and last name when they join a class. Off: only a username and a password." },
-  { key: "join_ask_email", column: "join_ask_email", default: false, part: "join",
-    label: "Record pupils' email addresses", help: "Pupils may give an email address when they join a class (it is optional), and school admins can add one for a pupil. It is used only for the pupil's account, for example to choose a new password." },
+  { key: "pupil_emails", column: "pupil_emails", default: false, part: "join",
+    label: "Record pupils' email addresses", help: "School admins can add an email address for a pupil. Pupils are never asked for one. It is used only for the pupil's account, for example to choose a new password." },
 ];
 const BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]));
 const COLUMNS = SETTINGS.map((s) => s.column).join(", ");
@@ -55,8 +59,9 @@ export function settingsView(row) {
     pupils: { leaderboards: v.leaderboards, rankings: v.rankings, sharing: v.sharing },
     parents: { access: v.parent_access,
       averages: { on: v.parent_averages, min_group: PARENT_AVERAGE_MIN_GROUP, average_only: true } },
-    data_use: { anonymised: v.anonymised_use, identifiable: v.identifiable_use },
-    join: { names: v.join_ask_names, email: v.join_ask_email },
+    data_use: { anonymised: v.anonymised_use, identifiable: v.identifiable_use, min_pupils: TOTALS_MIN_PUPILS },
+    // Joining never asks for an email address (rule 2); `email` stays for apps that read it.
+    join: { names: v.join_ask_names, email: false },
   };
 }
 
@@ -195,6 +200,28 @@ export async function settingsForPerson(db, { personId, groupId }) {
                       where g.guardian_person_id = $1 and g.status = 'active' and m.school_id = s.id))
       order by s.name`, [personId, groupId])).rows;
   return rows.map((r) => ({ school_id: r.id, ...settingsView(r) }));
+}
+
+/**
+ * Whether a pupil's work may go into anonymous totals (rule 11): every school
+ * they are a pupil at has opted in, and neither they nor a parent objected.
+ */
+export async function inTotals(db, personId) {
+  return (await db.query(
+    `select coalesce(bool_and(s.anonymised_use) and not bool_or(p.no_anonymous_totals), false) as ok
+       from person p join membership m on m.person_id = p.id and m.role = 'pupil' and m.status = 'active'
+       join school s on s.id = m.school_id where p.id = $1`, [personId])).rows[0].ok;
+}
+
+/** Records, or takes back, a pupil's (or their parent's) objection to anonymous totals. */
+export async function setTotalsObjection(db, { personId, objects, actor }) {
+  if (typeof objects !== "boolean") throw Object.assign(new Error("objects must be true or false"), { status: 400, code: "bad_request" });
+  const p = (await db.query(`select group_id, no_anonymous_totals from person where id = $1 for update`, [personId])).rows[0];
+  if (!p) throw Object.assign(new Error("No such person"), { status: 404, code: "not_found" });
+  await db.query(`update person set no_anonymous_totals = $2 where id = $1`, [personId, objects]);
+  await audit(db, { ...auditActor(actor), groupId: p.group_id, action: "person.totals_objection", targetType: "person", targetId: personId,
+    before: { objects: p.no_anonymous_totals }, after: { objects } });
+  return { person_id: personId, objects };
 }
 
 /**

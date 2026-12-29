@@ -1,0 +1,1 @@
+UMS sends an alert when someone is refused a class or pupil at a school that is not theirs, and marks changes to breach contacts and access rules. The audit log can no longer be edited.

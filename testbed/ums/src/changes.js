@@ -17,6 +17,9 @@
 //   class_removed  the class class_id is deleted: delete what you hold for it. Its
 //             teacher (person_id) stays. Comes after its pupils' own removed rows.
 //
+//   group_removed  the whole school (group_id) is deleted: delete everything left for that group.
+//             One row, after the removed rows of its people. person_id is all zeros (nobody).
+//
 // An app sees only rows for people whose school had the app switched on, or
 // whose login used the app.
 import { Router } from "express";
@@ -43,6 +46,27 @@ export async function appChanges(db, appCode, { after = 0, since = null, limit =
   const more = rows.length > lim;
   const changes = rows.slice(0, lim).map((r) => ({ ...r, id: Number(r.id) }));
   return { changes, next_after: changes.length ? changes.at(-1).id : a, more };
+}
+
+/** The person_id of a row that is about no person. Never null: apps refuse a page with an empty one. */
+export const NOBODY = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * Deleting whole schools: call before anything of the groups goes, then call what it returns once
+ * they are gone, in the same transaction. Every app that may hold something of a school then gets
+ * one group_removed row, after the rows of its people. Home accounts and classes without a school
+ * have rows of their own.
+ */
+export async function noteSchoolsRemoved(db, groupIds) {
+  const groups = (await db.query(
+    `select id, group_apps(id) as apps from "group" where id = any($1::uuid[]) and kind in ('school','organisation') order by id`, [groupIds])).rows;
+  return async () => {
+    for (const g of groups) {
+      await db.query(
+        `insert into account_change (person_id, group_id, change, reason, apps)
+         values ($1,$2,'group_removed', coalesce(nullif(current_setting('ums.removal_reason', true), ''), 'removed'), $3)`, [NOBODY, g.id, g.apps]);
+    }
+  };
 }
 
 /**
@@ -76,6 +100,8 @@ export function changesRoutes({ db, verify }) {
       const out = await appChanges(db, req.app_code, req.query);
       await audit(db, { capacity: "app", via: req.app_code, action: "app.read.changes", outcome: "ok",
         after: { after: Number(req.query.after ?? 0) || 0, returned: out.changes.length } });
+      // An app that stops reading is an alert after 24 hours (src/alerts.js, rule 15).
+      await db.query(`update app set changes_read_at = now(), sync_alerted_at = null where code = $1`, [req.app_code]);
       res.json(out);
     } catch (e) {
       next(e);

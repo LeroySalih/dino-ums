@@ -312,13 +312,13 @@ function ukHomePage(res) {
 <a class="kp-btn kp-secondary lg-btn" href="/signup">Create an account</a>` : ""}
 </div>
 ${inst.parentHomeAccounts ? `<p class="lg-small"><strong>Parents and carers:</strong> you can make an account for yourself, and one for each of your children.</p>` : ""}
-${inst.selfSignup ? `<p class="lg-small"><strong>Pupils aged ${inst.minSignupAge} or over:</strong> you can make your own account to use at home.</p>` : ""}
+${inst.selfSignup ? `<p class="lg-small"><strong>Pupils ${inst.minSignupAge} years old or over:</strong> you can make your own account to use at home.</p>` : ""}
 ${inst.school === false ? "" : `<p class="lg-small"><strong>Schools:</strong> your school invites its teachers by email, and gives pupils their accounts or a class code.</p>`}
 </section>
 <section class="lg-cards" aria-label="Documents">
 <a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules for using our apps. Version ${esc(legalText("terms").meta.version)}.</span></a>
 <a class="lg-card" href="/legal/privacy"><strong>Privacy Statement</strong><span>What information we keep, why, where and for how long. Version ${esc(legalText("privacy").meta.version)}.</span></a>
-<a class="lg-card" href="/legal/pupils"><strong>For pupils</strong><span>How we look after your information, in simple words: a Key Stage 2 version and a Key Stages 3 to 5 version.</span></a>
+<a class="lg-card" href="/legal/pupils"><strong>For pupils</strong><span>How we look after your information, in simple words: one version for 7 to 11 years old and one for 11 to 18 years old.</span></a>
 <a class="lg-card" href="/docs/integration"><strong>For app developers</strong><span>How an app adds sign-in with your mr-salih.org account: the integration guide.</span></a>
 <a class="lg-card" href="/concern"><strong>Report a concern</strong><span>Worried about your data, or want a copy, a change or it deleted? Here is how to ask.</span></a>
 <a class="lg-card" href="mailto:${mail}"><strong>Contact</strong><span>Questions about your account, privacy or a payment: ${mail}.</span></a>
@@ -333,16 +333,21 @@ function concernPage(res) {
 <h1 class="lg-h1">Report a concern</h1>
 <p class="lg-lead">You can ask what we keep about you, ask for a copy, ask us to fix it, or ask us to delete it. You can also tell us if something worries you.</p>
 <h2>If you are a pupil at a school</h2>
-<p>Tell your teacher, or anyone at your school you trust. Your school looks after your data and asks us for what you need. We help your school within 5 school days.</p>
+<p>Tell your teacher, or anyone at your school you trust. Your school looks after your data and asks us for what you need. We help your school within 5 working days.</p>
 <p>If something online worries you or makes you feel unsafe, tell an adult you trust straight away.</p>
 <h2>Everyone else</h2>
 <p>Parents, teachers and anyone who signed up on their own: email <a href="mailto:${mail}?subject=Report%20a%20concern">${mail}</a>. Say what you would like us to do. Please don't send passwords.</p>
-<p>We may ask you to sign in, so we know it is you. We reply within 30 days.</p>
+<p>We may ask you to sign in, so we know it is you. We answer within one month.</p>
+<p>Parents can cancel in <a href="/account">My account</a>, or email <a href="mailto:unsubscribe@mr-salih.org">unsubscribe@mr-salih.org</a>.</p>
 <h2>What you can ask for</h2>
 <ul><li>A copy of your data. Signed-in people can also download it from <a href="/account">My account</a>.</li>
 <li>To fix something that is wrong.</li>
 <li>To delete your data. When we delete it, we also tell every app that uses your account to delete its copy.</li>
-<li>To complain about how we use your data.</li></ul>
+<li>To use your data less, or to stop using it.</li></ul>
+<h2>If you want to complain</h2>
+<p>Anyone can complain about how we use personal data. You can tell us in any way you like; email is quickest. We tell you that we have your complaint within 30 days. Then we look into it, keep you informed and tell you the result.</p>
+<p>If your complaint is about data at a school, we pass it to the school straight away and help the school with it.</p>
+${installation().dataRegion === "GB" ? `<p>You can also complain to the Information Commissioner's Office (ICO). It looks after people's data rights in the UK. Go to <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk/make-a-complaint</a> or call 0303 123 1113.</p>` : ""}
 <p>Read more in the <a href="/legal/privacy">Privacy Statement</a>.</p>
 </article>` });
 }

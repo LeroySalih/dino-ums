@@ -8,9 +8,9 @@ routes), `src/selfsignup.js` and `src/homeaccounts.js` (the accounts),
 
 **Only where the installation switches home accounts on**
 ([13-installations.md](13-installations.md)): a site admin
-switches Pupil and Pupil + Parent on at `/admin/installation`. With both off (how every
+switches Pupil and Pupil + Parent on at `/admin/sign-in-flows`. With both off (how every
 installation starts) `/signup` stays the page it was. An app gets the new account only
-if the site admin ticked "Takes accounts made at home"; for any other
+if that flow is ticked for it there; for any other
 app the first screen says it doesn't take accounts made at home yet.
 
 People still come through the app's **Sign in**, then "Create an account" on the
@@ -40,6 +40,9 @@ link), My class and My school show greyed out (Leroy, Dec 27). My class opens
 - Home accounts start at Year 3 (Leroy, Dec 28 2026): the page for the child's username
   says so and has a box to confirm it, empty to start, for each child. The answer is not
   kept: UMS holds no ages or school years.
+- The last step says what we keep, why and for how long, and links to the notice for
+  ages 7 to 11, before the boxes. The words were approved by Leroy on Dec 28 2026
+  (`WHAT_WE_KEEP` and `PERMISSION` in `src/homeaccounts.js`).
 - A pupil's account is made at step 6 and works once the emailed link is opened. A
   parent's address is confirmed **before** their account is made, and only then
   can a child be added.
@@ -50,7 +53,8 @@ link), My class and My school show greyed out (Leroy, Dec 27). My class opens
   The parent is signed out first. The person types the password once: UMS can't
   sign them in to Keycloak itself.
 - A child a parent set up reads a short notice at their first sign-in
-  (`/account/welcome`) that says the parent can see their progress. My account
+  (`/account/welcome`) that says the parent can see their progress, with a link to
+  the notice for ages 11 to 18 for an older child. My account
   says so for as long as it is true.
 
 ## What is kept while it runs

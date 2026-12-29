@@ -94,7 +94,7 @@ test("a parent links with the code: guardianship, acceptance record, guardian to
   const caps = await capsFor(pool, person.id);
   assert.deepEqual(caps.find((c) => c.r === "guardian").pupils, [t.pupil.personId]);
 
-  // Rule 25: parent account, child, versions, how the link was confirmed, time, IP.
+  // Rule 25: parent account, child, versions, how the link was confirmed, time. No IP address (Leroy, Dec 29 2026).
   const r = await one(`select * from parent_acceptance where id = $1`, [out.acceptance_id]);
   assert.equal(r.account_id, parent.id);
   assert.equal(r.pupil_person_id, t.pupil.personId);
@@ -103,7 +103,8 @@ test("a parent links with the code: guardianship, acceptance record, guardian to
   assert.equal(r.confirmed_via, "school_code");
   assert.equal(r.link_code_id, made.code_id);
   assert.equal(r.responsibility, true);
-  assert.equal(r.ip, "10.0.0.9");
+  assert.equal(r.ip, null);
+  assert.equal((await one(`select ip from legal_acceptance where account_id = $1 and ip is not null limit 1`, [parent.id])).ip, "10.0.0.9", "the record of the Terms keeps it");
   assert.ok(r.accepted_at);
   const la = (await pool.query(`select context from legal_acceptance where account_id = $1`, [parent.id])).rows;
   assert.deepEqual(la.map((x) => x.context), ["parent_link", "parent_link"]);
@@ -348,4 +349,47 @@ test("pages: the school admin finds a pupil, makes a code, the parent links, the
   assert.equal((await one(`select status from guardianship where id = $1`, [gid])).status, "revoked");
   // Teachers can't open the school's parents page.
   assert.equal((await get(`/school/${t.school.id}?section=parents`, await sessionFor(t.teacher.account.id))).status, 403);
+});
+
+test("the school's admins are emailed once about new parent links, with no names, and again only for a new link", async () => {
+  const t = await school(), quiet = await school();
+  const ctx = await t.ctx(t.admin);
+  const code = (pupil) => tx((db) => pa.createParentCode(db, { ctx, pupilPersonId: pupil.personId }));
+  let sent = [];
+  const run = (sendMail = async (m) => { sent.push(m); return true; }) =>
+    pa.tellSchoolsOfLinks({ sendMail, publicUrl: "https://ums.example.test" });
+  const mine = () => sent.filter((m) => m.text.includes(t.school.id));
+  await run(); sent = [];
+
+  await code(t.pupil);
+  await run();
+  assert.equal(sent.length, 0, "making a code is not a link");
+
+  const parent = await account({ name: "Pat Parent" });
+  const first = await redeem(parent, (await code(t.pupil)).code);
+  const told = async () => (await one(`select school_told_at from guardianship where id = $1`, [first.guardianship_id])).school_told_at;
+  await run(async () => { throw new Error("mail is down"); });
+  await run(async () => false);
+  assert.equal(await told(), null, "not sent, so still due");
+
+  await run();
+  assert.deepEqual(mine().map((m) => m.to), [t.admin.account.email], "the school admin only, not the teacher");
+  assert.equal(mine()[0].subject, `A parent has linked to a pupil at ${t.school.name}`);
+  assert.ok(mine()[0].text.includes(`https://ums.example.test/school/${t.school.id}?section=parents`));
+  for (const m of sent) assert.doesNotMatch(m.subject + m.text, /Sara|Omar|Pat|Parent Z|Zed|@example/, "no names or emails");
+  assert.ok(!sent.some((m) => m.text.includes(quiet.school.id)), "no other school is told");
+  assert.ok(await told());
+
+  sent = [];
+  await run();
+  assert.equal(sent.length, 0, "told once");
+
+  // Removed, then linked again: a new link, so the school hears again. Two at once make one email.
+  const actor = { accountId: t.admin.account.id, personId: t.admin.personId, capacity: "school_admin", via: "ums" };
+  await tx((db) => pa.removeParentLink(db, { schoolId: t.school.id, guardianshipId: first.guardianship_id, actor }));
+  await redeem(parent, (await code(t.pupil)).code);
+  await redeem(await account(), (await code(t.other)).code);
+  await run();
+  assert.equal(mine().length, 1);
+  assert.equal(mine()[0].subject, `2 parents have linked to pupils at ${t.school.name}`);
 });

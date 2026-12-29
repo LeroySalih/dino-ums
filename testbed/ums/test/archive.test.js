@@ -4,6 +4,7 @@
 // People who are also in another school keep that school.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { schoolFlowsOn } from "./flows.mjs";
 import { randomUUID } from "node:crypto";
 import express from "express";
 
@@ -25,7 +26,7 @@ let base, server, n = 0;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
 
 before(async () => {
-  await migrate({ log: () => {} });
+  await migrate({ log: () => {} }); await schoolFlowsOn(pool);
   const app = express();
   app.use(web);
   app.use(siteAdmin);

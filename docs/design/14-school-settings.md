@@ -25,8 +25,14 @@ Each starts at the most private value the rule allows.
 | Showing work to other pupils | `pupil_sharing` | off | 5 |
 | Parent access | `parent_access` | **on** | 11 |
 | Class and school averages for parents | `parent_averages` | off (groups of 10+, average only) | 11 |
-| Anonymised use by mr-salih.org | `anonymised_use` | **on** (school opts out) | 11 |
+| Share anonymous totals | `anonymised_use` | off (school opts in) | 11 |
 | Identifiable use (e.g. the school's learning-gains results) | `identifiable_use` | off (school opts in) | 11 |
+
+Anonymous totals were on by default until December 2026; migration 057 set every school to off.
+A pupil who objects, or whose parent does, is left out of future totals: a site admin records it on the
+person's page (`person.no_anonymous_totals`, audited as `person.totals_objection`). Apps read the result for
+each pupil as `pupil.in_totals`. No total may cover fewer than 10 pupils or name a school. Comparing with
+other schools' totals is not built yet.
 
 Apps read them with `GET /v1/me/school-settings` (docs/integration/04-api.md) and must not
 offer what is off. Whether an app has leaderboards or rankings at all, and how it names

@@ -17,6 +17,6 @@ public class PupilPinAdminResourceProviderFactory implements RealmResourceProvid
         };
     }
     @Override public void init(Config.Scope config) { }
-    @Override public void postInit(KeycloakSessionFactory factory) { SignInTimeLimit.register(factory); SavedEvents.register(factory); }
+    @Override public void postInit(KeycloakSessionFactory factory) { SignInTimeLimit.register(factory); SavedEvents.register(factory); ConsoleLock.register(factory); }
     @Override public void close() { }
 }

@@ -17,6 +17,7 @@ const lg = await import("../src/legal.js");
 const { web } = await import("../src/web.js");
 const { _setSender } = await import("../src/mailer.js");
 const { appChanges } = await import("../src/changes.js");
+const { planJobs } = await import("../src/retentionjobs.js");
 const { ensurePerson } = await import("../src/people.js");
 const { pupilNoticeStatus, markPupilNoticeSeen } = await import("../src/pupilnotice.js");
 const { createWebSession } = await import("../src/websession.js");
@@ -43,7 +44,7 @@ before(async () => {
   ca._setKeycloak(kc); ha._setKeycloak(kc);
   _setSender(async (m) => { mails.push(m); return true; });
   appCode = `close-app-${Date.now()}`;
-  await pool.query(`insert into app (code, name, keycloak_client_id, approved, self_signup, purpose, data_used, return_urls) values ($1,'Sums App',$1,true,true,'p','d','{https://sums.example.test/}')`, [appCode]);
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved, self_signup, parent_home_accounts, purpose, data_used, return_urls) values ($1,'Sums App',$1,true,true,true,'p','d','{https://sums.example.test/}')`, [appCode]);
   const app = express();
   app.use(web);
   app.use((err, _req, res, _next) => res.status(err.status ?? 500).json({ error: err.message }));
@@ -71,7 +72,7 @@ async function newParent({ versions } = {}) {
 }
 async function newChild(parent) {
   const login = uniq("kid_").replace("-", "_");
-  const r = await ha.createHomeChild({ parent, login, password: "purple-kite-42", relationship: "guardian", responsibility: "yes", versions: lg.currentVersions() });
+  const r = await ha.createHomeChild({ parent, login, password: "purple-kite-42", relationship: "guardian", responsibility: ha.PERMISSION.version, versions: lg.currentVersions() });
   return one(`select a.*, p.group_id, p.id as person_id from account a join person p on p.account_id = a.id where p.group_id = $1 and a.home_parent_account_id is not null`, [r.group_id]);
 }
 async function newPupil({ versions } = {}) {
@@ -211,9 +212,16 @@ test("a parent closes their account: the home children close too, the child at a
   assert.equal((await one(`select status from guardianship where guardian_person_id = $1`, [gp.id])).status, "revoked");
 
   const later = new Date(Date.now() + 90 * DAY + 60_000);
+  const due = async () => { const { jobs } = await planJobs(pool, later); return ["home_ended", "home_closed"].map((k) => jobs.find((j) => j.key === k).due); };
+  const [ended, closed] = await due(); // what the Retention page shows
+  assert.ok(ended >= 2);
   assert.equal((await ca.runClosedAccounts({ now: later })).deleted.includes(parent.id), false, "waits for the children's accounts");
   await ha.runEndedHomes({ now: later });
+  const [endedLeft, closedNow] = await due();
+  assert.equal(endedLeft, 0);
+  assert.ok(closedNow >= 1, `the parent's account is due once the children's have gone (${closed} before)`);
   assert.ok((await ca.runClosedAccounts({ now: later })).deleted.includes(parent.id));
+  assert.deepEqual(await due(), [0, 0]);
   assert.equal((await one(`select count(*)::int n from account where id = any($1::uuid[])`, [[parent.id, ...kids.map((k) => k.id)]])).n, 0);
   assert.equal(await one(`select 1 from person where id = $1`, [gp.id]), undefined, "the parent's record at the school goes too");
   assert.ok(await one(`select 1 from account where id = $1 and status = 'active'`, [pupil.id]), "the school pupil stays");

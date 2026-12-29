@@ -79,7 +79,7 @@ async function adult({ verified = true, email } = {}) {
 /** A verified school with its agreement, an admin, a teacher with class 7A, and the class's join code. */
 async function school({ names = false, email = false } = {}) {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school', $1, 'SA') returning id`, [`G school ${++n}`])).id;
-  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, join_ask_names, join_ask_email)
+  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, join_ask_names, pupil_emails)
                        values ($1,$2,$3,'SA','verified',$4,$5) returning *`, [g, `G School ${n}`, `g-${n}-${Date.now()}`, names, email]);
   await pool.query(`insert into subscription (group_id, plan_code, status, source) values ($1,'free','active','default')`, [g]);
   const mk = async (role, given) => {
@@ -104,7 +104,7 @@ test("join: a new school asks for no names and offers no email; the pupil keeps 
   const t = await school();
   const page = await (await get(`/signup/join/${t.cls.join_code}`)).text();
   assert.doesNotMatch(page, /name="given_name"|name="family_name"/, "no name boxes");
-  assert.doesNotMatch(page, /Username, email or school ID/, "no email offered");
+  assert.doesNotMatch(page, /email/i, "no email asked for");
   const kc = fakeKeycloak();
   await assert.rejects(su.createJoiningPupil({ code: t.cls.join_code, login: "kid@example.test", password: "pupil-pass-1", kc }), { code: "email_not_offered" });
   const login = uname("kid");
@@ -120,16 +120,19 @@ test("join: a new school asks for no names and offers no email; the pupil keeps 
   assert.match(su.checkPupilForm({ login: "a@b.test", password: "pupil-pass-1", password2: "pupil-pass-1", askNames: false, allowEmail: false }), /not an email/);
 });
 
-test("join: a school that switches names and email on gets them, and the setting is the school admin's", async () => {
-  const t = await school({ names: true, email: true });
+test("join: a school can ask for names, but never for an email address, whatever its settings", async () => {
+  const t = await school({ names: true, email: false });
   const page = await (await get(`/signup/join/${t.cls.join_code}`)).text();
   assert.match(page, /name="given_name"/);
-  assert.match(page, /Username, email or school ID/);
+  assert.doesNotMatch(page, /name="email"|Username, email/);
   assert.match(su.checkPupilForm({ login: "kid1", password: "pupil-pass-1", password2: "pupil-pass-1", askNames: true }), /first name/);
-  const made = await su.createJoiningPupil({ code: t.cls.join_code, login: `kid${++n}@example.test`, password: "pupil-pass-1", given: "Sam", family: "Ray", kc: fakeKeycloak() });
-  assert.ok((await one(`select email from account where id = $1`, [made.account_id])).email);
+  const kc = fakeKeycloak(), kid = { code: t.cls.join_code, password: "pupil-pass-1", given: "Sam", family: "Ray", kc };
+  await assert.rejects(su.createJoiningPupil({ ...kid, login: `kid${++n}@example.test` }), { code: "email_not_offered" });
+  const made = await su.createJoiningPupil({ ...kid, login: uname("kid"), email: `kid${++n}@example.test` });
+  assert.equal((await one(`select email from account where id = $1`, [made.account_id])).email, null, "an email sent anyway is dropped");
+  assert.equal((await one(`select country_code from account where id = $1`, [made.account_id])).country_code.trim(), "SA");
   const s = await schoolSettings(pool, t.school.id);
-  assert.deepEqual(s.join, { names: true, email: true });
+  assert.deepEqual(s.join, { names: true, email: false });
   const fresh = await one(`insert into "group" (kind, name, country_code) values ('school','Fresh','SA') returning id`);
   const f = await one(`insert into school (group_id, name, short_code, country_code) values ($1,'Fresh',$2,'SA') returning id`, [fresh.id, `fresh-${++n}-${Date.now()}`]);
   assert.deepEqual((await schoolSettings(pool, f.id)).join, { names: false, email: false }, "new schools start with both off");
@@ -180,7 +183,7 @@ test("parent sign-up needs a verified email; the account is an adult's with the 
 test("home accounts for children: only with the switch on, only from a verified parent; one home group, link and record per child", async () => {
   const kc = fakeKeycloak();
   const parent = await adult();
-  const args = { parent, login: uname("child"), password: "child-pass-1", relationship: "mother", responsibility: true, versions: versions(), kc, sendMail: async () => true };
+  const args = { parent, login: uname("child"), password: "child-pass-1", relationship: "mother", responsibility: ha.PERMISSION.version, versions: versions(), kc, sendMail: async () => true };
   inst._setInstallation(SA);
   await assert.rejects(ha.createHomeChild(args), { code: "parent_home_accounts_off" });
   inst._setInstallation(UK);
@@ -224,7 +227,7 @@ test("home accounts for children: only with the switch on, only from a verified 
 test("home data goes 90 days after a paid plan lapses, only after a reminder to the parent; renewing stops it", async () => {
   inst._setInstallation(UK);
   const parent = await adult();
-  const c = await ha.createHomeChild({ parent, login: uname("lapse"), password: "child-pass-1", relationship: "father", responsibility: true, versions: versions(), kc: fakeKeycloak() });
+  const c = await ha.createHomeChild({ parent, login: uname("lapse"), password: "child-pass-1", relationship: "father", responsibility: ha.PERMISSION.version, versions: versions(), kc: fakeKeycloak() });
   const day = 86_400_000, now = new Date();
   await pool.query(`insert into subscription (group_id, plan_code, status, source, starts_at, ends_at, ended_reason)
                     values ($1,'pro','expired','paddle', now() - interval '400 days', now() - interval '100 days', 'paid_period_lapsed')`, [c.group_id]);
@@ -249,7 +252,7 @@ test("home data goes 90 days after a paid plan lapses, only after a reminder to 
   assert.equal(await one(`select id from account where id = $1`, [c.account_id]), undefined, "the child's account goes");
   assert.ok(await one(`select id from account where id = $1`, [parent.id]), "the parent's account stays");
   // A renewed plan stops it.
-  const d = await ha.createHomeChild({ parent, login: uname("renew"), password: "child-pass-1", relationship: "father", responsibility: true, versions: versions(), kc: fakeKeycloak() });
+  const d = await ha.createHomeChild({ parent, login: uname("renew"), password: "child-pass-1", relationship: "father", responsibility: ha.PERMISSION.version, versions: versions(), kc: fakeKeycloak() });
   await pool.query(`insert into subscription (group_id, plan_code, status, source, starts_at, ends_at) values ($1,'pro','expired','paddle', now() - interval '400 days', now() - interval '100 days')`, [d.group_id]);
   await pool.query(`update subscription set status = 'cancelled' where group_id = $1 and source = 'default'`, [d.group_id]);
   await pool.query(`insert into subscription (group_id, plan_code, status, source, starts_at) values ($1,'pro','active','paddle', now())`, [d.group_id]);
@@ -364,6 +367,6 @@ test("older pupils: school pupils from Year 9, pupils who signed up alone yes, c
   assert.equal(await ha.isOlderPupil(pool, p.person_id), true);
   assert.equal(ha.OLDER_PUPIL_FROM_YEAR, 9);
   inst._setInstallation(UK);
-  const c = await ha.createHomeChild({ parent: await adult(), login: uname("hc"), password: "child-pass-1", relationship: "other", responsibility: true, versions: versions(), kc: fakeKeycloak() });
+  const c = await ha.createHomeChild({ parent: await adult(), login: uname("hc"), password: "child-pass-1", relationship: "other", responsibility: ha.PERMISSION.version, versions: versions(), kc: fakeKeycloak() });
   assert.equal(await ha.isOlderPupil(pool, c.person_id), false);
 });

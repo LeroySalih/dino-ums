@@ -23,21 +23,24 @@ import { audit, renamePerson, resetPin } from "./people.js";
 import { setLoginStatus } from "./closeaccount.js";
 import * as keycloak from "./keycloak.js";
 import { reopenAccount } from "./noschool.js";
+import { aloneAccountOf, suspendUnderThirteen, unsuspendUnderThirteen } from "./underthirteen.js";
+import { homeAccountOf, pauseHomeChild, restartHomeChild } from "./homeaccounts.js";
+import { changeEmailText, changeEmails, checkChangeEmail, parentCount, queueChangeEmail } from "./parentemails.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { rightsSummary, sendDataLink } from "./rights.js";
 import { send as sendMail } from "./mailer.js";
 import { planJobs, publicPlan } from "./retentionjobs.js";
-import { breachContact, breachContactSummary, schoolSettings } from "./schoolsettings.js";
+import { breachContact, breachContactSummary, schoolSettings, setTotalsObjection } from "./schoolsettings.js";
 import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
 import { setSchoolRollout } from "./pilot.js";
 import { archivePreview, archiveSchool, refuseIfArchived, unarchiveSchool } from "./archive.js";
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
-import { cleanReturnUrl, pupilSignupValue, createApp } from "./apps.js";
+import { cleanExportUrl, cleanReturnUrl, pupilSignupValue, createApp } from "./apps.js";
 import { newJoinCode, settleJoin } from "./classes.js";
 import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { addSchoolRole, isRoleKey, renameSchoolRole, requireSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles, SCHOOL_ROLES } from "./schoolroles.js";
 import { approveAppScopes, removeFieldGroup, schoolAccess, setAccessMode, setAccessRules, setAppScopes, setFieldGroup } from "./access.js";
-import { installation, requireFlow, savedSettings, saveSettings } from "./installation.js";
+import { SIGN_IN_FLOWS, installation, requireFlow, saveAppFlows, savedSettings, saveSettings } from "./installation.js";
 import { checkLogin } from "./canary.js";
 import { adminLoginProblem, usedTwoStep } from "./adminlogin.js";
 import { agreementState, currentAgreementVersion, endAgreement, publicAgreement, recordAgreement, schoolApps, setSchoolApp, startEmailCheck, verificationGaps } from "./agreements.js";
@@ -750,8 +753,56 @@ admin.get("/people/:id", route("admin.read.person", async (db, req, a) => {
     `select g.id as guardianship_id, g.pupil_person_id as person_id, short_name(o.given_name, o.family_name) as name, g.relationship, g.status
        from guardianship g join person o on o.id = g.pupil_person_id where g.guardian_person_id = $1`, [id])).rows;
   const group_roles = (await db.query(`select role from group_role where person_id = $1`, [id])).rows.map((r) => r.role);
-  return { person: p, group_roles, memberships, classes, guardians, children };
+  const h = await homeAccountOf(db, id); // a home account a parent made for this child
+  const home = h && { paused_at: h.paused_at, ended_at: h.ended_at, delete_after: h.delete_after };
+  return { person: p, group_roles, memberships, classes, guardians, children, home };
 }));
+
+// A child under 13 who signed up alone (src/underthirteen.js): from the person's page only.
+webOnly("admin.read.signed_up_alone", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  Object.assign(a, { targetType: "person", targetId: id });
+  const s = await aloneAccountOf(db, id);
+  return { alone: s && { status: s.status, closed_at: s.closed_at, suspended_at: s.under_13_suspended_at, delete_after: s.delete_after } };
+});
+for (const [action, change] of [
+  ["admin.under_13.suspend", (db, id) => suspendUnderThirteen(db, id, { kc: kcUsers })],
+  ["admin.under_13.unsuspend", (db, id) => unsuspendUnderThirteen(db, id, { kc: kcUsers })],
+]) {
+  webOnly(action, async (db, req, a) => {
+    const id = uuid(req.params.id, "person id");
+    Object.assign(a, { targetType: "person", targetId: id });
+    const r = await change(db, id);
+    const { group_id, ...after } = r;
+    Object.assign(a, { groupId: group_id, after });
+    return r;
+  });
+}
+
+// A dispute about a parent's permission (src/homeaccounts.js): from the person's page only.
+for (const [action, change] of [["admin.home.pause", pauseHomeChild], ["admin.home.restart", restartHomeChild]]) {
+  webOnly(action, async (db, req, a) => {
+    const id = uuid(req.params.id, "person id");
+    Object.assign(a, { targetType: "person", targetId: id });
+    const r = await change(db, id, { kc: kcUsers });
+    Object.assign(a, { groupId: r.group_id, after: { account_id: r.account_id, ...(r.sign_in === undefined ? {} : { sign_in: r.sign_in }) } });
+    return r;
+  });
+}
+
+// Emails to parents about a change (src/parentemails.js): from the site admin page only.
+webOnly("admin.read.parent_emails", async (db) => ({ emails: await changeEmails(db), parents: await parentCount(db) }));
+webOnly("admin.parent_email.check", async (db, req) => {
+  const e = checkChangeEmail(req.body);
+  return { email: e, text: changeEmailText(e), parents: await parentCount(db) };
+});
+webOnly("admin.parent_email.send", async (db, req, a) => {
+  const e = checkChangeEmail(req.body);
+  Object.assign(a, { targetType: "parent_change_email", targetId: e.id });
+  const r = await queueChangeEmail(db, e, { createdBy: req.adminAccountId });
+  a.after = { important: e.important, starts_on: e.starts_on, parents: r.parents };
+  return r;
+});
 
 // Removing a person (duplicates and mistakes; see src/removal.js). The preview
 // changes nothing; the removal needs confirm: true and refuses with the same
@@ -794,6 +845,13 @@ admin.get("/people/:id/rights", route("admin.read.person_rights", async (db, req
   return r;
 }));
 
+// A pupil or parent objects to anonymous totals (GDPR rule 11).
+admin.put("/people/:id/totals-objection", route("admin.person.totals_objection", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  Object.assign(a, { targetType: "person", targetId: id });
+  return await setTotalsObjection(db, { personId: id, objects: req.body?.objects, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
+}));
+
 admin.post("/people/:id/data-link", route("admin.person.data_link", async (db, req, a) => {
   const id = uuid(req.params.id, "person id");
   Object.assign(a, { targetType: "person", targetId: id });
@@ -829,20 +887,22 @@ webOnly("admin.person.create", async (db, req, a) => {
     [schoolId], "active verified school");
   Object.assign(a, { targetType: "school", targetId: schoolId, groupId: s.group_id });
   await requireSchoolRole(db, schoolId, role);
-  const given = String(b.given_name ?? "").trim().slice(0, 80);
-  const family = String(b.family_name ?? "").trim().slice(0, 80);
+  const given = String(b.given_name ?? "").trim().slice(0, 80) || null;
+  const family = String(b.family_name ?? "").trim().slice(0, 80) || null;
   const login = normaliseLogin(b.login);
-  const problem = checkPupilForm({ login, password: b.password, password2: b.password, given, family });
+  const problem = checkPupilForm({ login, password: b.password, password2: b.password, given, family,
+    // A pupil needs no name, and never signs in with an email address (GDPR rule 2).
+    askNames: role !== "pupil", allowEmail: role !== "pupil" });
   if (problem) throw fail(400, "bad_request", problem.replace("Your password", "The password").replace("your username", "the login").replace("Type your", "Type the"));
   const isEmail = login.includes("@");
   if (isEmail && !EMAIL_RE.test(login)) throw fail(400, "bad_request", "That email address doesn't look right.");
   if (!(await loginFree(db, login, kcUsers))) throw fail(409, "login_taken", "That email or username already has a login. To add that person to this school, send a staff invitation instead.");
-  const kcId = await kcUsers.createUser({ username: login, email: isEmail ? login : undefined, firstName: given, lastName: family,
+  const kcId = await kcUsers.createUser({ username: login, email: isEmail ? login : undefined, firstName: given ?? undefined, lastName: family ?? undefined,
     password: { value: String(b.password), temporary: b.temporary !== false } });
   try {
     const account = (await db.query(
       `insert into account (keycloak_sub, email, username, display_name, country_code) values ($1,$2,$3,$4,$5) returning id`,
-      [kcId, isEmail ? login : null, isEmail ? null : login, `${given} ${family}`, s.country_code])).rows[0];
+      [kcId, isEmail ? login : null, isEmail ? null : login, [given, family].filter(Boolean).join(" ") || null, s.country_code])).rows[0];
     const person = (await db.query(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,$4)
                                     returning id as person_id, short_name(given_name, family_name) as name`, [account.id, s.group_id, given, family])).rows[0];
     await db.query(`insert into membership (person_id, school_id, role, status, started_at, decided_at) values ($1,$2,$3,'active',now(),now())`,
@@ -1072,10 +1132,19 @@ admin.post("/memberships", route("admin.membership.create", async (db, req, a) =
 admin.post("/accounts/:id/status", route("admin.account.change", async (db, req, a) => {
   const id = uuid(req.params.id, "account id");
   const status = oneOf(req.body?.status, "status", ["active", "suspended"], { required: true });
-  const acc = await one(db, `select id, keycloak_sub, status from account where id = $1 for update`, [id], "account");
+  const acc = await one(db, `select id, keycloak_sub, status, under_13_suspended_at from account where id = $1 for update`, [id], "account");
   if (acc.id === req.adminAccountId) throw fail(409, "self", "You cannot change your own account here");
   Object.assign(a, { targetType: "account", targetId: id, before: { status: acc.status }, after: { status } });
   if (!["active", "suspended"].includes(acc.status)) throw fail(409, "bad_state", `Account is ${acc.status}`);
+  const paused = (await db.query(
+    `select 1 from account c join person p on p.account_id = c.id join "group" g on g.id = p.group_id and g.home_paused_at is not null
+      where c.id = $1 and c.home_parent_account_id is not null`, [id])).rowCount > 0;
+  if (status === "active" && paused) {
+    throw fail(409, "home_paused", "This home account is paused. Restart it on the child's page in Site admin, People");
+  }
+  if (status === "active" && acc.under_13_suspended_at) {
+    throw fail(409, "suspended_under_13", "This account is suspended because the pupil is under 13. Unsuspend it on the person's page in Site admin, People");
+  }
   await setLoginStatus(db, id, status);
   await keycloak.setEnabled(acc.keycloak_sub, status === "active");
   if (status === "active") await reopenAccount(db, id);
@@ -1223,7 +1292,7 @@ export async function activityTotals(db, { groupId = null, schoolId = null, clas
             round(avg(case when max_score > 0 then score / max_score end) * 100, 1) as average_score_percent
        from activity_event where ${where}`, params)).rows[0];
   const by_day = (await db.query(
-    `select (occurred_at at time zone 'Asia/Riyadh')::date as day, count(*)::int as events, count(distinct person_id)::int as people
+    `select (occurred_at at time zone '${installation().timeZone}')::date as day, count(*)::int as events, count(distinct person_id)::int as people
        from activity_event where ${where} group by 1 order by 1`, params)).rows;
   return { from, to, ...totals, by_day };
 }
@@ -1375,7 +1444,7 @@ admin.post("/groups/:id/agreements/end", route("admin.agreement.end", async (db,
 
 admin.get("/apps", route("admin.read.apps", async (db) => {
   const rows = (await db.query(
-    `select a.code, a.name, a.status, a.data_mode, a.approved, a.self_signup, a.no_school_classes, a.purpose, a.data_used, a.access_policy, a.keycloak_client_id, a.return_urls, a.pupil_signup,
+    `select a.code, a.name, a.status, a.data_mode, a.approved, a.guest, a.self_signup, a.parent_home_accounts, a.teacher_flow, a.school_flow, a.no_school_classes, a.purpose, a.data_used, a.access_policy, a.keycloak_client_id, a.return_urls, a.export_url, a.pupil_signup,
             (select count(*) from school_app sa where sa.app_code = a.code and sa.enabled)::int as schools_on
        from app a where a.code not in ('ums','ums-admin') order by a.name`)).rows;
   return { apps: rows };
@@ -1392,9 +1461,7 @@ admin.post("/apps", route("admin.app.create", async (db, req, a) => {
 admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
   const code = need(req.params.code, "app code");
   const b = req.body ?? {};
-  const before = await one(db, `select code, name, approved, self_signup, no_school_classes, purpose, data_used, data_mode, keycloak_client_id, return_urls, pupil_signup from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
-  const selfSignup = typeof b.self_signup === "boolean" ? b.self_signup : before.self_signup;
-  const noSchool = typeof b.no_school_classes === "boolean" ? b.no_school_classes : before.no_school_classes;
+  const before = await one(db, `select code, name, approved, purpose, data_used, data_mode, keycloak_client_id, return_urls, export_url, pupil_signup from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
   const approved = typeof b.approved === "boolean" ? b.approved : before.approved;
   if (approved && before.data_mode !== "school_agreement") throw fail(409, "no_personal_data_app", "Apps that hold no personal data are not on the school list");
   const purpose = b.purpose === undefined ? before.purpose : (String(b.purpose).trim().slice(0, 500) || null);
@@ -1413,26 +1480,35 @@ admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
     if (!Array.isArray(b.return_urls)) throw fail(400, "bad_request", "return_urls must be a list of URL prefixes");
     returnUrls = [...new Set(b.return_urls.map(cleanReturnUrl).filter(Boolean))];
   }
+  const exportUrl = b.export_url === undefined ? before.export_url : cleanExportUrl(b.export_url);
   const row = (await db.query(
-    `update app set approved = $2, purpose = $3, data_used = $4, name = $5, keycloak_client_id = $6, return_urls = $7, self_signup = $8, pupil_signup = $9, no_school_classes = $10 where code = $1
-     returning code, name, keycloak_client_id, return_urls, approved, self_signup, no_school_classes, purpose, data_used, pupil_signup`,
-    [code, approved, purpose, dataUsed, name, clientId, returnUrls, selfSignup, pupilSignupValue(b.pupil_signup, before.pupil_signup), noSchool])).rows[0];
-  Object.assign(a, { targetType: "app", before: { approved: before.approved, self_signup: before.self_signup, no_school_classes: before.no_school_classes, client: before.keycloak_client_id, pupil_signup: before.pupil_signup },
-    after: { app: code, approved, self_signup: selfSignup, no_school_classes: noSchool, client: clientId, pupil_signup: row.pupil_signup } });
+    `update app set approved = $2, purpose = $3, data_used = $4, name = $5, keycloak_client_id = $6, return_urls = $7, pupil_signup = $8, export_url = $9 where code = $1
+     returning code, name, keycloak_client_id, return_urls, export_url, approved, purpose, data_used, pupil_signup`,
+    [code, approved, purpose, dataUsed, name, clientId, returnUrls, pupilSignupValue(b.pupil_signup, before.pupil_signup), exportUrl])).rows[0];
+  Object.assign(a, { targetType: "app", before: { approved: before.approved, client: before.keycloak_client_id, pupil_signup: before.pupil_signup, export_url: before.export_url },
+    after: { app: code, approved, client: clientId, pupil_signup: row.pupil_signup, export_url: exportUrl } });
   return { app: row };
 }));
 
-// The Installation page's settings. Web only: Claude can't open sign-up to children.
-webOnly("admin.read.installation", async (db, _req, a) => {
+// The Sign In Flows page: which flows are allowed for all apps, and which each
+// app uses. Web only: Claude can't open sign-up to children.
+webOnly("admin.read.sign_in_flows", async (db, _req, a) => {
   a.targetType = "installation";
-  return { saved_at: (await savedSettings(db))?.updated_at ?? null };
+  return { saved_at: (await savedSettings(db))?.updated_at ?? null,
+    apps: (await db.query(`select * from app where code not in ('ums','ums-admin') and status = 'active' order by lower(name), code`)).rows };
 });
 
 webOnly("admin.installation.update", async (db, req, a) => {
   const pick = ({ guest, selfSignup, minSignupAge, parentHomeAccounts, schoolPickList, teacher, school, teacherNoSchool }) => ({ guest, selfSignup, minSignupAge, parentHomeAccounts, schoolPickList, teacher, school, teacherNoSchool });
-  const want = pick(req.body);
-  Object.assign(a, { targetType: "installation", before: pick(installation()), after: want });
+  const want = pick(req.body), apps = req.body.apps ?? {};
+  // The audit row has only the apps that change.
+  const now = Object.fromEntries((await db.query(`select * from app where code = any($1) for update`, [Object.keys(apps)])).rows
+    .map((row) => [row.code, Object.fromEntries(SIGN_IN_FLOWS.map((f) => [f.api, row[f.column]]))]));
+  const changed = Object.keys(apps).filter((code) => !now[code] || Object.entries(apps[code]).some(([k, v]) => now[code][k] !== v));
+  const only = (from) => Object.fromEntries(changed.map((code) => [code, from[code]]));
+  Object.assign(a, { targetType: "installation", before: { ...pick(installation()), apps: only(now) }, after: { ...want, apps: only(apps) } });
   await saveSettings(db, want, req.adminAccountId);
+  await saveAppFlows(db, only(apps));
   return { saved: true };
 });
 

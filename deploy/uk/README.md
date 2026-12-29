@@ -79,7 +79,8 @@ The first build takes several minutes.
 5. Backups: `cd /opt/dino-ums/deploy && sudo -u deploy scripts/backup-now.sh && sudo -u deploy scripts/verify-backup.sh`.
 6. Delete TCP 22 from the Fasthosts policy. Ask Fasthosts about disk encryption at rest.
 7. Phone alerts: set up ntfy, [../ntfy/README.md](../ntfy/README.md).
-8. Switch on the ways in you want at Site admin > Installation (all five start off).
+8. Switch on the sign-in flows you want at Site admin > Sign In Flows, for all apps and for each app
+   (all start off, also for an app you add later).
 9. Audit: `sudo env SSH_PORT=2224 /opt/dino-ums/deploy/harden/audit.sh`, then the dashboard's
    Cyber Essentials page.
 
@@ -102,6 +103,25 @@ your IP isn't on the list (a VPN changes it).
    sign-in page opens. It also lets the app's server read UMS's feed of deleted people. Run it again
    for an app that was added before 28-12-2026, which could not. Keycloak restarts once, so nobody can sign in anywhere for about a minute.
 4. A school admin switches the app on for their school in UMS.
+
+## A server for the previews (prev-uk)
+
+A separate, small server (4 GB is enough) that runs every app's preview with made-up data, and
+nothing live. The UK dashboard deploys to it.
+
+1. Harden it with `1-harden.sh`, twice, as above, but **never run `2-install.sh` on it**: that
+   installs live UMS.
+2. Cloudflare, Networks > Tunnels: make a tunnel called `prev-uk` and copy its Docker command.
+3. `sudo /opt/dino-ums/deploy/uk/preview-server.sh`, and paste that command when it asks (typing is
+   hidden). It adds swap, Node, the `dino-app` network, a nightly clear-out of old builds and the
+   tunnel, and closes ports 80 and 443. Safe to run again; `--new-token` changes the token.
+4. UK dashboard, Agents: make the install command for `prev-uk` and run it there. Then Add repo, one
+   preview at a time, `dino-ums` before the apps that sign in.
+
+Apps' previews sign in through the UMS preview on the same server. Add repo leaves each app's client
+id, address and secret in `/srv/preview/sign-in`, and `deploy/preview/connect-apps.sh` registers them
+there and switches them on at the made-up schools. `scripts/preview.sh` runs it on every start, so
+`--reset` keeps them.
 
 ## Logs: 30 days at most
 
@@ -148,7 +168,8 @@ Set it up once:
 
 First try the quick way: if only the login is lost, allow TCP 2224 again in the Fasthosts firewall
 policy and log in with the emergency key. If the server itself is gone or can't be trusted, rebuild
-it. You lose what changed since the last nightly copy. Have ready, from Apple Passwords: the Amazon
+it. You lose what changed since the last nightly copy, and anyone deleted since then is back: delete
+them again before you open the server (GDPR rule 31), from the rights log and the privacy mailbox. Have ready, from Apple Passwords: the Amazon
 restore key and the backup's private key (`AGE-SECRET-KEY-...`). If a private app (such as Maths
 Ranger) is on the server, also make a fine-grained GitHub token that can only read those repos
 (Contents: read-only, 1 day): the script asks for it and doesn't keep it.

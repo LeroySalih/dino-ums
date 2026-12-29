@@ -258,6 +258,10 @@ test("audit log page: warning signs filter, flags shown, heartbeat status (GDPR 
   assert.match(html, /High: alerted<\/strong>: bulk export downloaded: test/);
   assert.doesNotMatch(html, /<td>class\.create<\/td>/, "only flagged rows");
   assert.match(html, /UMS adds a heartbeat entry every 15 minutes/);
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved, changes_read_at) values ('late-app','Late app','late-app',true, now() - interval '2 days') on conflict do nothing`);
+  await pool.query(`insert into app_access (account_id, app_code, source) select id, 'late-app','admin' from account limit 1 on conflict do nothing`);
+  assert.match(await (await get("/admin/audit", me)).text(), /not read the archived accounts for 24 hours: <strong>[^<]*Late app/);
+  await pool.query(`update app set status = 'off' where code = 'late-app'`);
   assert.doesNotMatch(await (await get("/admin/audit", me)).text(), /<td>system\.heartbeat<\/td>/, "heartbeats are not listed");
 });
 

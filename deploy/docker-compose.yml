@@ -128,8 +128,10 @@ services:
       UMS_NTFY_TOPIC: ${UMS_NTFY_TOPIC:-}
       UMS_NTFY_TOKEN: ${UMS_NTFY_TOKEN:-}
       UMS_EXPORT_MFA: ${UMS_EXPORT_MFA:-on}
-      # Per-installation switches (testbed/ums/src/installation.js); unset = Saudi.
-      UMS_INSTALLATION: ${UMS_INSTALLATION:-sa}
+      # Per-installation switches (testbed/ums/src/installation.js). Unset = the Saudi
+      # switches, and apps are told that no country is set (GDPR rule 35).
+      UMS_INSTALLATION: ${UMS_INSTALLATION:-}
+      UMS_SCHOOL_PILOTS: ${UMS_SCHOOL_PILOTS:-}
       UMS_ADMIN_CONNECTOR: ${UMS_ADMIN_CONNECTOR:-}
       UMS_REGION_CHECKS: ${UMS_REGION_CHECKS:-}
       UMS_DATA_REGION: ${UMS_DATA_REGION:-}
@@ -138,6 +140,8 @@ services:
       UMS_FOOTER_TEXT: ${UMS_FOOTER_TEXT:-}   # the footer message on UMS's pages; unset = names the data region
       # Retention jobs (GDPR rule 13, testbed/ums/src/retentionjobs.js): preview until set to delete.
       UMS_RETENTION_JOBS: ${UMS_RETENTION_JOBS:-preview}
+      # Home accounts after a paid plan lapses (src/homeaccounts.js): preview until set to on.
+      UMS_HOME_LAPSE_JOBS: ${UMS_HOME_LAPSE_JOBS:-preview}
       UMS_PRIVACY_EMAIL: ${UMS_PRIVACY_EMAIL:-privacy@mr-salih.org}
       # Security (GDPR rules 17 and 24): the site admin sign-in rules (UMS_ALERT_EMAIL above also gets canary alerts).
       UMS_ADMIN_TWO_STEP: ${UMS_ADMIN_TWO_STEP:-off}

@@ -2,6 +2,7 @@
 // works as normal, even before verification and a data agreement.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { schoolFlowsOn } from "./flows.mjs";
 import { randomUUID } from "node:crypto";
 
 process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
@@ -32,7 +33,7 @@ async function pilotSchool({ agreement = true, until = null, verification = "ver
   return { groupId: g, school: s, teacherPerson: t, ctx: { ...ctx, caps: await capsFor(pool, t) }, classA, classB };
 }
 
-before(async () => { await migrate({ log: () => {} }); });
+before(async () => { await migrate({ log: () => {} }); await schoolFlowsOn(pool); });
 after(async () => { await pool.end(); });
 
 test("pilot school: every class works as normal, with no agreement and before verification", async () => {

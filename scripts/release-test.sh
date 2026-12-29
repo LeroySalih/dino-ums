@@ -14,6 +14,7 @@
 # 5. Our ntfy server (deploy/ntfy/install.sh) set up twice behind a throwaway Caddy and checked.
 # 6. The Caddy and ntfy update script for prod-uk (deploy/uk/update-images.sh): a good update, and bad ones undone.
 # 7. The 30-day limit on prod-uk's logs (deploy/uk/limit-logs.sh), on a real container's log and made-up system logs.
+# 8. On GitHub only: the whole preview (scripts/preview.sh), with two made-up previews signing in through it.
 #
 # Needs Docker with the compose plugin; no secrets and no Node on the machine itself. Runs as its
 # own compose project (ums-release-test, images tagged :release-test, no published ports), so it can
@@ -74,8 +75,8 @@ ${KEYCLOAK_IMAGE:+KEYCLOAK_IMAGE=$KEYCLOAK_IMAGE}
 EOF
 
 # ---------------------------------------------------------------- 1. unit tests
-step "UK server scripts (deploy/uk) parse"
-for f in deploy/uk/*.sh; do bash -n "$f" || fail "$f"; done
+step "Server scripts (deploy/uk, deploy/scripts) parse"
+for f in deploy/uk/*.sh deploy/scripts/*.sh deploy/preview/*.sh; do bash -n "$f" || fail "$f"; done
 ok "$(ls deploy/uk/*.sh | wc -l) scripts"
 
 step "The off-server copy's 14 days, and the practice restore's block (deploy/uk/restore-test.sh)"
@@ -200,6 +201,11 @@ compose exec -T ums sh -c 'cat >/tmp/pin-lock.mjs && node /tmp/pin-lock.mjs "$1"
   || fail "5 wrong tries do not lock every way to sign in"
 ok "5 wrong tries lock a pupil card, a class code, a username and an email sign-in"
 
+# An account we suspended because the child is under 13 says so, after the right password only.
+compose exec -T ums sh -c 'cat >/tmp/suspended-account.mjs && node /tmp/suspended-account.mjs "$1" http://keycloak:8080' _ "$login" <scripts/release-test/suspended-account.mjs \
+  || fail "a suspended under-13 account doesn't sign in, or doesn't answer, as it should"
+ok "a suspended under-13 account shows why after the right password, and to nobody else"
+
 # ---------------------------------------------------------------- 4. the UK set-up scripts
 # deploy/uk/2-install.sh's Keycloak and UMS steps (deploy/uk/lib-setup.sh), run twice on this
 # stack as on a new server: the dashboard's client, the admins, email, the app. Checks the
@@ -209,7 +215,7 @@ step "UK set-up scripts (deploy/uk/lib-setup.sh), twice"
 # bring it to 2 hours (SignInTimeLimit.java). The same for saved events:
 # kept for ever, no admin events or lockouts, and UMS can't read them (SavedEvents.java).
 kc_sql() { compose exec -T postgres psql -U postgres -d keycloak -tAc "$1" | tr -d '[:space:]'; }
-kc_sql "update realm set sso_idle_timeout = 3600, remember_me = true, events_expiration = 0, admin_events_enabled = false where name = 'mrsalih'" >/dev/null
+kc_sql "update realm set sso_idle_timeout = 3600, remember_me = true, events_expiration = 0, admin_events_enabled = false where name in ('mrsalih', 'master')" >/dev/null
 kc_sql "delete from realm_enabled_event_types where value like '%LOCKOUT%'" >/dev/null
 kc_sql "delete from user_role_mapping where role_id in (select id from keycloak_role where name = 'view-events')" >/dev/null
 # shellcheck source=deploy/uk/lib-setup.sh
@@ -234,9 +240,6 @@ grep -q "already registered" "$work/uk-setup-2.log" || fail "the second run regi
 limit="$(kc_sql "select sso_idle_timeout || '/' || remember_me from realm where name = 'mrsalih'")"
 [[ "$limit" == 7200/false ]] || fail "after a restart the sign-in time limit is '$limit', not 2 hours without Remember me"
 ok "a server that already exists gets the 2-hour sign-in limit when Keycloak starts"
-expiry="$(kc_sql "select events_expiration from realm where name = 'mrsalih'")"
-[[ "$expiry" == 2592000 ]] || fail "after a restart Keycloak's sign-in events expire after '$expiry' seconds, not 30 days"
-ok "a server that already exists deletes sign-in events after 30 days"
 # ...and UMS has copied them into its audit log first: the lockouts above, and the changes the set-up scripts just made.
 audit_sql() { compose exec -T postgres psql -U postgres -d ums -tAc "$1" | tr -d '[:space:]'; }
 for _ in $(seq 60); do
@@ -244,8 +247,20 @@ for _ in $(seq 60); do
   [[ "$copied" == true/true ]] && break; sleep 3
 done
 [[ "$copied" == true/true ]] || fail "UMS did not copy Keycloak's lockouts and admin changes into the audit log ($copied)"
-[[ "$(audit_sql "select count(*) from audit_log l where source_id is not null and l::text ~* 'zzlock|release-test.invalid'")" == 0 ]] || fail "the copied events hold a username or an email address"
+for _ in $(seq 40); do
+  console="$(audit_sql "select count(*) > 0 from audit_log where action = 'keycloak.console_admin_change' and flag = 'high'")"
+  [[ "$console" == t ]] && break; sleep 3
+done
+[[ "$console" == t ]] || fail "UMS did not copy the changes to Keycloak's own admins into the audit log"
+[[ "$(audit_sql "select count(*) from audit_log l where source_id is not null and l::text ~* 'zzlock|release-test.invalid|keycloak-admin'")" == 0 ]] || fail "the copied events hold a username or an email address"
 ok "Keycloak's sign-in and admin events are copied into the audit log, without usernames"
+# Keycloak deletes events after 30 days only once UMS says they are copied, on a server that kept them for ever.
+for _ in $(seq 60); do
+  expiry="$(kc_sql "select min(events_expiration) || '/' || max(events_expiration) || '/' || bool_and(events_enabled and admin_events_enabled) from realm where name in ('mrsalih', 'master')")"
+  [[ "$expiry" == 2592000/2592000/true ]] && break; sleep 3
+done
+[[ "$expiry" == 2592000/2592000/true ]] || fail "after the copy Keycloak's events are '$expiry', not saved for 30 days in both realms"
+ok "a server that already exists deletes sign-in events after 30 days, once they are copied"
 kc=http://keycloak:8080/realms
 auth="$kc/mrsalih/protocol/openid-connect/auth?client_id=dino-webhook&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fdashboard.release-test.invalid%2Fcallback"
 expect "$auth&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256" 200 'kc-form-login'
@@ -264,6 +279,16 @@ out="$(post "$kc/mrsalih/protocol/openid-connect/token" "grant_type=password&cli
 out="$(post "$token" "grant_type=password&client_id=admin-cli&username=$KC_ADMIN_USER&password=$KC_ADMIN_PW")"
 [[ "$out" == *"not fully set up"* ]] || fail "the console admin's password is not the one in the secrets ($out)"
 ok "site admin and console admin have the passwords from the secrets, one-time code set-up due"
+# 5 wrong passwords lock a console login (ConsoleLock.java). While it is locked even the right one gets "Invalid
+# user credentials". A second between tries, because Keycloak also locks for two tries in the same second.
+console_try() { post "$token" "grant_type=password&client_id=admin-cli&username=$KC_ADMIN_USER&password=$1"; sleep 1.5; }
+for _ in 1 2 3 4; do console_try wrong >/dev/null; done
+out="$(console_try "$KC_ADMIN_PW")"
+[[ "$out" == *"not fully set up"* ]] || fail "4 wrong passwords already lock the console login ($out)"
+console_try wrong >/dev/null
+out="$(console_try "$KC_ADMIN_PW")"
+[[ "$out" == *"Invalid user credentials"* ]] || fail "5 wrong passwords don't lock the console login ($out)"
+ok "5 wrong passwords lock a Keycloak console login, 4 don't"
 
 # deploy/uk/add-app.sh itself, on this stack, for two made-up apps put in place as Add repo does.
 step "Connecting apps to sign-in (deploy/uk/add-app.sh), twice"
@@ -325,6 +350,35 @@ JS
   ok "UMS: both apps approved, asking to read basic and sign-in details only"
 fi
 
+# ---------------------------------------------------------------- 5a. a restore
+# A real backup, someone deleted after it, and a real restore: they must be gone again before UMS opens
+# (GDPR rule 31, deploy/scripts/delete-again.sh). Unencrypted, because it holds only made-up data.
+step "Restoring a backup (deploy/scripts/restore.sh): people deleted since then are deleted again"
+set +e # so that the first thing to fail in ( ) stops it: "( ) || ..." would carry on
+(
+  set -e
+  export COMPOSE_PROJECT_NAME="$project" COMPOSE_ENV_FILES="$work/.env" BACKUP_DIR="$work/backups" BACKUP_ALLOW_UNENCRYPTED=yes OPEN_SERVICES="ums ums-mcp"
+  export COMPOSE_FILE="$root/deploy/docker-compose.yml:$root/deploy/release-test.compose.yml"
+  sql() { docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d ums -qtAc "$1"; }
+  gone=5eed0000-0000-4000-8000-000000000001 stays=5eed0000-0000-4000-8000-000000000002 family=5eed0000-0000-4000-8000-000000000003
+  sql "insert into \"group\" (id, kind, name, country_code) values ('$family', 'school', 'Restore test', 'GB')"
+  for p in "$gone" "$stays"; do sql "insert into account (id, keycloak_sub, username) values ('$p', '$p', 'restore-$p'); insert into person (id, account_id, group_id) values ('$p', '$p', '$family')"; done
+  docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/backup.sh backup </dev/null
+  sql "delete from person where id = '$gone'; delete from account where id = '$gone'"
+  ts="$(ls "$work/backups" | grep -E '^20.*Z$' | tail -1)"
+  deploy/scripts/restore.sh "$ts" <<<restore
+  docker compose up -d --wait --wait-timeout 300 ums
+  [[ "$(sql "select string_agg(id::text, ',') from person where group_id = '$family'")" == "$stays" ]] || { echo "the deleted person is back, or the other one is gone"; exit 1; }
+  [[ "$(sql "select count(*) from account where id = '$gone'")" == 0 ]] || { echo "the deleted person's login is back"; exit 1; }
+  [[ "$(sql "select max(id) > 1000000 from account_change where person_id = '$gone' and change = 'removed'")" == t ]] || { echo "apps would not be told about the deletion again"; exit 1; }
+  [[ "$(sql "select after->>'deleted' from audit_log where action = 'restore.deleted_again'")" == 1 ]] || { echo "the audit log does not say it"; exit 1; }
+  docker compose run --rm -T --no-deps --entrypoint sh backup -c 'find /backups -mindepth 1 -delete' </dev/null
+) >"$work/restore.log" 2>&1
+rc=$?; set -e
+[[ $rc -eq 0 ]] || { cat "$work/restore.log"; fail "the restore"; }
+grep -q "Deleted again: 1" "$work/restore.log" || { cat "$work/restore.log"; fail "the restore does not say who it deleted again"; }
+ok "someone deleted after the backup is deleted again, and nobody else"
+
 # ---------------------------------------------------------------- 5. our ntfy server
 step "ntfy (deploy/ntfy/install.sh), twice, behind a throwaway Caddy"
 if [[ $EUID -ne 0 ]] && ! sudo -n true 2>/dev/null; then echo "SKIPPED  needs root or sudo without a password (GitHub's runner has it)"
@@ -341,6 +395,41 @@ else CADDY_IMAGE="$CADDY_IMAGE" bash deploy/uk/update-images-test.sh || fail "de
 step "Logs kept for 30 days on prod-uk (deploy/uk/limit-logs.sh)"
 if [[ $EUID -ne 0 ]] && ! sudo -n true 2>/dev/null; then echo "SKIPPED  needs root or sudo without a password (GitHub's runner has it)"
 else NODE_IMAGE="$NODE_IMAGE" bash deploy/uk/limit-logs-test.sh || fail "deploy/uk/limit-logs-test.sh"; fi
+
+# ---------------------------------------------------------------- 8. the whole preview, with other previews signing in
+# scripts/preview.sh itself, sized as on a small server (prev-uk), then connect-apps.sh again. Only on
+# GitHub's runner: the preview's names are fixed, so elsewhere it could meet a real one.
+step "The preview (scripts/preview.sh), with two made-up previews signing in through it"
+if [[ "${GITHUB_ACTIONS:-}" != true ]]; then echo "SKIPPED  runs only on GitHub's runner"
+else
+  compose down -v --remove-orphans >/dev/null 2>&1
+  pv="docker compose -p ums-preview --env-file .env.preview -f deploy/preview.compose.yml"
+  mkdir "$work/sign-in"; pv_secret="$(rnd)$(rnd)"
+  for app in maths-ranger made-up; do
+    printf '{ "client": "%s", "name": "%s", "origin": "https://%s-preview.release-test.invalid", "callback": "/auth/callback", "secret": "%s" }\n' "$app" "$app" "$app" "$pv_secret" >"$work/sign-in/$app.json"
+  done
+  export PREVIEW_SIGNIN_DIR="$work/sign-in" PREVIEW_KC_MEMORY=1400m PREVIEW_KC_HEAP_PERCENT=45
+  PREVIEW_URL=https://ums-preview.release-test.invalid scripts/preview.sh >"$work/preview.log" 2>&1 || { tail -60 "$work/preview.log"; $pv logs --tail 60 keycloak ums; fail "scripts/preview.sh"; }
+  deploy/preview/connect-apps.sh >>"$work/preview.log" 2>&1 || { tail -20 "$work/preview.log"; fail "connect-apps.sh, second run"; }
+  if grep -qF -- "$pv_secret" "$work/preview.log"; then fail "the preview's log shows an app's secret"; fi
+  for app in maths-ranger made-up; do
+    out="$($pv exec -T -e APP="$app" -e SECRET="$pv_secret" ums node --input-type=module - <<'JS'
+const kc = "http://keycloak:8080/auth/realms/mrsalih/protocol/openid-connect", { APP, SECRET } = process.env;
+const q = (secret) => new URLSearchParams({ grant_type: "client_credentials", client_id: APP, client_secret: secret });
+const page = await fetch(`${kc}/auth?client_id=${APP}&response_type=code&scope=openid&code_challenge_method=S256&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&redirect_uri=${encodeURIComponent(`https://${APP}-preview.release-test.invalid/auth/callback`)}`);
+const form = (await page.text()).includes("kc-form-login");
+const wrong = (await fetch(`${kc}/token`, { method: "POST", body: q("wrong") })).status;
+const t = await (await fetch(`${kc}/token`, { method: "POST", body: q(SECRET) })).json();
+const feed = await fetch("http://localhost:4000/v1/apps/changes?after=0", { headers: { authorization: `Bearer ${t.access_token}` } });
+console.log(form, wrong, feed.status);
+JS
+)"
+    [[ "$out" == "true 401 200" ]] || fail "$app on the preview: sign-in page, wrong secret, feed of deleted people = '$out', not 'true 401 200'"
+  done
+  [[ "$($pv exec -T postgres psql -U postgres -d ums -tAc "select count(*) from class_member where class_id = '3da7ae1c-0ad0-4817-867a-0e3877cdcdab'" | tr -d '[:space:]')" == 2 ]] || fail "the made-up school for Maths Ranger's preview is not there"
+  $pv down -v --remove-orphans >/dev/null 2>&1; rm -f .env.preview
+  ok "the preview starts in a small server's memory; both apps sign in, and no secret is printed"
+fi
 
 echo
 echo "OK: release test passed at commit $(git rev-parse --short HEAD 2>/dev/null || echo '?')"

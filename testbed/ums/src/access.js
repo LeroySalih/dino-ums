@@ -17,7 +17,7 @@
 // shadow = work out the new answer, log only ids and field names where it
 // differs, and still return today's; on = return the new answer. If the check
 // fails while on, UMS refuses rather than return data (fail closed).
-import { requireFlow } from "./installation.js";
+import { requireAppFlow } from "./installation.js";
 import { audit, renamePerson } from "./people.js";
 import { open, seal } from "./fieldcrypt.js";
 import { capacityForClass } from "./caps.js";
@@ -250,7 +250,6 @@ export async function setPupilField(db, { ctx, personId, field, value, auditDb =
   const on = at.filter((m) => m.access_rules === "on");
   if (!on.length) throw fail(409, "access_rules_off", "This field can only be set once the school's access rules are on");
   checkValue(f, value);
-  if (f.key === "given_name" && value === null) throw fail(400, "bad_request", "A pupil needs a first name");
   const had = NAMES[f.key] ? Boolean(at[0][f.key])
     : (await db.query(`select 1 from pupil_detail where person_id = $1 and field_key = $2 for update`, [personId, f.key])).rowCount > 0;
   const action = value === null ? "delete" : had ? "update" : "create";
@@ -292,7 +291,7 @@ export async function setPupilField(db, { ctx, personId, field, value, auditDb =
  * class must let them create a first name, and a family name if one is sent.
  */
 export async function requireAddPupils(db, { ctx, cls, capacity, withFamilyName, log = console.log }) {
-  requireFlow("teacher"); // pupil cards
+  await requireAppFlow(db, "teacher", ctx.aud); // pupil cards
   const refuse = () => fail(403, "forbidden", "Only the class's teachers or a school admin can add pupils");
   const mode = await accessMode(db, cls.school_id);
   if (mode === "off" && !capacity) throw refuse();
