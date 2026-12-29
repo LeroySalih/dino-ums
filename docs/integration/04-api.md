@@ -362,7 +362,8 @@ No body. `{ "username": "westfield.ae12", "pin": "654321", "note": "Shown once. 
 Body `{ "school_id"?: "…", "class_ids"?: ["…"] }`. `202 { "export": { "id", "classes", "expires_at" }, "emailed_to": "a***@school.example" }`.
 UMS emails a single-use 24-hour link to the teacher's **school** address. Opening it needs a fresh
 sign-in with the password and an authenticator app code, and every download is emailed to the
-school's admins (GDPR rule 14). This is the UMS part only; your app exports its own work itself.
+school's admins (GDPR rule 14). The file also has your app's work if UMS has your export address: see
+[Your app's part of an export](#your-apps-part-of-an-export).
 
 ### `POST /v1/schools/{id}/exports`
 
@@ -422,7 +423,52 @@ A person's token is refused (`403 app_token_required`). Answer:
   within 90 days. If they change their mind first, each gets a `restored` row, so delete nothing on `archived`.
 - A child's home account that a site admin paused in a dispute (added Dec 28 2026) is `archived` with reason `home_paused`:
   no sign-in, but **keep all their work**, however long it takes, until a `restored` or `removed` row comes.
+- A whole school deleted (added Dec 29 2026): after the `removed` rows of its people comes **one** row for the school:
+
+  ```json
+  { "id": 1050, "occurred_at": "2026-12-29T04:00:00Z", "person_id": "00000000-0000-0000-0000-000000000000",
+    "group_id": "<the school's group>", "school_id": null, "role": null, "class_id": null,
+    "change": "group_removed", "reason": "school_data_deleted" }
+  ```
+
+  Delete **everything** you still hold for that `group_id`: tests teachers made, set work, settings. Go by
+  `change`, not by `reason`. `person_id` is all zeros and is nobody. A trust with several schools in one group is
+  one row. You get it if your app was ever switched on at the school, or anyone there used it. Schools deleted
+  before a server has this version have no such row.
 - You see only people whose school had your app switched on, whose login used your app, or, for a class
   without a school, everyone in it while your app takes such classes. If a site admin unticks your app for them
   later, you still get the rows for the pupils of every teacher who has used your app, so that nothing is left behind.
   Rows hold ids only. UMS keeps them for about 400 days, so don't stop polling for longer.
+
+### Your app's part of an export
+
+A school's or teacher's bulk export is only ever UMS's emailed link (design rule 14), so your app never offers one
+itself. When someone opens their link and presses Download, UMS asks your app for its part and puts it in the same file,
+under `apps.<your app code>`. A site admin sets your address at Site admin > Apps > Sign-in settings > **Export
+address** (each country's UMS has its own). UMS then calls it, server to server:
+
+```http
+POST https://<your app>/api/ums/export
+Content-Type: application/json
+
+{ "request": "<token>" }
+```
+
+The token is a JWT signed like a context token (RS256, same JWKS). Check the signature and all of these:
+
+| Part | Value |
+|---|---|
+| header `typ` | `app-export+jwt`; refuse any other, such as a person's context token |
+| `iss`, `aud` | as in a context token (`aud` is your app code) |
+| `sub` | person id of whoever asked for the export |
+| `grp` | the group id |
+| `jti` | new each time: accept it once |
+| `exp` | 2 minutes away |
+| `scope` | `school` (everything of the group) or `classes` |
+| `classes` | only for `classes`: `[{ "id": "<class id>", "pupils": ["<person id>", …] }]`, the classes the teacher teaches and the pupils in them now |
+
+Answer `200`, `Content-Type: application/json`, with one JSON object. Stream it if it is large; UMS takes up to 500 MB and
+waits 2 minutes in all. If you can't finish, break the connection, so that UMS doesn't take half for the whole. On
+anything else UMS tells the person that your app's work is missing, and their link still works. UMS may ask again
+with a new token, so log each request (ids only).
+For a whole school UMS asks every app that was ever switched on or off there; for classes, only apps that are on.

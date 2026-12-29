@@ -182,8 +182,9 @@ checks the evidence), `list_school_agreements`, `record_school_agreement`,
 ## Exports
 
 UMS exports what it holds: rosters, memberships, agreements and activity
-summaries. Work kept in an app (DINO lessons, files, marks) is exported from
-that app; each export says so. Every export is audited.
+summaries. Work kept in an app is asked for when a school's or teacher's export
+link is used, if a site admin has set the app's export address (design 20); work in other apps is
+exported from that app. Each export says which. Every export is audited.
 
 | Who | How |
 |---|---|

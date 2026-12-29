@@ -20,7 +20,7 @@ import { classRoutes } from "./classes.js";
 import { invitationRoutes } from "./invitations.js";
 import { isPupilAccount, parentRoutes, startParentLinkEmails } from "./parents.js";
 import { acceptanceStatus, checkLegalFiles, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
-import { markPupilNoticeSeen, pupilNoticeRoutes, pupilNoticeStatus } from "./pupilnotice.js";
+import { markPupilNoticeSeen, noticeForApp, pupilNoticeRoutes } from "./pupilnotice.js";
 import { agreementState, requirePupilData } from "./agreements.js";
 import { schoolAccess, schoolRoutes } from "./schools.js";
 import { web, sweepWebSessions } from "./web.js";
@@ -195,7 +195,7 @@ app.get("/.well-known/jwks.json", async (_req, res) => {
 app.get("/v1/me", keycloakAuth, async (req, res) => {
   const a = req.account;
   res.json({ id: a.id, email: a.email, username: a.username, display_name: a.display_name, locale: a.locale, status: a.status, is_platform_admin: a.is_platform_admin,
-    legal: await acceptanceStatus(pool, a.id), pupil_notice: await pupilNoticeStatus(pool, a.id) });
+    legal: await acceptanceStatus(pool, a.id), pupil_notice: await noticeForApp(pool, a.id, req.app_code) });
 });
 
 /**
@@ -353,7 +353,7 @@ app.post("/v1/context", (req, res, next) => keycloakAuth(req, res, (err) => {
   // teacher reset their password). The app shows these, then marks them seen.
   // Pupils: the privacy notice at first sign-in, and again when it changes or a
   // parent or carer starts or stops seeing their progress (GDPR rule 20).
-  const pupilNotice = await pupilNoticeStatus(pool, req.account.id);
+  const pupilNotice = await noticeForApp(pool, req.account.id, req.app_code);
   res.json({ context_token: token, token_type: "Bearer", expires_in: config.contextTokenSeconds,
     notices: await unseenNotices(pool, req.account.id), ...(pupilNotice.applies ? { pupil_notice: pupilNotice } : {}) });
 });

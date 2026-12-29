@@ -237,3 +237,42 @@ test("the UK installation shows UK hosting on the pupil's screen", async () => {
     _setInstallation(was);
   }
 });
+
+test("straight after signing in to an app: show_url needs no sign-in, works for that pupil only, and goes back to the app", async () => {
+  const S = await school({ classYear: 5 });
+  const pupil = await person(S), teacher = await person(S, { role: "teacher" });
+  const code = `pn-app-${Date.now()}`;
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved, return_urls) values ($1,'Pn App',$1,true,'{https://pn.test/}')`, [code]);
+  const visit = (url, form) => fetch(base + new URL(url).pathname + new URL(url).search, form
+    ? { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form) } : { redirect: "manual" });
+
+  assert.equal((await pn.noticeForApp(pool, teacher.acc.id, code)).show_url, undefined, "not a pupil");
+  const st = await pn.noticeForApp(pool, pupil.acc.id, code);
+  assert.equal(st.needs_showing, true);
+  const url = `${st.show_url}?return_to=${encodeURIComponent("https://pn.test/tests/4")}`;
+  const r = await visit(url);
+  assert.equal(r.status, 200, "no sign-in asked for");
+  assert.match(r.headers.get("cache-control"), /no-store/);
+  const html = await r.text();
+  assert.ok(html.includes(st.parent_text), "says whether a parent can see their progress");
+  assert.ok(!html.includes("Ari"), "no name");
+
+  const read = { key_stage: st.key_stage, version: st.version, parent_can_see: "no", return_to: "https://pn.test/tests/4" };
+  assert.match((await visit(st.show_url, { ...read, version: "old" })).headers.get("location"), /\/pupil-notice\//, "an old version is shown again");
+  assert.equal((await visit(st.show_url, { ...read, return_to: "https://evil.test/" })).headers.get("location"), "https://pn.test/", "only the app's own addresses");
+  const seen = await one(`select via from pupil_notice_seen where account_id = $1`, [pupil.acc.id]);
+  assert.equal(seen.via, code);
+  const after = await pn.noticeForApp(pool, pupil.acc.id, code);
+  assert.equal(after.needs_showing, false);
+  assert.equal(after.show_url, undefined, "nothing to send the pupil to any more");
+  assert.equal((await visit(url)).headers.get("location"), "https://pn.test/tests/4", "already read: straight back");
+
+  // A parent who can now see their progress: shown again, and says so.
+  const parent = await person(S, { role: "teacher" });
+  await pool.query(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status, can_view_progress) values ($1,$2,'mother','active',true)`, [parent.p, pupil.p]);
+  const again = await pn.noticeForApp(pool, pupil.acc.id, code);
+  assert.match(await (await visit(again.show_url)).text(), /Your parent or carer can see how you are getting on/);
+
+  assert.equal((await visit(`${st.show_url}x`)).status, 410, "a changed token");
+  assert.equal((await visit(`${base}/pupil-notice/nonsense`)).status, 410);
+});

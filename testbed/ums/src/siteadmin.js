@@ -1100,6 +1100,7 @@ ${pupilSignupField(a.code, a.pupil_signup)}
 <details><summary>Sign-in settings</summary>
 <div class="kp-field"><label class="kp-label" for="client-${esc(a.code)}">Keycloak client id</label><input class="kp-input" id="client-${esc(a.code)}" name="keycloak_client_id" maxlength="80" value="${esc(a.keycloak_client_id ?? "")}"></div>
 <div class="kp-field"><label class="kp-label" for="urls-${esc(a.code)}">Addresses UMS may send people back to after sign-up (one per line)</label><textarea class="kp-input" id="urls-${esc(a.code)}" name="return_urls" rows="2">${esc((a.return_urls ?? []).join("\n"))}</textarea></div>
+<div class="kp-field"><label class="kp-label" for="export-${esc(a.code)}">Export address (UMS asks here for the app's work when a school or teacher opens an export link; blank = it doesn't ask)</label><input class="kp-input" id="export-${esc(a.code)}" name="export_url" type="url" maxlength="200" value="${esc(a.export_url ?? "")}" placeholder="https://app.mr-salih.org/api/ums/export"></div>
 </details>
 <button class="kp-btn kp-secondary" type="submit">Save</button></form>` : ""}</section>`).join("")}
 
@@ -1139,6 +1140,7 @@ siteAdmin.post("/admin/apps/:code", handle(async (req, res) => {
   body.no_school_classes = req.body.no_school_classes === "yes";
   if (typeof req.body.pupil_signup === "string") body.pupil_signup = req.body.pupil_signup;
   if (typeof req.body.keycloak_client_id === "string") body.keycloak_client_id = req.body.keycloak_client_id;
+  if (typeof req.body.export_url === "string") body.export_url = req.body.export_url;
   if (typeof req.body.return_urls === "string") body.return_urls = req.body.return_urls.split(/\s+/).filter(Boolean);
   try {
     await op(req, "admin.app.update", { params: { code: req.params.code }, body });

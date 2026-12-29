@@ -72,7 +72,7 @@ One notice covers every app, with a short box per app.
 | Text | `testbed/ums/legal/<installation>/pupils-ks2.md`, `pupils-ks3-5.md`; app boxes `pupils-apps.md` |
 | Code | `testbed/ums/src/pupilnotice.js` |
 | Pages | `/legal/pupils` (pick a version), `/legal/pupils/<ks2 or ks3-5>`, `.../sheet` (one A4 page when printed), `.md` |
-| First sign-in screen | `/account/pupil-notice?app=&return_to=` (UMS); `pupil_notice` in `POST /v1/context` and `GET /v1/me` for apps |
+| First sign-in screen | `/pupil-notice/<token>?return_to=` (`pupil_notice.show_url`, straight from an app with no second sign-in, Dec 29 2026) and `/account/pupil-notice` (signed in to UMS); `pupil_notice` in `POST /v1/context` and `GET /v1/me` for apps |
 | Record | table `pupil_notice_seen` (migration 038): key stage, version, whether a parent could see progress, time, app; audit `pupil_notice.seen`; in the pupil's own export |
 | Links | home page card, page header and footer, class join page and "You're in" page, Keycloak sign-in and pupil card pages |
 
