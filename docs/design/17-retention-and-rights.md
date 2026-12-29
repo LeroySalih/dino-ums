@@ -18,6 +18,8 @@ dashboard). Built in `testbed/ums`: migration `036_retention_and_changes.sql`,
 | Billing (Paddle events, ended subscriptions, trial claims) | 6 years | `billing` | deleted by date |
 | School agreements and accepted terms | 6 years after they end | `agreements` | shown here; kept and deleted by `src/records.js` (GDPR day 6, migration 032) |
 | Home data after a subscription lapses | 90 days, after a reminder | `home_data` | shown here; run by `src/homeaccounts.js` (GDPR day 7, `UMS_HOME_LAPSE_JOBS`) |
+| A home account its owner closed, or suspended because the pupil is under 13 | 90 days | `home_closed` | shown here; run by `src/closeaccount.js`, always on. A closed parent's account waits for their children's accounts and isn't counted until then |
+| A child's home account after the parent ended permission | 90 days | `home_ended` | shown here; run by `src/homeaccounts.js`, always on. A paused one waits and isn't counted |
 | A class without a school nobody uses | 90 days after it was last used | `no_school_classes` | shown here; run by `src/noschool.js`, always on (22-teacher-without-a-school.md) |
 
 The jobs run with the retention sweep (every `UMS_RETENTION_SWEEP_HOURS`,
