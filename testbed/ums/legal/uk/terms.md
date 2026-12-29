@@ -1,7 +1,7 @@
 ---
 title: Terms and Conditions
 version: 2026-12-27-uk-1
-effective: 28 December 2026
+effective: 29 December 2026
 ---
 These terms are the rules for using our learning apps and UMS, the service at ums.mr-salih.uk that signs you in to them. They are in short, plain sentences so that parents and pupils can read them.
 

@@ -1,7 +1,7 @@
 ---
 title: School data agreement
 version: 2026-12-28-uk-5
-effective: 28 December 2026
+effective: 29 December 2026
 ---
 Between the school named at sign-up ("the school") and MR-SALIH LTD ("we", "us"), company number 17645595, ICO registration ZC334682, 43 Mount Pleasant, Swansea, SA1 6EQ.
 

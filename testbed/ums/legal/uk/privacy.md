@@ -1,7 +1,7 @@
 ---
 title: Privacy Statement
 version: 2026-12-28-uk-2
-effective: 28 December 2026
+effective: 29 December 2026
 ---
 This statement is for people who have an account on ums.mr-salih.uk, or who are thinking of making one. It covers accounts for home and accounts for school. There are shorter versions for pupils on the "For pupils" page.
 
