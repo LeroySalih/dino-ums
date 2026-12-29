@@ -164,14 +164,19 @@ For pupils, the `POST /v1/context` answer (and `GET /v1/me`) also has `pupil_not
   "url": "https://ums.mr-salih.org/legal/pupils/ks2", "sheet_url": "https://ums.mr-salih.org/legal/pupils/ks2/sheet",
   "parent_can_see": false,
   "parent_text": "No parent or carer can see your work yet. If your school links one, we will tell you.",
-  "needs_showing": true, "seen_at": null
+  "needs_showing": true, "seen_at": null,
+  "show_url": "https://ums.mr-salih.org/pupil-notice/<token>"
 }
 ```
 
 `key_stage` is `ks2`, `ks3-5` or, for a pupil in a class without a school, `no-school`. Send back the one you got.
 
-When `needs_showing` is true, show the notice before the pupil starts: the easy way is to
-send the browser to `https://ums.mr-salih.org/account/pupil-notice?app=<your app code>&return_to=<a URL under your return URLs>`.
+**UMS can't show this by itself**: a pupil who signs in to your app goes from Keycloak straight to you. So
+when `needs_showing` is true, show the notice before the pupil starts. The easy way is to redirect the browser to
+`<show_url>?return_to=<a URL under your return URLs>` (URL-encoded) straight after sign-in.
+`show_url` (added Dec 29 2026) is there only while `needs_showing` is true, is for this pupil and your app, works for
+10 minutes and needs no second sign-in, so it also works for a pupil with a card or a class code. Don't store or log it.
+Don't use `/account/pupil-notice` for this: it asks for a password again, which pupils with a card don't have.
 UMS shows the right version, says whether a parent or carer can see their progress or details the
 school keeps (it is shown again when that changes), and
 sends the pupil back after "I've read it". Or show it yourself: `parent_text` at the top and

@@ -34,7 +34,7 @@ import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from ".
 import { setSchoolRollout } from "./pilot.js";
 import { archivePreview, archiveSchool, refuseIfArchived, unarchiveSchool } from "./archive.js";
 import { classChoiceApps, schoolClasses, setLicensedClasses } from "./licensedclasses.js";
-import { cleanReturnUrl, pupilSignupValue, createApp } from "./apps.js";
+import { cleanExportUrl, cleanReturnUrl, pupilSignupValue, createApp } from "./apps.js";
 import { newJoinCode, settleJoin } from "./classes.js";
 import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { addSchoolRole, isRoleKey, renameSchoolRole, requireSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles, SCHOOL_ROLES } from "./schoolroles.js";
@@ -1410,7 +1410,7 @@ admin.post("/groups/:id/agreements/end", route("admin.agreement.end", async (db,
 
 admin.get("/apps", route("admin.read.apps", async (db) => {
   const rows = (await db.query(
-    `select a.code, a.name, a.status, a.data_mode, a.approved, a.self_signup, a.no_school_classes, a.purpose, a.data_used, a.access_policy, a.keycloak_client_id, a.return_urls, a.pupil_signup,
+    `select a.code, a.name, a.status, a.data_mode, a.approved, a.self_signup, a.no_school_classes, a.purpose, a.data_used, a.access_policy, a.keycloak_client_id, a.return_urls, a.export_url, a.pupil_signup,
             (select count(*) from school_app sa where sa.app_code = a.code and sa.enabled)::int as schools_on
        from app a where a.code not in ('ums','ums-admin') order by a.name`)).rows;
   return { apps: rows };
@@ -1427,7 +1427,7 @@ admin.post("/apps", route("admin.app.create", async (db, req, a) => {
 admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
   const code = need(req.params.code, "app code");
   const b = req.body ?? {};
-  const before = await one(db, `select code, name, approved, self_signup, no_school_classes, purpose, data_used, data_mode, keycloak_client_id, return_urls, pupil_signup from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
+  const before = await one(db, `select code, name, approved, self_signup, no_school_classes, purpose, data_used, data_mode, keycloak_client_id, return_urls, export_url, pupil_signup from app where code = $1 and code not in ('ums','ums-admin') for update`, [code], "app");
   const selfSignup = typeof b.self_signup === "boolean" ? b.self_signup : before.self_signup;
   const noSchool = typeof b.no_school_classes === "boolean" ? b.no_school_classes : before.no_school_classes;
   const approved = typeof b.approved === "boolean" ? b.approved : before.approved;
@@ -1448,12 +1448,13 @@ admin.put("/apps/:code", route("admin.app.update", async (db, req, a) => {
     if (!Array.isArray(b.return_urls)) throw fail(400, "bad_request", "return_urls must be a list of URL prefixes");
     returnUrls = [...new Set(b.return_urls.map(cleanReturnUrl).filter(Boolean))];
   }
+  const exportUrl = b.export_url === undefined ? before.export_url : cleanExportUrl(b.export_url);
   const row = (await db.query(
-    `update app set approved = $2, purpose = $3, data_used = $4, name = $5, keycloak_client_id = $6, return_urls = $7, self_signup = $8, pupil_signup = $9, no_school_classes = $10 where code = $1
-     returning code, name, keycloak_client_id, return_urls, approved, self_signup, no_school_classes, purpose, data_used, pupil_signup`,
-    [code, approved, purpose, dataUsed, name, clientId, returnUrls, selfSignup, pupilSignupValue(b.pupil_signup, before.pupil_signup), noSchool])).rows[0];
-  Object.assign(a, { targetType: "app", before: { approved: before.approved, self_signup: before.self_signup, no_school_classes: before.no_school_classes, client: before.keycloak_client_id, pupil_signup: before.pupil_signup },
-    after: { app: code, approved, self_signup: selfSignup, no_school_classes: noSchool, client: clientId, pupil_signup: row.pupil_signup } });
+    `update app set approved = $2, purpose = $3, data_used = $4, name = $5, keycloak_client_id = $6, return_urls = $7, self_signup = $8, pupil_signup = $9, no_school_classes = $10, export_url = $11 where code = $1
+     returning code, name, keycloak_client_id, return_urls, export_url, approved, self_signup, no_school_classes, purpose, data_used, pupil_signup`,
+    [code, approved, purpose, dataUsed, name, clientId, returnUrls, selfSignup, pupilSignupValue(b.pupil_signup, before.pupil_signup), noSchool, exportUrl])).rows[0];
+  Object.assign(a, { targetType: "app", before: { approved: before.approved, self_signup: before.self_signup, no_school_classes: before.no_school_classes, client: before.keycloak_client_id, pupil_signup: before.pupil_signup, export_url: before.export_url },
+    after: { app: code, approved, self_signup: selfSignup, no_school_classes: noSchool, client: clientId, pupil_signup: row.pupil_signup, export_url: exportUrl } });
   return { app: row };
 }));
 

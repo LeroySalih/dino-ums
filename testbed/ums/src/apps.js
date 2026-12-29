@@ -59,6 +59,18 @@ export function cleanReturnUrl(raw) {
   return u.href.endsWith("/") ? u.href : `${u.href}/`;
 }
 
+/** Where UMS asks an app for a school's work (src/appexports.js), or null. The exact address: nothing is added to it. */
+export function cleanExportUrl(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  let u;
+  try { u = new URL(s); } catch { throw fail(400, "bad_request", "The export address is not a web address"); }
+  const local = ["localhost", "127.0.0.1"].includes(u.hostname);
+  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw fail(400, "bad_request", "The export address must start with https://");
+  if (u.search || u.hash || u.username || u.password) throw fail(400, "bad_request", "The export address must not have ?, # or a password");
+  return u.href;
+}
+
 /**
  * Adds an app that signs people in through UMS (a school agreement app).
  * Not approved unless asked, and then it needs a purpose and data_used.

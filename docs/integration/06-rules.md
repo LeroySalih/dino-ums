@@ -117,16 +117,17 @@ Pupils may use apps **signed out**, but school computers are shared.
 
 ## 8. Exports and deletion
 
-UMS exports only what UMS holds. Each app exports its own work.
+UMS exports what UMS holds, and asks your app for its work when a teacher or school opens an export link.
 
-- DO offer exports: pupil (own work), teacher (own classes), school admin (whole school),
-  keyed on UMS ids. They must work in `read_only`.
+- DO let pupils download their own work, keyed on UMS ids. It must work in `read_only`.
+- DO answer UMS's request for a teacher's classes or a whole school
+  ([04-api.md](04-api.md#your-apps-part-of-an-export)). DON'T offer those as a download in your app (GDPR rule 14).
 - DO record each export in your audit log (who, what, ids only).
 - DO provide admin commands that delete everything for a `person_id` and for a `group_id`,
   printing counts.
 - DO poll UMS's changes feed (`GET /v1/apps/changes`, [04-api.md](04-api.md)) every
   hour (24 hours without it is an alert, design rule 15): archive people it says are `archived`, un-archive `restored`, and delete everything for
-  `removed` (GDPR rule 13), and everything for the class on `class_removed`. Keep pupil work no longer than 90 days after they leave, unless
+  `removed` (GDPR rule 13), everything for the class on `class_removed`, and everything for the school on `group_removed`. Keep pupil work no longer than 90 days after they leave, unless
   their school exported it.
 - DO keep no longer than UMS does: activity 2 years, logs 6 years (ids only). A shorter period
   is fine if your app's GDPR supplement says so.
