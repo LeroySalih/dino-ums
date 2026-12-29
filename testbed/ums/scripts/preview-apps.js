@@ -13,7 +13,7 @@ if (process.env.NODE_ENV === "production") {
 try {
   const [password, ...lines] = readFileSync(0, "utf8").split("\n");
   const apps = lines.filter((l) => l.trim()).map(readPreviewApp);
-  await connectKeycloak(apps, { url: config.kc.internalUrl, password });
+  await connectKeycloak(apps, { url: config.keycloak.internalUrl, password });
   await tx((db) => connectUms(db, apps));
 } catch (e) {
   console.error(`FAILED  ${e.message}`);
