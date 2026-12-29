@@ -86,7 +86,7 @@ async function school({ approve = ["basic", "sign_in", "additional"], mode = "on
     admin: await person("admin", "school_admin"), parent: await person("parent") };
   await pool.query(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status, confirmed_at) values ($1,$2,'mother','active',now())`, [p.parent, p.p1]);
   const app = `s2x${++n}x${Date.now()}`;
-  await pool.query(`insert into app (code, name, keycloak_client_id, approved) values ($1,'S2 App',$1,true)`, [app]);
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved, teacher_flow, school_flow) values ($1,'S2 App',$1,true,true,true)`, [app]);
   await pool.query(`insert into school_app (school_id, app_code) values ($1,$2)`, [s.id, app]);
   for (const k of ["basic", "sign_in", "sensitive", "additional"]) await pool.query(`insert into app_scope (app_code, group_key, actions) values ($1,$2,$3)`, [app, k, ALL]);
   for (const k of approve) await pool.query(`insert into school_app_scope (school_id, app_code, group_key, actions) values ($1,$2,$3,$4)`, [s.id, app, k, ALL]);

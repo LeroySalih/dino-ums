@@ -21,7 +21,7 @@
 //     clearing them for more than 30 in 10 minutes (high), data
 //     deletion sweeps, pupil data rules switched off, and any canary.* row
 //     (bait records and keys, GDPR day 2)
-//   - who can sign up being changed for the whole installation (warn)
+//   - the sign-in flows being changed (warn)
 //   - more than 30 pupils deleted, archived or moved by one person in 10 minutes
 //     (high, rule 15; pupilsFlag, below)
 //   - 20 or more failed sign-ins from one address across 5 or more usernames in
@@ -177,7 +177,7 @@ async function rowFlag(db, e) {
     }
     return null;
   }
-  if (a === "admin.installation.update") return { flag: "warn", reason: "who can sign up was changed for the whole installation" };
+  if (a === "admin.installation.update") return { flag: "warn", reason: "the sign-in flows were changed" };
   if (a === "access.cross_school") {
     const before = await count(db, `select count(*)::int n from audit_log where actor_account_id = $1 and action = $2 and flag = 'high'
                                      and occurred_at > now() - interval '10 minutes'`, [e.actorAccount, a]);

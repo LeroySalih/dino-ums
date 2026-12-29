@@ -8,9 +8,9 @@ routes), `src/selfsignup.js` and `src/homeaccounts.js` (the accounts),
 
 **Only where the installation switches home accounts on**
 ([13-installations.md](13-installations.md)): a site admin
-switches Pupil and Pupil + Parent on at `/admin/installation`. With both off (how every
+switches Pupil and Pupil + Parent on at `/admin/sign-in-flows`. With both off (how every
 installation starts) `/signup` stays the page it was. An app gets the new account only
-if the site admin ticked "Takes accounts made at home"; for any other
+if that flow is ticked for it there; for any other
 app the first screen says it doesn't take accounts made at home yet.
 
 People still come through the app's **Sign in**, then "Create an account" on the

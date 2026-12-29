@@ -17,7 +17,7 @@ import { audit, ensurePerson } from "./people.js";
 import { config } from "./config.js";
 import { requirePupilData, requireWritable } from "./agreements.js";
 import { isSchoolOpen, schoolOpen } from "./pilot.js";
-import { requireFlow } from "./installation.js";
+import { requireAppFlow } from "./installation.js";
 import { refuseNoSchoolWrites } from "./noschool.js";
 
 /** The link a teacher shares: opens the pupil "join and make an account" page. */
@@ -80,7 +80,7 @@ export async function createClass(db, { ctx, schoolId, name, subject, yearGroup,
  * in the class: active for an open class, pending for one that needs a yes.
  */
 export async function joinClass(db, { account, joinCode, via }) {
-  requireFlow("teacher");
+  await requireAppFlow(db, "teacher", via);
   const code = String(joinCode ?? "").trim().toUpperCase();
   if (!/^[A-Z0-9]{4,12}$/.test(code)) throw Object.assign(new Error("Type the code your teacher gave you"), { status: 400, code: "bad_join_code" });
   const cls = (await db.query(
