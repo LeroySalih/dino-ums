@@ -101,9 +101,10 @@ older from **Year 9** (their year group, else their class's; unknown = no), a
 - **The words of the permission** (Leroy, Dec 28 2026) are in `PERMISSION` in
   `src/homeaccounts.js`: the box and the line under it. The record keeps their
   version (`parent_acceptance.permission_version`), so change the version when a
-  word changes. Older records and links made with a school's code have none. The
-  record of a home account has no IP address any more: it proves the permission
-  without one. The record of the Terms (`legal_acceptance`) keeps its own.
+  word changes. Older records and links made with a school's code have none. New
+  permission records have no IP address, for home accounts (Dec 28) and for links
+  made with a school's code (Dec 29): they prove the permission without one. The
+  record of the Terms (`legal_acceptance`) and the audit log keep theirs.
 - **Paused in a dispute** (Leroy, Dec 28 2026). When someone says the adult who
   gave permission was not entitled to, a site admin pauses the account on the
   child's page (Site admin, People) and restarts it there. While it is paused
@@ -124,6 +125,31 @@ older from **Year 9** (their year group, else their class's; unknown = no), a
 - Apps: a child's home account signs in like a self-signed-up pupil (only apps
   ticked "takes pupils who signed up on their own"), also after Pupil + Parent
   is switched off for new accounts.
+
+### A child under 13 who signed up alone (rules 10, 13, 29; Leroy, Dec 29 2026)
+
+UMS can't find these by itself: someone tells us. A site admin then opens the
+pupil's page (Site admin, People) and presses "Close: the pupil is under 13"
+(`src/underthirteen.js`, migration 058).
+
+- Sign-in stops at once, here and in every app. **No email is sent**, and the
+  child's address is deleted at once, in UMS and in Keycloak.
+- At their next sign-in the child sees why, in words Leroy approved (Keycloak
+  theme, `dinoClosedUnder13`), with the last day a parent can ask us to move the
+  work: 30 days after closing. The page comes **only after the right password**
+  (`ClosedAccountSignIn` in the Keycloak extension), so nobody else learns the
+  child's age. A child who types the deleted address instead of the username
+  gets the ordinary "not right" answer, as for any address we don't hold.
+- Once that day is over the account is deleted, with the apps' work
+  (`removed` in the changes feed). If a parent asks first, a site admin presses
+  "A parent asked for the work" and nothing is deleted until that is taken back,
+  or until the admin deletes the account by hand after the move.
+- Moving the work is not built: each app has to do it. Apps delete a closed
+  account's work 90 days after closing, so a move must be done by then.
+- Closed by mistake: "open it again" on the same page. The address is gone.
+- Keycloak's own sign-in events can hold a typed address for up to 30 days, and
+  backups hold it until they roll over.
+- Pupils aged 13 or over still give an email address, to reset their password.
 
 ### Emails to parents about a change (rule 25; Leroy, Dec 28 2026)
 

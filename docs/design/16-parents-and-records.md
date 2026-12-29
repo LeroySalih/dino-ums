@@ -46,7 +46,7 @@ installation. Those rows are never sent; deleting them is Leroy's call.
 Three tables are records: `school_agreement`, `legal_acceptance` (teachers' and
 parents' Terms and Privacy) and `parent_acceptance` (parent account, child,
 relationship, Terms and Privacy versions, "parental responsibility" tick, how the
-link was confirmed and which code, time, IP).
+link was confirmed and which code, time; no IP address since Dec 29 2026).
 
 - A school admin signing the data agreement ticks **"I am authorised to sign for
   the school"**; it is stored in `school_agreement.signer_authorised`

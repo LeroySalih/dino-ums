@@ -33,6 +33,7 @@ import { describe, installation, loadInstallation } from "./installation.js";
 import { list as listCanaries } from "./canary.js";
 import { adminLoginProblem } from "./adminlogin.js";
 import { pickReport } from "./selfsignup.js";
+import { ASK_DAYS } from "./underthirteen.js";
 import { earliestStart, longDay, MAX_TRIES, NOTICE_DAYS, RETRY_MINUTES, sendSoon } from "./parentemails.js";
 import { adminShell, facts, menuFor, statusBadges } from "./adminshell.js";
 import { readWebSession } from "./websession.js";
@@ -1193,11 +1194,13 @@ siteAdmin.get("/admin/people/:id", handle(async (req, res) => {
   const p = r.person;
   const { login } = await op(req, "admin.read.person_login", { params: { id: req.params.id }, query: { login: "no" } });
   const rights = await op(req, "admin.read.person_rights", { params: { id: req.params.id } });
+  const { alone } = await op(req, "admin.read.signed_up_alone", { params: { id: req.params.id } });
   page(res, { title: p.name, body: `<p class="lg-small"><a href="/admin/people">Find people</a></p>
 <h1 class="lg-h1">${esc(p.name)}</h1>
 <p><code>${esc(p.person_id)}</code> · ${esc(p.status)}${p.left_at ? ` (left ${day(p.left_at)})` : ""} · added ${day(p.created_at)}</p>
 ${signInSection(login, { isPlatformAdmin: p.is_platform_admin, groups: p.groups_for_this_account })}
 ${r.home ? homeSection(req, p, r.home) : ""}
+${alone ? aloneSection(req, p, alone) : ""}
 ${r.group_roles.length ? `<p>Group roles: ${esc(r.group_roles.join(", "))}</p>` : ""}
 <h2>Schools</h2>
 ${r.memberships.length ? `<ul>${r.memberships.map((m) => `<li>${m.school_id ? `<a href="/admin/schools/${m.school_id}">${esc(m.school)}</a>` : esc(m.school)}: ${esc(m.role_name ?? ROLE[m.role] ?? m.role)}, ${esc(m.status)}${m.year_group ? `, year ${esc(m.year_group)}` : ""}</li>`).join("")}</ul>` : "<p>None.</p>"}
@@ -1218,7 +1221,7 @@ function rightsSection(req, p, r) {
   const me = `/admin/people/${p.person_id}`, csrf = csrfField(req);
   const h = r.holds;
   return `<h2 id="rights">Rights request</h2>
-${HOME_DONE.includes(req.query.done) ? "" : notice(PERSON_DONE[req.query.done])}
+${HOME_DONE.includes(req.query.done) || Object.hasOwn(ALONE_DONE, req.query.done ?? "") ? "" : notice(PERSON_DONE[req.query.done])}
 <p>For a request from this person (school pupils ask through their school). UMS holds: ${esc([
     `${h.memberships} school role${h.memberships === 1 ? "" : "s"}`, `${h.class_places} class place${h.class_places === 1 ? "" : "s"}`,
     `${h.guardian_links} guardian link${h.guardian_links === 1 ? "" : "s"}`, `${h.activity_events} activity event${h.activity_events === 1 ? "" : "s"}`,
@@ -1239,6 +1242,51 @@ ${r.login.has_email ? `<form method="post" action="${me}/data-link">${csrf}
 <p>Deletes this person from UMS and tells every app to delete its copy. It can't be undone.</p>
 <p><a class="kp-btn kp-secondary lg-inline-btn" href="${me}/erase">Check what would be deleted</a></p>`;
 }
+
+// --- a child under 13 who signed up alone (src/underthirteen.js) ------------------
+
+const ALONE_DONE = { under13_closed: "The account is closed and the email address is deleted. The child sees why at their next sign-in.",
+  under13_move_asked: "Noted. Nothing is deleted while a parent is waiting for the work.",
+  under13_move_not_asked: "Noted. The account is deleted on its date again.",
+  under13_reopened: "The account is open again. It has no email address." };
+
+/** The last day a parent can ask: the account goes once that day is over. */
+const lastDay = (deleteAfter) => longDay(new Date(new Date(deleteAfter).getTime() - 86_400_000).toISOString().slice(0, 10));
+
+function aloneSection(req, p, s) {
+  const button = (what, label) => `<form method="post" action="/admin/people/${p.person_id}/under-13/${what}">${csrfField(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">${label}</button></form>`;
+  const title = `<h2 id="alone">Signed up alone</h2>\n${notice(Object.hasOwn(ALONE_DONE, req.query.done ?? "") ? ALONE_DONE[req.query.done] : "")}`;
+  if (!s.under_13) {
+    return `${title}
+${s.closed_at ? `<p>This pupil closed their account on ${day(s.closed_at)}.</p>` : `<p>Pupils must be 13 or over to make an account alone. If you find out that this pupil is under 13, close the account.</p>
+${button("close", "Close: the pupil is under 13")}`}`;
+  }
+  return `${title}
+<p class="kp-alert kp-alert-warning">Closed on ${day(s.closed_at)} because the pupil is under 13. ${s.move_asked_at ? `A parent asked for the work on ${day(s.move_asked_at)}, so nothing is deleted.` : `A parent can ask for the work until ${lastDay(s.delete_after)}. Then the account and the work are deleted.`}</p>
+${s.move_asked_at ? `<p>UMS can't move the work yet: each app has to do it. Apps delete a closed account's work 90 days after closing. Once the work is moved, delete this account below.</p>
+${button("move-not-asked", "The parent no longer wants the work")}` : button("move-asked", "A parent asked for the work")}
+${button("reopen", "Closed by mistake: open it again")}`;
+}
+
+const UNDER_13 = {
+  close: { op: "admin.under_13.close", done: "under13_closed", title: "Close this account?", button: "Close it",
+    lines: ["The child can't sign in from now on, here or in any app.", "Their email address is deleted at once. That can't be undone. UMS emails nobody.",
+      `When they next sign in with their username, they see why, and that a parent can ask for their work for ${ASK_DAYS} days. Then the account and the work are deleted.`] },
+  "move-asked": { op: "admin.under_13.move_asked", done: "under13_move_asked" },
+  "move-not-asked": { op: "admin.under_13.move_not_asked", done: "under13_move_not_asked", title: "Let the account be deleted?", button: "Yes, let it be deleted",
+    lines: ["The account and the work are deleted on the date the child was told, or within a day if that date has passed."] },
+  reopen: { op: "admin.under_13.reopen", done: "under13_reopened", title: "Open this account again?", button: "Open it",
+    lines: ["Only if the pupil is 13 or over. They sign in with the same username and password.",
+      "Their email address is gone, so \"Forgot your password?\" doesn't work for them."] },
+};
+
+siteAdmin.post("/admin/people/:id/under-13/:what", handle(async (req, res) => {
+  const w = Object.hasOwn(UNDER_13, req.params.what) ? UNDER_13[req.params.what] : null;
+  if (!w || !UUID.test(req.params.id)) return problem(res, { status: 404, text: "No such person.", back: "/admin/people" });
+  if (w.title && confirmFirst(req, res, { ...w, back: `/admin/people/${req.params.id}#alone` })) return;
+  await op(req, w.op, { params: { id: req.params.id } });
+  res.redirect(303, `/admin/people/${req.params.id}?done=${w.done}#alone`);
+}));
 
 // --- pausing a child's home account in a dispute (src/homeaccounts.js) ------------
 

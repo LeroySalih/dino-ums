@@ -94,7 +94,7 @@ test("a parent links with the code: guardianship, acceptance record, guardian to
   const caps = await capsFor(pool, person.id);
   assert.deepEqual(caps.find((c) => c.r === "guardian").pupils, [t.pupil.personId]);
 
-  // Rule 25: parent account, child, versions, how the link was confirmed, time, IP.
+  // Rule 25: parent account, child, versions, how the link was confirmed, time. No IP address (Leroy, Dec 29 2026).
   const r = await one(`select * from parent_acceptance where id = $1`, [out.acceptance_id]);
   assert.equal(r.account_id, parent.id);
   assert.equal(r.pupil_person_id, t.pupil.personId);
@@ -103,7 +103,8 @@ test("a parent links with the code: guardianship, acceptance record, guardian to
   assert.equal(r.confirmed_via, "school_code");
   assert.equal(r.link_code_id, made.code_id);
   assert.equal(r.responsibility, true);
-  assert.equal(r.ip, "10.0.0.9");
+  assert.equal(r.ip, null);
+  assert.equal((await one(`select ip from legal_acceptance where account_id = $1 and ip is not null limit 1`, [parent.id])).ip, "10.0.0.9", "the record of the Terms keeps it");
   assert.ok(r.accepted_at);
   const la = (await pool.query(`select context from legal_acceptance where account_id = $1`, [parent.id])).rows;
   assert.deepEqual(la.map((x) => x.context), ["parent_link", "parent_link"]);

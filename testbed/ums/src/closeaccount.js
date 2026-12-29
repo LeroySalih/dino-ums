@@ -92,7 +92,8 @@ export async function closeAccount({ accountId, ip = null, now = new Date(), kc 
 }
 
 /**
- * Deletes accounts closed HOME_END_DAYS ago, with their home group and what is
+ * Deletes accounts closed HOME_END_DAYS ago (a child under 13 who signed up alone:
+ * ASK_DAYS, and not while a parent has asked for the work; src/underthirteen.js), with their home group and what is
  * left of them elsewhere (a parent's record at a child's school). A parent's
  * account waits until the children's accounts have gone (runEndedHomes), so also
  * while one of them is paused. A teacher
@@ -100,13 +101,13 @@ export async function closeAccount({ accountId, ip = null, now = new Date(), kc 
  */
 export async function runClosedAccounts({ now = new Date(), deleteLogin = null, log = () => {} } = {}) {
   const due = (await pool.query(
-    `select id from account a where closed_at is not null and status = 'suspended' and delete_after <= $1
+    `select id from account a where closed_at is not null and status = 'suspended' and delete_after <= $1 and move_asked_at is null
         and not exists (select 1 from person p join "group" g on g.id = p.group_id and g.kind = 'no_school' where p.account_id = a.id)`, [now])).rows;
   const deleted = [];
   for (const { id } of due) {
     try {
       const subs = await tx(async (db) => {
-        const a = (await db.query(`select id, keycloak_sub, closed_at from account where id = $1 and closed_at is not null and status = 'suspended' and delete_after <= $2 for update`, [id, now])).rows[0];
+        const a = (await db.query(`select id, keycloak_sub, closed_at, close_reason from account where id = $1 and closed_at is not null and status = 'suspended' and delete_after <= $2 and move_asked_at is null for update`, [id, now])).rows[0];
         if (!a) return null;
         if ((await db.query(`select 1 from account where home_parent_account_id = $1 limit 1`, [id])).rowCount) return null;
         await db.query(`select set_config('ums.removal_reason', 'account_closed', true)`);
@@ -115,13 +116,13 @@ export async function runClosedAccounts({ now = new Date(), deleteLogin = null, 
         const people = (await db.query(`select id from person where account_id = $1`, [id])).rows;
         for (const p of people) await removePerson(db, p.id, { deleteLogin: async () => {}, reason: "account_closed" });
         await deleteGroupsAndAccounts(db, [], [id]);
-        await audit(db, { capacity: "system", via: "retention", action: "account.close_delete", targetType: "account", targetId: id, after: { closed_at: a.closed_at } });
+        await audit(db, { capacity: "system", via: "retention", action: "account.close_delete", targetType: "account", targetId: id, after: { closed_at: a.closed_at, ...(a.close_reason ? { reason: a.close_reason } : {}) } });
         return [a.keycloak_sub];
       });
       if (!subs) continue;
       if (deleteLogin) for (const sub of subs) await deleteLogin(sub).catch((e) => console.error("[close] delete login:", e.message));
       deleted.push(id);
-      log(`account ${id}: deleted ${HOME_END_DAYS} days after its owner closed it`);
+      log(`account ${id}: deleted, its time after closing is over`);
     } catch (e) {
       console.error(`[close] delete account ${id}:`, e.message);
     }
@@ -131,7 +132,7 @@ export async function runClosedAccounts({ now = new Date(), deleteLogin = null, 
 
 /** A site admin switches a login off or on. Back on, an account its owner closed is no longer due to be deleted. */
 export async function setLoginStatus(db, accountId, status) {
-  if (status === "active") await db.query(`update account set status = 'active', closed_at = null, delete_after = null where id = $1`, [accountId]);
+  if (status === "active") await db.query(`update account set status = 'active', closed_at = null, delete_after = null, close_reason = null, move_asked_at = null where id = $1`, [accountId]);
   else await db.query(`update account set status = $2 where id = $1`, [accountId, status]);
 }
 

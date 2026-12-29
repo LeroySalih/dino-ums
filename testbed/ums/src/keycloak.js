@@ -166,6 +166,18 @@ export async function setEmail(userId, email, { verified = true } = {}) {
   if (res.status !== 204) throw new Error(`keycloak set email: ${res.status}`);
 }
 
+/**
+ * Says at the sign-in page that this login is closed because the child is under
+ * 13, and until which day (as 2027-01-28) a parent can ask for the work; null
+ * takes it back. Shown only after the right password, while the login is off
+ * (the extension's ClosedAccountSignIn).
+ */
+export async function setClosedUnderThirteen(userId, askBy) {
+  const url = `${base}/closed-account/users/${userId}`;
+  const res = askBy ? await call("POST", url, { ask_by: askBy }) : await call("DELETE", url);
+  if (res.status !== 204) throw new Error(`keycloak closed account message: ${res.status}`);
+}
+
 /** One Keycloak user by id, or null. */
 export async function getUser(userId) {
   const res = await call("GET", `${admin}/users/${userId}`);
