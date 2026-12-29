@@ -27,7 +27,8 @@ import { planRemoval, removePerson } from "./removal.js";
 import { deleteGroupsAndAccounts } from "./cleanup.js";
 import { planRetention } from "./retention.js";
 import { RECORD_TABLES, RECORD_YEARS } from "./records.js";
-import { planHomeLapses } from "./homeaccounts.js";
+import { HOME_END_DAYS, endedHomes, planHomeLapses } from "./homeaccounts.js";
+import { closedHomeAccounts } from "./closeaccount.js";
 import { CLOSE_DAYS, UNUSED_DAYS, closedAccounts, unusedClasses } from "./noschool.js";
 import { send as sendMail } from "./mailer.js";
 
@@ -105,6 +106,10 @@ export async function planJobs(db, now = new Date()) {
       { key: "home_data", label: "Home accounts after their plan lapses", rule: "90 days, after a reminder",
         due: (await planHomeLapses(db, now)).filter((h) => h.due !== "wait").length,
         note: `Run by the home accounts sweep (UMS_HOME_LAPSE_JOBS=${config.homeLapseJobs ?? "preview"}).` },
+      { key: "home_closed", label: "Closed home accounts, and accounts suspended for being under 13", rule: `${HOME_END_DAYS} days after closing or suspending`,
+        due: (await closedHomeAccounts(db, now)).length, note: "Always on (src/closeaccount.js)." },
+      { key: "home_ended", label: "Children's home accounts after a parent ended permission", rule: `${HOME_END_DAYS} days after permission ended`,
+        due: (await endedHomes(db, now)).length, note: "Always on (src/homeaccounts.js)." },
       { key: "no_school_classes", label: "Classes without a school, with their pupils", rule: `${UNUSED_DAYS} days after the class was last used`,
         due: await unusedClasses(db, now), note: "Always on (src/noschool.js)." },
       { key: "no_school_teachers", label: "Closed accounts of teachers without a school", rule: `${CLOSE_DAYS} days after the teacher closed it`,

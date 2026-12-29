@@ -18,6 +18,7 @@ const ss = await import("../src/selfsignup.js");
 const { siteAdmin } = await import("../src/siteadmin.js");
 const { adminOp, _setAdminKeycloak } = await import("../src/admin.js");
 const { currentVersions } = await import("../src/legal.js");
+const { planJobs } = await import("../src/retentionjobs.js");
 const { createWebSession } = await import("../src/websession.js");
 const { _setSender } = await import("../src/mailer.js");
 const inst = await import("../src/installation.js");
@@ -109,8 +110,10 @@ test("a site admin suspends the account: no sign-in, the address and the work ke
 test("if nobody unsuspends it, the account goes after 90 days, not before", async () => {
   const p = await pupil();
   const r = await suspend(p);
+  const due = async (now) => (await planJobs(pool, now)).jobs.find((j) => j.key === "home_closed").due; // on the Retention page
   await sweep(new Date(r.delete_after.getTime() - 1000));
   assert.ok(await account(p.account_id));
+  assert.ok(await due(new Date(r.delete_after.getTime() + 1000)) > await due(new Date(r.delete_after.getTime() - 1000)));
   await sweep(new Date(r.delete_after.getTime() + 1000));
   assert.equal(await account(p.account_id), undefined);
   assert.equal(await one(`select id from "group" where id = $1`, [p.group_id]), undefined);

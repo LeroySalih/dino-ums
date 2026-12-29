@@ -91,6 +91,12 @@ export async function closeAccount({ accountId, ip = null, now = new Date(), kc 
   return { delete_after: r.deleteAfter, children: r.children, paused: r.paused, plan };
 }
 
+/** Accounts runClosedAccounts would delete now (ids). */
+export const closedHomeAccounts = async (db, now = new Date()) => (await db.query(
+  `select id from account a where closed_at is not null and status = 'suspended' and delete_after <= $1
+      and not exists (select 1 from account c where c.home_parent_account_id = a.id)
+      and not exists (select 1 from person p join "group" g on g.id = p.group_id and g.kind = 'no_school' where p.account_id = a.id)`, [now])).rows;
+
 /**
  * Deletes accounts closed HOME_END_DAYS ago (or suspended then because the child
  * is under 13: src/underthirteen.js), with their home group and what is
@@ -100,9 +106,7 @@ export async function closeAccount({ accountId, ip = null, now = new Date(), kc 
  * without a school closes theirs elsewhere, and goes with their pupils (src/noschool.js).
  */
 export async function runClosedAccounts({ now = new Date(), deleteLogin = null, log = () => {} } = {}) {
-  const due = (await pool.query(
-    `select id from account a where closed_at is not null and status = 'suspended' and delete_after <= $1
-        and not exists (select 1 from person p join "group" g on g.id = p.group_id and g.kind = 'no_school' where p.account_id = a.id)`, [now])).rows;
+  const due = await closedHomeAccounts(pool, now);
   const deleted = [];
   for (const { id } of due) {
     try {

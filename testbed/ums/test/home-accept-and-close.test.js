@@ -17,6 +17,7 @@ const lg = await import("../src/legal.js");
 const { web } = await import("../src/web.js");
 const { _setSender } = await import("../src/mailer.js");
 const { appChanges } = await import("../src/changes.js");
+const { planJobs } = await import("../src/retentionjobs.js");
 const { ensurePerson } = await import("../src/people.js");
 const { pupilNoticeStatus, markPupilNoticeSeen } = await import("../src/pupilnotice.js");
 const { createWebSession } = await import("../src/websession.js");
@@ -211,9 +212,16 @@ test("a parent closes their account: the home children close too, the child at a
   assert.equal((await one(`select status from guardianship where guardian_person_id = $1`, [gp.id])).status, "revoked");
 
   const later = new Date(Date.now() + 90 * DAY + 60_000);
+  const due = async () => { const { jobs } = await planJobs(pool, later); return ["home_ended", "home_closed"].map((k) => jobs.find((j) => j.key === k).due); };
+  const [ended, closed] = await due(); // what the Retention page shows
+  assert.ok(ended >= 2);
   assert.equal((await ca.runClosedAccounts({ now: later })).deleted.includes(parent.id), false, "waits for the children's accounts");
   await ha.runEndedHomes({ now: later });
+  const [endedLeft, closedNow] = await due();
+  assert.equal(endedLeft, 0);
+  assert.ok(closedNow >= 1, `the parent's account is due once the children's have gone (${closed} before)`);
   assert.ok((await ca.runClosedAccounts({ now: later })).deleted.includes(parent.id));
+  assert.deepEqual(await due(), [0, 0]);
   assert.equal((await one(`select count(*)::int n from account where id = any($1::uuid[])`, [[parent.id, ...kids.map((k) => k.id)]])).n, 0);
   assert.equal(await one(`select 1 from person where id = $1`, [gp.id]), undefined, "the parent's record at the school goes too");
   assert.ok(await one(`select 1 from account where id = $1 and status = 'active'`, [pupil.id]), "the school pupil stays");

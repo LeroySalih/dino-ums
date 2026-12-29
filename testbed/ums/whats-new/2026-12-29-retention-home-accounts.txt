@@ -1,0 +1,1 @@
+Site admin > Retention also shows closed home accounts, accounts suspended for being under 13, and children's accounts whose parent ended permission. They were already deleted after 90 days.

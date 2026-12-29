@@ -140,6 +140,8 @@ services:
       UMS_FOOTER_TEXT: ${UMS_FOOTER_TEXT:-}   # the footer message on UMS's pages; unset = names the data region
       # Retention jobs (GDPR rule 13, testbed/ums/src/retentionjobs.js): preview until set to delete.
       UMS_RETENTION_JOBS: ${UMS_RETENTION_JOBS:-preview}
+      # Home accounts after a paid plan lapses (src/homeaccounts.js): preview until set to on.
+      UMS_HOME_LAPSE_JOBS: ${UMS_HOME_LAPSE_JOBS:-preview}
       UMS_PRIVACY_EMAIL: ${UMS_PRIVACY_EMAIL:-privacy@mr-salih.org}
       # Security (GDPR rules 17 and 24): the site admin sign-in rules (UMS_ALERT_EMAIL above also gets canary alerts).
       UMS_ADMIN_TWO_STEP: ${UMS_ADMIN_TWO_STEP:-off}

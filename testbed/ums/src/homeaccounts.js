@@ -281,13 +281,16 @@ export async function endHomeChild({ parentAccountId, groupId, ip = null, now = 
   return { group_id: r.group_id, account_id: r.account_id, delete_after: r.deleteAfter, plan };
 }
 
+/** Children's home accounts runEndedHomes would delete now (group ids). */
+export const endedHomes = async (db, now = new Date()) => (await db.query(`select id from "group" where kind = 'home' and home_ended_at is not null and home_paused_at is null and delete_after <= $1`, [now])).rows;
+
 /**
  * Deletes home accounts whose parent ended their permission HOME_END_DAYS ago.
  * Always on: the parent was told it happens (UMS_HOME_LAPSE_JOBS is only about
  * lapsed plans). A paused account waits until it is restarted.
  */
 export async function runEndedHomes({ now = new Date(), deleteLogin = null, log = () => {} } = {}) {
-  const due = (await pool.query(`select id from "group" where kind = 'home' and home_ended_at is not null and home_paused_at is null and delete_after <= $1`, [now])).rows;
+  const due = await endedHomes(pool, now);
   const deleted = [];
   for (const g of due) {
     const subs = await tx(async (db) => {
