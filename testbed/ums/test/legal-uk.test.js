@@ -65,16 +65,18 @@ test("the UK privacy statement covers teachers without a school (version 2, Dec 
   for (const t of [/<strong>Accounts of teachers without a school: we are\.<\/strong>/, /<td>Run the account of a teacher without a school<\/td>/, /only if they ticked the box<\/td>/, /unsubscribe@mr-salih\.org/, /you can change your mind at any time/]) assert.match(html, t);
 });
 
-test("picking a school: not in the privacy statement, and in the older pupils' notice only while it can be done", async () => {
+test("no UK page says a pupil can pick their school; the pupils' notices say how long IP addresses are kept, signed in or not", async () => {
   _setInstallation(uk);
-  assert.doesNotMatch(await page("/legal/privacy"), /school you pick|Picking a school|pick one/);
-  const older = (on) => pn.notice("ks3-5", { ...uk, ...on }).source;
-  assert.match(older({ schoolPickList: true }), /pick your school from a list/);
-  const off = older({ schoolPickList: false });
-  assert.doesNotMatch(off, /pick your school/);
-  assert.match(off, /## Making your own account at home[\s\S]*\*\*How long:\*\*[\s\S]*Home accounts are free/, "the rest of the part stays");
-  assert.doesNotMatch(older({ schoolPickList: true, selfSignup: false }), /pick your school|## Making your own account/);
-  assert.doesNotMatch(off, /<!--/);
+  for (const p of ["/legal/privacy", "/legal/terms", ...PUPILS]) assert.doesNotMatch(await page(p), /pick your school|school you pick|Picking a school|pick one/, p);
+  const n = pn.notice("ks3-5", uk);
+  assert.match(n.version, /^2026-12-29-uk-6\b/);
+  assert.match(n.sections.find((x) => x.heading === "What we hold about you").html.replace(/&#39;/g, "'"), /without signing in\.[\s\S]*If you haven't signed in, we keep your IP address for 30 days to keep our apps safe\.<\/p>\s*$/);
+  // Approved by Leroy, Dec 29 2026: 30 days is only for people not signed in; sign-in records are kept 6 years.
+  const text = (ks) => pn.notice(ks, uk).sections.map((x) => x.html).join("\n").replace(/&#39;/g, "'");
+  assert.match(text("ks3-5"), /Security records, such as when you signed in and your IP address, with ID numbers but no names or work: 6 years\./);
+  assert.match(pn.notice("ks2", uk).version, /^2026-12-29-uk-4\b/);
+  assert.match(text("ks2"), /If you haven't signed in, we keep a note of the computer address for 30 days, to keep our apps safe\./);
+  assert.match(text("ks2"), /We keep a note of when you signed in, and which computer address you used, for six years\. This helps us keep our apps safe\./);
 });
 
 test("the UK home page names each way to sign up only while it is on", async () => {
