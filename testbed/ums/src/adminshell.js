@@ -1,8 +1,8 @@
 // The admin-style frame for UMS's signed-in pages (Leroy, Dec 19 2026): a left
 // menu with every place the signed-in person may go, and the page on the right.
 //
-//   Site admin    Schools, Apps, People, Audit log, Retention, Installation,
-//                 What's new   (site admins only)
+//   Site admin    Schools, Apps, People, Emails to parents, Audit log, Retention,
+//                 Installation, What's new   (site admins only)
 //   My schools    each school the person is a school admin of
 //   Me            My account, My classes (a teacher without a school), Pupils waiting to join (staff)
 //
@@ -30,6 +30,7 @@ const NAV_ICONS = {
   retention: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   installation: '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
   whatsnew: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-10 6L2 7"/>',
   menu: '<path d="M4 12h16"/><path d="M4 6h16"/><path d="M4 18h16"/>',
 };
 const navIcon = (name) => `<svg class="adm-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${NAV_ICONS[name]}</svg>`;
@@ -62,6 +63,7 @@ export function activeItem(path) {
   if (p === "/admin" || p.startsWith("/admin/schools")) return "admin:schools";
   if (p.startsWith("/admin/apps")) return "admin:apps";
   if (p.startsWith("/admin/people")) return "admin:people";
+  if (p.startsWith("/admin/parent-emails")) return "admin:parentemails";
   if (p.startsWith("/admin/audit")) return "admin:audit";
   if (p.startsWith("/admin/installation")) return "admin:installation";
   if (p.startsWith("/admin/retention")) return "admin:retention";
@@ -88,7 +90,8 @@ export function sideMenu(menu, { path, sub = null, subLabel = "Sections", subTit
   const groups = [];
   if (menu?.isSiteAdmin) {
     groups.push(["Site admin", [item("admin:schools", "/admin", "schools", "Schools"), item("admin:apps", "/admin/apps", "apps", "Apps"),
-      item("admin:people", "/admin/people", "people", "People"), item("admin:audit", "/admin/audit", "audit", "Audit log"),
+      item("admin:people", "/admin/people", "people", "People"),
+      item("admin:parentemails", "/admin/parent-emails", "mail", "Emails to parents"), item("admin:audit", "/admin/audit", "audit", "Audit log"),
       item("admin:retention", "/admin/retention", "retention", "Retention"),
       item("admin:installation", "/admin/installation", "installation", "Installation"),
       item("admin:whatsnew", "/admin/whats-new", "whatsnew", "What's new")]]);

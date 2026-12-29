@@ -1,0 +1,1 @@
+Five wrong passwords now lock a login to Keycloak's admin console: for 1 minute at first, up to 15 minutes if it goes on. It never locks for good.

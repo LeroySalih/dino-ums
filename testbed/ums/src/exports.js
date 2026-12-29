@@ -110,6 +110,7 @@ export async function selfExport(db, accountId) {
     pupil_details: await ownDetails(db, accountId),
     pupil_details_note: "Only the details your school lets pupils see are here. Your school may keep others. Ask your school for a full copy.",
     legal_acceptances: await rows(db, `select document, version, accepted_at from legal_acceptance where account_id = $1 order by accepted_at`, [accountId]),
+    emails_about_changes: await rows(db, `select e.subject, t.sent_at from parent_change_email_to t join parent_change_email e on e.id = t.email_id where t.account_id = $1 and t.sent_at is not null order by t.sent_at`, [accountId]),
     class_agreements: await rows(db, `select signer_name, version, accepted_at from class_agreement where account_id = $1 order by accepted_at`, [accountId]),
     product_emails: await productEmails(db, accountId),
     pupil_notices_seen: await rows(db, `select key_stage, version, parent_can_see, seen_at from pupil_notice_seen where account_id = $1 order by seen_at`, [accountId]),

@@ -273,6 +273,16 @@ out="$(post "$kc/mrsalih/protocol/openid-connect/token" "grant_type=password&cli
 out="$(post "$token" "grant_type=password&client_id=admin-cli&username=$KC_ADMIN_USER&password=$KC_ADMIN_PW")"
 [[ "$out" == *"not fully set up"* ]] || fail "the console admin's password is not the one in the secrets ($out)"
 ok "site admin and console admin have the passwords from the secrets, one-time code set-up due"
+# 5 wrong passwords lock a console login (ConsoleLock.java). While it is locked even the right one gets "Invalid
+# user credentials". A second between tries, because Keycloak also locks for two tries in the same second.
+console_try() { post "$token" "grant_type=password&client_id=admin-cli&username=$KC_ADMIN_USER&password=$1"; sleep 1.5; }
+for _ in 1 2 3 4; do console_try wrong >/dev/null; done
+out="$(console_try "$KC_ADMIN_PW")"
+[[ "$out" == *"not fully set up"* ]] || fail "4 wrong passwords already lock the console login ($out)"
+console_try wrong >/dev/null
+out="$(console_try "$KC_ADMIN_PW")"
+[[ "$out" == *"Invalid user credentials"* ]] || fail "5 wrong passwords don't lock the console login ($out)"
+ok "5 wrong passwords lock a Keycloak console login, 4 don't"
 
 # deploy/uk/add-app.sh itself, on this stack, for two made-up apps put in place as Add repo does.
 step "Connecting apps to sign-in (deploy/uk/add-app.sh), twice"
