@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 . scripts/lib-key.sh
 parse_key_arg "$@"; set -- "${ARGS[@]}"
 backup_dir=$(grep -E '^BACKUP_DIR=' .env 2>/dev/null | cut -d= -f2- | tr -d '"' || true)
-backup_dir=${backup_dir:-./backups}
+backup_dir=${backup_dir:-${BACKUP_DIR:-./backups}}
 if [[ $# -eq 0 ]]; then
   echo "Backups in $backup_dir:"; ls -1 "$backup_dir" | grep -E '^20.*Z$' || echo "(none)"; exit 0
 fi
@@ -23,5 +23,6 @@ get_key "$ts"
 docker compose stop caddy ums keycloak
 printf '%s\n' "$KEY" | docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/restore.sh backup "/backups/$ts"
 unset KEY
-docker compose up -d
+# Everyone deleted since that backup is deleted again before UMS opens (GDPR rule 31).
+scripts/delete-again.sh
 echo "Restored $ts. Check: docker compose ps"

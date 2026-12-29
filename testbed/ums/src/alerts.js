@@ -113,6 +113,9 @@ async function pupilsFlag(db, e) {
   return { flag: "high", reason: `mass change: ${n.total} pupils deleted, archived or moved in 10 minutes by one person` };
 }
 
+/** Changes to who, or which app, can see pupils' data (src/access.js). */
+const ACCESS_CHANGES = ["access.mode", "access.rules", "access.field_group", "access.field_group.remove", "access.app_scopes", "access.app_approval"];
+
 /** The flag for an audit row about to be written: { flag, reason } or null. */
 export async function flagFor(db, e) {
   const pupils = await pupilsFlag(db, e), other = await rowFlag(db, e);
@@ -175,6 +178,13 @@ async function rowFlag(db, e) {
     return null;
   }
   if (a === "admin.installation.update") return { flag: "warn", reason: "who can sign up was changed for the whole installation" };
+  if (a === "access.cross_school") {
+    const before = await count(db, `select count(*)::int n from audit_log where actor_account_id = $1 and action = $2 and flag = 'high'
+                                     and occurred_at > now() - interval '10 minutes'`, [e.actorAccount, a]);
+    return { flag: before ? "warn" : "high", reason: `refused: a ${e.targetType} at a school that is not theirs` };
+  }
+  if (a === "school.breach_contact") return { flag: "warn", reason: "a school's breach contact was changed" };
+  if (ACCESS_CHANGES.includes(a) && !(a === "access.mode" && e.after?.mode === "off")) return { flag: "warn", reason: "who can see pupils' data was changed" };
   if (a.startsWith("canary.")) return { flag: "high", reason: "a canary record or key was used" };
   if (a === "retention.delete" || a.startsWith("cleanup.")) return { flag: "high", reason: "school data deleted" };
   if ((a === "access.mode" || a === "admin.access.mode") && e.after?.mode === "off") return { flag: "high", reason: "pupil data rules switched off" };

@@ -1,0 +1,1 @@
+Sharing anonymous totals is now off for every school until a school admin switches it on. A site admin can leave out a pupil who objects.

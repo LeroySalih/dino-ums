@@ -26,18 +26,17 @@ day 6 (parent codes and records, PR 76) and day 7 (self sign-up, PR 74).
 
 ## 1. What a class join asks for (rule 2)
 
-Two school settings, in the school admin's "Privacy and parents" section,
-part "Joining a class": **Ask for names** (`school.join_ask_names`) and
-**Record pupils' email addresses** (`school.join_ask_email`). Both start off for new
-schools: the join page asks only for a username (or school ID) and a password,
-and UMS drops names or refuses an email (`400 email_not_offered`) even if a
-form sends them. Schools already in UMS keep asking for names (what their join
-page did before) but stop offering email until an admin switches it on.
-Apps see both under `join` in `GET /v1/me/school-settings`. A pupil with no
+The join page asks only for a username (or school ID) and a password. It never asks
+for an email address and refuses one as the username (`400 email_not_offered`); no
+setting changes that. Two school settings, in the school admin's "Privacy and
+parents" section, both off for new schools: **Ask for names** (`school.join_ask_names`)
+adds names to the join page (UMS drops names a form sends when it is off), and
+**Record pupils' email addresses** (`school.pupil_emails`) lets school admins add one
+for a pupil. Schools that were in UMS before keep asking for names.
+Apps see the first under `join` in `GET /v1/me/school-settings`. A pupil with no
 name shows to the teacher on Join requests as "Username: ...".
 
-With email addresses on, the join page has an optional email box (an email may
-still be typed as the login instead), and the school page has a **Pupil emails**
+With email addresses on, the school page has a **Pupil emails**
 section where a school admin adds, changes or removes one pupil's address
 (`src/pupilemail.js`; audited as `person.email`, never with the address). It
 refuses a login that is also staff, a parent or in another group, because

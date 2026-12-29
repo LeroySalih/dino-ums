@@ -12,6 +12,10 @@
 //   admin connector            on      off    24 (MCP off on live data)
 //   region checks              off     on     9 (hosting and backups in-region)
 //     data region              SA      GB
+//   school pilots              on      off    25 (a school is checked before it has pupils)
+//
+// The data region also gives the country (the default for new accounts, and what
+// apps read as `country`) and the time zone of dates.
 //
 // The ways in are not in the environment at all (Leroy, Dec 27 2026): they
 // start off in every country (PAGE_DEFAULTS), and only a site admin switches
@@ -32,9 +36,11 @@
 // requireFlow() where an account or a place is made.
 
 const PRESETS = {
-  sa: { adminConnector: true, regionChecks: false, dataRegion: "SA" },
-  uk: { adminConnector: false, regionChecks: true, dataRegion: "GB" },
+  sa: { adminConnector: true, regionChecks: false, dataRegion: "SA", schoolPilots: true },
+  uk: { adminConnector: false, regionChecks: true, dataRegion: "GB", schoolPilots: false },
 };
+
+const TIME_ZONES = { SA: "Asia/Riyadh", GB: "Europe/London" };
 
 /** Until a site admin saves the Installation page: nobody new comes in, any way. */
 const PAGE_DEFAULTS = Object.freeze({ guest: false, selfSignup: false, minSignupAge: 13, parentHomeAccounts: false, schoolPickList: false, teacher: false, school: false, teacherNoSchool: false });
@@ -73,6 +79,11 @@ export function readInstallation(env = process.env) {
     adminConnector: onOff(env, "UMS_ADMIN_CONNECTOR", p.adminConnector),
     regionChecks: onOff(env, "UMS_REGION_CHECKS", p.regionChecks),
     dataRegion,
+    timeZone: TIME_ZONES[dataRegion] ?? "UTC",
+    schoolPilots: onOff(env, "UMS_SCHOOL_PILOTS", p.schoolPilots),
+    // Nobody said which country this is: the Saudi preset runs, but apps are told
+    // there is no country, so that a UK pupil never misses the notice (rule 35).
+    countrySet: Boolean(env.UMS_INSTALLATION || env.UMS_DATA_REGION),
     // Where this installation's server and its backup copies are, as declared
     // by whoever set it up (deploy/.env). Checked against dataRegion below.
     hostingRegion: region(env, "UMS_HOSTING_REGION", ""),
@@ -110,6 +121,10 @@ export const NO_SCHOOL_LIMITS = Object.freeze({ max_classes: 10, max_pupils: 40,
 export function publicView(inst) {
   return {
     installation: inst.name,
+    // GDPR rule 35: apps show the "answers may not be monitored by humans" notice
+    // in the UK and where no country is set (null).
+    country: inst.countrySet ? inst.dataRegion : null,
+    show_monitoring_notice: !inst.countrySet || inst.dataRegion === "GB",
     flows: { guest: inst.guest, pupil: inst.selfSignup, pupil_parent: inst.parentHomeAccounts, teacher: inst.teacher, school: inst.school, teacher_no_school: inst.teacherNoSchool },
     self_signup: { enabled: inst.selfSignup, min_age: inst.minSignupAge },
     parent_home_accounts: inst.parentHomeAccounts,
@@ -134,6 +149,8 @@ export function describe(inst) {
     ["School", on(inst.school), "", "", true],
     ["Teacher without a school", on(inst.teacherNoSchool), "", "25", true],
     ["Admin connector (Claude) on this data", on(inst.adminConnector), "UMS_ADMIN_CONNECTOR", "24", false],
+    ["Country", inst.countrySet ? inst.dataRegion : "Not set: apps show the UK sign-in notice", "UMS_INSTALLATION", "35", false],
+    ["School pilots before a school is verified", on(inst.schoolPilots), "UMS_SCHOOL_PILOTS", "25", false],
     ["Hosting and backup region checks", inst.regionChecks
       ? `On: data region ${inst.dataRegion}, hosting ${inst.hostingRegion || "not set"}, backups ${inst.backupRegion || "not set"}` : "Off",
       "UMS_REGION_CHECKS, UMS_DATA_REGION, UMS_HOSTING_REGION, UMS_BACKUP_REGION", "9", false],
@@ -144,6 +161,8 @@ let fromEnv = readInstallation();
 let current = fromEnv;
 /** This installation's settings: the environment's, and what was saved on the Installation page. */
 export const installation = () => current;
+/** Today where the installation is, as YYYY-MM-DD. */
+export const localToday = (now = new Date()) => now.toLocaleDateString("en-CA", { timeZone: current.timeZone });
 
 const FLOW_OFF = {
   teacher: "Joining with a class link, class code or pupil card is switched off for now. If you already have an account, sign in as usual.",

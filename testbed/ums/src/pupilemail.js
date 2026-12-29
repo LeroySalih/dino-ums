@@ -2,9 +2,9 @@
 // GDPR design rules 2 and 10), and password help for a child whose parent set
 // up their home account.
 //
-// A school pupil needs no email. Where the school records them (setting
-// join_ask_email, off by default), a pupil may give one when they join a class
-// (src/signup.js), and a school admin can add, change or remove one here. It is
+// A school pupil needs no email and is never asked for one. Where the school records
+// them (setting pupil_emails, off by default), a school admin can add, change or
+// remove one here. It is
 // only for the pupil's account: "Forgot your password?" sends its link there.
 //
 // Every address lives in two places, the account row and the Keycloak user:
@@ -41,7 +41,7 @@ export async function findPupilEmails(db, schoolId, q, limit = 50) {
  */
 export async function setPupilEmail(db, { schoolId, personId, email, actor, kc = kcClient }) {
   const p = (await db.query(
-    `select p.id, p.group_id, a.id as account_id, a.keycloak_sub, a.username, a.email::text as email, s.join_ask_email,
+    `select p.id, p.group_id, a.id as account_id, a.keycloak_sub, a.username, a.email::text as email, s.pupil_emails,
             a.is_platform_admin or a.self_signed_up_at is not null or a.home_parent_account_id is not null
               or exists (select 1 from person o where o.account_id = a.id and o.id <> p.id)
               or exists (select 1 from membership o where o.person_id = p.id and o.status not in ('left','rejected') and (o.role <> 'pupil' or o.school_id <> $1))
@@ -51,7 +51,7 @@ export async function setPupilEmail(db, { schoolId, personId, email, actor, kc =
        join membership m on m.person_id = p.id and m.school_id = s.id and m.role = 'pupil' and m.status = 'active'
       where p.id = $2 and p.status = 'active' for update of a`, [schoolId, personId])).rows[0];
   if (!p) throw fail(404, "not_found", "No such pupil at this school");
-  if (!p.join_ask_email) throw fail(409, "email_not_recorded", "The school doesn't record pupils' email addresses. Switch it on in Privacy and parents first");
+  if (!p.pupil_emails) throw fail(409, "email_not_recorded", "The school doesn't record pupils' email addresses. Switch it on in Privacy and parents first");
   if (p.shared) throw fail(409, "shared_login", "This login is also used outside this school or for another role, so the school can't change its email address");
   if (!p.username) throw fail(409, "email_is_login", "This pupil signs in with this email address, so it can't be changed here. Ask mr-salih.org");
   const to = normaliseLogin(email) || null;

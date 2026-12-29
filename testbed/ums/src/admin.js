@@ -28,7 +28,7 @@ import { planRemoval, removePerson } from "./removal.js";
 import { rightsSummary, sendDataLink } from "./rights.js";
 import { send as sendMail } from "./mailer.js";
 import { planJobs, publicPlan } from "./retentionjobs.js";
-import { breachContact, breachContactSummary, schoolSettings } from "./schoolsettings.js";
+import { breachContact, breachContactSummary, schoolSettings, setTotalsObjection } from "./schoolsettings.js";
 import { createInvitation, inviteUrl, maskEmail, ROLES, sendInvitation } from "./invitations.js";
 import { setSchoolRollout } from "./pilot.js";
 import { archivePreview, archiveSchool, refuseIfArchived, unarchiveSchool } from "./archive.js";
@@ -808,6 +808,13 @@ admin.get("/people/:id/rights", route("admin.read.person_rights", async (db, req
   return r;
 }));
 
+// A pupil or parent objects to anonymous totals (GDPR rule 11).
+admin.put("/people/:id/totals-objection", route("admin.person.totals_objection", async (db, req, a) => {
+  const id = uuid(req.params.id, "person id");
+  Object.assign(a, { targetType: "person", targetId: id });
+  return await setTotalsObjection(db, { personId: id, objects: req.body?.objects, actor: { accountId: req.adminAccountId, capacity: CAPACITY, via: req.via } });
+}));
+
 admin.post("/people/:id/data-link", route("admin.person.data_link", async (db, req, a) => {
   const id = uuid(req.params.id, "person id");
   Object.assign(a, { targetType: "person", targetId: id });
@@ -843,20 +850,22 @@ webOnly("admin.person.create", async (db, req, a) => {
     [schoolId], "active verified school");
   Object.assign(a, { targetType: "school", targetId: schoolId, groupId: s.group_id });
   await requireSchoolRole(db, schoolId, role);
-  const given = String(b.given_name ?? "").trim().slice(0, 80);
-  const family = String(b.family_name ?? "").trim().slice(0, 80);
+  const given = String(b.given_name ?? "").trim().slice(0, 80) || null;
+  const family = String(b.family_name ?? "").trim().slice(0, 80) || null;
   const login = normaliseLogin(b.login);
-  const problem = checkPupilForm({ login, password: b.password, password2: b.password, given, family });
+  const problem = checkPupilForm({ login, password: b.password, password2: b.password, given, family,
+    // A pupil needs no name, and never signs in with an email address (GDPR rule 2).
+    askNames: role !== "pupil", allowEmail: role !== "pupil" });
   if (problem) throw fail(400, "bad_request", problem.replace("Your password", "The password").replace("your username", "the login").replace("Type your", "Type the"));
   const isEmail = login.includes("@");
   if (isEmail && !EMAIL_RE.test(login)) throw fail(400, "bad_request", "That email address doesn't look right.");
   if (!(await loginFree(db, login, kcUsers))) throw fail(409, "login_taken", "That email or username already has a login. To add that person to this school, send a staff invitation instead.");
-  const kcId = await kcUsers.createUser({ username: login, email: isEmail ? login : undefined, firstName: given, lastName: family,
+  const kcId = await kcUsers.createUser({ username: login, email: isEmail ? login : undefined, firstName: given ?? undefined, lastName: family ?? undefined,
     password: { value: String(b.password), temporary: b.temporary !== false } });
   try {
     const account = (await db.query(
       `insert into account (keycloak_sub, email, username, display_name, country_code) values ($1,$2,$3,$4,$5) returning id`,
-      [kcId, isEmail ? login : null, isEmail ? null : login, `${given} ${family}`, s.country_code])).rows[0];
+      [kcId, isEmail ? login : null, isEmail ? null : login, [given, family].filter(Boolean).join(" ") || null, s.country_code])).rows[0];
     const person = (await db.query(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,$4)
                                     returning id as person_id, short_name(given_name, family_name) as name`, [account.id, s.group_id, given, family])).rows[0];
     await db.query(`insert into membership (person_id, school_id, role, status, started_at, decided_at) values ($1,$2,$3,'active',now(),now())`,
@@ -1243,7 +1252,7 @@ export async function activityTotals(db, { groupId = null, schoolId = null, clas
             round(avg(case when max_score > 0 then score / max_score end) * 100, 1) as average_score_percent
        from activity_event where ${where}`, params)).rows[0];
   const by_day = (await db.query(
-    `select (occurred_at at time zone 'Asia/Riyadh')::date as day, count(*)::int as events, count(distinct person_id)::int as people
+    `select (occurred_at at time zone '${installation().timeZone}')::date as day, count(*)::int as events, count(distinct person_id)::int as people
        from activity_event where ${where} group by 1 order by 1`, params)).rows;
   return { from, to, ...totals, by_day };
 }

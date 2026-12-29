@@ -45,6 +45,8 @@ import { setYearLeader, yearLeaderChoices, yearLeaders } from "./yearleaders.js"
 import { findPupilEmails, setChildPassword, setPupilEmail } from "./pupilemail.js";
 import { isSelfSignedUp, myPick, pickSchool, removePick, searchDirectory } from "./selfsignup.js";
 import { installation } from "./installation.js";
+import { isPilotRunning } from "./pilot.js";
+import { noteCrossSchool } from "./crossschool.js";
 import { RELATIONSHIPS, cancelParentCode, CODE_DAYS, createParentCode, findPupils, isPupilAccount, myChildren, redeemWithLimit, removeParentLink, schoolParentLinks } from "./parents.js";
 import { acceptanceStatus, agreeBox, currentVersions, homeTermsDue, parseAgree, recordAcceptance } from "./legal.js";
 import { HOME_END_DAYS, HOME_LAPSE_DAYS, endHomeChild, endedHomeChildren, homeChildren, verifiedParent } from "./homeaccounts.js";
@@ -59,7 +61,6 @@ export { sweepWebSessions };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const day = (d) => (d ? (d instanceof Date ? new Date(d.getTime() - d.getTimezoneOffset() * 60000) : new Date(d)).toISOString().slice(0, 10) : "");
 const longDay = (d) => (d ? new Date(`${day(d)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "");
-const riyadhToday = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const web = express.Router();
@@ -455,6 +456,7 @@ web.post("/account/join-requests/:classId/:personId", signedIn, async (req, res)
   if (!ok.test(req.params.classId) || !ok.test(req.params.personId)) return message(res, { status: 404, title: "Not found", text: "No such request." });
   const cls = (await pool.query(`select school_id from class where id = $1`, [req.params.classId])).rows[0];
   const ctx = cls ? await ctxFor(req.web.account, cls.school_id) : null;
+  if (!ctx) await noteCrossSchool(pool, { accountId: req.web.account.id, via: "ums", target: { type: "class", id: req.params.classId }, code: "join_request" });
   if (!ctx) return message(res, { status: 403, title: "Not your class", text: "Only the class's teachers or a school admin can decide." });
   const approve = req.body.decision === "approve";
   try {
@@ -468,9 +470,9 @@ web.post("/account/join-requests/:classId/:personId", signedIn, async (req, res)
 
 /** One line for a school's status: rollout, verification and data agreement. */
 export function schoolStatus(s) {
-  const pilotOn = s.rollout === "pilot" && (!s.pilot_until || day(s.pilot_until) >= riyadhToday());
+  const pilotOn = isPilotRunning(s);
   const rollout = pilotOn ? `Pilot${s.pilot_until ? ` until ${longDay(s.pilot_until)}` : ""}`
-    : s.rollout === "pilot" ? `Pilot ended ${longDay(s.pilot_until)}` : "School-wide";
+    : s.rollout === "pilot" && s.pilot_until && installation().schoolPilots ? `Pilot ended ${longDay(s.pilot_until)}` : "School-wide";
   const verified = { verified: "verified", unverified: "not verified yet", rejected: "not verified" }[s.verification] ?? s.verification;
   const st = s.data?.state;
   const agreement = st === "active" ? `data agreement in force${s.data.agreement?.is_interim ? " (interim)" : ""}`
@@ -486,6 +488,7 @@ async function schoolPageAccess(req, res) {
   if (!UUID.test(req.params.id)) { message(res, { status: 404, title: "Not found", text: "No such school." }); return null; }
   const ctx = await ctxFor(req.web.account, req.params.id);
   const access = ctx ? await schoolAccess(pool, ctx, req.params.id).catch(() => null) : null;
+  if (!access) await noteCrossSchool(pool, { accountId: req.web.account.id, personId: ctx?.sub, via: "ums", target: { type: "school", id: req.params.id }, code: "school_page" });
   if (!access || access.role !== "admin") {
     message(res, { status: 403, title: "School admins only", text: "Only the school's admins can open this page.", link: { href: "/account", label: "My account" } });
     return null;
@@ -593,7 +596,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const rules = await accessSettings(pool, school.id);
   const settings = await schoolSettings(pool, school.id);
   const breach = await breachContact(pool, school.id);
-  const sections = SCHOOL_SECTIONS.filter(([k]) => (k !== "classes" || limited.length) && (k !== "emails" || settings.values.join_ask_email));
+  const sections = SCHOOL_SECTIONS.filter(([k]) => (k !== "classes" || limited.length) && (k !== "emails" || settings.values.pupil_emails));
   const keys = new Set(sections.map(([k]) => k));
   const wanted = String(req.query.section ?? DONE_SECTION[req.query.done] ?? "overview");
   const section = keys.has(wanted) ? wanted : "overview";
@@ -613,7 +616,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const BODY = {
     overview: () => `<p>Everything ${esc(school.name)}'s school admins look after. Open a part to see it in full and change it.</p>
 ${school.verification !== "verified" ? `<p class="lg-small">mr-salih.org checks the school's website and an email on its own domain.</p>` : ""}
-${school.rollout === "pilot" ? `<h2>Pilot</h2>
+${school.rollout === "pilot" && installation().schoolPilots ? `<h2>Pilot</h2>
 <p>${esc(school.name)} is running a pilot${school.pilot_until ? ` until ${esc(longDay(school.pilot_until))}` : ""}. All classes can use the apps as normal during the pilot. After the pilot, the school needs to be verified and to sign the data agreement, and then it carries on as before.</p>` : ""}
 <div class="adm-cards">
 <a class="adm-card" href="${href("agreement")}"><strong>Data agreement</strong><span>${esc(STATE_TEXT[ag.state])}</span>${ag.needs_new_version ? `<span><strong>A new version is ready to sign.</strong></span>` : ""}</a>
@@ -704,8 +707,8 @@ ${await BODY[section]()}
 
 const PART_TITLE = { pupils: ["Pupils", "Every pupil at the school gets these. Pupils can't change them. They start at the most private setting."],
   parents: ["Parents", "Parents link to a pupil only with a single-use code the school gives them."],
-  data_use: ["How mr-salih.org may use the school's data", "Anonymised use is on unless you switch it off. Use that names the school needs you to switch it on."],
-  join: ["Joining a class", "A pupil who opens a class link or types a class code makes an account with a username and a password. Ask for more only if the school needs it."] };
+  data_use: ["How mr-salih.org may use the school's data", "Both are off unless you switch them on. You can switch them off again at any time."],
+  join: ["What the school keeps about pupils", "A pupil who opens a class link or types a class code makes an account with a username and a password. Add more only if the school needs it."] };
 
 function settingsSummary(v) {
   const pupils = ["leaderboards", "rankings", "sharing"].filter((k) => v[k]).length;

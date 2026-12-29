@@ -333,16 +333,21 @@ function concernPage(res) {
 <h1 class="lg-h1">Report a concern</h1>
 <p class="lg-lead">You can ask what we keep about you, ask for a copy, ask us to fix it, or ask us to delete it. You can also tell us if something worries you.</p>
 <h2>If you are a pupil at a school</h2>
-<p>Tell your teacher, or anyone at your school you trust. Your school looks after your data and asks us for what you need. We help your school within 5 school days.</p>
+<p>Tell your teacher, or anyone at your school you trust. Your school looks after your data and asks us for what you need. We help your school within 5 working days.</p>
 <p>If something online worries you or makes you feel unsafe, tell an adult you trust straight away.</p>
 <h2>Everyone else</h2>
 <p>Parents, teachers and anyone who signed up on their own: email <a href="mailto:${mail}?subject=Report%20a%20concern">${mail}</a>. Say what you would like us to do. Please don't send passwords.</p>
-<p>We may ask you to sign in, so we know it is you. We reply within 30 days.</p>
+<p>We may ask you to sign in, so we know it is you. We answer within one month.</p>
+<p>Parents can cancel in <a href="/account">My account</a>, or email <a href="mailto:unsubscribe@mr-salih.org">unsubscribe@mr-salih.org</a>.</p>
 <h2>What you can ask for</h2>
 <ul><li>A copy of your data. Signed-in people can also download it from <a href="/account">My account</a>.</li>
 <li>To fix something that is wrong.</li>
 <li>To delete your data. When we delete it, we also tell every app that uses your account to delete its copy.</li>
-<li>To complain about how we use your data.</li></ul>
+<li>To use your data less, or to stop using it.</li></ul>
+<h2>If you want to complain</h2>
+<p>Anyone can complain about how we use personal data. You can tell us in any way you like; email is quickest. We tell you that we have your complaint within 30 days. Then we look into it, keep you informed and tell you the result.</p>
+<p>If your complaint is about data at a school, we pass it to the school straight away and help the school with it.</p>
+${installation().dataRegion === "GB" ? `<p>You can also complain to the Information Commissioner's Office (ICO). It looks after people's data rights in the UK. Go to <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk/make-a-complaint</a> or call 0303 123 1113.</p>` : ""}
 <p>Read more in the <a href="/legal/privacy">Privacy Statement</a>.</p>
 </article>` });
 }

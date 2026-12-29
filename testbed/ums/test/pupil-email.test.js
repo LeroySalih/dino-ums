@@ -70,7 +70,7 @@ const adult = () => one(`insert into account (keycloak_sub, email, display_name,
 
 async function school({ email = true } = {}) {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school', 'G', 'GB') returning id`)).id;
-  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, join_ask_email) values ($1,'Westfield High',$2,'GB','verified',$3) returning *`, [g, id("w"), email]);
+  const s = await one(`insert into school (group_id, name, short_code, country_code, verification, pupil_emails) values ($1,'Westfield High',$2,'GB','verified',$3) returning *`, [g, id("w"), email]);
   await pool.query(`insert into subscription (group_id, plan_code, status, source) values ($1,'free','active','default')`, [g]);
   const acc = await adult();
   const personId = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,'Ada','Zed') returning id`, [acc.id, g])).id;
@@ -88,33 +88,17 @@ async function school({ email = true } = {}) {
 
 // --- joining a class -------------------------------------------------------------
 
-test("join: an email is optional beside the username, only where the school records them, and Keycloak can send a reset to it", async () => {
-  const off = await school({ email: false });
-  assert.doesNotMatch(await (await get(`/signup/join/${off.code}`)).text(), /name="email"/);
-  const dropped = await off.pupil({ email: `${id("x")}@example.test` });
-  assert.equal(dropped.account.email, null, "dropped: the school doesn't record it");
-
-  const on = await school();
-  const page = await (await get(`/signup/join/${on.code}`)).text();
-  assert.match(page, /Email \(you don't have to\)/);
-  assert.doesNotMatch(page, /name="email"[^>]*required/);
-  assert.equal((await on.pupil()).account.email, null, "still optional");
-
-  const email = `${id("kid")}@example.test`;
-  const p = await on.pupil({ email });
-  assert.equal(p.account.email, email);
-  assert.ok(p.account.username);
-  assert.equal(kc.users.get(p.account.keycloak_sub).email, email);
-  assert.notEqual(kc.users.get(p.account.keycloak_sub).emailVerified, false, "no check that would stop a lesson");
-  await assert.rejects(on.pupil({ email }), { code: "email_taken" });
-
-  // The gap this closed: an email typed as the login never reached Keycloak's email field.
-  const login = `${id("kid")}@example.test`;
-  const q = await on.pupil({ login });
-  assert.equal(kc.users.get(q.account.keycloak_sub).email, login);
-  const f = { login: "kid1", password: "pupil-pass-1", password2: "pupil-pass-1", askNames: false };
-  assert.match(su.checkPupilForm({ ...f, email: "nope" }), /doesn't look right/);
-  assert.match(su.checkPupilForm({ ...f, login: "a@b.test", email: "c@d.test" }), /two different/);
+test("join: a pupil is never asked for an email address, also where the school records them", async () => {
+  for (const t of [await school({ email: false }), await school()]) {
+    assert.doesNotMatch(await (await get(`/signup/join/${t.code}`)).text(), /email/i);
+    const p = await t.pupil({ email: `${id("x")}@example.test` });
+    assert.equal(p.account.email, null, "one sent anyway is dropped");
+    assert.equal(p.account.country_code, "GB", "the school's country");
+    await assert.rejects(t.pupil({ login: `${id("kid")}@example.test` }), { code: "email_not_offered" });
+    const res = await post("/signup/join/" + t.code, { login: "kid@example.test", password: "pupil-pass-1", password2: "pupil-pass-1" });
+    assert.equal(res.status, 400);
+    assert.match(await res.text(), /not an email address/);
+  }
 });
 
 // --- the school records one -------------------------------------------------------
@@ -137,7 +121,7 @@ test("a school admin adds, changes and removes a pupil's email on the school pag
   const log = (await pool.query(`select before, after from audit_log where action = 'person.email' and target_id = $1 order by id`, [p.person_id])).rows;
   assert.deepEqual(log, [{ before: { email: false }, after: { email: true } }, { before: { email: true }, after: { email: false } }]);
 
-  await pool.query(`update school set join_ask_email = false where id = $1`, [s.id]);
+  await pool.query(`update school set pupil_emails = false where id = $1`, [s.id]);
   assert.doesNotMatch(await (await get(`/school/${s.id}`, cookie)).text(), /Pupil emails/);
   assert.equal((await save(email)).status, 409, "switched off");
 });
@@ -152,7 +136,8 @@ test("a school can't take over a login that isn't only its own pupil, and only i
   const q = await s.pupil();
   await pool.query(`insert into person (account_id, group_id) values ($1,$2)`, [q.account_id, other.groupId]);
   await assert.rejects(set(q.person_id), { code: "shared_login" });
-  const byEmail = await s.pupil({ login: `${id("kid")}@example.test` });
+  const byEmail = await s.pupil(); // from before email logins were stopped
+  await pool.query(`update account set email = $2, username = null where id = $1`, [byEmail.account_id, `${id("kid")}@example.test`]);
   await assert.rejects(set(byEmail.person_id), { code: "email_is_login" });
   const r = await s.pupil(), { cookie, csrf } = await signIn(q.account_id);
   assert.equal((await post(`/school/${s.id}/pupil-email`, { csrf, pupil: r.person_id, email: "a@example.test" }, cookie)).status, 403, "a pupil");

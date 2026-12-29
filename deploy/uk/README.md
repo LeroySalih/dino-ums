@@ -148,7 +148,8 @@ Set it up once:
 
 First try the quick way: if only the login is lost, allow TCP 2224 again in the Fasthosts firewall
 policy and log in with the emergency key. If the server itself is gone or can't be trusted, rebuild
-it. You lose what changed since the last nightly copy. Have ready, from Apple Passwords: the Amazon
+it. You lose what changed since the last nightly copy, and anyone deleted since then is back: delete
+them again before you open the server (GDPR rule 31), from the rights log and the privacy mailbox. Have ready, from Apple Passwords: the Amazon
 restore key and the backup's private key (`AGE-SECRET-KEY-...`). If a private app (such as Maths
 Ranger) is on the server, also make a fine-grained GitHub token that can only read those repos
 (Contents: read-only, 1 day): the script asks for it and doesn't keep it.

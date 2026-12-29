@@ -268,7 +268,8 @@ test("names: school admins change them through the rules, teachers can't", async
   await t.set("admin", "p1", "family_name", "Newname", { kc });
   assert.deepEqual(await one(`select given_name, family_name from person where id = $1`, [t.p.p1]), { given_name: "Ada", family_name: "Newname" });
   assert.deepEqual(calls.at(-1)[1], { firstName: "Ada", lastName: "Newname" });
-  await assert.rejects(t.set("admin", "p1", "given_name", null, { kc }), refused("bad_request"));
+  await t.set("admin", "p1", "given_name", null, { kc }); // a pupil needs no name (GDPR rule 2)
+  assert.equal((await one(`select given_name from person where id = $1`, [t.p.p1])).given_name, null);
   await assert.rejects(t.set("admin", "p1", "username", "x", { kc }), refused("not_found"));
 });
 

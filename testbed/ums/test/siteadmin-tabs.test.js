@@ -14,6 +14,7 @@ const { migrate } = await import("../src/migrate.js");
 const { web } = await import("../src/web.js");
 const { siteAdmin } = await import("../src/siteadmin.js");
 const { admin, adminOp, _setAdminKeycloak } = await import("../src/admin.js");
+const { _setInstallation, readInstallation } = await import("../src/installation.js");
 const { createWebSession } = await import("../src/websession.js");
 
 let base, server, n = 0;
@@ -592,4 +593,25 @@ test("the Settings and breach contact tab shows the school's settings and its br
   assert.match(html, /<dd>Tess H\.?<\/dd>/);
   assert.match(html, /mailto:dpo@tab\.example\.sa/);
   assert.doesNotMatch(html, /<form[^>]*action="[^"]*settings/, "site admin can't change them");
+});
+
+test("a pupil can be made with no name; their objection to totals is saved; the UK page has no pilot form (design rules 2, 11, 25)", async () => {
+  const boss = await session(await account({ admin: true })), s = (await school()).school ?? null;
+  const id = s?.id ?? (await one(`select id from school order by created_at desc limit 1`)).id;
+  const r = await adminOp("admin.person.create", { accountId: boss.account.id, body: { school_id: id, role: "pupil", login: `nameless${++n}${Date.now() % 1e6}`, password: "long-enough-1" } });
+  const p = await one(`select p.id, p.given_name, a.display_name from person p join account a on a.id = p.account_id where p.id = $1`, [r.person_id]);
+  assert.deepEqual([p.given_name, p.display_name], [null, null]);
+  const open = async (path) => (await fetch(base + path, { headers: { cookie: boss.cookie } })).text();
+  assert.match(await open(`/admin/people/${p.id}`), /Leave them out of totals/);
+  const res = await fetch(`${base}/admin/people/${p.id}/totals`, { method: "POST", redirect: "manual", headers: { cookie: boss.cookie, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf: boss.csrf, objects: "yes" }) });
+  assert.equal(res.status, 303);
+  assert.match(await open(`/admin/people/${p.id}?done=totals_out`), /They no longer object/);
+
+  assert.match(await open(`/admin/schools/${id}?tab=school`), /Pilot or school-wide/);
+  const was = _setInstallation({ ...readInstallation({ UMS_INSTALLATION: "uk", UMS_HOSTING_REGION: "GB", UMS_BACKUP_REGION: "GB" }), school: true, teacher: true });
+  try {
+    const uk = await open(`/admin/schools/${id}?tab=school`);
+    assert.match(uk, /Archive the school/);
+    assert.doesNotMatch(uk, /Pilot or school-wide/);
+  } finally { _setInstallation(was); }
 });

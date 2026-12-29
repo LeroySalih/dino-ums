@@ -75,7 +75,7 @@ original outline.
 | GET | `/v1/classes/{id}/members?role=` | Teachers and pupils, with names (staff callers only) |
 | POST | `/v1/classes/{id}/members` | Add existing persons |
 | DELETE | `/v1/classes/{id}/members/{person_id}` | Remove from class (does not end the school membership) |
-| POST | `/v1/classes/{id}/pupils` | Create pupils with PIN logins, one or many (`[{ given_name, family_name, pupil_id? }]`). Returns pupil IDs and PINs once, for cards. |
+| POST | `/v1/classes/{id}/pupils` | Create pupils with PIN logins, one or many (`[{ given_name?, family_name?, pupil_id? }]`). Returns pupil IDs and PINs once, for cards. |
 | POST | `/v1/classes/{id}/pupils/import` | CSV upload, same result |
 | POST | `/v1/classes/join` | `{ join_code, school_code }` by a signed-in pupil. Makes a person in the class's group if needed. `open` joins now; `approval` waits. |
 | POST | `/v1/classes/{id}/join-requests/{person_id}/approve` · `/reject` | Teacher decides |
