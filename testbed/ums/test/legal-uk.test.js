@@ -138,3 +138,14 @@ test("the UK pages say everything that goes to the AI for marking", () => {
   assert.ok(read("privacy.md").includes("We then send the answer, the question and what is needed to mark it, such as the reading passage, without a name or ID, through a company called OpenRouter."));
   assert.ok(read("pupils-ks3-5.md").includes("We send your answer, the question and what is needed to mark it, such as the reading passage. We don't send your name or ID."));
 });
+
+test("no UK page says it started before the UK server went live, 29 December 2026", async () => {
+  // Leroy, Dec 29 2026. The version names stay: they name the words approved, not the day they start.
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const dir = new URL("../legal/uk/", import.meta.url);
+  const dates = readdirSync(dir).map((f) => [f, readFileSync(new URL(f, dir), "utf8").match(/^effective: (.+)$/m)?.[1]]).filter(([, d]) => d);
+  assert.equal(dates.length, 6);
+  for (const [f, d] of dates) assert.ok(new Date(`${d} UTC`) >= new Date("2026-12-29"), `${f}: ${d}`);
+  _setInstallation(uk);
+  assert.match(await page("/legal/privacy"), /29 December 2026/);
+});
