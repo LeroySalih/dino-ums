@@ -1,8 +1,8 @@
 ---
 title: How we look after your information
 audience: Pupils in Key Stages 3 to 5 (Years 7 to 13)
-version: 2026-12-28-uk-4
-effective: 28 December 2026
+version: 2026-12-29-uk-5
+effective: 29 December 2026
 ---
 ## The short version {icon=hello}
 
@@ -23,7 +23,7 @@ We are MR-SALIH LTD, 43 Mount Pleasant, Swansea, SA1 6EQ. Our data protection le
 - **Your work:** answers, attempts, marks, feedback and tests you've been set.
 - **Records of use:** when you sign in, what you start and finish, and your IP address, which is the number that identifies your internet connection. We use these to keep accounts safe.
 
-You can use some of our apps without signing in. Then we don't ask who you are, and we don't save your work. If an app uses AI to mark an answer, we send only the answer, the question and what is needed to mark it, and nothing about you. We keep your IP address for 30 days to keep our apps safe.
+You can use some of our apps without signing in. Then we don't ask who you are, and we don't save your work. If an app uses AI to mark an answer, we send only the answer, the question and what is needed to mark it, and nothing about you. If you haven't signed in, we keep your IP address for 30 days to keep our apps safe.
 
 ## Why we use it {icon=why}
 
@@ -50,7 +50,7 @@ AI makes mistakes. Your teacher can check and change a mark, so ask if one looks
 
 - Your school account and work: until 90 days after you leave the school. For a home account, see "Making your own account at home".
 - Records of what you did in the apps: 2 years.
-- Security records, with ID numbers but no names or work: 6 years.
+- Security records, such as when you signed in and your IP address, with ID numbers but no names or work: 6 years.
 - Backups: 14 days.
 
 ## Your rights {icon=hand}

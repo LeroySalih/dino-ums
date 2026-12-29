@@ -1,8 +1,8 @@
 ---
 title: How we look after your information
 audience: Pupils in Key Stage 2 (Years 3 to 6, and younger)
-version: 2026-12-27-uk-3
-effective: 28 December 2026
+version: 2026-12-29-uk-4
+effective: 29 December 2026
 ---
 ## Who are we? {icon=hello}
 
@@ -23,7 +23,7 @@ Your school may also give us other details, like your name and your year group. 
 
 We never ask you for an email address. If a grown-up at home made your account, we email them instead.
 
-You can use some of our apps without signing in. Then we don't ask who you are, and we don't save your work. We keep a note of the computer address for 30 days, to keep our apps safe.
+You can use some of our apps without signing in. Then we don't ask who you are, and we don't save your work. If you haven't signed in, we keep a note of the computer address for 30 days, to keep our apps safe.
 
 ## Why do we need it? {icon=why}
 
@@ -55,6 +55,8 @@ Sometimes. In Reading Ranger, a smart computer program called AI marks your writ
 ## How long do we keep it? {icon=lock}
 
 We keep your work while you are at your school. We delete it about three months after you leave. If a grown-up at home made your account, we delete your work about three months after they close it. If nobody uses it for two years, we email them, and delete it about three months later.
+
+We keep a note of when you signed in, and which computer address you used, for six years. This helps us keep our apps safe.
 
 ## What can you ask for? {icon=hand}
 
