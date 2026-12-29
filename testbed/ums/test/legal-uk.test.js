@@ -61,7 +61,7 @@ test("UK pages name the UK company and nothing Saudi, unfinished or personal", a
 test("the UK privacy statement covers teachers without a school (version 2, Dec 28 2026)", async () => {
   _setInstallation(uk);
   const html = await page("/legal/privacy");
-  assert.match(html, /Version 2026-12-28-uk-2/);
+  assert.match(html, /Version 2026-12-29-uk-3/);
   for (const t of [/<strong>Accounts of teachers without a school: we are\.<\/strong>/, /<td>Run the account of a teacher without a school<\/td>/, /only if they ticked the box<\/td>/, /unsubscribe@mr-salih\.org/, /you can change your mind at any time/]) assert.match(html, t);
 });
 
@@ -148,4 +148,15 @@ test("no UK page says it started before the UK server went live, 29 December 202
   for (const [f, d] of dates) assert.ok(new Date(`${d} UTC`) >= new Date("2026-12-29"), `${f}: ${d}`);
   _setInstallation(uk);
   assert.match(await page("/legal/privacy"), /29 December 2026/);
+});
+
+test("an account a child under 13 made alone is suspended and can be opened again, with no offer to move the work", async () => {
+  // Leroy, Dec 29 2026: signing up alone under 13 breaks the terms, so the account is suspended, and opened again if that was a mistake.
+  _setInstallation(uk);
+  const plain = async (p) => (await page(p)).replace(/&#39;/g, "'");
+  const adult = "If we think that a child under 13 made an account on their own, we suspend it. If this is a mistake, they can ask us to open it again. If nobody asks within 90 days, we delete the account and their work.";
+  assert.ok((await plain("/legal/terms")).includes(adult));
+  assert.ok((await plain("/legal/privacy")).includes(adult));
+  assert.ok((await plain("/legal/pupils/ks3-5")).includes("If we think you're under 13 and signed up on your own, we suspend your account. If this is a mistake, you can ask us to open it again. If nobody asks within 90 days, we delete the account and your work."));
+  for (const p of ["/legal/terms", "/legal/privacy", ...PUPILS]) assert.doesNotMatch(await plain(p), /move (your|their) work/, p);
 });
