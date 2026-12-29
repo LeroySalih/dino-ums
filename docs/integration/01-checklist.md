@@ -105,7 +105,7 @@ APP_BASE_URL=https://<app>.mr-salih.org
   school admin (whole school). They must work in `read_only` too. Audit each export (ids only).
 - [ ] **F2.** Deletion: an admin command that deletes everything for a UMS `person_id`, and
   for a UMS `group_id`, printing counts.
-- [ ] **F2b.** Changes feed: a scheduled job (at least daily) that reads `GET /v1/apps/changes`
+- [ ] **F2b.** Changes feed: a scheduled job (every hour) that reads `GET /v1/apps/changes`
   with your app's client-credentials token, archives `archived` people, restores `restored`
   ones and runs F2 for `removed` ones. Store `next_after`. Test it against the fake UMS.
 - [ ] **F2c.** Retention: delete your own activity older than 2 years and logs older than

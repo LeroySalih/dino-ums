@@ -18,7 +18,7 @@ import { entVersion, personEntitlements } from "./licences.js";
 import { grantAppAccess, signup, sweepSignupSessions } from "./signup.js";
 import { classRoutes } from "./classes.js";
 import { invitationRoutes } from "./invitations.js";
-import { isPupilAccount, parentRoutes } from "./parents.js";
+import { isPupilAccount, parentRoutes, startParentLinkEmails } from "./parents.js";
 import { acceptanceStatus, checkLegalFiles, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
 import { markPupilNoticeSeen, pupilNoticeRoutes, pupilNoticeStatus } from "./pupilnotice.js";
 import { agreementState, requirePupilData } from "./agreements.js";
@@ -174,11 +174,12 @@ app.get("/health", async (_req, res) => {
   // schema = the newest database migration applied: a quick way to see which
   // version is live (e.g. 016_pilot_until.sql = PR 29 or later).
   const m = (await query("select max(name) as name from schema_migrations")).rows[0];
-  // audit: the newest audit row (the server writes a heartbeat row every
-  // hour), so the dashboard app can alert when it is 24 hours old (GDPR day 4).
+  // audit: the server writes a heartbeat row every 15 minutes, so the dashboard
+  // app can alert when ok is false or last_heartbeat_at is 30 minutes old (rule 15).
   const hb = await heartbeatStatus(pool);
   res.set("Cache-Control", "no-store").json({ ok: true, schema: m?.name ?? null, installation: installation().name,
-    audit: { last_event_at: hb.last_event_at, quiet_hours: hb.quiet_hours, ok: hb.ok } });
+    audit: { last_event_at: hb.last_event_at, quiet_hours: hb.quiet_hours,
+      last_heartbeat_at: hb.last_heartbeat_at, heartbeat_minutes: hb.heartbeat_minutes, ok: hb.ok } });
 });
 
 // This installation's switches (src/installation.js), so an app can tell
@@ -671,6 +672,7 @@ setInterval(() => sweepWizards(pool).catch((e) => console.error("[wizard] sweep:
 setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
 setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", e.message)), 3600_000).unref();
 startAlerts(pool);
+startParentLinkEmails();
 startEventCopy({ tx });
 runBootstrap(pool, config.admin.bootstrap); // not awaited: it waits for Keycloak and never stops UMS
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));

@@ -124,8 +124,8 @@ UMS exports only what UMS holds. Each app exports its own work.
 - DO record each export in your audit log (who, what, ids only).
 - DO provide admin commands that delete everything for a `person_id` and for a `group_id`,
   printing counts.
-- DO poll UMS's changes feed (`GET /v1/apps/changes`, [04-api.md](04-api.md)) at least once a
-  day: archive people it says are `archived`, un-archive `restored`, and delete everything for
+- DO poll UMS's changes feed (`GET /v1/apps/changes`, [04-api.md](04-api.md)) every
+  hour (24 hours without it is an alert, design rule 15): archive people it says are `archived`, un-archive `restored`, and delete everything for
   `removed` (GDPR rule 13), and everything for the class on `class_removed`. Keep pupil work no longer than 90 days after they leave, unless
   their school exported it.
 - DO keep no longer than UMS does: activity 2 years, logs 6 years (ids only). A shorter period

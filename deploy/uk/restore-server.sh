@@ -288,6 +288,8 @@ while IFS=$'\t' read -r name id; do
   else warn "$name: its database is NOT back yet: $(tail -n 1 "$WORK/$name-data.log"). Once the app runs, restore $id on the dashboard's Backups page"; fi
 done < <(field 'm.backups.filter(b=>b.kind!=="ums").map(b=>b.app+"\t"+b.backup)')
 if [[ -x /opt/ntfy/install.sh ]]; then /opt/ntfy/install.sh > "$WORK/ntfy.log" 2>&1 && ok "ntfy" || warn "ntfy did not start (log: $WORK/ntfy.log)"; fi
+# The version that was running may be older than this script.
+if [[ -z "${SKIP_SYSTEMD:-}" && -x "$UMS_DIR/deploy/uk/limit-logs.sh" ]]; then "$UMS_DIR/deploy/uk/limit-logs.sh" > "$WORK/logs.log" 2>&1 && ok "logs are kept for 30 days at most" || warn "the 30-day limit on logs is not set up (log: $WORK/logs.log)"; fi
 
 say "Checks"
 counts="$(compose_all exec -T postgres psql -U postgres -d ums -tAc "select (select count(*) from person)||' people and '||(select count(*) from school)||' schools'" 2>/dev/null || true)"
