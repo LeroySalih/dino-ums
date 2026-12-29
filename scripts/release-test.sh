@@ -14,6 +14,7 @@
 # 5. Our ntfy server (deploy/ntfy/install.sh) set up twice behind a throwaway Caddy and checked.
 # 6. The Caddy and ntfy update script for prod-uk (deploy/uk/update-images.sh): a good update, and bad ones undone.
 # 7. The 30-day limit on prod-uk's logs (deploy/uk/limit-logs.sh), on a real container's log and made-up system logs.
+# 8. On GitHub only: the whole preview (scripts/preview.sh), with two made-up previews signing in through it.
 #
 # Needs Docker with the compose plugin; no secrets and no Node on the machine itself. Runs as its
 # own compose project (ums-release-test, images tagged :release-test, no published ports), so it can
@@ -75,7 +76,7 @@ EOF
 
 # ---------------------------------------------------------------- 1. unit tests
 step "Server scripts (deploy/uk, deploy/scripts) parse"
-for f in deploy/uk/*.sh deploy/scripts/*.sh; do bash -n "$f" || fail "$f"; done
+for f in deploy/uk/*.sh deploy/scripts/*.sh deploy/preview/*.sh; do bash -n "$f" || fail "$f"; done
 ok "$(ls deploy/uk/*.sh | wc -l) scripts"
 
 step "The off-server copy's 14 days, and the practice restore's block (deploy/uk/restore-test.sh)"
@@ -394,6 +395,41 @@ else CADDY_IMAGE="$CADDY_IMAGE" bash deploy/uk/update-images-test.sh || fail "de
 step "Logs kept for 30 days on prod-uk (deploy/uk/limit-logs.sh)"
 if [[ $EUID -ne 0 ]] && ! sudo -n true 2>/dev/null; then echo "SKIPPED  needs root or sudo without a password (GitHub's runner has it)"
 else NODE_IMAGE="$NODE_IMAGE" bash deploy/uk/limit-logs-test.sh || fail "deploy/uk/limit-logs-test.sh"; fi
+
+# ---------------------------------------------------------------- 8. the whole preview, with other previews signing in
+# scripts/preview.sh itself, sized as on a small server (prev-uk), then connect-apps.sh again. Only on
+# GitHub's runner: the preview's names are fixed, so elsewhere it could meet a real one.
+step "The preview (scripts/preview.sh), with two made-up previews signing in through it"
+if [[ "${GITHUB_ACTIONS:-}" != true ]]; then echo "SKIPPED  runs only on GitHub's runner"
+else
+  compose down -v --remove-orphans >/dev/null 2>&1
+  pv="docker compose -p ums-preview --env-file .env.preview -f deploy/preview.compose.yml"
+  mkdir "$work/sign-in"; pv_secret="$(rnd)$(rnd)"
+  for app in maths-ranger made-up; do
+    printf '{ "client": "%s", "name": "%s", "origin": "https://%s-preview.release-test.invalid", "callback": "/auth/callback", "secret": "%s" }\n' "$app" "$app" "$app" "$pv_secret" >"$work/sign-in/$app.json"
+  done
+  export PREVIEW_SIGNIN_DIR="$work/sign-in" PREVIEW_KC_MEMORY=1400m PREVIEW_KC_HEAP_PERCENT=45
+  PREVIEW_URL=https://ums-preview.release-test.invalid scripts/preview.sh >"$work/preview.log" 2>&1 || { tail -60 "$work/preview.log"; $pv logs --tail 60 keycloak ums; fail "scripts/preview.sh"; }
+  deploy/preview/connect-apps.sh >>"$work/preview.log" 2>&1 || { tail -20 "$work/preview.log"; fail "connect-apps.sh, second run"; }
+  if grep -qF -- "$pv_secret" "$work/preview.log"; then fail "the preview's log shows an app's secret"; fi
+  for app in maths-ranger made-up; do
+    out="$($pv exec -T -e APP="$app" -e SECRET="$pv_secret" ums node --input-type=module - <<'JS'
+const kc = "http://keycloak:8080/auth/realms/mrsalih/protocol/openid-connect", { APP, SECRET } = process.env;
+const q = (secret) => new URLSearchParams({ grant_type: "client_credentials", client_id: APP, client_secret: secret });
+const page = await fetch(`${kc}/auth?client_id=${APP}&response_type=code&scope=openid&code_challenge_method=S256&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&redirect_uri=${encodeURIComponent(`https://${APP}-preview.release-test.invalid/auth/callback`)}`);
+const form = (await page.text()).includes("kc-form-login");
+const wrong = (await fetch(`${kc}/token`, { method: "POST", body: q("wrong") })).status;
+const t = await (await fetch(`${kc}/token`, { method: "POST", body: q(SECRET) })).json();
+const feed = await fetch("http://localhost:4000/v1/apps/changes?after=0", { headers: { authorization: `Bearer ${t.access_token}` } });
+console.log(form, wrong, feed.status);
+JS
+)"
+    [[ "$out" == "true 401 200" ]] || fail "$app on the preview: sign-in page, wrong secret, feed of deleted people = '$out', not 'true 401 200'"
+  done
+  [[ "$($pv exec -T postgres psql -U postgres -d ums -tAc "select count(*) from class_member where class_id = '3da7ae1c-0ad0-4817-867a-0e3877cdcdab'" | tr -d '[:space:]')" == 2 ]] || fail "the made-up school for Maths Ranger's preview is not there"
+  $pv down -v --remove-orphans >/dev/null 2>&1; rm -f .env.preview
+  ok "the preview starts in a small server's memory; both apps sign in, and no secret is printed"
+fi
 
 echo
 echo "OK: release test passed at commit $(git rev-parse --short HEAD 2>/dev/null || echo '?')"

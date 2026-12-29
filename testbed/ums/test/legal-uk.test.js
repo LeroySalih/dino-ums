@@ -61,7 +61,7 @@ test("UK pages name the UK company and nothing Saudi, unfinished or personal", a
 test("the UK privacy statement covers teachers without a school (version 2, Dec 28 2026)", async () => {
   _setInstallation(uk);
   const html = await page("/legal/privacy");
-  assert.match(html, /Version 2026-12-28-uk-2/);
+  assert.match(html, /Version 2026-12-29-uk-3/);
   for (const t of [/<strong>Accounts of teachers without a school: we are\.<\/strong>/, /<td>Run the account of a teacher without a school<\/td>/, /only if they ticked the box<\/td>/, /unsubscribe@mr-salih\.org/, /you can change your mind at any time/]) assert.match(html, t);
 });
 
@@ -137,4 +137,26 @@ test("the UK pages say everything that goes to the AI for marking", () => {
   const read = (f) => readFileSync(new URL(`../legal/uk/${f}`, import.meta.url), "utf8");
   assert.ok(read("privacy.md").includes("We then send the answer, the question and what is needed to mark it, such as the reading passage, without a name or ID, through a company called OpenRouter."));
   assert.ok(read("pupils-ks3-5.md").includes("We send your answer, the question and what is needed to mark it, such as the reading passage. We don't send your name or ID."));
+});
+
+test("no UK page says it started before the UK server went live, 29 December 2026", async () => {
+  // Leroy, Dec 29 2026. The version names stay: they name the words approved, not the day they start.
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const dir = new URL("../legal/uk/", import.meta.url);
+  const dates = readdirSync(dir).map((f) => [f, readFileSync(new URL(f, dir), "utf8").match(/^effective: (.+)$/m)?.[1]]).filter(([, d]) => d);
+  assert.equal(dates.length, 6);
+  for (const [f, d] of dates) assert.ok(new Date(`${d} UTC`) >= new Date("2026-12-29"), `${f}: ${d}`);
+  _setInstallation(uk);
+  assert.match(await page("/legal/privacy"), /29 December 2026/);
+});
+
+test("an account a child under 13 made alone is suspended and can be opened again, with no offer to move the work", async () => {
+  // Leroy, Dec 29 2026: signing up alone under 13 breaks the terms, so the account is suspended, and opened again if that was a mistake.
+  _setInstallation(uk);
+  const plain = async (p) => (await page(p)).replace(/&#39;/g, "'");
+  const adult = "If we think that a child under 13 made an account on their own, we suspend it. If this is a mistake, they can ask us to open it again. If nobody asks within 90 days, we delete the account and their work.";
+  assert.ok((await plain("/legal/terms")).includes(adult));
+  assert.ok((await plain("/legal/privacy")).includes(adult));
+  assert.ok((await plain("/legal/pupils/ks3-5")).includes("If we think you're under 13 and signed up on your own, we suspend your account. If this is a mistake, you can ask us to open it again. If nobody asks within 90 days, we delete the account and your work."));
+  for (const p of ["/legal/terms", "/legal/privacy", ...PUPILS]) assert.doesNotMatch(await plain(p), /move (your|their) work/, p);
 });
