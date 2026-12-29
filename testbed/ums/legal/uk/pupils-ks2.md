@@ -1,7 +1,7 @@
 ---
 title: How we look after your information
-audience: Pupils in Key Stage 2 (Years 3 to 6, and younger)
-version: 2026-12-29-uk-4
+audience: Pupils from 7 to 11 years old, and any child under 13 years old whose parent made their account
+version: 2026-12-29-uk-5
 effective: 29 December 2026
 ---
 ## Who are we? {icon=hello}

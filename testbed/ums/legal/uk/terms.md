@@ -1,6 +1,6 @@
 ---
 title: Terms and Conditions
-version: 2026-12-29-uk-2
+version: 2026-12-29-uk-3
 effective: 29 December 2026
 ---
 These terms are the rules for using our learning apps and UMS, the service at ums.mr-salih.uk that signs you in to them. They are in short, plain sentences so that parents and pupils can read them.
@@ -14,13 +14,13 @@ We are MR-SALIH LTD, a company registered in England and Wales, number 17645595.
 ## 2. Who can have an account
 
 - **Parents and carers** can make an account for themselves, and an account for each child they have parental responsibility for.
-- **Children under 13** can have a home account only if a parent or carer makes it. The parent agrees to these terms for the child.
-- **Pupils aged 13 or over** can make their own account.
+- **Children under 13 years old** can have a home account only if a parent or carer makes it. The parent agrees to these terms for the child.
+- **Pupils 13 years old or over** can make their own account.
 - **School staff and pupils** can have an account through their school. Section 11 is about schools.
 
-Give us true answers when you sign up, including your age. If we think that a child under 13 made an account on their own, we suspend it. If this is a mistake, they can ask us to open it again. If nobody asks within 90 days, we delete the account and their work.
+Give us true answers when you sign up, including your age. If we think that a child under 13 years old made an account on their own, we suspend it. If this is a mistake, they can ask us to open it again. If nobody asks within 90 days, we delete the account and their work.
 
-An account that a parent made stays with the parent's account after the child turns 13. We do not turn it into the child's own account without the parent. A pupil aged 13 or over who signs up alone gets a new, separate account.
+An account that a parent made stays with the parent's account after the child turns 13. We do not turn it into the child's own account without the parent. A pupil 13 years old or over who signs up alone gets a new, separate account.
 
 ## 3. What it costs
 
@@ -77,7 +77,7 @@ We can pause or close an account if:
 
 - someone has seriously or repeatedly broken section 5
 - the account puts other people or our apps at risk
-- the person was not allowed to have the account, for example because they are under 13 and made it alone
+- the person was not allowed to have the account, for example because they are under 13 years old and made it alone
 - the law says we must.
 
 We tell you why by email, unless the law stops us or telling you would put someone at risk. For a child's account, we tell the parent. We give you 14 days to put things right first, unless the problem is serious or urgent. You can ask us to look at the decision again at privacy@mr-salih.org. You can still ask for a copy of your information.

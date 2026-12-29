@@ -35,6 +35,13 @@ export const KEY_STAGES = {
   "no-school": { file: "pupils-no-school", label: "Class of a teacher without a school", who: "You sign in with a class code, a made-up name and a PIN", alone: true },
 };
 
+/** Its name and readers on this installation's pages. The UK gives ages, because school years are easy to misread (Leroy, Dec 29 2026). */
+const UK_READERS = {
+  ks2: { label: "7 to 11 years old", who: "Pupils from 7 to 11 years old, and any child under 13 years old whose parent made their account" },
+  "ks3-5": { label: "11 to 18 years old", who: "Pupils from 11 to 18 years old" },
+};
+const readers = (ks) => (installation().name === "uk" && UK_READERS[ks]) || KEY_STAGES[ks];
+
 export const REGIONS = { SA: "Saudi Arabia", GB: "the United Kingdom" };
 const REGULATORS = {
   SA: "the Saudi Data and AI Authority (SDAIA)",
@@ -241,7 +248,7 @@ ${s.html}${parentText && s.icon === "eyes" ? `\n<p class="pn-parent" role="statu
 
 function otherLink(ks) {
   const other = ks === "ks2" ? "ks3-5" : "ks2";
-  return `<a href="/legal/pupils/${other}">${esc(KEY_STAGES[other].label)} version</a>`;
+  return `<a href="/legal/pupils/${other}">${esc(readers(other).label)} version</a>`;
 }
 
 /** The Saudi notices fit one page; the UK's text for older pupils prints on two. */
@@ -249,8 +256,8 @@ const sheetWord = () => (installation().name === "uk" ? "sheet" : "one-page shee
 
 function noticePage(res, ks) {
   const n = notice(ks);
-  shell(res, { title: `${n.title} (${KEY_STAGES[ks].label})`, body: `<article class="lg-doc pn-doc">
-<p class="dino-eyebrow">For pupils · ${esc(KEY_STAGES[ks].label)}</p>
+  shell(res, { title: `${n.title} (${readers(ks).label})`, body: `<article class="lg-doc pn-doc">
+<p class="dino-eyebrow">For pupils · ${esc(readers(ks).label)}</p>
 <h1 class="lg-h1">${esc(n.title)}</h1>
 <p class="lg-meta">Version ${esc(n.version)} · Effective ${esc(n.effective ?? "[date to be set]")} · ${otherLink(ks)} · <a href="/legal/pupils/${ks}/sheet">Print the ${sheetWord()}</a></p>
 ${noticeHtml(n)}
@@ -263,13 +270,13 @@ function sheetPage(res, ks) {
   const n = notice(ks);
   pageHeaders(res).send(`<!doctype html>
 <html class="dino" lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(n.title)} (${esc(KEY_STAGES[ks].label)}) · mr-salih.org</title>
+<title>${esc(n.title)} (${esc(readers(ks).label)}) · mr-salih.org</title>
 <link rel="icon" href="/signup/assets/img/favicon.ico">
 <link rel="stylesheet" href="/signup/assets/css/dino.css?v=${DINO_CSS_V}">
 <link rel="stylesheet" href="${LEGAL_CSS}"></head>
 <body class="pn-sheet pn-${esc(ks)}"><main class="pn-page">
 <header class="pn-top"><img src="/signup/assets/img/dino-mark.png" alt="" width="55" height="44">
-<div><h1>${esc(n.title)}</h1><p>For pupils · ${esc(KEY_STAGES[ks].label)} · mr-salih.org</p></div></header>
+<div><h1>${esc(n.title)}</h1><p>For pupils · ${esc(readers(ks).label)} · mr-salih.org</p></div></header>
 <div class="pn-grid">${noticeHtml(n, { headingTag: "h2" })}</div>
 <footer class="pn-foot">Read it online: ${esc(noticeUrl(ks))} · Version ${esc(n.version)}</footer>
 </main></body></html>`);
@@ -283,7 +290,7 @@ function choosePage(res) {
 <p class="lg-lead">One notice covers every mr-salih.org app. Pick the one for your year.</p>
 </section>
 <section class="lg-cards" aria-label="Versions">
-${Object.entries(KEY_STAGES).filter(([, k]) => !k.alone || installation().teacherNoSchool).map(([ks, k]) => `<a class="lg-card" href="/legal/pupils/${ks}"><strong>${esc(k.label)}</strong><span>${esc(k.who)}. Also as a ${sheetWord()} to print.</span></a>`).join("\n")}
+${Object.entries(KEY_STAGES).filter(([, k]) => !k.alone || installation().teacherNoSchool).map(([ks]) => `<a class="lg-card" href="/legal/pupils/${ks}"><strong>${esc(readers(ks).label)}</strong><span>${esc(readers(ks).who)}. Also as a ${sheetWord()} to print.</span></a>`).join("\n")}
 </section>` });
 }
 

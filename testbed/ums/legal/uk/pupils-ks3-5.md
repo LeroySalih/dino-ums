@@ -1,7 +1,7 @@
 ---
 title: How we look after your information
-audience: Pupils in Key Stages 3 to 5 (Years 7 to 13)
-version: 2026-12-29-uk-6
+audience: Pupils from 11 to 18 years old
+version: 2026-12-29-uk-7
 effective: 29 December 2026
 ---
 ## The short version {icon=hello}
@@ -42,7 +42,7 @@ Your parent or carer can see your progress if your school gives them a code. We 
 
 Reading Ranger uses AI to mark written answers. We send your answer, the question and what is needed to mark it, such as the reading passage. We don't send your name or ID. The AI company doesn't keep your answer or use it to train AI. The AI may run outside the UK, and we use legal agreements to protect your information there.
 
-AI makes mistakes. Your teacher can check and change a mark, so ask if one looks wrong. Our apps don't decide your set or your grades. Your teachers do, and they choose how to use your marks.
+AI makes mistakes. Your teacher can see your answer and check the mark, but can't change it in the app yet. Ask if one looks wrong. Our apps don't decide your set or your grades. Your teachers do, and they choose how to use your marks.
 
 **Don't put your name or anything private in your answers.**
 
@@ -63,14 +63,14 @@ You can ask to see your information, get a copy, correct it, delete it, limit ho
 
 Tell a teacher or another adult you trust. Answers may not be monitored by humans, so don't use the apps to ask for help. We remind you of this when you sign in. You can call Childline free on 0800 1111. To tell us about a problem in an app, press "Report a concern".
 
-## Year 9 and over {icon=school}
+## If you're 13 years old or over {icon=school}
 
-In Year 9 and above, some apps may let you turn on extra settings yourself. They always start switched off. Reading Ranger and Maths Ranger have none today.
+Some apps may let you turn on extra settings yourself. They always start switched off. Reading Ranger and Maths Ranger have none today.
 
 <!-- if selfSignup -->
 ## Making your own account at home {icon=school}
 
-If you're 13 or over, you can make your own account to use at home. You need your own email address, so that you can reset your password if you forget it. We email you a link to confirm it's yours. We ask your age, but keep only a note that you said you're 13 or over. If you're under 13, a parent or carer makes the account for you, and we use their email address, not yours. If we think you're under 13 and signed up on your own, we suspend your account. If this is a mistake, you can ask us to open it again. If nobody asks within 90 days, we delete the account and your work. If a parent made your account, it stays with your parent's account when you turn 13. You can choose to make your own account then. That is a new, separate account. We don't turn one into the other without your parent.
+If you're 13 years old or over, you can make your own account to use at home. You need your own email address, so that you can reset your password if you forget it. We email you a link to confirm it's yours. We ask your age, but keep only a note that you said you're 13 years old or over. If you're under 13 years old, a parent or carer makes the account for you, and we use their email address, not yours. If we think you're under 13 years old and signed up on your own, we suspend your account. If this is a mistake, you can ask us to open it again. If nobody asks within 90 days, we delete the account and your work. If a parent made your account, it stays with your parent's account when you turn 13. You can choose to make your own account then. That is a new, separate account. We don't turn one into the other without your parent.
 
 For a home account, we're in charge of your information, not your school, and your school can't see it. Marks at home are for practice only. Computer marks can be wrong, so ask a parent or teacher to check if one looks wrong.
 
