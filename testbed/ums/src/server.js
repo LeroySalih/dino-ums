@@ -18,7 +18,7 @@ import { entVersion, personEntitlements } from "./licences.js";
 import { grantAppAccess, signup, sweepSignupSessions } from "./signup.js";
 import { classRoutes } from "./classes.js";
 import { invitationRoutes } from "./invitations.js";
-import { isPupilAccount, parentRoutes } from "./parents.js";
+import { isPupilAccount, parentRoutes, startParentLinkEmails } from "./parents.js";
 import { acceptanceStatus, checkLegalFiles, currentVersions, legalRoutes, recordAcceptance } from "./legal.js";
 import { markPupilNoticeSeen, pupilNoticeRoutes, pupilNoticeStatus } from "./pupilnotice.js";
 import { agreementState, requirePupilData } from "./agreements.js";
@@ -674,6 +674,7 @@ setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep
 setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", e.message)), 3600_000).unref();
 startParentEmails();
 startAlerts(pool);
+startParentLinkEmails();
 startEventCopy({ tx });
 runBootstrap(pool, config.admin.bootstrap); // not awaited: it waits for Keycloak and never stops UMS
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));
