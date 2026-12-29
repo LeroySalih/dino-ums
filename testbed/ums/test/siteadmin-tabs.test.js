@@ -599,7 +599,7 @@ test("a pupil can be made with no name; their objection to totals is saved; the 
   const boss = await session(await account({ admin: true })), s = (await school()).school ?? null;
   const id = s?.id ?? (await one(`select id from school order by created_at desc limit 1`)).id;
   const r = await adminOp("admin.person.create", { accountId: boss.account.id, body: { school_id: id, role: "pupil", login: `nameless${++n}${Date.now() % 1e6}`, password: "long-enough-1" } });
-  const p = await one(`select p.id, p.given_name, a.display_name from person p join account a on a.id = p.account_id where p.id = $1`, [r.person_id]);
+  const p = await one(`select p.id, p.given_name, a.display_name from person p join account a on a.id = p.account_id where p.id = $1`, [r.person.id ?? r.person.person_id]);
   assert.deepEqual([p.given_name, p.display_name], [null, null]);
   const open = async (path) => (await fetch(base + path, { headers: { cookie: boss.cookie } })).text();
   assert.match(await open(`/admin/people/${p.id}`), /Leave them out of totals/);

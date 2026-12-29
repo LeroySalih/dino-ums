@@ -1,4 +1,4 @@
-// The audit log can't be changed (migration 056). A test that has to pretend rows
+// The audit log can't be changed (migration 057). A test that has to pretend rows
 // are older, or gone, does it here: in one transaction, with the lock back on after.
 export async function changeAuditLog(pool, sql, params) {
   const c = await pool.connect();

@@ -10,7 +10,7 @@ dashboard). Built in `testbed/ums`: migration `036_retention_and_changes.sql`,
 |---|---|---|---|
 | A school's data after its agreement ends | 12 months read-only, then deleted | `school_data` | `src/retention.js` (unchanged, runs by itself unless `UMS_RETENTION_AUTO_DELETE=false`) |
 | Activity events | 2 years | `activity` | deleted by date |
-| Audit log (ids and counts only) and sweep records | 6 years | `audit` | deleted by date; the database refuses any other change or an earlier delete (migration 056) |
+| Audit log (ids and counts only) and sweep records | 6 years | `audit` | deleted by date; the database refuses any other change or an earlier delete (migration 057) |
 | The apps' archived and removed feed | 400 days | `change_feed` | deleted by date |
 | A class place someone left | 90 days | `class_places` | the `class_member` row goes |
 | Pupils and staff who left every school | 90 days after leaving | `leavers` | the whole person goes, as `remove_person` (login too, if it has no other person). Blocked ones (e.g. only owner of a group) are listed, never forced |

@@ -109,7 +109,7 @@ export const config = {
     // records what is due; "delete" deletes it. Turn on by hand on each server.
     jobs: env("UMS_RETENTION_JOBS", "preview") === "delete" ? "delete" : "preview",
     activityMonths: Number(env("UMS_KEEP_ACTIVITY_MONTHS", 24)),
-    auditYears: Math.max(6, Number(env("UMS_KEEP_AUDIT_YEARS", 6)))   /* the database refuses less (migration 056) */,
+    auditYears: Math.max(6, Number(env("UMS_KEEP_AUDIT_YEARS", 6)))   /* the database refuses less (migration 057) */,
     leaverDays: Number(env("UMS_KEEP_LEAVERS_DAYS", 90)),
     inactiveMonths: Number(env("UMS_INACTIVE_MONTHS", 24)),
     inactiveGraceDays: Number(env("UMS_INACTIVE_GRACE_DAYS", 90)),

@@ -28,7 +28,7 @@ Each starts at the most private value the rule allows.
 | Share anonymous totals | `anonymised_use` | off (school opts in) | 11 |
 | Identifiable use (e.g. the school's learning-gains results) | `identifiable_use` | off (school opts in) | 11 |
 
-Anonymous totals were on by default until December 2026; migration 056 set every school to off.
+Anonymous totals were on by default until December 2026; migration 057 set every school to off.
 A pupil who objects, or whose parent does, is left out of future totals: a site admin records it on the
 person's page (`person.no_anonymous_totals`, audited as `person.totals_objection`). Apps read the result for
 each pupil as `pupil.in_totals`. No total may cover fewer than 10 pupils or name a school. Comparing with
