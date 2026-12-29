@@ -16,7 +16,7 @@ const { adminOp } = await import("../src/admin.js");
 const { audit } = await import("../src/people.js");
 const { removePerson } = await import("../src/removal.js");
 const { noteCrossSchool, targetOf } = await import("../src/crossschool.js");
-const { ASK_ABOVE, backAgain, deleteAgain, parseDeleted } = await import("../src/deleteagain.js");
+const { ASK_ABOVE, backAgain, deleteAgain, parseDeleted, waitForKeycloak } = await import("../src/deleteagain.js");
 const inst = await import("../src/installation.js");
 const pl = await import("../src/pilot.js");
 const ag = await import("../src/agreements.js");
@@ -188,6 +188,14 @@ test("someone made after that deletion is left alone, and a list that can't be r
   assert.deepEqual(await backAgain(pool, parseDeleted(`${kid.p},2020-01-01T00:00:00Z,removed`)), []);
   assert.deepEqual(parseDeleted("\n"), []);
   assert.throws(() => parseDeleted("nonsense"), /line 1/);
+});
+
+test("deleting again waits for a Keycloak that is still starting, but not for ever", async () => {
+  let asked = 0;
+  const starting = async () => { if (++asked < 3) throw new Error("503 Bootstrap in progress"); };
+  await waitForKeycloak(starting, { pauseMs: 1 });
+  assert.equal(asked, 3);
+  await assert.rejects(waitForKeycloak(async () => { throw new Error("503"); }, { tries: 2, pauseMs: 1 }), /503/);
 });
 
 test("the script asks before deleting many people", async () => {

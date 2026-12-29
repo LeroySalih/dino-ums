@@ -338,7 +338,9 @@ fi
 # A real backup, someone deleted after it, and a real restore: they must be gone again before UMS opens
 # (GDPR rule 31, deploy/scripts/delete-again.sh). Unencrypted, because it holds only made-up data.
 step "Restoring a backup (deploy/scripts/restore.sh): people deleted since then are deleted again"
+set +e # so that the first thing to fail in ( ) stops it: "( ) || ..." would carry on
 (
+  set -e
   export COMPOSE_PROJECT_NAME="$project" COMPOSE_ENV_FILES="$work/.env" BACKUP_DIR="$work/backups" BACKUP_ALLOW_UNENCRYPTED=yes OPEN_SERVICES="ums ums-mcp"
   export COMPOSE_FILE="$root/deploy/docker-compose.yml:$root/deploy/release-test.compose.yml"
   sql() { docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d ums -qtAc "$1"; }
@@ -355,7 +357,9 @@ step "Restoring a backup (deploy/scripts/restore.sh): people deleted since then 
   [[ "$(sql "select max(id) > 1000000 from account_change where person_id = '$gone' and change = 'removed'")" == t ]] || { echo "apps would not be told about the deletion again"; exit 1; }
   [[ "$(sql "select after->>'deleted' from audit_log where action = 'restore.deleted_again'")" == 1 ]] || { echo "the audit log does not say it"; exit 1; }
   docker compose run --rm -T --no-deps --entrypoint sh backup -c 'find /backups -mindepth 1 -delete' </dev/null
-) >"$work/restore.log" 2>&1 || { cat "$work/restore.log"; fail "the restore"; }
+) >"$work/restore.log" 2>&1
+rc=$?; set -e
+[[ $rc -eq 0 ]] || { cat "$work/restore.log"; fail "the restore"; }
 grep -q "Deleted again: 1" "$work/restore.log" || { cat "$work/restore.log"; fail "the restore does not say who it deleted again"; }
 ok "someone deleted after the backup is deleted again, and nobody else"
 

@@ -13,6 +13,19 @@ export const ASK_ABOVE = 30;
 // the counter back, so new changes would get numbers the apps have passed.
 const SKIP = 1_000_000;
 
+/**
+ * Waits until Keycloak answers a real question. Just started, it calls itself
+ * healthy while it still refuses UMS ("Bootstrap in progress").
+ */
+export async function waitForKeycloak(ask, { tries = 60, pauseMs = 5000 } = {}) {
+  for (let i = 1; ; i++) {
+    try { await ask(); return; } catch (e) {
+      if (i >= tries) throw e;
+      await new Promise((r) => setTimeout(r, pauseMs));
+    }
+  }
+}
+
 /** The list: lines of person_id,when,reason. Lines that are not that are refused, not skipped. */
 export function parseDeleted(text) {
   return String(text ?? "").split(/\r?\n/).filter((l) => l.trim()).map((l, i) => {

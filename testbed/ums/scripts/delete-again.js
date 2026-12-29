@@ -7,7 +7,7 @@ import { text } from "node:stream/consumers";
 import { pool, tx } from "../src/db.js";
 import { migrate } from "../src/migrate.js";
 import * as keycloak from "../src/keycloak.js";
-import { ASK_ABOVE, backAgain, deleteAgain, parseDeleted } from "../src/deleteagain.js";
+import { ASK_ABOVE, backAgain, deleteAgain, parseDeleted, waitForKeycloak } from "../src/deleteagain.js";
 
 try {
   const list = parseDeleted(await text(process.stdin));
@@ -17,6 +17,7 @@ try {
   console.log(people.length ? `${people.length} people were deleted after this backup was made and are back (${why}).` : "Nobody who was deleted is back.");
   if (people.length > ASK_ABOVE && !process.argv.includes("--yes")) process.exitCode = 3;
   else {
+    if (people.length) await waitForKeycloak(() => keycloak.findUserByUsername("delete-again"));
     const r = await deleteAgain({ tx, deleteLogin: (sub) => keycloak.deleteUser(sub) }, people);
     if (people.length) console.log(`Deleted again: ${r.deleted}.`);
     for (const l of r.left) console.log(`NOT deleted, do it at Site admin > People: ${l.person_id}: ${l.why}`);
