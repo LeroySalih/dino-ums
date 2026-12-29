@@ -1,6 +1,6 @@
 ---
 title: Terms and Conditions
-version: 2026-12-27-uk-1
+version: 2026-12-29-uk-2
 effective: 29 December 2026
 ---
 These terms are the rules for using our learning apps and UMS, the service at ums.mr-salih.uk that signs you in to them. They are in short, plain sentences so that parents and pupils can read them.
@@ -18,7 +18,7 @@ We are MR-SALIH LTD, a company registered in England and Wales, number 17645595.
 - **Pupils aged 13 or over** can make their own account.
 - **School staff and pupils** can have an account through their school. Section 11 is about schools.
 
-Give us true answers when you sign up, including your age. If we find that a child under 13 made an account on their own, we close it and offer to move their work to a parent's account.
+Give us true answers when you sign up, including your age. If we think that a child under 13 made an account on their own, we suspend it. If this is a mistake, they can ask us to open it again. If nobody asks within 90 days, we delete the account and their work.
 
 An account that a parent made stays with the parent's account after the child turns 13. We do not turn it into the child's own account without the parent. A pupil aged 13 or over who signs up alone gets a new, separate account.
 
