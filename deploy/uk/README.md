@@ -103,6 +103,25 @@ your IP isn't on the list (a VPN changes it).
    for an app that was added before 28-12-2026, which could not. Keycloak restarts once, so nobody can sign in anywhere for about a minute.
 4. A school admin switches the app on for their school in UMS.
 
+## A server for the previews (prev-uk)
+
+A separate, small server (4 GB is enough) that runs every app's preview with made-up data, and
+nothing live. The UK dashboard deploys to it.
+
+1. Harden it with `1-harden.sh`, twice, as above, but **never run `2-install.sh` on it**: that
+   installs live UMS.
+2. Cloudflare, Networks > Tunnels: make a tunnel called `prev-uk` and copy its Docker command.
+3. `sudo /opt/dino-ums/deploy/uk/preview-server.sh`, and paste that command when it asks (typing is
+   hidden). It adds swap, Node, the `dino-app` network, a nightly clear-out of old builds and the
+   tunnel, and closes ports 80 and 443. Safe to run again; `--new-token` changes the token.
+4. UK dashboard, Agents: make the install command for `prev-uk` and run it there. Then Add repo, one
+   preview at a time, `dino-ums` before the apps that sign in.
+
+Apps' previews sign in through the UMS preview on the same server. Add repo leaves each app's client
+id, address and secret in `/srv/preview/sign-in`, and `deploy/preview/connect-apps.sh` registers them
+there and switches them on at the made-up schools. `scripts/preview.sh` runs it on every start, so
+`--reset` keeps them.
+
 ## Logs: 30 days at most
 
 The UK privacy statement says web server logs, which can hold IP addresses, are kept for 30 days. Docker and
