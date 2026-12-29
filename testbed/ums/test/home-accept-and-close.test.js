@@ -71,7 +71,7 @@ async function newParent({ versions } = {}) {
 }
 async function newChild(parent) {
   const login = uniq("kid_").replace("-", "_");
-  const r = await ha.createHomeChild({ parent, login, password: "purple-kite-42", relationship: "guardian", responsibility: "yes", versions: lg.currentVersions() });
+  const r = await ha.createHomeChild({ parent, login, password: "purple-kite-42", relationship: "guardian", responsibility: ha.PERMISSION.version, versions: lg.currentVersions() });
   return one(`select a.*, p.group_id, p.id as person_id from account a join person p on p.account_id = a.id where p.group_id = $1 and a.home_parent_account_id is not null`, [r.group_id]);
 }
 async function newPupil({ versions } = {}) {

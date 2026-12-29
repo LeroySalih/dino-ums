@@ -23,6 +23,7 @@ import { audit, renamePerson, resetPin } from "./people.js";
 import { setLoginStatus } from "./closeaccount.js";
 import * as keycloak from "./keycloak.js";
 import { reopenAccount } from "./noschool.js";
+import { homeAccountOf, pauseHomeChild, restartHomeChild } from "./homeaccounts.js";
 import { planRemoval, removePerson } from "./removal.js";
 import { rightsSummary, sendDataLink } from "./rights.js";
 import { send as sendMail } from "./mailer.js";
@@ -750,8 +751,21 @@ admin.get("/people/:id", route("admin.read.person", async (db, req, a) => {
     `select g.id as guardianship_id, g.pupil_person_id as person_id, short_name(o.given_name, o.family_name) as name, g.relationship, g.status
        from guardianship g join person o on o.id = g.pupil_person_id where g.guardian_person_id = $1`, [id])).rows;
   const group_roles = (await db.query(`select role from group_role where person_id = $1`, [id])).rows.map((r) => r.role);
-  return { person: p, group_roles, memberships, classes, guardians, children };
+  const h = await homeAccountOf(db, id); // a home account a parent made for this child
+  const home = h && { paused_at: h.paused_at, ended_at: h.ended_at, delete_after: h.delete_after };
+  return { person: p, group_roles, memberships, classes, guardians, children, home };
 }));
+
+// A dispute about a parent's permission (src/homeaccounts.js): from the person's page only.
+for (const [action, change] of [["admin.home.pause", pauseHomeChild], ["admin.home.restart", restartHomeChild]]) {
+  webOnly(action, async (db, req, a) => {
+    const id = uuid(req.params.id, "person id");
+    Object.assign(a, { targetType: "person", targetId: id });
+    const r = await change(db, id, { kc: kcUsers });
+    Object.assign(a, { groupId: r.group_id, after: { account_id: r.account_id, ...(r.sign_in === undefined ? {} : { sign_in: r.sign_in }) } });
+    return r;
+  });
+}
 
 // Removing a person (duplicates and mistakes; see src/removal.js). The preview
 // changes nothing; the removal needs confirm: true and refuses with the same
@@ -1076,6 +1090,12 @@ admin.post("/accounts/:id/status", route("admin.account.change", async (db, req,
   if (acc.id === req.adminAccountId) throw fail(409, "self", "You cannot change your own account here");
   Object.assign(a, { targetType: "account", targetId: id, before: { status: acc.status }, after: { status } });
   if (!["active", "suspended"].includes(acc.status)) throw fail(409, "bad_state", `Account is ${acc.status}`);
+  const paused = (await db.query(
+    `select 1 from account c join person p on p.account_id = c.id join "group" g on g.id = p.group_id and g.home_paused_at is not null
+      where c.id = $1 and c.home_parent_account_id is not null`, [id])).rowCount > 0;
+  if (status === "active" && paused) {
+    throw fail(409, "home_paused", "This home account is paused. Restart it on the child's page in Site admin, People");
+  }
   await setLoginStatus(db, id, status);
   await keycloak.setEnabled(acc.keycloak_sub, status === "active");
   if (status === "active") await reopenAccount(db, id);

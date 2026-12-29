@@ -64,8 +64,8 @@ export async function closeAccount({ accountId, ip = null, now = new Date(), kc 
       after: { delete_after: deleteAfter.toISOString(), children: children.length } });
     const off = [];
     try {
-      for (const sub of [...children.map((c) => c.keycloak_sub), a.keycloak_sub]) {
-        off.push(sub);
+      for (const { keycloak_sub: sub, paused_at: paused } of [...children, a]) {
+        if (!paused) off.push(sub); // a paused child's login was off already, and stays off
         await kc.setEnabled(sub, false);
         await kc.endUserSessions(sub);
       }
@@ -74,7 +74,7 @@ export async function closeAccount({ accountId, ip = null, now = new Date(), kc 
       for (const sub of off) await kc.setEnabled(sub, true).catch((x) => console.error("[close] switch a login back on:", x.message));
       throw e;
     }
-    return { email: a.email, deleteAfter, children: children.length, paid: [...children.flatMap((c) => c.paid), ...own] };
+    return { email: a.email, deleteAfter, children: children.length, paused: children.some((c) => c.paused_at), paid: [...children.flatMap((c) => c.paid), ...own] };
   });
   let plan = r.paid.length ? "cancelled" : "none";
   for (const id of r.paid) {
@@ -84,17 +84,18 @@ export async function closeAccount({ accountId, ip = null, now = new Date(), kc 
     await Promise.resolve(sendMail({ to: r.email, subject: "You closed your mr-salih.org account",
       text: `You closed your mr-salih.org account. You can't sign in to it any more, here or in our apps.\n\n`
         + (r.children ? `The home accounts you set up for your children are closed too.\n\n` : "")
-        + `We delete ${r.children ? "the accounts and everything in them" : "the account and everything in it"} on ${r.deleteAfter.toISOString().slice(0, 10)}. Until then you can ask us for a copy.\n\n`
+        + `We delete ${r.children ? "the accounts and everything in them" : "the account and everything in it"} on ${r.deleteAfter.toISOString().slice(0, 10)}${r.paused ? ", or later if a child's account is still paused then" : ""}. Until then you can ask us for a copy.\n\n`
         + `If you did not do this, tell us at ${config.privacyEmail}.\n\nThis is a service email about your account.\n` }))
       .catch((e) => console.error("[close] email:", e.message));
   }
-  return { delete_after: r.deleteAfter, children: r.children, plan };
+  return { delete_after: r.deleteAfter, children: r.children, paused: r.paused, plan };
 }
 
 /**
  * Deletes accounts closed HOME_END_DAYS ago, with their home group and what is
  * left of them elsewhere (a parent's record at a child's school). A parent's
- * account waits until the children's accounts have gone (runEndedHomes). A teacher
+ * account waits until the children's accounts have gone (runEndedHomes), so also
+ * while one of them is paused. A teacher
  * without a school closes theirs elsewhere, and goes with their pupils (src/noschool.js).
  */
 export async function runClosedAccounts({ now = new Date(), deleteLogin = null, log = () => {} } = {}) {

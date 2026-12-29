@@ -98,6 +98,22 @@ older from **Year 9** (their year group, else their class's; unknown = no), a
   child's sign-in stops at once, the agreement record is ended, a paid plan is
   cancelled, the parent is emailed, and the account and its data are deleted 90
   days later ([21-sign-up-wizard.md](21-sign-up-wizard.md)).
+- **The words of the permission** (Leroy, Dec 28 2026) are in `PERMISSION` in
+  `src/homeaccounts.js`: the box and the line under it. The record keeps their
+  version (`parent_acceptance.permission_version`), so change the version when a
+  word changes. Older records and links made with a school's code have none. The
+  record of a home account has no IP address any more: it proves the permission
+  without one. The record of the Terms (`legal_acceptance`) keeps its own.
+- **Paused in a dispute** (Leroy, Dec 28 2026). When someone says the adult who
+  gave permission was not entitled to, a site admin pauses the account on the
+  child's page (Site admin, People) and restarts it there. While it is paused
+  (`"group".home_paused_at`) the child can't sign in, and no job, parent or site
+  admin deletes the account, also when the parent ends their permission, closes
+  their own account or stops paying. The parent can still end their permission;
+  after the restart the account is then deleted on the date it already had, or
+  at the next sweep if that has passed. The parent sees on their page that the account is
+  paused. UMS emails nobody: the questions to both adults and the entry in the
+  rights request log are done by hand.
 - **90 days after a lapse.** When a home group's paid Paddle subscription has
   ended and none is active, the sweep emails the parent once (renew or
   download; no names or ids in it), then deletes the home group and the child's

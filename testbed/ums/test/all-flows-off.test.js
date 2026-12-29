@@ -21,7 +21,7 @@ const { adminOp } = await import("../src/admin.js");
 const { contextFor } = await import("../src/context.js");
 const { currentVersions, legalRoutes } = await import("../src/legal.js");
 const { createSelfSignedUpPupil } = await import("../src/selfsignup.js");
-const { createHomeChild } = await import("../src/homeaccounts.js");
+const { PERMISSION, createHomeChild } = await import("../src/homeaccounts.js");
 
 const OFF = inst.readInstallation({});
 const on = (...keys) => inst._setInstallation({ ...OFF, ...Object.fromEntries(keys.map((k) => [k, true])) });
@@ -171,7 +171,7 @@ test("all off: people who already have an account still sign in to apps, whichev
   on("selfSignup", "parentHomeAccounts");
   const alone = await createSelfSignedUpPupil({ email: `${uniq()}@example.test`, login: uniq(), password: "long-enough", legalVersions: currentVersions(), kc });
   const parent = await one(`insert into account (keycloak_sub, email, email_verified_at) values ($1,$2,now()) returning *`, [randomUUID(), `${uniq()}@example.test`]);
-  const child = await createHomeChild({ parent, login: uniq(), password: "child-pass-1", relationship: "mother", responsibility: true, versions: currentVersions(), kc, sendMail: async () => true });
+  const child = await createHomeChild({ parent, login: uniq(), password: "child-pass-1", relationship: "mother", responsibility: PERMISSION.version, versions: currentVersions(), kc, sendMail: async () => true });
   on();
   const acc = (id) => one(`select * from account where id = $1`, [id]);
   assert.equal((await contextFor(pool, { account: pupil.account, appCode: code })).groupId, g);

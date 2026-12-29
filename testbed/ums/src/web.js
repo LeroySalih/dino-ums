@@ -186,6 +186,7 @@ web.get("/account/welcome", signedIn, async (req, res) => {
 <ul class="wz-facts"><li>We keep your username, your password and your work.</li><li>Your parent can see your progress.</li><li>Other pupils can't see your work or your scores.</li></ul>
 <p class="kp-lead">Worried about something? Talk to an adult you trust.</p>
 <p><a href="${esc(st.url)}" target="_blank" rel="noopener">Read more about your data</a></p>
+<p><a href="/legal/pupils/ks3-5" target="_blank" rel="noopener">Are you 11 or over? Read the notice for ages 11 to 18</a></p>
 <form class="kp-form" method="post" action="/account/pupil-notice">${field("csrf", req.web.csrf)}${field("key_stage", st.key_stage)}${field("version", st.version)}${field("parent_can_see", st.parent_can_see ? "yes" : "no")}${field("app", app?.code ?? "")}${field("return_to", target ?? "")}
 <button class="kp-btn kp-primary" type="submit">${target ? `Go to ${esc(app.name)}` : "Go to my account"}</button></form>` });
 });
@@ -206,6 +207,7 @@ web.get("/account", signedIn, async (req, res) => {
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const done = { export_sent: `We emailed a link to ${req.query.to ?? "your school address"}. It works once, for 24 hours, after you sign in with your authenticator app code.`,
     parent: "Your parent account is ready.", home_ended: `You ended your permission. Your child can't sign in any more, and we delete their data ${HOME_END_DAYS} days from today. We have sent you an email about it.`,
+    home_ended_paused: "You ended your permission. Your child can't sign in any more. The account is paused, so nothing is deleted until the pause ends. We have sent you an email about it.",
     home_ended_plan: "You ended your permission and your child can't sign in any more, but we couldn't stop the paid plan. Email privacy@mr-salih.org and we will stop it for you." }[req.query.done];
   const teaching = schools.filter((s) => s.roles.includes("teacher"));
   const staffAt = schools.filter((s) => s.roles.includes("teacher") || s.roles.includes("school_admin"));
@@ -240,8 +242,8 @@ ${staffAt.length ? `<h2>Pupils waiting to join</h2>
 ${selfMade && installation().schoolPickList ? `<h2>My school (optional)</h2>
 <p>${pick ? `You chose <strong>${esc(pick.name)}</strong>${pick.town ? `, ${esc(pick.town)}` : ""}. ` : "You haven't chosen a school. "}<a href="/account/school">${pick ? "Change or remove it" : "Choose a school"}</a></p>` : ""}
 ${children.length || home.length || ended.length ? `<h2>My children</h2><ul>${children.map((c) => `<li><strong>${esc(c.name)}</strong>${c.schools ? `, ${esc(c.schools)}` : ""} <span class="lg-small">(${esc(c.relationship)}, linked ${day(c.linked_at)})</span></li>`).join("")}
-${home.map((h) => `<li><strong>${esc(h.username)}</strong>, home account${h.paid ? ` <span class="lg-small">(paid plan)</span>` : ""} · <a href="/account/children/${h.group_id}">Password and permission</a></li>`).join("")}
-${ended.map((h) => `<li><strong>${esc(h.username)}</strong>, home account: you ended your permission. Deleted on ${longDay(h.delete_after)} · <a href="/account/children/${h.group_id}/data.json">Download the data</a></li>`).join("")}</ul>` : ""}
+${home.map((h) => `<li><strong>${esc(h.username)}</strong>, home account${h.paid ? ` <span class="lg-small">(paid plan)</span>` : ""}${h.paused_at ? " (paused)" : ""} · <a href="/account/children/${h.group_id}">Password and permission</a></li>`).join("")}
+${ended.map((h) => `<li><strong>${esc(h.username)}</strong>, home account: you ended your permission. ${h.paused_at ? "The account is paused, so nothing is deleted yet" : `Deleted on ${longDay(h.delete_after)}`} · <a href="/account/children/${h.group_id}/data.json">Download the data</a></li>`).join("")}</ul>` : ""}
 ${isPupil ? "" : `<p><a href="/account/link-child">Link to my child with a code from the school</a> (one code for each child)</p>
 ${parentOk ? `<p><a href="/account/children/new">Set up an account for my child at home</a></p>` : ""}`}
 ${pn.applies && pn.parent_can_see ? `<p class="pn-parent" role="status"><strong>${esc(pn.parent_text)}</strong></p>` : ""}
@@ -322,7 +324,7 @@ web.get("/account/close", signedIn, async (req, res) => {
 <ul><li>You can't sign in from now on, here or in any app. You can't undo this.</li>
 ${kids.length ? `<li>The home account${kids.length === 1 ? "" : "s"} you set up for your ${kids.length === 1 ? "child" : "children"} (${kids.map((k) => esc(k.username)).join(", ")}) close${kids.length === 1 ? "s" : ""} too.</li>` : ""}
 ${atSchool ? "<li>You are no longer linked to your child at their school. Your child's school account stays.</li>" : ""}
-<li>We delete everything in ${HOME_END_DAYS} days. Until then you can't make a new account with the same ${may.pupil ? "username or email address" : "email address"}.</li>
+<li>We delete everything in ${HOME_END_DAYS} days${kids.some((k) => k.paused_at) ? ", but nothing while a child's account is paused" : ""}. Until then you can't make a new account with the same ${may.pupil ? "username or email address" : "email address"}.</li>
 <li>If you want to keep anything, download it first: <a href="/account/my-data.json">your data</a>${kids.map((k) => `, <a href="/account/children/${k.group_id}/data.json">${esc(k.username)}'s data</a>`).join("")}. Work made in an app is downloaded from that app.</li>
 ${kids.some((k) => k.paid) ? "<li>Any paid plan stops today.</li>" : ""}</ul>
 <form method="post" action="/account/close"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
@@ -340,7 +342,7 @@ web.post("/account/close", signedIn, async (req, res) => {
   }
   await endWebSession(pool, req, res);
   shell(res, { title: "Account closed", noStore: true, body: `<article class="lg-doc"><h1 class="lg-h1">Your account is closed</h1>
-<p>You're signed out, here and in our apps. We delete ${r.children ? "your account, your children's home accounts" : "your account"} and everything in ${r.children ? "them" : "it"} on ${longDay(r.delete_after)}.</p>
+<p>You're signed out, here and in our apps. We delete ${r.children ? "your account, your children's home accounts" : "your account"} and everything in ${r.children ? "them" : "it"} on ${longDay(r.delete_after)}${r.paused ? ", or later if a child's account is still paused then" : ""}.</p>
 <p>Until then you can ask us for a copy of your data: <a href="mailto:${esc(config.privacyEmail)}">${esc(config.privacyEmail)}</a>.</p>
 ${r.plan === "not_cancelled" ? `<p class="kp-alert kp-alert-warning" role="alert">We couldn't stop the paid plan. Email ${esc(config.privacyEmail)} and we will stop it for you.</p>` : ""}
 <p><a class="kp-btn kp-primary lg-inline-btn" href="/">Home</a></p></article>` });
@@ -1355,12 +1357,12 @@ ${req.query.done === "password" ? `<p class="kp-alert kp-alert-success" role="st
 ${h.delete_after ? `<p class="kp-alert kp-alert-warning" role="status">The paid plan has ended. Renew it, or download the data, before ${day(h.delete_after)}.</p>` : ""}
 <p>Signs in with the username <strong>${esc(h.username)}</strong>. Set up ${day(h.linked_at)}.</p>
 <p>You can see your child's progress, and we tell your child that. Other pupils can't see their work or scores.</p>
-<h2 id="password">New password</h2>
+${h.paused_at ? `<p class="kp-alert kp-alert-warning" role="status">This account is paused. Your child can't sign in, and nothing is deleted while it is paused. Questions? Email ${esc(config.privacyEmail)}.</p>` : `<h2 id="password">New password</h2>
 <p>Has your child forgotten their password? Choose a new one here and give it to them.</p>
 <form class="kp-form" method="post" action="/account/children/${h.group_id}/password" autocomplete="off">${csrf}
 <div class="kp-field"><label class="kp-label" for="pw">New password for your child</label><input class="kp-input" id="pw" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
 <div class="kp-field"><label class="kp-label" for="pw2">Type it again</label><input class="kp-input" id="pw2" name="password2" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
-<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Set the password</button></form>
+<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Set the password</button></form>`}
 <h2>Plan</h2>
 ${h.paid ? `<p>A paid plan.</p>
 <p class="lg-small">If a paid plan ends and isn't renewed, we email you, and the account and its data are deleted ${HOME_LAPSE_DAYS} days after the plan ended.</p>`
@@ -1368,7 +1370,7 @@ ${h.paid ? `<p>A paid plan.</p>
 <h2>Data</h2>
 <p><a href="/account/children/${h.group_id}/data.json">Download this account's data</a>. Work made in an app is downloaded from that app.</p>
 <h2 id="end">End your permission</h2>
-<p>You can end your permission at any time. Your child's sign-in stops at once, and we delete their data ${HOME_END_DAYS} days later.</p>
+<p>You can end your permission at any time. Your child's sign-in stops at once, and we delete their data ${HOME_END_DAYS} days later${h.paused_at ? ", but not while the account is paused" : ""}.</p>
 <p><a class="kp-btn kp-secondary lg-inline-btn" href="/account/children/${h.group_id}/end">End my permission</a></p>
 </article>` });
 });
@@ -1381,7 +1383,7 @@ web.get("/account/children/:gid/end", signedIn, async (req, res) => {
 <p class="lg-small"><a href="/account/children/${h.group_id}">Back</a></p>
 <h1 class="lg-h1">End your permission for ${esc(h.username)}?</h1>
 <ul><li>Your child can't sign in from now on, here or in any app. You can't undo this.</li>
-<li>We delete the account and its data in ${HOME_END_DAYS} days. Until then you can download the data.</li>
+<li>We delete the account and its data in ${HOME_END_DAYS} days${h.paused_at ? ", but not while the account is paused" : ""}. Until then you can download the data.</li>
 <li>Work made in an app is downloaded from that app. Do that first, while your child can still sign in.</li>
 ${h.paid ? "<li>The paid plan stops today.</li>" : ""}</ul>
 <form method="post" action="/account/children/${h.group_id}/end"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
@@ -1392,7 +1394,7 @@ web.post("/account/children/:gid/end", signedIn, async (req, res) => {
   const h = await myHomeChild(req);
   if (!h) return message(res, { status: 404, title: "Not found", text: "No such home account.", link: { href: "/account", label: "My account" } });
   const r = await endHomeChild({ parentAccountId: req.web.account.id, groupId: h.group_id, ip: req.ip ?? null });
-  res.redirect(303, `/account?done=${r.plan === "not_cancelled" ? "home_ended_plan" : "home_ended"}`);
+  res.redirect(303, `/account?done=${r.plan === "not_cancelled" ? "home_ended_plan" : h.paused_at ? "home_ended_paused" : "home_ended"}`);
 });
 
 web.post("/account/children/:gid/password", signedIn, async (req, res) => {

@@ -46,6 +46,9 @@ export async function planRemoval(db, personId, { adminAccountId } = {}) {
   if (adminAccountId && p.account_id === adminAccountId) {
     blockers.push("This is your own login. Remove it another way, not through the admin connector.");
   }
+  if (await count(db, `select count(*)::int n from "group" where id = $1 and home_paused_at is not null`, [p.group_id])) {
+    blockers.push("This home account is paused. Nothing is deleted until it is restarted.");
+  }
   if (deleteAccount && p.is_platform_admin) blockers.push("This login is a platform admin.");
   if (!deleteGroup && groupRoles.includes("owner")) {
     const owners = await count(db, `select count(*)::int n from group_role gr where gr.role = 'owner' and gr.person_id in

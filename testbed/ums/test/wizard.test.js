@@ -111,7 +111,7 @@ async function parentTo(b, step, { email = mailOf("parent"), login = uname("kid"
   r = await b.post(linkIn(mails.at(-1)));
   assert.equal(r.to, "/signup/parent/password");
   for (const [s, form] of [["password", { password: "garden-lamp-77" }], ["child", { login, year3: "yes" }], ["child-password", { password: PW }],
-    ["agree", { relationship: "guardian", responsibility: "yes", agree: agree() }]]) {
+    ["agree", { relationship: "guardian", responsibility: ha.PERMISSION.version, agree: agree() }]]) {
     if (s === step) break;
     r = await b.post(`/signup/parent/${s}`, form);
     assert.equal(r.status, 303, `${s}: ${r.html}`);
@@ -385,20 +385,32 @@ test("Pupil + Parent from start to finish: the parent's email is checked first, 
   assert.match(check.html, new RegExp(login));
   assert.match(check.html, /You can end this at any time\. Your child's sign-in stops at once, and we delete their data 90 days later\./);
   assert.doesNotMatch(check.html, /type="(checkbox|radio)"[^>]*checked/);
-  assert.match((await b.post("/signup/parent/agree", { responsibility: "yes", agree: agree() })).html, /how you are related/);
+  // The words Leroy agreed on Dec 28 2026. If they change, PERMISSION.version changes too.
+  assert.equal(ha.PERMISSION.version, "2026-12-28");
+  const inOrder = ["We keep your child's username, a scrambled password, their work and marks, and when they sign in. We use them so that your child can learn at home. We delete them 90 days after you end your permission.",
+    'href="/legal/pupils/ks2"', "Read the privacy notice for ages 7 to 11 with your child",
+    "I have parental responsibility for this child, and I give permission for them to have an account and use the apps at home.",
+    "Parental responsibility means the legal rights and duties a parent has for a child. Not every carer or step-parent has it. If you are not sure, ask someone who does to set up the account.",
+    "I agree to the "].map((t) => check.html.indexOf(t));
+  assert.ok(inOrder.every((at, i) => at > (inOrder[i - 1] ?? 0)), `all there, in this order: ${inOrder}`);
+  assert.equal(ha.HOME_END_DAYS, 90, "the words say 90 days");
+  assert.match((await b.post("/signup/parent/agree", { relationship: "father", responsibility: "2026-01-01", agree: agree() })).html, /parental responsibility for the child/,
+    "a box with older words doesn't count");
+  assert.match((await b.post("/signup/parent/agree", { responsibility: ha.PERMISSION.version, agree: agree() })).html, /how you are related/);
   const half = await b.post("/signup/parent/agree", { relationship: "father", agree: agree() });
   assert.match(half.html, /parental responsibility for the child/);
   assert.match(half.html, /value="father" checked/, "what they chose stays");
-  assert.match((await b.post("/signup/parent/agree", { relationship: "father", responsibility: "yes" })).html, /Tick the box to agree/);
+  assert.match((await b.post("/signup/parent/agree", { relationship: "father", responsibility: ha.PERMISSION.version })).html, /Tick the box to agree/);
   mails = [];
-  assert.equal((await b.post("/signup/parent/agree", { relationship: "father", responsibility: "yes", agree: agree() })).to, "/signup/parent/done");
+  assert.equal((await b.post("/signup/parent/agree", { relationship: "father", responsibility: ha.PERMISSION.version, agree: agree() })).to, "/signup/parent/done");
 
   const kid = await one(`select * from account where username = $1`, [login]);
   assert.equal(kid.home_parent_account_id, parent.id);
   assert.equal(kid.email, null);
   assert.equal(kid.display_name, null);
-  const rec = await one(`select relationship, responsibility, ended_at from parent_acceptance where account_id = $1`, [parent.id]);
-  assert.deepEqual(rec, { relationship: "father", responsibility: true, ended_at: null });
+  const rec = await one(`select relationship, responsibility, permission_version, ip, ended_at from parent_acceptance where account_id = $1`, [parent.id]);
+  assert.deepEqual(rec, { relationship: "father", responsibility: true, permission_version: ha.PERMISSION.version, ip: null, ended_at: null }, "no IP address in the permission record");
+  assert.ok((await one(`select ip from legal_acceptance where account_id = $1 and document = 'terms'`, [parent.id])).ip, "the record of the Terms keeps its own");
   assert.equal(mails.length, 1);
   assert.equal(mails[0].to, email);
   assert.match(mails[0].text, /end your permission/);
@@ -413,7 +425,7 @@ test("Pupil + Parent from start to finish: the parent's email is checked first, 
   assert.match((await b.get("/signup/parent/child")).html, /id="login"[^>]*value=""/);
   await b.post("/signup/parent/child", { login: uname("kid"), year3: "yes" });
   await b.post("/signup/parent/child-password", { password: PW });
-  assert.equal((await b.post("/signup/parent/agree", { relationship: "father", responsibility: "yes", agree: agree() })).to, "/signup/parent/done");
+  assert.equal((await b.post("/signup/parent/agree", { relationship: "father", responsibility: ha.PERMISSION.version, agree: agree() })).to, "/signup/parent/done");
   assert.equal((await ha.homeChildren(pool, parent.id)).length, 2);
 });
 
@@ -436,6 +448,7 @@ test("the child's first sign-in: the parent is signed out, then a short notice s
   assert.equal(w.title, "How we look after your data");
   assert.match(w.html, /Your parent can see your progress\./);
   assert.match(w.html, /href="[^"]*\/legal\/pupils\/ks2"/);
+  assert.match(w.html, /<a href="\/legal\/pupils\/ks3-5"[^>]*>Are you 11 or over\? Read the notice for ages 11 to 18<\/a>/);
   assert.match(w.html, /Go to Sums App/);
   // The browser blocks a form that ends at another site unless the page allows it.
   assert.match(w.csp, /form-action [^;]*https:\/\/sums\.example\.test(;|$)/);
@@ -464,7 +477,7 @@ test("a parent who has an account signs in and goes straight to the child, in 5 
   const login = uname("kid");
   await c.post("/signup/parent/child", { login, year3: "yes" });
   await c.post("/signup/parent/child-password", { password: PW });
-  await c.post("/signup/parent/agree", { relationship: "mother", responsibility: "yes", agree: agree() });
+  await c.post("/signup/parent/agree", { relationship: "mother", responsibility: ha.PERMISSION.version, agree: agree() });
   kc.endedSessions = [];
   await c.post("/signup/parent/go");
   assert.deepEqual(kc.endedSessions, ["kc-parent-session"], "the parent's sign-in ends before the child's starts");
@@ -526,7 +539,7 @@ test("a parent confirms each child is in Year 3 or above; the box starts empty a
   assert.equal((await b.post("/signup/parent/child", { login, year3: "yes" })).to, "/signup/parent/child-password");
   assert.equal("year3" in wz.unseal(b.jar.get("ums_wizard"), (await rowOf(b)).sealed), false, "not kept, even while signing up");
   await b.post("/signup/parent/child-password", { password: PW });
-  await b.post("/signup/parent/agree", { relationship: "mother", responsibility: "yes", agree: agree() });
+  await b.post("/signup/parent/agree", { relationship: "mother", responsibility: ha.PERMISSION.version, agree: agree() });
   await b.post("/signup/parent/another");
   assert.doesNotMatch((await b.get("/signup/parent/child")).html, /name="year3"[^>]*checked/, "asked again for the next child");
   const parent = await one(`select id from account where email = $1`, [email]);
