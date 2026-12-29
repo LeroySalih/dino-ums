@@ -312,13 +312,13 @@ function ukHomePage(res) {
 <a class="kp-btn kp-secondary lg-btn" href="/signup">Create an account</a>` : ""}
 </div>
 ${inst.parentHomeAccounts ? `<p class="lg-small"><strong>Parents and carers:</strong> you can make an account for yourself, and one for each of your children.</p>` : ""}
-${inst.selfSignup ? `<p class="lg-small"><strong>Pupils aged ${inst.minSignupAge} or over:</strong> you can make your own account to use at home.</p>` : ""}
+${inst.selfSignup ? `<p class="lg-small"><strong>Pupils ${inst.minSignupAge} years old or over:</strong> you can make your own account to use at home.</p>` : ""}
 ${inst.school === false ? "" : `<p class="lg-small"><strong>Schools:</strong> your school invites its teachers by email, and gives pupils their accounts or a class code.</p>`}
 </section>
 <section class="lg-cards" aria-label="Documents">
 <a class="lg-card" href="/legal/terms"><strong>Terms and Conditions</strong><span>The rules for using our apps. Version ${esc(legalText("terms").meta.version)}.</span></a>
 <a class="lg-card" href="/legal/privacy"><strong>Privacy Statement</strong><span>What information we keep, why, where and for how long. Version ${esc(legalText("privacy").meta.version)}.</span></a>
-<a class="lg-card" href="/legal/pupils"><strong>For pupils</strong><span>How we look after your information, in simple words: a Key Stage 2 version and a Key Stages 3 to 5 version.</span></a>
+<a class="lg-card" href="/legal/pupils"><strong>For pupils</strong><span>How we look after your information, in simple words: one version for 7 to 11 years old and one for 11 to 18 years old.</span></a>
 <a class="lg-card" href="/docs/integration"><strong>For app developers</strong><span>How an app adds sign-in with your mr-salih.org account: the integration guide.</span></a>
 <a class="lg-card" href="/concern"><strong>Report a concern</strong><span>Worried about your data, or want a copy, a change or it deleted? Here is how to ask.</span></a>
 <a class="lg-card" href="mailto:${mail}"><strong>Contact</strong><span>Questions about your account, privacy or a payment: ${mail}.</span></a>

@@ -61,7 +61,7 @@ test("UK pages name the UK company and nothing Saudi, unfinished or personal", a
 test("the UK privacy statement covers teachers without a school (version 2, Dec 28 2026)", async () => {
   _setInstallation(uk);
   const html = await page("/legal/privacy");
-  assert.match(html, /Version 2026-12-29-uk-3/);
+  assert.match(html, /Version 2026-12-29-uk-4/);
   for (const t of [/<strong>Accounts of teachers without a school: we are\.<\/strong>/, /<td>Run the account of a teacher without a school<\/td>/, /only if they ticked the box<\/td>/, /unsubscribe@mr-salih\.org/, /you can change your mind at any time/]) assert.match(html, t);
 });
 
@@ -69,12 +69,12 @@ test("no UK page says a pupil can pick their school; the pupils' notices say how
   _setInstallation(uk);
   for (const p of ["/legal/privacy", "/legal/terms", ...PUPILS]) assert.doesNotMatch(await page(p), /pick your school|school you pick|Picking a school|pick one/, p);
   const n = pn.notice("ks3-5", uk);
-  assert.match(n.version, /^2026-12-29-uk-6\b/);
+  assert.match(n.version, /^2026-12-29-uk-7\b/);
   assert.match(n.sections.find((x) => x.heading === "What we hold about you").html.replace(/&#39;/g, "'"), /without signing in\.[\s\S]*If you haven't signed in, we keep your IP address for 30 days to keep our apps safe\.<\/p>\s*$/);
   // Approved by Leroy, Dec 29 2026: 30 days is only for people not signed in; sign-in records are kept 6 years.
   const text = (ks) => pn.notice(ks, uk).sections.map((x) => x.html).join("\n").replace(/&#39;/g, "'");
   assert.match(text("ks3-5"), /Security records, such as when you signed in and your IP address, with ID numbers but no names or work: 6 years\./);
-  assert.match(pn.notice("ks2", uk).version, /^2026-12-29-uk-4\b/);
+  assert.match(pn.notice("ks2", uk).version, /^2026-12-29-uk-5\b/);
   assert.match(text("ks2"), /If you haven't signed in, we keep a note of the computer address for 30 days, to keep our apps safe\./);
   assert.match(text("ks2"), /We keep a note of when you signed in, and which computer address you used, for six years\. This helps us keep our apps safe\./);
 });
@@ -84,13 +84,13 @@ test("the UK home page names each way to sign up only while it is on", async () 
   const on = await page("/");
   assert.match(on, /We keep the data in the United Kingdom/);
   assert.match(on, /href="\/signup"/);
-  assert.match(on, /Pupils aged 13 or over/);
+  assert.match(on, /Pupils 13 years old or over/);
   assert.match(on, /Parents and carers/);
   assert.match(on, /mailto:privacy@mr-salih\.org/);
   assert.doesNotMatch(on, /no public sign-up/);
   _setInstallation({ ...uk, selfSignup: false, parentHomeAccounts: false });
   const off = await page("/");
-  assert.doesNotMatch(off, /href="\/signup"|Pupils aged|Parents and carers/);
+  assert.doesNotMatch(off, /href="\/signup"|Pupils 13|Parents and carers/);
   assert.match(off, /Schools:/);
   _setInstallation({ ...uk, school: false });
   assert.doesNotMatch(await page("/"), /Schools:/);
@@ -156,9 +156,25 @@ test("an account a child under 13 made alone is suspended and can be opened agai
   // Leroy, Dec 29 2026: signing up alone under 13 breaks the terms, so the account is suspended, and opened again if that was a mistake.
   _setInstallation(uk);
   const plain = async (p) => (await page(p)).replace(/&#39;/g, "'");
-  const adult = "If we think that a child under 13 made an account on their own, we suspend it. If this is a mistake, they can ask us to open it again. If nobody asks within 90 days, we delete the account and their work.";
+  const adult = "If we think that a child under 13 years old made an account on their own, we suspend it. If this is a mistake, they can ask us to open it again. If nobody asks within 90 days, we delete the account and their work.";
   assert.ok((await plain("/legal/terms")).includes(adult));
   assert.ok((await plain("/legal/privacy")).includes(adult));
-  assert.ok((await plain("/legal/pupils/ks3-5")).includes("If we think you're under 13 and signed up on your own, we suspend your account. If this is a mistake, you can ask us to open it again. If nobody asks within 90 days, we delete the account and your work."));
+  assert.ok((await plain("/legal/pupils/ks3-5")).includes("If we think you're under 13 years old and signed up on your own, we suspend your account. If this is a mistake, you can ask us to open it again. If nobody asks within 90 days, we delete the account and your work."));
   for (const p of ["/legal/terms", "/legal/privacy", ...PUPILS]) assert.doesNotMatch(await plain(p), /move (your|their) work/, p);
+});
+
+test("the UK pages give ages with \"years old\", not school years, and the Saudi labels stay", async () => {
+  // Leroy, Dec 29 2026: "Years 3 to 6" can be read as an age.
+  const plain = async (p) => (await page(p)).replace(/&#39;/g, "'").replace(/<[^>]+>/g, " ");
+  _setInstallation(uk);
+  for (const p of ["/", "/legal/pupils", "/legal/terms", "/legal/privacy", ...PUPILS]) {
+    const text = await plain(p);
+    assert.doesNotMatch(text, /Years? \d|Key Stage|aged \d/, p);
+    assert.doesNotMatch(text.replaceAll("gives an age under 13", ""), /under 13(?! years old)|13 or over/, p);
+  }
+  assert.match(await plain("/legal/pupils"), /Pupils from 7 to 11 years old, and any child under 13 years old whose parent made their account\./);
+  // True today: no app lets a teacher change a mark.
+  assert.ok((await plain("/legal/pupils/ks3-5")).includes("Your teacher can see your answer and check the mark, but can't change it in the app yet."));
+  _setInstallation(sa);
+  assert.match(await plain("/legal/pupils"), /Key Stage 2[\s\S]*Years 3 to 6/);
 });
