@@ -27,6 +27,7 @@
 //   - 20 or more failed sign-ins from one address across 5 or more usernames in
 //     10 minutes (high, rule 15; src/keycloakevents.js)
 //   - an app that has not read the archived accounts for 24 hours (high, rule 15; below)
+//   - the server's disk, connections or a database nearly full (high; src/serverlimits.js)
 //   - no heartbeat for 30 minutes (below)
 // A new school signing up is no warning sign and gets no flag, but is sent on
 // the same channels, because it waits for Leroy to verify it (Dec 22 2026).

@@ -11,6 +11,7 @@
 #    the admin connector, the first site admin from .env, the lock after 5 wrong tries).
 # 4. The UK set-up steps (deploy/uk/lib-setup.sh) run twice on that stack and checked.
 #    Then deploy/uk/add-app.sh, twice, for two made-up apps.
+#    Then a backup and a restore, and an app's own database with its logins (deploy/preview/app-database.sh).
 # 5. Our ntfy server (deploy/ntfy/install.sh) set up twice behind a throwaway Caddy and checked.
 # 6. The Caddy and ntfy update script for prod-uk (deploy/uk/update-images.sh): a good update, and bad ones undone.
 # 7. The 30-day limit on prod-uk's logs (deploy/uk/limit-logs.sh), on a real container's log and made-up system logs.
@@ -76,7 +77,7 @@ EOF
 
 # ---------------------------------------------------------------- 1. unit tests
 step "Server scripts (deploy/uk, deploy/scripts) parse"
-for f in deploy/uk/*.sh deploy/scripts/*.sh deploy/preview/*.sh; do bash -n "$f" || fail "$f"; done
+for f in deploy/uk/*.sh deploy/scripts/*.sh deploy/preview/*.sh deploy/postgres/*.sh; do bash -n "$f" || fail "$f"; done
 ok "$(ls deploy/uk/*.sh | wc -l) scripts"
 
 step "The off-server copy's 14 days, and the practice restore's block (deploy/uk/restore-test.sh)"
@@ -387,6 +388,10 @@ grep -q "Deleted again: 1" "$work/restore.log" || { cat "$work/restore.log"; fai
 ok "someone deleted after the backup is deleted again, and nobody else"
 ok "after a restore only UMS and Keycloak can open their own databases"
 
+# ---------------------------------------------------------------- 5b. an app's own database
+step "An app's own database on UMS's Postgres (deploy/preview/app-database.sh), on a throwaway one"
+bash scripts/release-test/app-database.sh || fail "scripts/release-test/app-database.sh"
+
 # ---------------------------------------------------------------- 5. our ntfy server
 step "ntfy (deploy/ntfy/install.sh), twice, behind a throwaway Caddy"
 if [[ $EUID -ne 0 ]] && ! sudo -n true 2>/dev/null; then echo "SKIPPED  needs root or sudo without a password (GitHub's runner has it)"
@@ -417,8 +422,12 @@ else
     printf '{ "client": "%s", "name": "%s", "origin": "https://%s-preview.release-test.invalid", "callback": "/auth/callback", "secret": "%s" }\n' "$app" "$app" "$app" "$pv_secret" >"$work/sign-in/$app.json"
   done
   export PREVIEW_SIGNIN_DIR="$work/sign-in" PREVIEW_KC_MEMORY=1400m PREVIEW_KC_HEAP_PERCENT=45
+  export APP_DATABASES_DIR="$work/app-databases"
   PREVIEW_URL=https://ums-preview.release-test.invalid scripts/preview.sh >"$work/preview.log" 2>&1 || { tail -60 "$work/preview.log"; $pv logs --tail 60 keycloak ums; fail "scripts/preview.sh"; }
   deploy/preview/connect-apps.sh >>"$work/preview.log" 2>&1 || { tail -20 "$work/preview.log"; fail "connect-apps.sh, second run"; }
+  # An app's database on the whole preview: UMS still works beside it, and a restart keeps it.
+  printf 'owner=%s\napp=%s\njobs=%s\n' "$pv_secret" "$pv_secret" "$pv_secret" | deploy/preview/app-database.sh maths-ranger >>"$work/preview.log" 2>&1 \
+    && deploy/preview/app-database.sh --again >>"$work/preview.log" 2>&1 || { tail -20 "$work/preview.log"; fail "app-database.sh on the preview"; }
   if grep -qF -- "$pv_secret" "$work/preview.log"; then fail "the preview's log shows an app's secret"; fi
   for app in maths-ranger made-up; do
     out="$($pv exec -T -e APP="$app" -e SECRET="$pv_secret" ums node --input-type=module - <<'JS'

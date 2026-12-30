@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# deploy/preview/app-database.sh on a throwaway Postgres (deploy/preview.compose.yml, its postgres only):
+# run twice, wiped and put back, and every login tried from a container on apps-db, as an app's server would
+# be. Run by scripts/release-test.sh; needs only Docker. Its own compose project, and its network is its own.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work="$(mktemp -d)"; export PREVIEW_PROJECT=ums-appdb-test PREVIEW_ENV_FILE="$work/env" APP_DATABASES_DIR="$work/saved" APPS_CONF="$work/apps.conf"
+net=ums-appdb-test-net
+# The network's name is fixed on a real preview; here it gets another, so it can't meet a real one.
+cat >"$work/net.yml" <<EOF
+networks: { apps-db: { name: $net } }
+EOF
+export COMPOSE_PROJECT_NAME="$PREVIEW_PROJECT"
+dc() { docker compose -p "$PREVIEW_PROJECT" --env-file "$work/env" -f deploy/preview.compose.yml -f "$work/net.yml" "$@"; }
+cleanup() { local c=$?; docker rm -f ums-appdb-test-client >/dev/null 2>&1 || true; dc down -v >/dev/null 2>&1 || true; docker network rm "$net" >/dev/null 2>&1 || true; exit $c; }
+trap cleanup EXIT
+fail() { echo "FAILED  $*"; exit 1; }
+rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40 || true; }
+for v in URL DB_PASSWORD KC_ADMIN_PASSWORD UMS_BACKEND_SECRET DINO_SECRET MCP_SECRET SIGNUP_SECRET; do echo "PREVIEW_$v=$(rnd)"; done >"$work/env"
+printf 'maths-ranger mr_pupil mr_teacher mr_parent jobs:mr_jobs\nother-app oa_pupil\n' >"$APPS_CONF"
+docker network inspect "$net" >/dev/null 2>&1 || docker network create --internal "$net" >/dev/null
+docker network inspect dino-app >/dev/null 2>&1 || docker network create dino-app >/dev/null
+docker rm -f ums-appdb-test-client >/dev/null 2>&1 || true
+docker run -d --name ums-appdb-test-client --network "$net" --entrypoint sleep postgres:16-alpine 900 >/dev/null
+dc up -d --wait postgres >/dev/null 2>&1 || { dc logs postgres; fail "Postgres did not start"; }
+
+owner="$(rnd)" app="$(rnd)" jobs="$(rnd)" o2="$(rnd)" a2="$(rnd)"
+script=deploy/preview/app-database.sh
+for run in 1 2; do
+  printf 'owner=%s\napp=%s\njobs=%s\n' "$owner" "$app" "$jobs" | $script maths-ranger >>"$work/log" 2>&1 || { cat "$work/log"; fail "run $run"; }
+done
+printf 'owner=%s\napp=%s\n' "$o2" "$a2" | $script other-app >>"$work/log" 2>&1 || { cat "$work/log"; fail "an app without jobs"; }
+refused() { if "$@" >>"$work/log" 2>&1; then fail "accepted: $what"; fi; }
+what="no jobs password" refused $script maths-ranger < <(printf 'owner=%s\napp=%s\n' "$owner" "$app")
+what="a jobs password for an app without jobs" refused $script other-app < <(printf 'owner=%s\napp=%s\njobs=%s\n' "$o2" "$a2" "$jobs")
+what="a short password" refused $script other-app < <(printf 'owner=short\napp=%s\n' "$a2")
+what="an app that is not listed" refused $script ums < <(printf 'owner=%s\napp=%s\n' "$o2" "$a2")
+
+admin() { dc exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d "${2:-postgres}" -qtAc "$1" </dev/null; }
+as() { # login password database sql: over apps-db, as an app's server
+  docker exec -e PGPASSWORD="$2" -e PGCONNECT_TIMEOUT=5 ums-appdb-test-client psql -X -v ON_ERROR_STOP=1 -h ums-postgres -U "$1" -d "$3" -qtAc "$4" 2>&1
+}
+is() { local want="$1" what="$2" got; shift 2; got="$("$@")" || true; [[ "$got" == $want ]] || fail "$what: got '$got'"; echo "   ok  $what"; }
+checks() {
+  as maths_ranger_owner "$owner" maths_ranger "create table work (id int, pupil text); insert into work select g, 'p' || g from generate_series(1, 100) g;
+    alter table work enable row level security; alter table work force row level security;
+    create policy own on work to mr_pupil using (pupil = nullif(current_setting('app.person', true), ''));
+    create policy jobs on work to mr_jobs using (true);
+    grant select, insert on work to mr_pupil; grant select, delete on work to mr_jobs;" >/dev/null || fail "the owner can't make tables"
+  is 0 "the owner sees no rows once row level security is forced" as maths_ranger_owner "$owner" maths_ranger "select count(*) from work"
+  is "*permission denied*" "the everyday login has no rights before it switches role" as maths_ranger_app "$app" maths_ranger "select count(*) from work"
+  is 0 "a pupil role with nobody set sees nothing" as maths_ranger_app "$app" maths_ranger "set role mr_pupil; select count(*) from work"
+  is 1 "a pupil role sees that pupil's row only" as maths_ranger_app "$app" maths_ranger "set role mr_pupil; set app.person = 'p7'; select count(*) from work"
+  for r in mr_jobs maths_ranger_owner maths_ranger_backup maths_ranger_jobs pg_read_all_data postgres; do
+    is "*permission denied to set role*" "the everyday login can't switch to $r" as maths_ranger_app "$app" maths_ranger "set role $r"
+    [[ $r == maths_ranger_owner ]] || is "*permission denied to set role*" "the owner can't switch to $r" as maths_ranger_owner "$owner" maths_ranger "set role $r"
+  done
+  is "*must be owner*" "the everyday login can't switch row level security off" as maths_ranger_app "$app" maths_ranger "alter table work disable row level security"
+  is "*permission denied*" "the owner can't give itself BYPASSRLS" as maths_ranger_owner "$owner" maths_ranger "alter role maths_ranger_owner bypassrls"
+  is 100 "the jobs login does the jobs role's work without switching" as maths_ranger_jobs "$jobs" maths_ranger "select count(*) from work"
+  for l in "maths_ranger_owner $owner" "maths_ranger_app $app" "maths_ranger_jobs $jobs"; do for d in ums keycloak dino postgres template1 other_app; do
+    is "*pg_hba.conf rejects connection*" "${l% *} can't open $d" as $l "$d" "select 1"
+  done; done
+  is "*password authentication failed*" "a wrong password is refused" as maths_ranger_app wrong maths_ranger "select 1"
+  for pw in "" x "$app"; do is "*pg_hba.conf rejects connection*" "the backup login is refused over the network" as maths_ranger_backup "$pw" maths_ranger "select 1"; done
+  inner() { dc exec -T postgres psql -X -v ON_ERROR_STOP=1 -h "$1" -U maths_ranger_backup -d "$2" -qtAc "$3" </dev/null 2>&1; }
+  is 100 "the backup login, inside the container, sees every row" inner /var/run/postgresql maths_ranger "select count(*) from work"
+  is "*permission denied*" "it can't write, even with its read-only setting off" inner /var/run/postgresql maths_ranger "commit; begin read write; delete from work"
+  for d in ums keycloak dino postgres other_app; do is "*pg_hba.conf rejects connection*" "it can't open $d" inner /var/run/postgresql "$d" "select 1"; done
+  is "*pg_hba.conf rejects connection*" "nor its own database over the container's own network" inner 127.0.0.1 maths_ranger "select 1"
+  is f "even without those rules it may not open ums" admin "select has_database_privilege('maths_ranger_backup', 'ums', 'connect')"
+  is 100 "pg_dump as the backup login gets every row" bash -c "$(declare -f dc); work='$work'; dc exec -T postgres pg_dump -U maths_ranger_backup -d maths_ranger -a -t work </dev/null | grep -c '	p'"
+  is "" "only the backup logins skip row level security" admin "select rolname from pg_roles where (rolbypassrls or rolsuper) and rolname <> 'postgres' and rolname not like '%\_backup'"
+  is 3/10/3/2 "connections: 3 owner, 10 everyday, 3 jobs, 2 backup" admin "select string_agg(rolconnlimit::text, '/' order by array_position(array['owner','app','jobs','backup'], substr(rolname, 14))) from pg_roles where rolname like 'maths\_ranger\_%'"
+}
+checks
+# As after scripts/preview.sh --reset: the database's volume is gone, and the same passwords work again.
+dc down -v >/dev/null 2>&1; dc up -d --wait postgres >/dev/null 2>&1
+is "*authentication failed*" "after a reset the logins are gone" as maths_ranger_app "$app" maths_ranger "select 1"
+$script --again >>"$work/log" 2>&1 || { cat "$work/log"; fail "--again"; }
+$script --again >>"$work/log" 2>&1 || fail "--again, a second time"
+checks >/dev/null; as other_app_app "$a2" other_app "select 1" >/dev/null || fail "the second app's login is not back"
+echo "   ok  all of it again after a reset, with the same passwords"
+logs="$(dc logs postgres 2>&1)"
+for p in "$owner" "$app" "$jobs" "$o2" "$a2" SCRAM-SHA; do
+  if grep -qF -- "$p" "$work/log" || grep -qF -- "$p" <<<"$logs"; then fail "a password is in a log"; fi
+  [[ "$p" == SCRAM* ]] || ! grep -rqF -- "$p" "$work/saved" || fail "a password is saved as it is"
+done
+[[ "$(stat -c %a "$work/saved/maths-ranger")" == 600 ]] || fail "the saved logins can be read by others"
+printf 'a x_r\nb x_r\n' >"$APPS_CONF"
+if $script --again >>"$work/log" 2>&1; then fail "two apps may share a role"; fi
+echo "OK  an app's own database, logins and roles"

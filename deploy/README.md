@@ -497,6 +497,20 @@ a lost server. For a second copy (it holds only encrypted files), either:
 
 Take a backup by hand at any time: `scripts/backup-now.sh`.
 
+### Room on the server
+
+Every hour UMS checks the server's disk (80% full), Postgres's connections (80% in use) and the size of each
+database (5 GB), and sends an alert, at most once a day for each (`testbed/ums/src/serverlimits.js`).
+
+### Apps' own databases (preview only so far)
+
+An app can have a database of its own on UMS's Postgres. `deploy/preview/app-database.sh <app>` makes it on the
+preview, with its logins, from the passwords the server dashboard gives it; `deploy/postgres/apps.conf` lists
+the apps and their roles, and the top of `deploy/postgres/app-database.sh` says what each login is for. The app's server
+joins the Docker network `apps-db` and connects to `ums-postgres:5432`. `scripts/preview.sh --reset` empties
+these databases too: the logins come back by themselves, and the app makes its tables again. The app's data is
+backed up by the server dashboard, not by the job above, as `<database>_backup`, from inside the Postgres container.
+
 ## 5. Restore
 
 Have the private key ready (password manager). On the same server:

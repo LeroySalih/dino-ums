@@ -1,0 +1,1 @@
+Alerts now also warn when a server's disk, its database connections or one database is nearly full. UMS carries on by itself after its database restarts.

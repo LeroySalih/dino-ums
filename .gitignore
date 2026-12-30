@@ -1,2 +1,4 @@
 # The preview's random, preview-only secrets (made by scripts/preview.sh on coding).
 .env.preview
+# The stored form of the app databases' passwords on the preview (deploy/preview/app-database.sh).
+.app-databases/

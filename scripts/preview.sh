@@ -3,7 +3,8 @@
 # ums-preview) after it has checked out the pushed claude/* branch in this folder.
 #   scripts/preview.sh           rebuild and restart (the preview's data is kept)
 #   scripts/preview.sh --reset   also wipe the preview's databases (this project's own volumes only)
-#                                and fill them again with the made-up data
+#                                and fill them again with the made-up data. Other apps' databases on
+#                                it (deploy/preview/app-database.sh) come back empty
 # Its own compose project (deploy/preview.compose.yml, project ums-preview), so it never touches
 # live UMS, live Keycloak or their data. Made-up data only: the testbed's fake DINO school
 # (import:dino --activate-guardians) and seed:extra, with the testbed's test logins (testbed/README.md),
@@ -46,6 +47,8 @@ fi
 compose() { docker compose -p ums-preview --env-file "$envf" -f deploy/preview.compose.yml "$@"; }
 
 docker network inspect dino-app >/dev/null 2>&1 || docker network create dino-app >/dev/null
+# Between Postgres and the servers of apps with their own database on it; --internal: no way out.
+docker network inspect apps-db >/dev/null 2>&1 || docker network create --internal apps-db >/dev/null
 compose build
 if [[ "${1:-}" == "--reset" ]]; then
   echo "== Reset: wiping the preview's databases"
@@ -53,6 +56,8 @@ if [[ "${1:-}" == "--reset" ]]; then
 fi
 echo "== Starting (Keycloak takes a few minutes on its first start)"
 compose up -d --remove-orphans --wait --wait-timeout 600
+# The apps' own databases and logins (after a reset: empty ones, with the same passwords as before).
+bash deploy/preview/app-database.sh --again
 
 # Every way in (Guest, Pupil, Pupil + Parent, Teacher, School, Teacher without a school) starts off everywhere; the preview starts
 # with them all on, to try them. Only until someone saves Site admin > Sign In Flows here: that choice is kept.
