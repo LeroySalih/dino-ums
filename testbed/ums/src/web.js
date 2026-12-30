@@ -658,6 +658,9 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const wanted = String(req.query.section ?? DONE_SECTION[req.query.done] ?? "overview");
   const section = keys.has(wanted) ? wanted : "overview";
   const classes = section === "classes" ? await schoolClasses(pool, school.id) : [];
+  // Details the school opened to parents (src/pupilfields.js); nobody gets them while the pupil data rules are off.
+  const parentDetails = section !== "settings" || rules.mode !== "on" ? [] : (await pool.query(
+    `select f.label from pupil_field f join pupil_field_role r on r.field_key = f.key and r.role = 'guardian' where f.school_id = $1 order by f.label`, [school.id])).rows.map((r) => r.label);
   const parents = section === "parents" ? { ...(await schoolParentLinks(pool, school.id)), q: String(req.query.q ?? ""), found: await findPupils(pool, school.id, req.query.q) } : null;
   const done = { ...PEOPLE_DONE, export_sent: `We emailed a link to ${String(req.query.to ?? "your school address").slice(0, 80)}. It works once, for 24 hours, after you sign in with your authenticator app code.`,
     signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", role_added: "Role added.", role_renamed: "Role renamed.", role_archived: "Role archived.", role_restored: "Role restored.", classes: "Saved. The app picks up the change within a few minutes.",
@@ -727,7 +730,7 @@ ${apps.map((a) => `<tr><td><input type="checkbox" name="app" value="${esc(a.app)
     "year-leaders": async () => yearLeadersSection(school, { leaders: await yearLeaders(pool, school.id), choices: await yearLeaderChoices(pool, school.id),
       inUse: roleList.some((x) => x.role === "year_leader" && !x.archived) }, csrf),
 
-    settings: () => settingsSection(school, settings.values, csrf),
+    settings: () => settingsSection(school, settings.values, csrf, parentDetails),
 
     breach: async () => breachSection(school, breach, await breachContactChoices(pool, school.id), csrf),
     parents: () => parentsSection(school, parents, csrf),
@@ -787,7 +790,7 @@ function breachSummary(b) {
 }
 
 /** The school page's "Privacy and parents" section: one checkbox per setting, saved together. */
-export function settingsSection(school, v, csrf) {
+export function settingsSection(school, v, csrf, parentDetails = []) {
   const parts = ["pupils", "parents", "join", "data_use"];
   return `<h2 id="settings">Privacy and parents</h2>
 <p>How the apps treat ${esc(school.name)}'s pupils and parents, and how mr-salih.org may use the school's data. Apps follow these from their next call.</p>
@@ -796,7 +799,7 @@ ${parts.map((p) => `<fieldset class="kp-field" data-settings-part="${p}"><legend
 <p class="lg-small">${esc(PART_TITLE[p][1])}</p>
 ${SETTINGS.filter((x) => x.part === p).map((x) => `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="on" value="${x.key}"${v[x.key] ? " checked" : ""}>
 <span><strong>${esc(x.label)}</strong>${x.default ? " (on to start with)" : ""}. ${esc(x.help)}</span></label>`).join("\n")}
-</fieldset>`).join("\n")}
+${p === "parents" ? `<p class="lg-small">Details the school keeps itself: ${parentDetails.length ? `parents can also see ${esc(parentDetails.join(", "))}` : "parents see none of them"}. <a href="${schoolHref(school, "pupil-fields")}">Choose at Additional fields</a></p>` : ""}</fieldset>`).join("\n")}
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Save</button></form>`;
 }
 

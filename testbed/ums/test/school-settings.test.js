@@ -58,10 +58,10 @@ const actor = { capacity: "test", via: "test" };
 test("a new school starts at the most private settings: pupil features off, parent access on, averages off, anonymous totals off, identifiable off", async () => {
   const t = await school();
   const s = await ss.schoolSettings(pool, t.school.id);
-  assert.deepEqual(s.values, { leaderboards: false, rankings: false, sharing: false, parent_access: true, parent_averages: false, parent_working_out: true, anonymised_use: false, identifiable_use: false,
+  assert.deepEqual(s.values, { leaderboards: false, rankings: false, sharing: false, parent_access: true, parent_scores: true, parent_practice: true, parent_topics: true, parent_working_out: false, parent_averages: false, anonymised_use: false, identifiable_use: false,
     join_ask_names: false, pupil_emails: false });
   assert.deepEqual(s.pupils, { leaderboards: false, rankings: false, sharing: false });
-  assert.deepEqual(s.parents, { access: true, averages: { on: false, min_group: 10, average_only: true }, working_out: true });
+  assert.deepEqual(s.parents, { access: true, averages: { on: false, min_group: 10, average_only: true }, sees: { scores: true, practice: true, topics: true, working_out: false, averages: false } });
   assert.deepEqual(s.data_use, { anonymised: false, identifiable: false, min_pupils: 10 });
   assert.deepEqual(s.join, { names: false, email: false });
   for (const x of ss.SETTINGS) assert.equal(s.values[x.key], x.default, `${x.key} starts at its default`);
@@ -212,4 +212,18 @@ test("site admin sees the settings, and the breach contact with addresses only o
   const full = await adminOp("admin.read.breach_contact", { accountId: site.id, params: { id: t.school.id } });
   assert.equal(full.breach_contact.extra_email, "dpo@westfield-high.test");
   assert.equal(full.breach_contact.recipients.length, 2);
+});
+
+test("a school chooses item by item what parents see; parent access off takes everything away; each change is recorded", async () => {
+  const t = await school();
+  const actor = { accountId: t.admin.account?.id ?? null, capacity: "test", via: "test" };
+  const sees = async () => (await ss.schoolSettings(pool, t.school.id)).parents.sees;
+  await tx((db) => ss.setSchoolSettings(db, { schoolId: t.school.id, values: { parent_working_out: true, parent_topics: false }, actor }));
+  assert.deepEqual(await sees(), { scores: true, practice: true, topics: false, working_out: true, averages: false });
+  const log = (await pool.query(`select before, after from audit_log where target_id = $1 and action = 'school.settings' order by id desc limit 1`, [t.school.id])).rows[0];
+  assert.deepEqual(log, { before: { parent_topics: true, parent_working_out: false }, after: { parent_topics: false, parent_working_out: true } });
+  await tx((db) => ss.setSchoolSettings(db, { schoolId: t.school.id, values: { parent_access: false }, actor }));
+  assert.deepEqual(await sees(), { scores: false, practice: false, topics: false, working_out: false, averages: false });
+  await tx((db) => ss.setSchoolSettings(db, { schoolId: t.school.id, values: { parent_access: true }, actor }));
+  assert.equal((await sees()).scores, true, "back to what the school chose");
 });

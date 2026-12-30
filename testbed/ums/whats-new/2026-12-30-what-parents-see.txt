@@ -1,0 +1,1 @@
+A school admin chooses what linked parents see in the apps: scores, practice, topics, working out and averages. Working out and averages start off. See Privacy and parents on the school page.

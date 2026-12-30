@@ -18,8 +18,9 @@ export const PARENT_AVERAGE_MIN_GROUP = 10;
 /**
  * The switches, in the order the school page shows them. `default` is the
  * most private value the rule allows (and the column default in 027), except
- * parent_working_out: schools can turn it off (Leroy, Dec 30 2026). Its column is
- * null until a school chooses, so the value here is the only place it starts from.
+ * the items a parent sees (item: its name for apps): scores, practice and topics start on
+ * and schools can turn them off; working out and averages start off (Leroy, Dec 30 2026).
+ * Their columns (064) are null until a school changes one, so the value here is the only place they start from.
  */
 export const SETTINGS = [
   { key: "leaderboards", column: "pupil_leaderboards", default: false, part: "pupils",
@@ -29,11 +30,17 @@ export const SETTINGS = [
   { key: "sharing", column: "pupil_sharing", default: false, part: "pupils",
     label: "Showing work to other pupils", help: "Apps may show a pupil's work to other pupils (for example, a class gallery)." },
   { key: "parent_access", column: "parent_access", default: true, part: "parents",
-    label: "Parent access", help: "Parents linked to a pupil can see that pupil's work and progress in the apps." },
-  { key: "parent_averages", column: "parent_averages", default: false, part: "parents",
+    label: "Parent access", help: "Parents linked to a pupil can see what is ticked below, in the apps. Off: they see nothing at all." },
+  { key: "parent_scores", column: "parent_scores", default: true, part: "parents", item: "scores",
+    label: "Tests and scores", help: "Parents see the tests their child has handed in, with the scores." },
+  { key: "parent_practice", column: "parent_practice", default: true, part: "parents", item: "practice",
+    label: "Recent practice", help: "Parents see what their child has practised lately." },
+  { key: "parent_topics", column: "parent_topics", default: true, part: "parents", item: "topics",
+    label: "Progress by topic", help: "Parents see how their child is getting on in each topic." },
+  { key: "parent_working_out", column: "parent_working_out", default: false, part: "parents", item: "working_out",
+    label: "Working out", help: "Parents see what their child writes or draws to work out an answer. The app tells the pupil so. A pupil may write something here that they meant only for their teacher." },
+  { key: "parent_averages", column: "parent_averages", default: false, part: "parents", item: "averages",
     label: "Class and school averages for parents", help: `Parents also see the class or school average, only for groups of ${PARENT_AVERAGE_MIN_GROUP} or more pupils, and only the average (no rankings, highest or lowest scores).` },
-  { key: "parent_working_out", column: "parent_working_out", default: true, part: "parents",
-    label: "Working out for parents", help: "Parents also see the working out a pupil writes or draws in an app. The app tells the pupil so. Only while parent access is on." },
   { key: "anonymised_use", column: "anonymised_use", default: false, part: "data_use",
     label: "Share anonymous totals", help: `mr-salih.org may make totals from the school's data, to compare results between schools and improve the apps. In return, your school gets the totals of the other schools that share theirs (we are still building this comparison). No school is named, and no total covers fewer than ${TOTALS_MIN_PUPILS} pupils.` },
   { key: "identifiable_use", column: "identifiable_use", default: false, part: "data_use",
@@ -47,6 +54,8 @@ export const SETTINGS = [
     label: "Record pupils' email addresses", help: "School admins can add an email address for a pupil. Pupils are never asked for one. It is used only for the pupil's account, for example to choose a new password." },
 ];
 const BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]));
+/** What a school may let its parents see, item by item. */
+const ITEMS = SETTINGS.filter((s) => s.item);
 const COLUMNS = SETTINGS.map((s) => s.column).join(", ");
 
 export const ALERT_METHODS = ["email", "email_and_phone"];
@@ -63,15 +72,17 @@ export function settingsView(row) {
     pupils: { leaderboards: v.leaderboards, rankings: v.rankings, sharing: v.sharing },
     parents: { access: v.parent_access,
       averages: { on: v.parent_averages, min_group: PARENT_AVERAGE_MIN_GROUP, average_only: true },
-      working_out: v.parent_access && v.parent_working_out },
+      // The final answer for each item: nothing while parent access is off.
+      sees: Object.fromEntries(ITEMS.map((s) => [s.item, v.parent_access && v[s.key]])) },
     data_use: { anonymised: v.anonymised_use, identifiable: v.identifiable_use, min_pupils: TOTALS_MIN_PUPILS },
     // Joining never asks for an email address (rule 2); `email` stays for apps that read it.
     join: { names: v.join_ask_names, email: false },
   };
 }
 
-/** SQL: school s lets its linked parents see working out. */
-export const WORKING_OUT_ON = `(s.parent_access and coalesce(s.parent_working_out, ${BY_KEY.get("parent_working_out").default}))`;
+/** SQL: which items school s lets its linked parents see, as a json object. */
+export const PARENT_ITEMS_SQL = `json_build_object(${ITEMS.map((x) => `'${x.item}', s.parent_access and coalesce(s.${x.column}, ${x.default})`).join(", ")})`;
+export const PARENT_ITEMS = ITEMS.map((x) => x.item);
 
 async function schoolRow(db, schoolId, lock = false) {
   const s = (await db.query(`select id, group_id, name, email_domain, ${COLUMNS}, breach_contact_person_id, breach_contact_email,

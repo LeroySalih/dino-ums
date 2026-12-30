@@ -30,7 +30,7 @@ const { appsForExport } = await import("../src/appexports.js");
 
 // --- the routes, from the source ------------------------------------------------------------
 
-const MOUNT = { "noschoolpages.js": "/account/classes", "signup.js": "/signup", "wizard.js": "/signup", "admin.js": "/v1/admin" };
+const MOUNT = { "noschoolpages.js": "/account/classes", "signup.js": "/signup", "wizard.js": "/signup", "admin.js": "/v1/admin", "schoolpeoplepages.js": "/school/:id" };
 const ROUTES = readdirSync(new URL("../src/", import.meta.url)).filter((f) => f.endsWith(".js")).flatMap((f) =>
   [...readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8").matchAll(/\b\w+\.(get|post|put|patch|delete)\(\s*(["`])(\/[^"`]*)\2/g)]
     .map((m) => ({ file: f, method: m[1].toUpperCase(), path: ((MOUNT[f] ?? "") + m[3]).replace(/(.)\/$/, "$1") })))
@@ -59,7 +59,8 @@ const FILL = [
   [/^\/v1\/groups\/:id/, (v) => ({ id: v.group })], [/^\/v1\/invitations\/:id$/, (v) => ({ id: v.invitation })], [/^\/school\/:id/, (v) => ({ id: v.school })],
   [/^\/account\/join-requests\//, (v) => ({ classId: v.cls, personId: v.waiting })], [/^\/account\/children\/:gid/, (v) => ({ gid: v.homeGroup })], [/^\/account\/classes\/:id/, (v) => ({ id: v.noSchoolClass })],
 ];
-const PARTS = (v) => ({ gid: v.link, cid: v.code, person_id: v.waiting, person: v.waiting, verb: "approve", app: v.app, code: v.app, field: "given_name", key: v.field, role: "teacher", token: "x".repeat(32) });
+const PARTS = (v) => ({ gid: v.link, cid: v.code, person_id: v.waiting, verb: "approve", app: v.app, code: v.app, field: "given_name", key: v.field, role: "teacher", token: "x".repeat(32),
+  inv: v.invitation, person: v.people.teacher.id, class: v.cls });
 
 const isPublic = (r) => PUBLIC.some((p) => p.test(r.key));
 const fillFor = (r) => FILL.find(([re]) => re.test(r.path));
@@ -136,7 +137,7 @@ async function as(p) {
   return (headers[p.id] = { context, kc, cookie, csrf });
 }
 /** Good enough for every request's own checks, so that what refuses is who is asking. */
-const GOOD = { enabled: true, value: "Hacked", role: "teacher", given_name: "Hacked", email: "hacked@example.test", name: "Hacked", label: "Hacked", mode: "off", decision: "approve", sure: "yes", password: "Hacked-pass-1", password2: "Hacked-pass-1" };
+const GOOD = { enabled: true, value: "Hacked", role: "teacher", given_name: "Hacked", email: "hacked@example.test", name: "Hacked", label: "Hacked", mode: "off", decision: "approve", sure: "yes", confirm: "yes", classes_shown: "yes", password: "Hacked-pass-1", password2: "Hacked-pass-1" };
 async function call(p, method, path, body = {}, token = "context") {
   const h = await as(p), web = !path.startsWith("/v1/");
   const r = await fetch(base + path, { method, redirect: "manual",
@@ -229,13 +230,18 @@ test("your own school's address with another school's class, pupil, link or code
     const m = mine.school;
     for (const [method, path] of [["POST", `/v1/classes/${mine.cls}/join-requests/${v.waiting}/approve`], ["POST", `/v1/classes/${mine.cls}/join-requests/${v.waiting}/reject`],
       ["DELETE", `/v1/schools/${m}/parent-links/${v.link}`], ["DELETE", `/v1/schools/${m}/parent-codes/${v.code}`], ["POST", `/account/join-requests/${mine.cls}/${v.waiting}`],
-      ["POST", `/school/${m}/parent-links/${v.link}/remove`], ["POST", `/school/${m}/parent-codes/${v.code}/cancel`]]) {
+      ["POST", `/school/${m}/parent-links/${v.link}/remove`], ["POST", `/school/${m}/parent-codes/${v.code}/cancel`],
+      ["GET", `/school/${m}/staff/invitations/${v.invitation}`], ["POST", `/school/${m}/staff/invitations/${v.invitation}`], ["POST", `/school/${m}/staff/invitations/${v.invitation}/withdraw`],
+      ["GET", `/school/${m}/staff/${v.people.teacher.id}`], ...["", "/archive", "/restore"].map((x) => ["POST", `/school/${m}/staff/${v.people.teacher.id}${x}`]),
+      ["GET", `/school/${m}/class-list/${v.cls}`], ...["", "/archive", "/restore"].map((x) => ["POST", `/school/${m}/class-list/${v.cls}${x}`])]) {
       const r = await call(admin, method, path);
       assert.equal(r.status, 404, `${method} ${path}: ${r.status}`);
       assert.doesNotMatch(r.text, SECRET_WORD);
     }
     for (const [path, body] of [["parent-codes", { pupil: v.pupil }], ["pupil-email", { pupil: v.pupil }], ["breach-contact", { person_id: v.admin }], ["year-leaders", { person_id: v.people.teacher.id, year: "7" }],
-      ["licensed-classes/tick", { app: APP, class: v.cls, on: "yes" }], [`access/fields/${v.field}`, {}], [`access/fields/${v.field}/remove`, {}]]) {
+      ["licensed-classes/tick", { app: APP, class: v.cls, on: "yes" }], ["staff/invite", { email: `new-${n}-${tag}@example.test`, role: "teacher", class: v.cls }],
+      ["class-list/new", { name: "Mine 8B", code: "8B", teacher: v.people.teacher.id }], [`staff/${mine.people.teacher.id}`, { class: v.cls }], [`class-list/${mine.cls}`, { name: "Mine", teacher: v.people.teacher.id }],
+      [`access/fields/${v.field}`, {}], [`access/fields/${v.field}/remove`, {}]]) {
       const r = await call(admin, "POST", `/school/${m}/${path}`, body);
       assert.ok(r.status >= 400 && r.status < 500, `/school/.../${path}: ${r.status}`);
       assert.doesNotMatch(r.text, SECRET_WORD);
@@ -358,11 +364,12 @@ test("a parent's list: school ids, a username only without a name, and no child 
   const enter = () => contextFor(pool, { account: mine.people.parent.account, appCode: APP });
   assert.equal((await enter()).person.id, mine.parent);
   const { account } = mine.people.pupil;
-  assert.deepEqual(await parentSees(pool, account.id), { progress: true, details: false, workingOut: true });
+  const none = { scores: false, practice: false, topics: false, working_out: false, averages: false };
+  assert.deepEqual(await parentSees(pool, account.id), { progress: true, details: false, items: { ...none, scores: true, practice: true, topics: true } });
   await pool.query(`update membership set status = 'left' where person_id = $1`, [mine.pupil]);
   assert.deepEqual(await children(), []);
   assert.deepEqual(await capsFor(pool, mine.parent), []);
-  assert.deepEqual(await parentSees(pool, account.id), { progress: false, details: false, workingOut: false });
+  assert.deepEqual(await parentSees(pool, account.id), { progress: false, details: false, items: none });
   await assert.rejects(enter(), { code: "no_role", status: 403 }, "not parent_access_off: the school did nothing");
   await pool.query(`update membership set status = 'active' where person_id = $1`, [mine.pupil]);
 
@@ -396,6 +403,21 @@ test("the sign on a pupil's pages says what a parent can see, and goes when they
   assert.equal(await sign(pupil), "Your parent can see some details about you");
   assert.deepEqual(await flags(pupil), [true, false, true], "parent_can_see alone would have said progress");
   await pool.query(`update guardianship set can_view_progress = true where id = $1`, [mine.link]);
+
+  // The school chooses item by item; with every item off there is no progress to speak of.
+  await pool.query(`update school set parent_working_out = true, parent_practice = false where id = $1`, [mine.school]);
+  assert.deepEqual(JSON.parse((await call(pupil, "GET", "/v1/me", {}, "kc")).text).pupil_notice.parent_sees, { scores: true, practice: false, topics: true, working_out: true, averages: false });
+  const told = JSON.parse((await call(pupil, "GET", "/v1/me", {}, "kc")).text).pupil_notice;
+  assert.match(told.parent_text, /They can also see your working out\.$/);
+  assert.match(told.version, /\+working-out$/, "so the notice is shown again");
+  assert.equal(told.needs_showing, true);
+  await pool.query(`update school set parent_scores = false, parent_topics = false, parent_working_out = false where id = $1`, [mine.school]);
+  assert.deepEqual(await flags(pupil), [true, false, true]);
+  assert.equal(await sign(pupil), "Your parent can see some details about you");
+  const settings = (await call(mine.people.admin, "GET", `/school/${mine.school}?section=settings`)).text;
+  assert.match(settings, /value="parent_scores">/);
+  assert.match(settings, /parents can also see minefield/);
+  await pool.query(`update school set parent_working_out = null, parent_practice = null, parent_scores = null, parent_topics = null where id = $1`, [mine.school]);
 
   for (const [off, on] of [[`update account set status = 'suspended' where id = '${mine.people.parent.account.id}'`, `update account set status = 'active' where id = '${mine.people.parent.account.id}'`],
     [`update school set parent_access = false where id = '${mine.school}'`, `update school set parent_access = true where id = '${mine.school}'`],
