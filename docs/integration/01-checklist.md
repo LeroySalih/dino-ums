@@ -26,6 +26,8 @@ Your app cannot do these. Ask Leroy and wait for them.
   `/school/<id>` (or Leroy uses the connector's `set_school_app`). Apps start **off** at every school.
 - [ ] **A4. Sign-in flows.** UMS site admin, `/admin/sign-in-flows`: tick the flows your app has built, in its column.
   They all start **off**, and each also needs **All apps** on. Your app reads them ([06-rules.md](06-rules.md) section 7a).
+- [ ] **A4b. Functions.** Once your app has sent its list (D6): UMS site admin, `/admin/functions`, switch on what is ready for each
+  flow. They all start **off** ([08-functions.md](08-functions.md)).
 - [ ] **A5. Classes (optional).** The school admin chooses which classes the app covers.
   Not chosen = every class is covered.
 
@@ -90,6 +92,11 @@ APP_BASE_URL=https://<app>.mr-salih.org
 - [ ] **D5.** Plan and limits: `GET /v1/groups/{grp}/entitlements?app=<app code>`; refetch
   when `ent` changes. No billing, trial or pricing code in your app.
 
+- [ ] **D6.** Functions: keep one list in your code, send it with each release (`PUT /v1/apps/functions`), ask UMS every 10 seconds
+  which are on for the person's `flow`, and refuse the rest on your server ([08-functions.md](08-functions.md)).
+- [ ] **D7.** Parents (only if your app has a parent view): children from `GET /v1/me/children`, and for each school only the items in
+  `parents.sees`. While a parent can see something, the pupil's screen keeps the sign ([06-rules.md](06-rules.md) section 6a).
+
 ## E. Teacher tools (only if teachers manage classes in your app) — see [04-api.md](04-api.md)
 
 - [ ] **E1.** Show each class with its join code and link from `/v1/me/classes`. Only school admins
@@ -117,9 +124,9 @@ APP_BASE_URL=https://<app>.mr-salih.org
   6 years, and pupil work 90 days after the feed archived them (unless their school exported it), but
   keep it while the reason is `home_paused` ([04-api.md](04-api.md)).
 - [ ] **F2d.** A **Report a concern** link on every page to `https://ums.mr-salih.org/concern`.
-- [ ] **F3.** Guests: signed-out use keeps nothing in `localStorage`, `sessionStorage`,
-  IndexedDB or cookies. Open a file to start, download a file to save. Warn before leaving
-  with unsaved work.
+- [ ] **F3.** Guests: every condition in [06-rules.md](06-rules.md) section 7 before Guest is switched on. Their work goes when the
+  page closes, is wiped when a new session starts, and never moves into an account.
+- [ ] **F3b.** Signed-in people: no work in the browser's storage at all. Unfinished work is saved on your server.
 
 ## G. Tests and hand-back — see [07-testing.md](07-testing.md)
 

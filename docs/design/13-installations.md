@@ -55,7 +55,9 @@ for **All apps**, and a column for each app. Pupil's youngest age and the **scho
   `testbed/ums/src/installation.js`) until someone saves the page. `.env` has no
   say: `UMS_SELF_SIGNUP`, `UMS_SELF_SIGNUP_MIN_AGE`, `UMS_PARENT_HOME_ACCOUNTS`
   and `UMS_SCHOOL_PICK_LIST` are no longer read.
-- A new parent account (`/signup/parent`) needs School, Teacher or Pupil + Parent on.
+- A new parent account (`/signup/parent`) needs School or Pupil + Parent on, for all apps and for the app the parent came from. Parents
+  of a school's pupils come under School and have no switch of their own (rule 37, Dec 30 2026); a parent code needs no flow, because
+  the parent already has an account.
 - The values for all apps are the one row of `installation_settings` (migrations 042, 043
   and 044), so they and the apps' ticks are in the database backup.
 - `scripts/preview.sh` switches them all on for the preview, unless the page was

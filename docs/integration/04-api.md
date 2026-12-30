@@ -22,7 +22,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/notices` | KC | anyone signed in | Unseen sign-in notices |
 | `POST /v1/me/notices/seen` | KC | anyone signed in | Mark notices seen |
 | `POST /v1/me/pupil-notice/seen` | KC | pupils | The pupil saw the privacy notice (`pupil_notice` in `GET /v1/me` and `POST /v1/context`) |
-| `GET /v1/installation?app=<app code>` | none | anyone | Which sign-in flows your app has ([06-rules.md](06-rules.md) section 7a). Without `app`, the switches for all apps, which are not your app's answer. `app` = your app code; `flows` = `{ guest, pupil, pupil_parent, teacher, school, teacher_no_school }`, each true or false; `country` (`"GB"`, `"SA"`, or `null` when none is set) and `show_monitoring_notice` (true for the UK and for `null`: show pupils the notice in [06-rules.md](06-rules.md)); `teacher_no_school` = `{ enabled, max_classes, max_pupils, unused_delete_days }` |
+| `GET /v1/installation?app=<app code>` | none | anyone | Which sign-in flows your app has ([06-rules.md](06-rules.md) section 7a), and which functions are on for each ([08-functions.md](08-functions.md)). Without `app`, the switches for all apps, which are not your app's answer. `app` = your app code; `flows` = `{ guest, pupil, pupil_parent, teacher, school, teacher_no_school }`, each true or false; `country` (`"GB"`, `"SA"`, or `null` when none is set) and `show_monitoring_notice` (true for the UK and for `null`: show pupils the notice in [06-rules.md](06-rules.md)); `teacher_no_school` = `{ enabled, max_classes, max_pupils, unused_delete_days }` |
 | `GET /v1/legal` | none | anyone | Versions and links of the Terms, Privacy Statement and pupil notices |
 | `GET /v1/me/apps` | KC | anyone signed in | Apps this account uses |
 | `GET /v1/me/export` | KC | anyone signed in | The person's own UMS data (JSON) |
@@ -49,6 +49,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `PUT /v1/persons/{id}/fields/{field}` | CTX | staff the school's access rules allow | Set a pupil's name, a field UMS keeps or one of the school's additional fields |
 | `POST /v1/me/exports` | CTX | teacher | Email the teacher a link to their classes' UMS export |
 | `POST /v1/schools/{id}/exports` | CTX | school admin | Email the school admin a link to the whole school's UMS export |
+| `PUT /v1/apps/functions` | APP | your app's server | Your app's list of functions, with each release ([08-functions.md](08-functions.md)) |
 | `GET /v1/apps/changes` | APP | your app's server | People archived, restored or removed in UMS: do the same to your copy |
 
 Not for apps (UMS's own pages do these; link a school admin to
@@ -155,7 +156,8 @@ children's schools). Only the school changes them, in UMS.
 ```json
 { "schools": [ { "school_id": "…",
   "pupils": { "leaderboards": false, "rankings": false, "sharing": false },
-  "parents": { "access": true, "averages": { "on": false, "min_group": 10, "average_only": true } },
+  "parents": { "access": true, "averages": { "on": false, "min_group": 10, "average_only": true },
+    "sees": { "scores": true, "practice": true, "topics": true, "working_out": false, "averages": false } },
   "data_use": { "anonymised": false, "identifiable": false, "min_pupils": 10 },
   "join": { "names": false, "email": false } } ],
   "home": null,
@@ -166,6 +168,11 @@ children's schools). Only the school changes them, in UMS.
   `false`. Don't offer a feature that is `false`, and don't give pupils a switch for it.
 - `parents.access: false`: show parents nothing from that school (UMS already leaves those
   children out of `/v1/me/children` and the token).
+- `parents.sees` (added Dec 30 2026): the items this school lets a linked parent see, as **final answers**: all `false` while
+  parent access is off. What each means is in [06-rules.md](06-rules.md) section 6a. A missing name is off. For a
+  pupil at two schools, go by the school the work belongs to. A parent whose child is at no school (a home account) sees scores, practice
+  and topics only.
+- Schools with parent access off are listed too, so read the answer rather than the fact that a school is there.
 - `parents.averages`: show parents a class or school average only when `on`, only for groups
   of `min_group` or more pupils, and only the average (no rankings, highest or lowest).
 - `data_use`: count the school's data in anonymous totals only while `anonymised` is true (off until the
@@ -188,11 +195,17 @@ children's schools). Only the school changes them, in UMS.
 
 ```json
 { "children": [ { "person_id": "…", "given_name": "Sara", "family_name": "Example",
-  "relationship": "mother", "can_view_progress": true,
+  "username": null, "relationship": "mother", "can_view_progress": true,
+  "school_ids": [ "…" ],
   "classes": [ { "code": "26-10-DT", "name": "Year 10 D&T" } ] } ] }
 ```
 
-Show a child's progress only when `can_view_progress` is true.
+- Show a child's progress only when `can_view_progress` is true (nothing in UMS sets it to false today), and then only the items in
+  `parents.sees` of `GET /v1/me/school-settings` for the school the work belongs to.
+- `username` is there only for a child with no name in UMS, so that a parent can tell two children apart. Otherwise `null`.
+- `school_ids`: the child's schools; empty for a home account. In a trust, one of them may not have switched your app on.
+- A child is left out as soon as the school removes the link or switches parent access off. This list is live; the `guardian` cap in a
+  token you already have can be up to 15 minutes old, so ask this list before you show a child's work.
 
 ### `GET /v1/groups/{grp}/entitlements?app=<code>`
 
@@ -241,8 +254,12 @@ Refusals: `403 school_admins_only`, `403 school_not_verified`, `403 forbidden`, 
 ### `GET /v1/classes/{id}/join-requests`
 
 ```json
-{ "requests": [ { "person_id": "…", "given_name": "Ali", "family_name": "Example", "asked_at": "…" } ] }
+{ "access_rules": "off",
+  "requests": [ { "person_id": "…", "given_name": "Ali", "family_name": "Example", "asked_at": "…" } ] }
 ```
+
+The names follow the school's access rules, as in the roster below: once a school is `on`, a row has `given_name` and `family_initial`
+for most teachers, and `family_name` is `"restricted"`. Show "Ali E.".
 
 ### `POST /v1/classes/{id}/join-requests/{person_id}/approve` (or `/reject`)
 
@@ -473,7 +490,7 @@ The token is a JWT signed like a context token (RS256, same JWKS). Check the sig
 | `grp` | the group id |
 | `jti` | new each time: accept it once |
 | `exp` | 2 minutes away |
-| `scope` | `school` (everything of the group) or `classes` |
+| `scope` | `school` (everything of the group) or `classes`. A school in a trust gets `classes`, with only its own, when its school admin exports |
 | `classes` | only for `classes`: `[{ "id": "<class id>", "pupils": ["<person id>", …] }]`, the classes the teacher teaches and the pupils in them now |
 
 Answer `200`, `Content-Type: application/json`, with one JSON object. Stream it if it is large; UMS takes up to 500 MB and

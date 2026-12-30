@@ -22,7 +22,7 @@ is not a bulk export and is unchanged.)
    audience is `ums-export` and marks the session (`web_session.mfa_at`); the link opens only
    within 10 minutes of that sign-in (`UMS_EXPORT_MFA_MINUTES`). Other sign-ins are not changed.
 4. **Download.** The file is made at that moment and never stored on the server. A school export
-   still needs its asker to be a school admin; a teacher's leaves out classes they no longer teach.
+   still needs its asker to be a school admin, and in a trust holds only that school's people, classes and records (Dec 30 2026); a teacher's leaves out classes they no longer teach.
    - **Apps' work (29 Dec 2026).** First UMS asks each app with an export address (`app.export_url`, Site
      admin > Apps) for its part, with a signed request for that app only (`src/appexports.js`; the contract is in
      `docs/integration/04-api.md`). Answers go to a temporary file that has no name and is gone when

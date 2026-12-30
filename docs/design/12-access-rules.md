@@ -107,7 +107,7 @@ The company-wide design requirements (Google Drive, business-docs/GDPR) win over
 | Rule | How it is met |
 |---|---|
 | 1 Simplified language | The new pupil notice text and what a pupil is told about parents are short, in a KS2 and a KS3 to KS5 version. |
-| 2 Minimum data | No field exists until a school admin adds it and says why. The page says not to keep health, religion, ethnic background or safeguarding notes. |
+| 2 Minimum data | No field exists until a school admin adds it and says why. The page says not to keep health, religion, ethnic background, learning support or safeguarding notes. |
 | 3 School's permission | An app gets a field only if the matrix allows the person **and** the school approved the app. |
 | 5 and 8 Rankings | UMS returns each pupil's own value and no ranking. Apps must not rank points or detentions unless the school switched rankings or leaderboards on (`GET /v1/me/school-settings`). |
 | 11 Parent access | On by default as before, and `GET /v1/me/children` is unchanged. Only additional fields start closed to parents. |

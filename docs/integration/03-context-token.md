@@ -20,6 +20,7 @@ Keys: `GET https://ums.mr-salih.org/.well-known/jwks.json`. Life: 15 minutes.
   "ent": "2026-12-05T12:53:00.000Z",
   "sid": "keycloak-session-id",
   "data": "active",
+  "flow": "school",
   "iat": 1796000000, "nbf": 1796000000, "exp": 1796000900,
   "jti": "…uuid…"
 }
@@ -38,6 +39,7 @@ Keys: `GET https://ums.mr-salih.org/.well-known/jwks.json`. Life: 15 minutes.
 | `ent` | Entitlement version (a time) | When it changes, refetch `/v1/groups/{grp}/entitlements?app=<code>`. |
 | `sid` | Keycloak session id | Optional: tie your session to it. |
 | `data` | The school's data agreement state (below) | Gate writes and pupil features. |
+| `flow` | How this person got in: `school`, `teacher_no_school`, `pupil` or `pupil_parent` (added Dec 30 2026). A parent of a school pupil has `school` | Look up the functions that are on ([08-functions.md](08-functions.md)). Missing = an older UMS: every function is off. |
 | `iat` `nbf` `exp` `jti` | Standard | Verify `exp` and `nbf`. |
 
 The token never carries names, emails, usernames or dates of birth. A person in two
@@ -56,7 +58,7 @@ if you log the decision, log which capacity allowed it.
 | `year_leader` | `school`, `years` (e.g. `[7, 8]`) | Leads these years: the pupils in them, in every class (added Dec 22 2026). Their classes are in `GET /v1/me/year-classes`, only at a school whose access rules are on. Often also has a `teacher` cap. |
 | `technician` | `school` | Staff, no classes. |
 | `librarian` | `school` | Staff, no classes (added Dec 10 2026). What a librarian may do in your app is your app's choice: by default treat it like `technician`. |
-| `guardian` | `pupils` (person ids) | Parent of these pupils. |
+| `guardian` | `pupils` (person ids) | Parent of these pupils. A teacher can also be a parent: then both caps are there, and each allows only its own. A link the school removed, or parent access switched off, leaves the token at its next renewal (15 minutes at most); `GET /v1/me/children` shows it at once. |
 | `group_owner`, `group_admin`, `group_billing` | none | Runs (or pays for) the whole group (trust). |
 | `home_pupil` | none | A pupil who made their own account (only on an installation with self sign-up on, e.g. the UK; added Dec 20 2026). No school, no classes, no teacher, no guardian. It is the only cap in their token. Keep their settings private by default, offer no payments to them, and never link them to a school's data. Your app gets them only if the site admin ticked "Takes pupils who signed up on their own" for it. |
 

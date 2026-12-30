@@ -162,7 +162,8 @@ For pupils, the `POST /v1/context` answer (and `GET /v1/me`) also has `pupil_not
   "applies": true, "key_stage": "ks2", "version": "2026-12-22-draft+apps.2026-12-20-draft",
   "title": "How we look after your data",
   "url": "https://ums.mr-salih.org/legal/pupils/ks2", "sheet_url": "https://ums.mr-salih.org/legal/pupils/ks2/sheet",
-  "parent_can_see": false,
+  "parent_can_see": false, "parent_can_see_progress": false, "parent_can_see_details": false,
+  "parent_sees": { "scores": false, "practice": false, "topics": false, "working_out": false, "averages": false },
   "parent_text": "No parent or carer can see your work yet. If your school links one, we will tell you.",
   "needs_showing": true, "seen_at": null,
   "show_url": "https://ums.mr-salih.org/pupil-notice/<token>"
@@ -170,6 +171,10 @@ For pupils, the `POST /v1/context` answer (and `GET /v1/me`) also has `pupil_not
 ```
 
 `key_stage` is `ks2`, `ks3-5` or, for a pupil in a class without a school, `no-school`. Send back the one you got.
+
+The sign that stays on the pupil's screen follows `parent_can_see_progress` and `parent_can_see_details`, not
+`parent_can_see` ([06-rules.md](06-rules.md) section 6a). `parent_sees` says which items a parent can see now, at any of the
+pupil's schools. They count a parent only while they can sign in, and are as fresh as your last `GET /v1/me` or `POST /v1/context`.
 
 **UMS can't show this by itself**: a pupil who signs in to your app goes from Keycloak straight to you. So
 when `needs_showing` is true, show the notice before the pupil starts. The easy way is to redirect the browser to

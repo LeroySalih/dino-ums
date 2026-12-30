@@ -38,7 +38,7 @@ export const SETTINGS = [
   { key: "parent_topics", column: "parent_topics", default: true, part: "parents", item: "topics",
     label: "Progress by topic", help: "Parents see how their child is getting on in each topic." },
   { key: "parent_working_out", column: "parent_working_out", default: false, part: "parents", item: "working_out",
-    label: "Working out", help: "Parents see what their child writes or draws to work out an answer. The app tells the pupil so. A pupil may write something here that they meant only for their teacher." },
+    label: "Working out", help: "Parents see what their child writes or draws to work out an answer, in tests the child has handed in, never in practice. The app tells the pupil so. A pupil may write something here that they meant only for their teacher." },
   { key: "parent_averages", column: "parent_averages", default: false, part: "parents", item: "averages",
     label: "Class and school averages for parents", help: `Parents also see the class or school average, only for groups of ${PARENT_AVERAGE_MIN_GROUP} or more pupils, and only the average (no rankings, highest or lowest scores).` },
   { key: "anonymised_use", column: "anonymised_use", default: false, part: "data_use",

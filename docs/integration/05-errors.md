@@ -27,6 +27,7 @@ Replace `<app>` with your app's name.
 | 403 | `app_not_enabled` | The school hasn't switched your app on (`details.app` names the app code UMS took your client to be) | "Your school hasn't switched on <app> yet. Ask your school admin." |
 | 403 | `parent_access_off` | A parent whose children's schools have all switched parent access off | "Your child's school has switched off parent access." |
 | 403 | `school_flow_off` | A school's staff, pupil or parent, while School is off for your app | "Signing in with a school account is switched off for now." |
+| 403 | `no_role` | They are in the group but have no role left there: for example, every role ended, or they only wait to be let into a class | "Your school hasn't given your account a role yet. Ask your teacher." |
 | 403 | `app_not_for_self_signup` | An account made at home (by the pupil, or by a parent), while that flow is off for your app | "<app> needs a school account. Ask your teacher if your school uses it." |
 | 403 | `app_access_pending` | App needs approval and hasn't given it | "<app> hasn't let your account in yet." |
 | 403 | `app_access_revoked` | Access was taken away | "<app> no longer lets your account in." |
@@ -65,6 +66,11 @@ At **renewal**, any 403 ends the session: show the matching message, not just "s
 | 503 | `access_check_failed` | UMS couldn't check the pupil data access rules, so it sent nothing | "Pupil details can't be shown right now. Try again later." |
 | 500 | `internal` | UMS fault | "Something went wrong. Try again." Log the code and time. |
 
+## Sending your functions (`PUT /v1/apps/functions`)
+
+`400 bad_request`, `400 flow_not_allowed` (a flow that a design rule forbids for that function) and `403 app_token_required`: nothing was
+saved, and the release stops. See [08-functions.md](08-functions.md).
+
 ## Your app's own codes
 
 Use the same style in your own API so both read alike:
@@ -72,4 +78,5 @@ Use the same style in your own API so both read alike:
 | Status | `error` | When |
 |---|---|---|
 | 403 | `school_read_only` | Any write while `data` is `read_only` |
+| 403 | `function_off` | A function that is off for this person's flow ("This part of <app> isn't open yet."), with `details.function` |
 | 403 | `class_not_covered` | New work in a class with `licensed: false` ("Your school hasn't added this class to <app>.") |

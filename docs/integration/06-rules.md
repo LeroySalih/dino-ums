@@ -101,21 +101,37 @@ Read `GET /v1/me/school-settings` ([04-api.md](04-api.md)).
   Pupils in a school have no privacy switches of their own.
 - DO say in your app's GDPR supplement whether it has leaderboards or rankings, and how pupils
   are named in them.
-- DON'T show parents anything from a school with parent access off, or averages unless they are
-  on (groups of 10 or more, average only).
+- DO show a parent only the items in `parents.sees` of the school the work belongs to: `scores` (tests handed in,
+  with scores), `practice` (recent practice), `topics` (progress by topic), `working_out` (what the pupil writes or draws
+  to work out an answer, in tests handed in, never in practice) and `averages` (groups of 10 or more, average only). Each school chooses them (Leroy, 30 December
+  2026). Working out and averages start off. A name that is missing is **off**. Check it on your server.
+- DO keep a small sign on the pupil's screen, on every page and screen size, while `pupil_notice.parent_can_see_progress` or
+  `parent_can_see_details` is true: "Your parent can see your progress", "Your parent can see some details about you", or
+  "Your parent can see your progress and some details about you" (rule 20). No sign when both are false.
+- DO tell a pupil, where they write their working out, that a parent can see it, while `pupil_notice.parent_sees.working_out` is
+  true (Leroy, 30 December 2026).
 
 ## 7. Guests and shared computers
 
 Pupils may use apps **signed out**, but school computers are shared.
 
 - DO let guests in only while Guest is on for your app (section 7a). UMS can't stop guests by itself.
-- DO let a guest open a file to start, and download a file to save. Say: "Nothing is saved on
-  this computer. Download your work before you close the page." Warn before leaving with
-  unsaved work.
-- DON'T write guest work to `localStorage`, `sessionStorage`, IndexedDB, cookies or caches.
-  Non-personal settings (e.g. a theme or a bed size) may stay.
-- At sign-out, remove everything of that person from the browser, offering a download first
-  for anything that never reached your server.
+- DON'T ask for Guest to be switched on before your app meets **every** condition of design rule 27:
+  1. The guest line, in simple words: nothing is saved, and sign in before you start if you want to keep your work. If
+     guests' work goes to AI, it also says that work may be sent to AI and is not kept.
+  2. The notice that answers may not be monitored, with its Childline link, before a guest can type an answer (section 1a, rule 35).
+  3. Guest work is cleared, as below (rule 33).
+  4. If guests' work goes to AI, the AI settings are finished, and nothing that identifies the guest is sent.
+  5. No account, name, email, tracking or database row about a guest, and no jobs to connected devices.
+- DO keep guest work in the page, or in `sessionStorage` so that a refresh doesn't lose it. DON'T use `localStorage`,
+  IndexedDB, cookies or caches for it. Non-personal settings (e.g. a theme or a bed size) may stay.
+- DO clear guest work when the page is closed, and wipe anything left over when a new session starts, before showing anything:
+  some browsers bring closed pages back. A refresh is not a new session.
+- DON'T move guest work into an account, or offer to. When a guest signs in, wipe it (Leroy, 26 December 2026). An app with files may
+  let a guest download theirs.
+- DON'T keep a signed-in person's work in the browser at all, not even `sessionStorage` (rule 33). Save unfinished work on your
+  server as they go. If the connection drops, say the latest work isn't saved yet and ask them to keep the page open.
+- At sign-out, remove everything of that person from the browser.
 
 ## 7a. Sign-in flows: set only in UMS
 
@@ -133,7 +149,7 @@ else (Leroy, 29 December 2026). Read your app's answer from
 | `guest` | No account |
 | `pupil` | A pupil who made their own account |
 | `pupil_parent` | A child under 13 whose parent made the account, and that parent |
-| `school` | Staff, pupils and parents of a school |
+| `school` | Staff, pupils and parents of a school. Parents have no switch of their own: each school's parent access setting (section 6a) decides what they see |
 | `teacher_no_school` | A teacher without a school, and the pupils in their classes |
 | `teacher` | Only *joining* a school's class by link, code or pupil card. Those pupils then sign in with `school`. Ignore it if your app has no joining of its own |
 
@@ -141,16 +157,29 @@ else (Leroy, 29 December 2026). Read your app's answer from
 - DON'T have switches for sign-in flows in your app, or admin pages that set them. You may show the answer,
   with a link to `/admin/sign-in-flows` in UMS.
 - DO keep a flow shut that your app hasn't built, whatever UMS says.
-- DO check on your server, not only on the page, and ask UMS again every 10 to 60 seconds, from your server.
-- DO treat no answer as **every flow off**: UMS can't be reached or is slow, any error, `404 unknown_app`, or a reply
-  without `app` (an older UMS). Don't use the last answer you had (Leroy, 29 December 2026).
-- DO stop guest work, and end the sessions of a flow, with a short message, when it goes off. UMS refuses those
+- DO check on your server, not only on the page, and ask UMS again every 10 seconds, from your server. The same answer
+  has the function switches ([08-functions.md](08-functions.md)), so one request does both.
+- DO let **nobody new** in by any flow, guests included, when there is no answer: UMS can't be reached or is slow, any error,
+  `404 unknown_app`, or a reply without `app` (an older UMS). Don't use the last answer you had (Leroy, 29 December 2026).
+- DO keep people who are **already signed in** signed in while UMS doesn't answer (Leroy, 29 December 2026). If a context token runs out
+  meanwhile, keep the session and renew when UMS answers; only a real refusal (a 403) ends it. A signed-in person's functions go
+  off after 10 minutes without an answer ([08-functions.md](08-functions.md)).
+- DO stop guest work, and end the sessions of a flow, with a short message, when UMS **answers** that it is off. UMS refuses those
   people at the next `POST /v1/context`; a context token you already have works until it expires.
 - DO expect UMS to refuse a sign-up that comes from your app by a flow that is off: the person sees "<App> isn't open
   for sign-up yet" and gets no account (Leroy, 30 December 2026).
 - DO still let a site admin (`is_platform_admin` in `GET /v1/me`) sign in to your admin pages when every flow is off.
 - **Order of release:** UMS first, then the site admin ticks your app's flows, then your app's release that reads them.
   Every flow starts off, so the other way round locks everyone out.
+
+## 7b. Functions: switched on and off only in UMS
+
+Each function of your app, such as setting tests or AI marking, has a switch in UMS for each flow (design rule 38, 30 December
+2026). [08-functions.md](08-functions.md) is the whole contract.
+
+- DO build each function once, for a teacher in a checked school. Other flows use the same one, or have it switched off.
+- DO send your list of functions with each release, and refuse on your server what is off (`403 function_off`).
+- DON'T have release switches in your app. A switch only takes away: the school's settings and the access rules still apply.
 
 ## 8. Exports and deletion
 

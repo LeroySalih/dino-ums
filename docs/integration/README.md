@@ -55,6 +55,6 @@ Each app's Keycloak client id is normally the same as its app code.
 6. **Honour `licensed` on classes.** A class with `licensed: false` is not covered by your app.
 7. **Show sign-in notices**, then mark them seen.
 8. **Map every UMS refusal to a clear message** ([05-errors.md](05-errors.md)).
-9. **Guests keep nothing.** Pupils may use the app signed out, but nothing goes into the
-   browser's storage (shared school computers).
+9. **Guests keep nothing.** Pupils may use the app signed out. Their work goes when they close the page,
+   and never moves into an account (shared school computers).
 10. **Names never in logs, tokens never in logs or the browser.** Logs carry ids and error codes only.

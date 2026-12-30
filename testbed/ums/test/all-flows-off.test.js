@@ -133,13 +133,16 @@ test("School off: no new schools, no invitations sent or taken up, no users made
   assert.equal((await tx((db) => acceptInvitation(db, { invitationId: made.invitation.id, account: invited, via: "ums" }))).school_id, s.id, "the same link works again");
 });
 
-test("a new parent account needs School, Teacher or Pupil + Parent", async () => {
+test("a new parent account needs School or Pupil + Parent; Teacher alone is not enough (rule 37)", async () => {
   const user = () => ({ sub: randomUUID(), email: `${uniq()}@example.test`, email_verified: true });
   const done = (u) => tx((db) => completeSignup(db, { session: { kind: "parent", legal_versions: currentVersions() }, user: u }));
   assert.equal((await get("/signup/parent")).status, 403);
   assert.equal((await post("/signup", { kind: "parent" })).location, "/signup/parent");
   await assert.rejects(done(user()), { code: "school_flow_off" });
-  for (const flow of ["school", "teacher", "parentHomeAccounts"]) {
+  on("teacher");
+  assert.equal((await get("/signup/parent")).status, 403);
+  await assert.rejects(done(user()), { code: "school_flow_off" });
+  for (const flow of ["school", "parentHomeAccounts"]) {
     on(flow);
     assert.equal((await get("/signup/parent")).status, 200, flow);
     assert.equal((await done(user())).parent, true, flow);
