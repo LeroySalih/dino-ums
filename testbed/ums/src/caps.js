@@ -54,7 +54,7 @@ export async function capsFor(db, personId) {
 
   const pupils = (await db.query(
     `select g.pupil_person_id from guardianship g join person p on p.id = g.pupil_person_id
-      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and parent_access_allowed(p.id)`, [personId])).rows.map((r) => r.pupil_person_id);
+      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and child_visible(p.id)`, [personId])).rows.map((r) => r.pupil_person_id);
   if (pupils.length) caps.push({ r: "guardian", pupils });
 
   const groupRoles = (await db.query(`select role from group_role where person_id = $1`, [personId])).rows;

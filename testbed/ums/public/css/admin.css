@@ -43,6 +43,10 @@ body.dino-body.adm-body { background: var(--alt); background-image: none; font-s
 
 /* ---------- the page ---------- */
 .adm-main { display: flex; flex-direction: column; min-width: 0; }
+/* A pupil's page while a parent can see their progress or details (rule 20): always in sight, on every screen size. */
+.adm-parent-sign { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px clamp(16px, 3vw, 40px);
+  background: var(--alt); border-bottom: 1px solid var(--border); font-size: 14px; font-weight: 600; }
+.adm-parent-sign svg { flex: none; }
 .adm-content { flex: 1; width: 100%; max-width: 1240px; padding: 28px clamp(16px, 3vw, 40px) 40px; }
 .adm-main .dino-foot-inner { max-width: 1240px; margin: 0; padding: 12px clamp(16px, 3vw, 40px); font-size: 13px; }
 .adm-main .dino-foot { background: transparent; }
@@ -152,6 +156,7 @@ a.adm-card:hover { border-color: var(--green); }
   .adm-menu { display: none; padding-top: 0; }
   .adm-menu-toggle:checked + .adm .adm-menu { display: flex; }
   .adm-content { padding: 16px 12px 32px; }
+  .adm-parent-sign { top: 57px; } /* under the menu bar, which stays in sight too */
 }
 @media print {
   .adm { display: block; }

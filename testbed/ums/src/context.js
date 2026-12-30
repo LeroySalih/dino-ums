@@ -11,6 +11,7 @@
 import { schoolOpen } from "./pilot.js";
 import { agreementState, appEnabledFor, requirePupilData } from "./agreements.js";
 import { audit } from "./people.js";
+import { capsFor } from "./caps.js";
 import { archivedOnly, cutOffByArchive } from "./archive.js";
 import { homeAppAllowed, homeFlow, homeGroups } from "./selfsignup.js";
 import { appFlows } from "./installation.js";
@@ -22,6 +23,9 @@ const fail = (status, code, message, details) => Object.assign(new Error(message
 /** SQL: group g is a school in use. Read at each call: whether a pilot counts is a setting. */
 export const schoolGroup = () => `g.kind in ('school','organisation') and exists (select 1 from school vs where vs.group_id = g.id
   and ${schoolOpen("vs")} and not vs.is_personal and vs.status = 'active')`;
+
+/** Someone whose place at a school hasn't been decided yet. */
+const waiting = async (db, personId) => (await db.query(`select 1 from membership where person_id = $1 and status in ('pending','invited') limit 1`, [personId])).rowCount > 0;
 
 /**
  * The person, group, data state and flow an account signs in to `appCode` as
@@ -80,6 +84,11 @@ export async function contextFor(db, { account, appCode, groupId }) {
   // A parent whose children's schools have all switched parent access off
   // (GDPR rule 11, src/schoolsettings.js) has nothing to sign in to.
   if (!staff && await parentAccessBlocked(db, person.id)) throw refuse(fail(403, "parent_access_off", "Your child's school has switched parent access off"));
+  // Nothing left to do here: a parent whose last link has ended, or whose child has left the school,
+  // or someone with no role any more. A pupil still waiting to be let into a class does get in.
+  if (!staff && !(await capsFor(db, person.id)).some((c) => c.r !== "guardian" || c.pupils?.length) && !(await waiting(db, person.id))) {
+    throw refuse(fail(403, "no_role", "This account has no role at a school and no linked child, so there is nothing to sign in to"));
+  }
   // Only apps the school has switched on (Leroy, Dec 5 2026). The app code is
   // in the message so a refusal says which app UMS took the client to be.
   if (!home && !noSchool && !(await appEnabledFor(db, person.id, appCode))) {

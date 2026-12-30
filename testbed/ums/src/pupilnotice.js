@@ -133,6 +133,31 @@ const PARENT_TEXT = {
 const NO_SCHOOL_TEXT = "Work in this class is deleted 90 days after the class was last used.";
 
 /**
+ * What a parent or carer who can sign in now sees of this pupil: { progress, details }.
+ * Rule 20: the sign on the pupil's screen says this, so it must be true. A link that has
+ * ended, a school with parent access off, a child who has left and a parent whose
+ * account is closed or suspended don't count.
+ */
+export async function parentSees(db, accountId) {
+  const r = (await db.query(
+    `with link as (select p.id as pupil, g.can_view_progress from person p
+         join guardianship g on g.pupil_person_id = p.id and g.status = 'active'
+         join person gp on gp.id = g.guardian_person_id and gp.status = 'active'
+         join account ga on ga.id = gp.account_id and ga.status = 'active'
+        where p.account_id = $1 and p.status = 'active' and child_visible(p.id))
+     select coalesce((select bool_or(can_view_progress) from link), false) as progress,
+            exists (select 1 from link l join membership m on m.person_id = l.pupil and m.role = 'pupil' and m.status = 'active'
+                      join school s on s.id = m.school_id and s.access_rules = 'on' and s.parent_access
+                      join pupil_field f on f.school_id = s.id
+                      join pupil_field_role fr on fr.field_key = f.key and fr.role = 'guardian') as details`, [accountId])).rows[0];
+  return { progress: r.progress, details: r.details };
+}
+
+/** The small sign that stays on a pupil's screen while a parent can see something (rule 20), or null. */
+export const parentSign = ({ progress, details }) => (progress && details ? "Your parent can see your progress and some details about you"
+  : progress ? "Your parent can see your progress" : details ? "Your parent can see some details about you" : null);
+
+/**
  * The notice a signed-in account should see, or { applies: false } for anyone
  * who is not a pupil. needs_showing is true until the pupil has seen this
  * version with the same parent situation. The version ends in "+details" while a
@@ -169,6 +194,7 @@ export async function pupilNoticeStatus(db, accountId) {
        join pupil_field_role fr on fr.field_key = f.key and fr.role = 'guardian'
       where p.account_id = $1 and p.status = 'active' limit 1`, [accountId])).rowCount > 0;
   const parentCanSee = progress || details;
+  const sees = await parentSees(db, accountId);
   const n = notice(ks);
   const version = details ? `${n.version}+details` : n.version;
   const seen = (await db.query(
@@ -177,7 +203,7 @@ export async function pupilNoticeStatus(db, accountId) {
   return {
     applies: true, key_stage: ks, version, title: n.title,
     url: noticeUrl(ks), sheet_url: `${noticeUrl(ks)}/sheet`,
-    parent_can_see: parentCanSee, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"],
+    parent_can_see: parentCanSee, parent_can_see_progress: sees.progress, parent_can_see_details: sees.details, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"],
     needs_showing: !seen, seen_at: seen?.seen_at ?? null,
   };
 }

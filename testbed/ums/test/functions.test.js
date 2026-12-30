@@ -187,8 +187,8 @@ test("only a site admin opens or saves the page", async () => {
 });
 
 test("a person's flow is worked out by UMS: a pupil on their own, and a child whose parent made the account", async () => {
-  const before = _setInstallation({ ...installation(), parentHomeAccounts: true });
-  await pool.query(`update app set parent_home_accounts = true where code = 'fn-one'`);
+  const before = _setInstallation({ ...installation(), selfSignup: true, parentHomeAccounts: true });
+  await pool.query(`update app set self_signup = true, parent_home_accounts = true where code = 'fn-one'`);
   try {
     for (const alone of [true, false]) {
       const acc = await one(`insert into account (keycloak_sub, username, self_signed_up_at) values ($1,$2, case when $3 then now() end) returning *`, [randomUUID(), `fnh${Date.now()}${alone}`, alone]);

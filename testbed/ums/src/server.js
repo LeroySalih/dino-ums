@@ -426,12 +426,17 @@ app.get("/v1/me/school-settings", contextAuth, async (req, res) => {
 
 app.get("/v1/me/children", contextAuth, async (req, res) => {
   const rows = (await asViewer(req.ctx.sub, (db) => db.query(
-    `select p.id as person_id, p.given_name, p.family_name, g.relationship, g.can_view_progress,
+    `select p.id as person_id, p.given_name, p.family_name,
+            -- Names are optional: without one, the username tells two children apart.
+            case when coalesce(btrim(p.given_name), '') = '' then a.username end as username,
+            g.relationship, g.can_view_progress,
+            coalesce((select json_agg(m.school_id order by m.school_id) from membership m join school s on s.id = m.school_id
+                       where m.person_id = p.id and m.role = 'pupil' and m.status = 'active' and s.status = 'active'), '[]') as school_ids,
             coalesce((select json_agg(json_build_object('code', c.code, 'name', c.name) order by c.code)
                         from class_member cm join class c on c.id = cm.class_id
                        where cm.person_id = p.id and cm.role = 'pupil' and cm.status = 'active' and c.status = 'active'), '[]') as classes
-       from guardianship g join person p on p.id = g.pupil_person_id
-      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and parent_access_allowed(p.id)
+       from guardianship g join person p on p.id = g.pupil_person_id join account a on a.id = p.account_id
+      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and child_visible(p.id)
       order by p.given_name`, [req.ctx.sub]))).rows;
   res.json({ children: rows });
 });

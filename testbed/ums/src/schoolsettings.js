@@ -232,14 +232,16 @@ export async function setTotalsObjection(db, { personId, objects, actor }) {
 export async function parentAccessBlocked(db, personId) {
   const p = (await db.query(
     `select exists (select 1 from membership where person_id = $1 and status = 'active' and role <> 'guardian') as other,
-            exists (select 1 from membership where person_id = $1 and status = 'active' and role = 'guardian')
-              or exists (select 1 from guardianship where guardian_person_id = $1 and status = 'active') as parent,
+            exists (select 1 from membership m join school s on s.id = m.school_id
+                     where m.person_id = $1 and m.status = 'active' and m.role = 'guardian' and not s.parent_access)
+              or exists (select 1 from guardianship g join person c on c.id = g.pupil_person_id
+                          where g.guardian_person_id = $1 and g.status = 'active' and c.status = 'active' and not parent_access_allowed(c.id)) as off,
             exists (select 1 from membership m join school s on s.id = m.school_id
                      where m.person_id = $1 and m.status = 'active' and m.role = 'guardian' and s.parent_access)
               or exists (select 1 from guardianship g join person c on c.id = g.pupil_person_id
-                          where g.guardian_person_id = $1 and g.status = 'active' and c.status = 'active' and parent_access_allowed(c.id)) as allowed`,
+                          where g.guardian_person_id = $1 and g.status = 'active' and c.status = 'active' and child_visible(c.id)) as allowed`,
     [personId])).rows[0];
-  return !p.other && p.parent && !p.allowed;
+  return !p.other && p.off && !p.allowed;
 }
 
 const auditActor = (a = {}) => ({ actorAccount: a.accountId ?? null, actorPerson: a.personId ?? null, capacity: a.capacity ?? null, via: a.via ?? null });
