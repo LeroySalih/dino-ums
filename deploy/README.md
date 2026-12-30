@@ -399,7 +399,9 @@ docker compose up -d
 docker compose ps                     # all healthy again
 ```
 
-UMS applies its own database migrations on start. Keycloak upgrades its
+UMS applies its own database migrations on start. If it won't start and its log says that a migration "was edited" or
+"comes too late", nothing in the database was changed: the release itself is wrong, so go back to the version before (the
+commands `scripts/deploy.sh` prints, without restoring a backup) and correct the file in the repo. Keycloak upgrades its
 database on start too, but the extension uses Keycloak internals that can
 change between versions: test a new Keycloak version on the testbed before
 changing the version in `../testbed/keycloak/Dockerfile`.

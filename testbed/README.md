@@ -121,7 +121,9 @@ docker compose exec ums npm run compare:dino   # no differences
 To regenerate the seed: `cd dino-lite && npm run seed:generate`.
 
 UMS's own schema changes are numbered files in `ums/migrations/`, applied in
-order on start (and by `npm run migrate`).
+order on start (and by `npm run migrate`). A new one gets the next number and a line at the end of
+`ums/migrations/fingerprints.txt` (`sha256sum <file>`). Never edit one that a server or the preview has applied: UMS
+keeps each file's fingerprint and won't start if one was edited, or if a missing one has a lower number than one it has.
 
 ## The Keycloak extension (`keycloak/extension`)
 

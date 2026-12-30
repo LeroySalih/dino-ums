@@ -3,7 +3,8 @@
 UMS is the school account service behind every mr-salih.org app: accounts, schools, classes,
 pupils, parents, subscriptions and sign-in (Keycloak). See `README.md`.
 
-- `testbed/ums/`: the UMS service (Node, PostgreSQL); migrations in `testbed/ums/migrations/`.
+- `testbed/ums/`: the UMS service (Node, PostgreSQL); migrations in `testbed/ums/migrations/`
+  (never edit one that is on the preview or in `main`: add the next number, and its line in `fingerprints.txt`).
 - `testbed/keycloak/`: Keycloak with the UMS extension and the "dino" theme. `testbed/ums-mcp/`: the
   Claude admin connector. The rest of `testbed/` is a local stand-in with made-up data.
 - `deploy/`: the live stack on the UMS server (`/opt/dino-ums`, ums.mr-salih.org and
