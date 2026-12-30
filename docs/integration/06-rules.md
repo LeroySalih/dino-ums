@@ -140,11 +140,13 @@ else (Leroy, 29 December 2026). Read your app's answer from
 - DON'T have switches for sign-in flows in your app, or admin pages that set them. You may show the answer,
   with a link to `/admin/sign-in-flows` in UMS.
 - DO keep a flow shut that your app hasn't built, whatever UMS says.
-- DO check on your server, not only on the page, and ask UMS again once a minute.
+- DO check on your server, not only on the page, and ask UMS again every 10 to 60 seconds, from your server.
 - DO treat no answer as **every flow off**: UMS can't be reached or is slow, any error, `404 unknown_app`, or a reply
   without `app` (an older UMS). Don't use the last answer you had (Leroy, 29 December 2026).
 - DO stop guest work, and end the sessions of a flow, with a short message, when it goes off. UMS refuses those
   people at the next `POST /v1/context`; a context token you already have works until it expires.
+- DO expect UMS to refuse a sign-up that comes from your app by a flow that is off: the person sees "<App> isn't open
+  for sign-up yet" and gets no account (Leroy, 30 December 2026).
 - DO still let a site admin (`is_platform_admin` in `GET /v1/me`) sign in to your admin pages when every flow is off.
 - **Order of release:** UMS first, then the site admin ticks your app's flows, then your app's release that reads them.
   Every flow starts off, so the other way round locks everyone out.

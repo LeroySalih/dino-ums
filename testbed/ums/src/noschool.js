@@ -28,7 +28,7 @@ import * as keycloak from "./keycloak.js";
 import { removePerson } from "./removal.js";
 import { send } from "./mailer.js";
 import { audit, ensureClassMember, ensureMembership, ensurePerson, newPin } from "./people.js";
-import { NO_SCHOOL_LIMITS, appFlows, installation, requireFlow } from "./installation.js";
+import { NO_SCHOOL_LIMITS, appFlows, installation, requireAppFlow } from "./installation.js";
 import { parseFrontMatter, renderMarkdown } from "./legal.js";
 import { isPupilAccount } from "./parents.js";
 import { madeUpNames, nameKey } from "./madeupnames.js";
@@ -120,8 +120,9 @@ export const WHY_NOT = {
   school: "Your account belongs to a school, so your classes are made by your school. To teach a class of your own outside the school, make another account with a different email address.",
 };
 
-async function requireTeacher(db, account) {
-  requireFlow("teacherNoSchool");
+/** `via`: the app they came from, or "ums". No new classes or pupils from an app that doesn't take them. */
+async function requireTeacher(db, account, via) {
+  await requireAppFlow(db, "teacherNoSchool", via);
   const may = await mayRunClasses(db, account);
   if (!may.ok) throw fail(403, `not_allowed_${may.reason}`, WHY_NOT[may.reason]);
 }
@@ -164,7 +165,7 @@ async function placeOf(db, accountId) {
 
 /** The teacher accepts the agreement (recorded, never changed) and gets a group for their classes. */
 export async function acceptAgreement(db, { account, name, version, ip = null, via = "ums" }) {
-  await requireTeacher(db, account);
+  await requireTeacher(db, account, via);
   const signer = String(name ?? "").trim().replace(/\s+/g, " ");
   if (signer.length < 2 || signer.length > 120) throw fail(400, "bad_request", "Type your full name.");
   if (version !== classAgreement.version) throw fail(409, "not_current_version", "The agreement has changed. Read it again, then accept it.");
@@ -284,7 +285,7 @@ export function classNameProblem(name) {
 
 /** Makes a class with its pupils. Returns { class_id, sheet }: the sheet's token shows the PINs, once. */
 export async function createNoSchoolClass({ account, name, pupils, yearGroup = null, ip = null, via = "ums", kc = kcClient }) {
-  await requireTeacher(pool, account);
+  await requireTeacher(pool, account, via);
   const title = String(name ?? "").trim().replace(/\s+/g, " ");
   const problem = classNameProblem(title);
   if (problem) throw fail(400, "bad_request", problem);
@@ -315,7 +316,7 @@ export async function createNoSchoolClass({ account, name, pupils, yearGroup = n
 
 /** Adds pupils to a class. Returns { class_id, sheet } with the new pupils' PINs only. */
 export async function addPupils({ account, classId, pupils, ip = null, via = "ums", kc = kcClient }) {
-  await requireTeacher(pool, account);
+  await requireTeacher(pool, account, via);
   if (!(await agreed(pool, account.id))) throw fail(403, "agreement_required", "Accept the class agreement first.");
   const cls = await ownClass(pool, account.id, classId);
   const mustBeOpen = (c) => { if (c.code_closed_at) throw fail(409, "class_code_closed", "Open the class code first. Then you can add pupils."); };

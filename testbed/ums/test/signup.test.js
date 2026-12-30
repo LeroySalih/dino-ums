@@ -111,7 +111,7 @@ test("unverified email is refused", async () => {
 });
 
 test("an app that needs approval starts pending", async () => {
-  await pool.query(`insert into app (code, name, keycloak_client_id, access_policy) values ('gated-test', 'Gated', 'gated-test', 'approval') on conflict do nothing`);
+  await pool.query(`insert into app (code, name, keycloak_client_id, access_policy, approved, school_flow) values ('gated-test', 'Gated', 'gated-test', 'approval', true, true) on conflict do nothing`);
   const { r } = await invitedTeacher({ app_code: "gated-test" });
   assert.equal(r.app_access, "pending");
 });

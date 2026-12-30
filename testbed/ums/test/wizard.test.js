@@ -133,13 +133,127 @@ test("who is this account for: Me and My child open; class link, My class and My
   assert.doesNotMatch(r.html, / style="|<style|<script>/, "nothing inline: the pages' security policy blocks it");
 });
 
-test("an app that doesn't take home accounts is said so at the start, and gets no access", async () => {
-  const r = await browser().get(`/signup?app=${appCode}-school`);
-  assert.match(r.html, /School App doesn't take accounts made at home yet/);
-  assert.doesNotMatch(r.html, /Creating an account for/);
+// --- from an app whose flow is off: UMS refuses (Leroy, Dec 30 2026) ----------------------
+
+const setApp = (code, on) => pool.query(`update app set ${Object.entries(on).map(([k, v]) => `${k} = ${v}`).join(", ")} where code = $1`, [code]);
+const accounts = async () => (await one(`select count(*)::int as n from account`)).n;
+/** Runs work() and checks that nobody got an account, in UMS or in Keycloak. */
+async function nobodyMade(work) {
+  const before = [await accounts(), kc.users.size];
+  await work();
+  assert.deepEqual([await accounts(), kc.users.size], before, "no account, no login");
+}
+const isRefused = (r, name = "School App", kind = "sign-up") => {
+  assert.equal(r.status, 403, r.html);
+  assert.equal(r.title, `${name} isn't open for ${kind} yet`);
+};
+
+test("an app with every flow off: UMS refuses its sign-ups on every page, and makes no account", () => nobodyMade(async () => {
+  const app = `${appCode}-school`, b = browser();
+  for (const p of ["/signup", "/signup/teacher", "/signup/pupil", "/signup/parent", "/signup/parent/signin", "/signup/join", "/signup/join/ABC234", "/signup/school"]) isRefused(await b.get(`${p}?app=${app}`));
+  assert.match((await b.get(`/signup?app=${app}`)).html, /No account was made.*you can still sign in to it here.*href="\/account"/s);
+  isRefused(await b.post("/signup/pupil", { age: "14", app }));
+  isRefused(await b.post("/signup/parent", { given: "Pat", family: "Lee", email: mailOf(), agree: agree(), app }));
+  isRefused(await b.post("/signup", { kind: "parent", agree: agree(), app }));
+  isRefused(await b.post("/signup/school", { app }));
+  assert.equal(b.jar.get("ums_wizard"), undefined, "no sign-up started");
+  assert.equal(mails.length, 0);
+  // Someone who has an account can still sign in, and UMS's own pages still sign people up.
+  assert.match((await b.get(`/signup/existing?app=${app}`)).to, /openid-connect\/auth\?/);
+  assert.equal((await b.get("/signup/pupil")).title, "How old are you?");
+}));
+
+test("an app that is switched off, or not approved, or keeps no personal data is refused too, not carried on without", async () => {
+  const app = `${appCode}-gone`;
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved, self_signup, parent_home_accounts, purpose, data_used) values ($1,'Gone App',$1,true,true,true,'p','d')`, [app]);
+  assert.equal((await browser().get(`/signup/pupil?app=${app}`)).status, 200);
+  for (const [off, on] of [["status = 'retired'", "status = 'active'"], ["approved = false", "approved = true"], ["data_mode = 'no_personal_data'", "data_mode = 'school_agreement'"]]) {
+    await pool.query(`update app set ${off} where code = $1`, [app]);
+    isRefused(await browser().get(`/signup/pupil?app=${app}`), "Gone App");
+    await pool.query(`update app set ${on} where code = $1`, [app]);
+  }
+});
+
+test("only the flow that is off is refused; the page shows the other ways in", async () => {
+  try {
+    await setApp(appCode, { parent_home_accounts: false });
+    const b = browser();
+    const who = await b.get(`/signup?app=${appCode}`);
+    assert.deepEqual([...who.html.matchAll(/<a class="wz-opt" href="([^?"]+)/g)].map((m) => m[1]), ["/signup/pupil"]);
+    const r = await b.get(`/signup/parent?app=${appCode}`);
+    isRefused(r, "Sums App", "this kind of sign-up");
+    assert.match(r.html, new RegExp(`href="/signup\\?app=${appCode}">Other ways to sign up`));
+    const young = await b.post("/signup/pupil", { age: "9", app: appCode });
+    assert.doesNotMatch(young.html, /A parent or carer is here/);
+    // With School on, a parent makes the account that links to a child at school.
+    await setApp(appCode, { school_flow: true });
+    assert.equal((await b.get(`/signup/parent?app=${appCode}`)).title, "Make a parent account");
+    await setApp(appCode, { self_signup: false });
+    assert.equal((await b.get(`/signup?app=${appCode}`)).title, "Accounts come from your school");
+  } finally { await setApp(appCode, { parent_home_accounts: true, self_signup: true, school_flow: false }); }
+});
+
+test("Pupil switched off in the app half way: every step refuses, and no account is made", async () => {
   const b = browser();
-  const { login } = await toStep(b, null, { app: `${appCode}-school` });
-  assert.equal((await one(`select count(*)::int as n from app_access x join account a on a.id = x.account_id where a.username = $1`, [login])).n, 0);
+  await toStep(b, "data");
+  try {
+    await setApp(appCode, { self_signup: false });
+    await nobodyMade(async () => {
+      for (const s of ["username", "email", "password", "data"]) isRefused(await b.get(`/signup/pupil/${s}`), "Sums App", "this kind of sign-up");
+      isRefused(await b.post("/signup/pupil/data", { agree: agree() }), "Sums App", "this kind of sign-up");
+      await assert.rejects(ss.createSelfSignedUpPupil({ login: uname(), email: mailOf(), password: PW, legalVersions: currentVersions(), appCode, kc }), { status: 403, code: "pupil_flow_off" });
+    });
+  } finally { await setApp(appCode, { self_signup: true }); }
+  assert.equal((await b.post("/signup/pupil/data", { agree: agree() })).to, "/signup/pupil/check", "on again: they carry on");
+  // An account that was made before the switch can still be finished.
+  try {
+    await setApp(appCode, { self_signup: false });
+    assert.equal((await b.get("/signup/pupil/check")).status, 200);
+    assert.equal((await b.post(linkIn(mails.at(-1)))).to, "/signup/pupil/done");
+  } finally { await setApp(appCode, { self_signup: true }); }
+});
+
+test("switched off while Keycloak makes the login: the login goes again and there is no account", async () => {
+  const make = kc.createUser;
+  const offDuring = (col) => { kc.createUser = async (u) => { const id = await make(u); await setApp(appCode, { [col]: false }); return id; }; };
+  try {
+    const b = browser();
+    await toStep(b, "data");
+    offDuring("self_signup");
+    await nobodyMade(async () => isRefused(await b.post("/signup/pupil/data", { agree: agree() }), "Sums App", "this kind of sign-up"));
+    kc.createUser = make;
+    const p = browser();
+    await parentTo(p, "password");
+    offDuring("parent_home_accounts");
+    await nobodyMade(async () => isRefused(await p.post("/signup/parent/password", { password: "garden-lamp-77" }), "Sums App"));
+    kc.createUser = make;
+    await setApp(appCode, { self_signup: true, parent_home_accounts: true });
+    await parentTo(p, "agree");
+    offDuring("parent_home_accounts");
+    await nobodyMade(async () => {
+      const r = await p.post("/signup/parent/agree", { relationship: "guardian", responsibility: ha.PERMISSION.version, agree: agree() });
+      isRefused(r, "Sums App", "this kind of sign-up");
+      assert.match(r.html, /We didn't make an account for your child\. Your own account still works/);
+    });
+  } finally { kc.createUser = make; await setApp(appCode, { self_signup: true, parent_home_accounts: true }); }
+});
+
+test("Pupil + Parent switched off in the app half way: no parent account, no child's account, no more emails", async () => {
+  const b = browser();
+  await parentTo(b, "check");
+  const refused = (r) => isRefused(r, "Sums App", "this kind of sign-up");
+  try {
+    await setApp(appCode, { parent_home_accounts: false });
+    const sent = mails.length;
+    await nobodyMade(async () => {
+      refused(await b.get("/signup/parent/check"));
+      refused(await b.post("/signup/parent/resend"));
+      refused(await b.get("/signup/parent?fix"));
+      assert.equal((await b.post(linkIn(mails.at(-1)))).to, "/signup/parent/password");
+      refused(await b.post("/signup/parent/password", { password: "garden-lamp-77" }));
+    });
+    assert.equal(mails.length, sent);
+  } finally { await setApp(appCode, { parent_home_accounts: true }); }
 });
 
 test("each installation switch opens only its own flow; with both off the wizard isn't there", async () => {

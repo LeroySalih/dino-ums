@@ -28,6 +28,8 @@ that way (the release test checks it names no live address).
    branch; its own Keycloak under `/auth`, emails in Mailpit at `/mail`, the stand-in app DINO-lite at `/dino`; site admin `leroy@mr-salih-test.org`, school
    admin of the made-up school BISAK `leroy@bisak-test.org`, both password `Ums-test-1`
    (`testbed/ums/scripts/preview-logins.js`); the other test logins in `testbed/README.md`). Tell Leroy: "On the preview: `<branch>` at `<short sha>`".
+   **Push first, test after** (Leroy, 29-12-2026): push a change as soon as it is written and say that its tests
+   are still to run, then run them, and push again if one fails. They must pass before any merge.
 2. **Open a pull request into `main`.** The "Tests" check (`.github/workflows/tests.yml`) runs
    `scripts/release-test.sh` on it. Fix it until it is green.
 3. **Merge only on Leroy's word.** When Leroy says "merge the PR" (or the same in other words) in your

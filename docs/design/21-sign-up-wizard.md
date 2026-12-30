@@ -10,8 +10,8 @@ routes), `src/selfsignup.js` and `src/homeaccounts.js` (the accounts),
 ([13-installations.md](13-installations.md)): a site admin
 switches Pupil and Pupil + Parent on at `/admin/sign-in-flows`. With both off (how every
 installation starts) `/signup` stays the page it was. An app gets the new account only
-if that flow is ticked for it there; for any other
-app the first screen says it doesn't take accounts made at home yet.
+if that flow is ticked for it there. A sign-up from any other app is refused, also when
+the flow is switched off half way, and no account is made (Leroy, Dec 30 2026).
 
 People still come through the app's **Sign in**, then "Create an account" on the
 sign-in page, so apps need no sign-up link of their own.

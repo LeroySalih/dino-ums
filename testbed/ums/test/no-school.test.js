@@ -64,6 +64,7 @@ async function keycloakServer(req, res) {
   }
   if (req.method === "PUT" && id && users.has(id)) { await kcFake.setEnabled(id, JSON.parse(body).enabled); return res.writeHead(204).end(); }
   if (url.pathname.endsWith("/logout")) { await kcFake.endUserSessions(id); return res.writeHead(204).end(); }
+  if (req.method === "GET" && url.pathname.endsWith(`/users/${id}`)) return users.has(id) ? json({ id, ...users.get(id) }) : json({}, 404);
   if (req.method === "DELETE") { await kcFake.deleteUser(id); return res.writeHead(204).end(); }
   return json([]);
 }
@@ -395,6 +396,54 @@ test("an app that isn't ticked for these classes doesn't get them", async () => 
   assert.deepEqual((await api("/v1/me/groups", await signedIn(t.keycloak_sub, OTHER))).body.groups, []);
   const c = await context(t.keycloak_sub, OTHER);
   assert.deepEqual([c.status, c.body.error], [403, "app_not_for_no_school"]);
+});
+
+// Leroy, Dec 30 2026: "it should be refused by UMS".
+test("a teacher from an app that doesn't take these classes: no account, no class, no pupils; their classes stay, and UMS's own pages work", async () => {
+  const from = `?app=${OTHER}`, title = new RegExp(`${OTHER} isn&#39;t open for sign-up yet`);
+  const isRefused = async (r) => { assert.equal(r.status, 403); assert.match(await r.text(), title); };
+  await isRefused(await get(`/signup${from}`));
+  await isRefused(await get(`/signup/class${from}`));
+  const v = currentVersions();
+  await isRefused(await post("/signup", null, { kind: "class_teacher", app: OTHER, agree: `terms:${v.terms};privacy:${v.privacy}` }));
+  const t = await newTeacher();
+  const first = await get(`/account/classes${from}`, t);
+  assert.equal(first.status, 403);
+  assert.match(await first.text(), /isn&#39;t open for sign-up yet, so you can't make a class from there/);
+  assert.equal((await post("/account/classes/agree", t, { app: OTHER, signer: "Test Teacher", agree: "yes", version: ns.classAgreement.version })).status, 403);
+  assert.equal((await one(`select count(*)::int as n from class_agreement where account_id = $1`, [t.id])).n, 0);
+
+  const made = await classOf(2), logins = users.size;
+  assert.equal((await post("/account/classes", made.t, { app: OTHER, name: "Friday maths", pupils: "3" })).status, 403);
+  assert.equal((await post(`/account/classes/${made.cls.id}/pupils`, made.t, { app: OTHER, pupils: "1" })).status, 403);
+  assert.deepEqual([(await ns.myNoSchoolClasses(pool, made.t.id)).length, (await ns.classPupils(pool, made.cls.id)).length, users.size], [1, 2, logins]);
+  const page = await (await get(`/account/classes${from}`, made.t)).text();
+  assert.ok(page.includes(made.cls.code), "their class is still there to look after");
+  assert.equal((await post(`/account/classes/${made.cls.id}/pupils`, made.t, { pupils: "1" })).status, 303, "from UMS itself");
+});
+
+test("switched off in the app while the teacher is at Keycloak: no UMS account, and the new login goes again; an older login stays", async () => {
+  const v = currentVersions();
+  const signUp = async (createdTimestamp) => {
+    const off = await post("/signup", null, { kind: "class_teacher", app: APP, agree: `terms:${v.terms};privacy:${v.privacy}` });
+    const kc = new URL(off.headers.get("location")), sub = randomUUID();
+    users.set(sub, { createdTimestamp: createdTimestamp ?? Date.now() });
+    await pool.query(`update app set no_school_classes = false where code = $1`, [APP]);
+    const idToken = await kcToken({ sub, email: `late${++n}${tag}@example.test`, email_verified: true, nonce: kc.searchParams.get("nonce"), aud: kc.searchParams.get("client_id") });
+    const r = await fetch(`${base}/signup/callback?state=${kc.searchParams.get("state")}&code=${Buffer.from(idToken).toString("base64url")}`,
+      { redirect: "manual", headers: { cookie: off.headers.get("set-cookie").split(";")[0] } });
+    await pool.query(`update app set no_school_classes = true where code = $1`, [APP]);
+    assert.equal((await one(`select count(*)::int as n from account where keycloak_sub = $1`, [sub])).n, 0);
+    return { status: r.status, html: await r.text(), sub };
+  };
+  const late = await signUp();
+  assert.equal(late.status, 403);
+  assert.match(late.html, new RegExp(`${APP} isn&#39;t open for sign-up yet`));
+  assert.match(late.html, /No account was made\./);
+  assert.equal(users.has(late.sub), false);
+  const older = await signUp(Date.now() - 86_400_000);
+  assert.equal(older.status, 403);
+  assert.ok(users.has(older.sub));
 });
 
 // --- 90 days --------------------------------------------------------------------------------------------

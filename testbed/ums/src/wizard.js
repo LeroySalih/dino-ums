@@ -27,9 +27,9 @@ import { config } from "./config.js";
 import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
-import { appFlows, installation } from "./installation.js";
+import { appFlows, appRefuses, installation, requireAppFlow } from "./installation.js";
 import { DINO_CSS_V, SIGNUP_CSS_V, currentVersions, pageHeaders, parseAgree } from "./legal.js";
-import { completeSignup, esc, findApp, hidden, loginFree, messagePage, normaliseLogin, qs, safeReturnTo, startKeycloak, tooMany } from "./signup.js";
+import { cameFrom, completeSignup, esc, hidden, loginFree, messagePage, normaliseLogin, qs, safeReturnTo, signupRefused, startKeycloak, tooMany } from "./signup.js";
 import { createSelfSignedUpPupil, emailProblem, homeAccountsOn, oldEnough, passwordProblem, usernameProblem } from "./selfsignup.js";
 import { PERMISSION, WHAT_WE_KEEP, checkChildForm, createHomeChild, verifiedParent } from "./homeaccounts.js";
 import { markPupilNoticeSeen, pupilNoticeStatus } from "./pupilnotice.js";
@@ -95,7 +95,7 @@ async function load(req, flow = null) {
   if (!token || token.length > 100) return null;
   const r = (await pool.query(`select * from signup_wizard where id_hash = $1 and expires_at > now()`, [sha(token)])).rows[0];
   if (!r || (flow && r.flow !== flow)) return null;
-  return { token, idHash: r.id_hash, flow: r.flow, app: r.app_code ? await findApp(pool, r.app_code) : null, returnTo: r.return_to,
+  return { token, idHash: r.id_hash, flow: r.flow, app: await cameFrom(pool, r.app_code), returnTo: r.return_to,
     data: unseal(token, r.sealed), accountId: r.account_id, confirmed: Boolean(r.email_confirmed_at), emailsSent: r.emails_sent };
 }
 
@@ -274,49 +274,64 @@ function mayOpen(w, step) {
 export const wizard = express.Router();
 wizard.use(express.urlencoded({ extended: false, limit: "8kb" }));
 
+// Switched off for all apps: the wizard's pages aren't there. Off only in the app they
+// came from: refused, on every page until the account is made (refusedHere, stopped).
 const pupilsOn = (_req, _res, go) => go(installation().selfSignup ? undefined : "route");
 const parentsOn = (_req, _res, go) => go(installation().parentHomeAccounts ? undefined : "route");
 
-/** The app they came from: `came` whatever it is, `app` only if it takes home accounts. */
+const KEY = { pupil: "selfSignup", parent: "parentHomeAccounts" };
+
+/** The app they came from, and which flows it takes. */
 async function from(req) {
   const src = req.method === "POST" ? { ...req.query, ...req.body } : req.query;
-  const came = await findApp(pool, src.app);
-  const flows = came ? await appFlows(pool, came.code) : null;
-  const flow = req.path.startsWith("/pupil") ? "pupil" : req.path.startsWith("/parent") ? "pupil_parent" : null;
-  const app = flows && (flow ? flows[flow] : flows.pupil || flows.pupil_parent) ? came : null;
-  return { came, app, flows, returnTo: safeReturnTo(came, src.return_to) };
+  const app = await cameFrom(pool, src.app);
+  return { app, flows: app ? await appFlows(pool, app.code) : null, returnTo: safeReturnTo(app, src.return_to) };
+}
+/** Says no to a sign-up from an app that has this flow off. Returns true if it did. */
+async function refusedHere(res, flow, c) {
+  const refused = await appRefuses(pool, KEY[flow], c.app?.code);
+  if (refused) signupRefused(res, refused, c);
+  return Boolean(refused);
+}
+/** The same for a sign-up in progress, when the flow was switched off since. One whose account is made may finish. */
+async function stopped(res, w) {
+  if (openStep(w) === "done" || (w.flow === "pupil" && w.accountId)) return false;
+  const refused = await appRefuses(pool, KEY[w.flow], w.app?.code);
+  if (refused) signupRefused(res, refused, { app: w.app, returnTo: w.returnTo, ...(w.accountId ? { text: "We didn't make an account for your child. Your own account still works, and you can sign in to it here." } : {}) });
+  return Boolean(refused);
 }
 const goTo = (w, step) => `/signup/${w.flow}/${step}`;
 
 wizard.get("/", async (req, res, go) => {
   if (!homeAccountsOn()) return go();
   const c = await from(req);
-  const q = qs(c.came, c.returnTo);
+  // No home accounts in that app: the other ways in, or none (startPage, src/signup.js).
+  if (c.app && !c.flows.pupil && !c.flows.pupil_parent) return go();
+  const q = qs(c.app, c.returnTo);
   const opt = (on, href, title, sub, icon) => (on
     ? `<a class="wz-opt" href="${esc(href)}">${svg(icon)}<span><strong>${esc(title)}</strong><span>${esc(sub)}</span></span></a>`
     : `<div class="wz-opt wz-off" role="link" aria-disabled="true">${svg(icon)}<span><strong>${esc(title)}</strong><span>${esc(sub)}</span></span></div>`);
   const inst = installation();
   wizardPage(req, res, { step: "who", title: "Who is this account for?", app: c.app, body: `
-${c.came && !c.app ? `<p class="kp-alert kp-alert-warning" role="status">${esc(c.came.name)} doesn't take accounts made at home yet. You can make one now for the apps that do.</p>` : ""}
 <div class="wz-opts">
 ${opt(inst.selfSignup && (!c.app || c.flows.pupil), `/signup/pupil${q}`, "Me", "I am a pupil", ICON.one)}
 ${opt(false, "", "Me (with a class link)", "My teacher gave me a link", ICON.linked)}
 ${opt(inst.parentHomeAccounts && (!c.app || c.flows.pupil_parent), `/signup/parent${q}`, "My child", "I am a parent or carer", ICON.two)}
-${opt(inst.teacherNoSchool, `/signup/class${q}`, "My class", "I am a teacher", ICON.class)}
+${opt(inst.teacherNoSchool && (!c.app || c.flows.teacher_no_school), `/signup/class${q}`, "My class", "I am a teacher", ICON.class)}
 ${opt(false, "", "My school", "I am a school admin", ICON.school)}
 </div>
-<p class="wz-foot"><a class="kp-textlink" href="${c.came ? `/signup/existing${esc(q)}` : "/account"}">I already have an account</a></p>` });
+<p class="wz-foot"><a class="kp-textlink" href="${c.app ? `/signup/existing${esc(q)}` : "/account"}">I already have an account</a></p>` });
 });
 
 // --- Pupil -------------------------------------------------------------------------------------
 
 /** Under the age: a parent is needed. Says no number, and nothing about the answer is kept. */
 function parentNeeded(req, res, c) {
-  const guest = c.flows?.guest ? c.returnTo ?? c.came?.return_urls?.[0] ?? null : null;
-  const home = installation().parentHomeAccounts;
+  const guest = c.flows?.guest ? c.returnTo ?? c.app?.return_urls?.[0] ?? null : null;
+  const home = installation().parentHomeAccounts && (!c.app || c.flows.pupil_parent);
   wizardPage(req, res, { flow: "pupil", step: "age", stepText: " ", status: 403, title: "You need a parent or carer for this", app: c.app, body: `
 ${home ? `${lead("They can make an account for you from their own account. It takes them a few minutes, and they need their email.")}
-<a class="kp-btn kp-primary kp-linkbtn" href="/signup/parent${esc(qs(c.came, c.returnTo))}">A parent or carer is here</a>
+<a class="kp-btn kp-primary kp-linkbtn" href="/signup/parent${esc(qs(c.app, c.returnTo))}">A parent or carer is here</a>
 <p class="kp-hint">Not here? Ask them to open <strong class="wz-nowrap">${esc(new URL(config.publicUrl).host)}/signup/parent</strong> on their own phone or computer.</p>`
     : lead("Ask a parent or carer to help you, or ask your teacher if your school uses these apps.")}
 ${guest ? `<a class="kp-btn kp-secondary kp-linkbtn-alt" href="${esc(guest)}">Carry on as a guest</a>
@@ -324,9 +339,9 @@ ${guest ? `<a class="kp-btn kp-secondary kp-linkbtn-alt" href="${esc(guest)}">Ca
 }
 
 function agePage(req, res, c, error = null) {
-  wizardPage(req, res, { flow: "pupil", step: "age", title: "How old are you?", app: c.app, back: `/signup${qs(c.came, c.returnTo, { back: "1" })}`, error, status: error ? 400 : 200,
+  wizardPage(req, res, { flow: "pupil", step: "age", title: "How old are you?", app: c.app, back: `/signup${qs(c.app, c.returnTo, { back: "1" })}`, error, status: error ? 400 : 200,
     body: `${lead("We don't keep your answer.")}
-${form("/signup/pupil", hidden(c.came, c.returnTo), field({ id: "age", label: "Your age", max: 3, mode: "numeric", error }), next())}` });
+${form("/signup/pupil", hidden(c.app, c.returnTo), field({ id: "age", label: "Your age", max: 3, mode: "numeric", error }), next())}` });
 }
 
 // Links from before the wizard.
@@ -334,11 +349,13 @@ wizard.get(["/self", "/self/account"], pupilsOn, (req, res) => res.redirect(303,
 
 wizard.get("/pupil", pupilsOn, async (req, res) => {
   const c = await from(req);
+  if (await refusedHere(res, "pupil", c)) return;
   if (cookieOf(req, NOT_YET)) return parentNeeded(req, res, c);
   agePage(req, res, c);
 });
 wizard.post("/pupil", pupilsOn, async (req, res) => {
   const c = await from(req);
+  if (await refusedHere(res, "pupil", c)) return;
   if (cookieOf(req, NOT_YET)) return parentNeeded(req, res, c);
   const ok = oldEnough(req.body?.age, installation().minSignupAge);
   if (ok === null) return agePage(req, res, c, "Type your age as a number.");
@@ -347,7 +364,7 @@ wizard.post("/pupil", pupilsOn, async (req, res) => {
     res.cookie(NOT_YET, "1", { httpOnly: true, sameSite: "lax", secure: secure(), path: "/signup", maxAge: 24 * 3600_000 });
     return parentNeeded(req, res, c);
   }
-  const w = await begin(req, res, { flow: "pupil", app: c.app, returnTo: c.app ? c.returnTo : null });
+  const w = await begin(req, res, { flow: "pupil", app: c.app, returnTo: c.returnTo });
   res.redirect(303, goTo(w, "username"));
 });
 
@@ -473,6 +490,7 @@ ${note ? `<p class="kp-alert kp-alert-warning" role="alert">${esc(note)}</p>` : 
 wizard.post(["/pupil/resend", "/parent/resend"], async (req, res, go) => {
   const w = await load(req, req.path.split("/")[1]);
   if (!w) return go("route");
+  if (await stopped(res, w)) return;
   if (openStep(w) === "check") await save(w, { note: await sendCheck(w, w.flow === "pupil" ? w.data.email : w.data.parentEmail, req) });
   res.redirect(303, `${goTo(w, "check")}?sent`);
 });
@@ -517,11 +535,11 @@ wizard.post("/confirm/:token", async (req, res) => {
 
 function aboutPage(req, res, c, { error = null, typed = {} } = {}) {
   const f = (id, label, auto, value) => field({ id, label, auto, value, max: 60 });
-  wizardPage(req, res, { flow: "parent", step: "about", title: "First, your own parent account", app: c.app, back: `/signup${qs(c.came, c.returnTo, { back: "1" })}`, error, status: error ? 400 : 200, body: `
+  wizardPage(req, res, { flow: "parent", step: "about", title: "First, your own parent account", app: c.app, back: `/signup${qs(c.app, c.returnTo, { back: "1" })}`, error, status: error ? 400 : 200, body: `
 ${lead("You make one account for yourself. Then you set up your child.")}
-${form("/signup/parent", hidden(c.came, c.returnTo), `<div class="wz-two">${f("given", "First name", "given-name", typed.given)}${f("family", "Last name", "family-name", typed.family)}</div>`,
+${form("/signup/parent", hidden(c.app, c.returnTo), `<div class="wz-two">${f("given", "First name", "given-name", typed.given)}${f("family", "Last name", "family-name", typed.family)}</div>`,
     field({ id: "email", label: "Your email", type: "email", value: typed.parentEmail, hint: "We send a link to check it is yours.", auto: "email" }), termsTick(typed.agreed), next())}
-<p><a class="kp-textlink" href="/signup/parent/signin${esc(qs(c.came, c.returnTo))}">I already have a parent account</a></p>` });
+<p><a class="kp-textlink" href="/signup/parent/signin${esc(qs(c.app, c.returnTo))}">I already have a parent account</a></p>` });
 }
 
 const SIGNIN_PROBLEM = {
@@ -530,16 +548,20 @@ const SIGNIN_PROBLEM = {
   email: "That account has no confirmed email address, so it can't set up a child. Make a parent account here with your own email.",
 };
 
-wizard.get("/parent", parentsOn, async (req, res) => {
+wizard.get("/parent", parentsOn, async (req, res, go) => {
   const c = await from(req);
   // "That address is wrong" brings a parent back here with what they typed.
   const w = req.query.fix !== undefined ? await load(req, "parent") : null;
-  if (w && !w.confirmed) return aboutPage(req, res, { app: w.app, came: w.app, returnTo: w.returnTo }, { typed: w.data });
+  if (w && !w.confirmed) return (await stopped(res, w)) || aboutPage(req, res, { app: w.app, returnTo: w.returnTo }, { typed: w.data });
+  // An app for schools only: a parent account that links to a child at school (parentPage, src/signup.js).
+  if (c.flows && !c.flows.pupil_parent && (c.flows.school || c.flows.teacher)) return go("route");
+  if (await refusedHere(res, "parent", c)) return;
   aboutPage(req, res, c, { error: SIGNIN_PROBLEM[req.query.signin] ?? null });
 });
 
 wizard.post("/parent", parentsOn, async (req, res) => {
   const c = await from(req);
+  if (await refusedHere(res, "parent", c)) return;
   const b = req.body ?? {};
   const versions = parseAgree(b.agree);
   const typed = { given: String(b.given ?? "").trim().slice(0, 60), family: String(b.family ?? "").trim().slice(0, 60), parentEmail: normaliseLogin(b.email).slice(0, 255), agreed: Boolean(versions) };
@@ -548,7 +570,7 @@ wizard.post("/parent", parentsOn, async (req, res) => {
     ?? ((await loginFree(pool, typed.parentEmail, kcClient)) ? null : "That email address already has an account. Choose \"I already have a parent account\" below.");
   if (error) return aboutPage(req, res, c, { error, typed });
   const old = await load(req, "parent");
-  const w = await begin(req, res, { flow: "parent", app: c.app, returnTo: c.app ? c.returnTo : null, data: { ...typed, versions } });
+  const w = await begin(req, res, { flow: "parent", app: c.app, returnTo: c.returnTo, data: { ...typed, versions } });
   if (old && !old.confirmed) {   // a corrected address counts towards the same limit
     w.emailsSent = old.emailsSent;
     await pool.query(`update signup_wizard set emails_sent = $2 where id_hash = $1`, [w.idHash, old.emailsSent]);
@@ -559,7 +581,8 @@ wizard.post("/parent", parentsOn, async (req, res) => {
 
 wizard.get("/parent/signin", parentsOn, async (req, res) => {
   const c = await from(req);
-  await startKeycloak(res, { kind: "parent", via: "signin", app: c.app, returnTo: c.app ? c.returnTo : null, wizard: true });
+  if (await refusedHere(res, "parent", c)) return;
+  await startKeycloak(res, { kind: "parent", via: "signin", app: c.app, returnTo: c.returnTo, wizard: true });
 });
 
 /** After "I already have a parent account" (src/signup.js, /callback): on to the child, if this really is a parent. */
@@ -598,9 +621,13 @@ ${form(goTo(w, "password"), passwordField("Your password", "At least 8 character
         if (!(await loginFree(pool, email, kcClient))) return { error: "That email address already has an account now. Sign in with it to carry on." };
         let sub = null;
         try {
+          await requireAppFlow(pool, "parentHomeAccounts", w.app?.code);
           sub = await kcClient.createUser({ username: email, email, emailVerified: true, firstName: given, lastName: family, password: { value: password } });
-          const r = await tx((db) => completeSignup(db, { session: { kind: "parent", app_code: w.app?.code ?? null, legal_versions: versions, client_ip: req.ip ?? null },
-            user: { sub, email, email_verified: true, given_name: given, family_name: family } }));
+          const r = await tx(async (db) => {
+            await requireAppFlow(db, "parentHomeAccounts", w.app?.code); // switched off since
+            return completeSignup(db, { session: { kind: "parent", app_code: w.app?.code ?? null, legal_versions: versions, client_ip: req.ip ?? null },
+              user: { sub, email, email_verified: true, given_name: given, family_name: family } });
+          });
           w.accountId = r.account_id;
           await save(w);
         } catch (e) {
@@ -709,6 +736,7 @@ for (const [flow, steps, on] of [["pupil", PUPIL_STEPS, pupilsOn], ["parent", PA
     wizard.get(`/${flow}/${name}`, on, async (req, res) => {
       const w = await load(req, flow);
       if (!w) return res.redirect(303, `/signup/${flow}`);
+      if (await stopped(res, w)) return;
       if (!mayOpen(w, name)) return res.redirect(303, goTo(w, openStep(w)));
       step.show(req, res, w);
     });
@@ -716,8 +744,10 @@ for (const [flow, steps, on] of [["pupil", PUPIL_STEPS, pupilsOn], ["parent", PA
     wizard.post(`/${flow}/${name}`, on, async (req, res) => {
       const w = await load(req, flow);
       if (!w) return res.redirect(303, `/signup/${flow}`);
+      if (await stopped(res, w)) return;
       if (!mayOpen(w, name)) return res.redirect(303, goTo(w, openStep(w)));
       const r = await step.save(req, w);
+      if (r?.error && await stopped(res, w)) return;
       if (r?.error) return (r.step ? steps[r.step] : step).show(req, res, w, r);
       const now = await load(req, flow);
       if (!now) return res.redirect(303, `/signup/${flow}`);

@@ -1,0 +1,1 @@
+If a sign-in flow is off for an app, UMS now refuses sign-ups that come from that app and makes no account. Before, people could still make one.

@@ -12,11 +12,11 @@
 // put the app's address on the printed slips. Mounted by src/web.js.
 import express from "express";
 import { pool, tx } from "./db.js";
-import { esc, findApp, hidden, qs, safeReturnTo, tooMany } from "./signup.js";
+import { cameFrom, esc, hidden, qs, safeReturnTo, tooMany } from "./signup.js";
 import { config } from "./config.js";
-import { installation } from "./installation.js";
+import { appRefuses, installation } from "./installation.js";
 import { CLOSE_DAYS, DELETE_NOTE, MAX_CLASSES, MAX_PUPILS, PRODUCT_EMAILS, SHEET_MINUTES, UNUSED_DAYS, WHY_NOT, acceptAgreement, addPupils, agreed, classAgreement, classPupils, createNoSchoolClass, deleteOn,
-  closeOwnAccount, deleteAllClasses, deleteOwnClass, ownAccountPlan, setCodeOpen, mayRunClasses, myNoSchoolClasses, newPins, noSchoolAppAllowed, ownClass, productEmails, readSheet, removePupil, setProductEmails, touchClasses } from "./noschool.js";
+  closeOwnAccount, deleteAllClasses, deleteOwnClass, ownAccountPlan, setCodeOpen, mayRunClasses, myNoSchoolClasses, newPins, ownClass, productEmails, readSheet, removePupil, setProductEmails, touchClasses } from "./noschool.js";
 import { classPdf } from "./classpdf.js";
 import { endWebSession } from "./websession.js";
 import { facts } from "./adminshell.js";
@@ -29,13 +29,12 @@ export function noSchoolPages({ signedIn, page, message, ICON }) {
   const r = express.Router();
   r.use(signedIn);
 
-  // The app they came from, if it takes these classes.
+  // The app they came from. `refused`: it doesn't take these classes, so nothing new is
+  // made from there (Leroy, Dec 30 2026); classes they have can still be looked after.
   r.use(async (req, res, next) => {
     const src = req.method === "POST" ? req.body ?? {} : req.query;
-    const app = await findApp(pool, src.app);
-    const ok = app && await noSchoolAppAllowed(pool, app.code);
-    const returnTo = safeReturnTo(app, src.return_to);
-    req.from = { app: ok ? app : null, returnTo: ok ? returnTo : null };
+    const app = await cameFrom(pool, src.app);
+    req.from = { app, returnTo: safeReturnTo(app, src.return_to), refused: await appRefuses(pool, "teacherNoSchool", app?.code) };
     req.from.q = qs(req.from.app, req.from.returnTo);
     next();
   });
@@ -76,13 +75,14 @@ ${await productEmails(pool, req.web.account.id) ? "" : productBox(emails)}
 <button class="kp-btn kp-primary" type="submit">Accept and go on</button></form></article>` });
 
   const listPage = async (req, res, { error = null, form = {} } = {}) => {
-    const a = req.web.account, on = installation().teacherNoSchool;
+    const a = req.web.account, on = installation().teacherNoSchool, refused = on ? req.from.refused : null;
     const classes = await myNoSchoolClasses(pool, a.id);
     const may = await mayRunClasses(pool, a);
-    const ready = on && may.ok;
+    const ready = on && !refused && may.ok;
     if (ready && !(await agreed(pool, a.id)) && !classes.length) return agreementPage(req, res);
     const year = String(form.year ?? "");
     const make = !on ? `<p>New classes are switched off for now. Classes you already have can't be used in the apps until this is back on.</p>`
+      : refused ? `<p>${esc(refused.text)}, so you can't make a class from there.</p>`
       : !may.ok ? `<p>${esc(WHY_NOT[may.reason])}</p>`
       : !(await agreed(pool, a.id)) ? `<p>The class agreement has changed. Read and accept it before you make another class.</p><p><a class="kp-btn kp-primary lg-inline-btn" href="/account/classes/agree${esc(req.from.q)}">Read the agreement</a></p>`
       : classes.length >= MAX_CLASSES ? `<p>You have ${MAX_CLASSES} classes, which is the most you can have. Delete one you no longer use to make another.</p>`
@@ -115,7 +115,7 @@ ${backToApp(req)}</article>` });
 
   r.get("/", go((req, res) => listPage(req, res)));
   r.get("/agree", go(async (req, res) => {
-    if (!installation().teacherNoSchool || !(await mayRunClasses(pool, req.web.account)).ok || await agreed(pool, req.web.account.id)) return res.redirect(303, `/account/classes${req.from.q}`);
+    if (!installation().teacherNoSchool || req.from.refused || !(await mayRunClasses(pool, req.web.account)).ok || await agreed(pool, req.web.account.id)) return res.redirect(303, `/account/classes${req.from.q}`);
     await agreementPage(req, res);
   }));
   r.get("/agreement", go(async (req, res) => page(res, { title: classAgreement.title, body: `<article class="lg-doc"><h1 class="lg-h1">${esc(classAgreement.title)}</h1>
@@ -193,7 +193,7 @@ ${pupils.map((p) => `<tr><td>${esc(p.name)}</td><td>${p.last_login_at ? "Yes" : 
 <h2>New PINs for everyone</h2>
 <p>Lost the paper list? Make a new PIN for every pupil and print the list again. The old PINs stop working.</p>
 <form method="post" action="${classUrl(c.id, "/pins")}">${keep(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">New PINs for everyone</button></form>
-${installation().teacherNoSchool && !c.code_closed_at && pupils.length < MAX_PUPILS ? `<h2>Add pupils</h2>
+${installation().teacherNoSchool && !req.from.refused && !c.code_closed_at && pupils.length < MAX_PUPILS ? `<h2>Add pupils</h2>
 <form class="kp-form" method="post" action="${classUrl(c.id, "/pupils")}">${keep(req)}<div class="kp-field"><label class="kp-label" for="more">How many more pupils?</label><input class="kp-input" id="more" name="pupils" type="number" inputmode="numeric" min="1" max="${MAX_PUPILS - pupils.length}" required value="1"></div>
 <button class="kp-btn kp-secondary" type="submit">Add pupils</button></form>` : ""}
 <h2>${c.code_closed_at ? "Open the class code" : "Close the class code"}</h2>
@@ -260,7 +260,7 @@ ${backToApp(req)}</article>` });
   };
   r.get("/:id/pins/:token.pdf", go(async (req, res) => {
     const { c, s } = await sheetOf(req, req.params.token);
-    const url = req.from.app?.return_urls?.[0];
+    const url = req.from.refused ? null : req.from.app?.return_urls?.[0];
     const pdf = classPdf({ className: c.name, code: c.code, rows: s.rows, whole: s.whole, site: url ? new URL(url).host : null });
     res.set({ "Content-Type": "application/pdf", "Cache-Control": "no-store", "Content-Disposition": `attachment; filename="class-${c.code}.pdf"`, "X-Content-Type-Options": "nosniff" }).send(pdf);
   }));

@@ -197,12 +197,40 @@ test("a flow that is off, for all apps or in one app, stops the people who alrea
   assert.equal((await tx((db) => settleJoin(db, { cls: { ...cls, school_id: s.id }, personId: waiting.personId, approve: true }))).status, "active");
 });
 
+test("School off in one app: no invitations sent or taken up through it, no school signed up from it, but UMS's own pages work", async () => {
+  const { s, code } = await school();
+  on("teacher", "school");
+  const refused = { status: 403, code: "school_flow_off" };
+  const email = `${uniq()}@example.test`;
+  const invite = (via) => tx((db) => createInvitation(db, { schoolId: s.id, email, actor: { via } }));
+  await assert.rejects(invite(code), refused);
+  const { invitation } = await invite("ums");
+  const acc = await account(email);
+  await assert.rejects(tx((db) => acceptInvitation(db, { invitationId: invitation.id, account: acc, via: code })), refused);
+  const signUp = (kind) => tx((db) => completeSignup(db, { session: { kind, app_code: code, legal_versions: currentVersions(), school_form: {} }, user: { sub: randomUUID(), email: `${uniq()}@example.test`, email_verified: true } }));
+  await assert.rejects(signUp("school"), refused);
+  await assert.rejects(signUp("parent"), refused);
+  assert.equal((await tx((db) => acceptInvitation(db, { invitationId: invitation.id, account: acc, via: "ums" }))).role, "teacher");
+});
+
 test("Teacher off in one app: no joining by code or new pupil cards through it, but UMS's own join page works", async () => {
   const { cls, code } = await school();
   on("teacher", "school");
   const join = async (via) => tx(async (db) => joinClass(db, { account: await account(), joinCode: cls.join_code, via }));
   await assert.rejects(join(code), { status: 403, code: "teacher_flow_off" });
   await assert.rejects(requireAddPupils(pool, { ctx: { aud: code }, cls, capacity: "teacher:class:x" }), { status: 403, code: "teacher_flow_off" });
+  // Refused before anything is typed, and again when the form is sent (Leroy, Dec 30 2026).
+  const logins = [];
+  const counting = { ...kc, createUser: async () => { logins.push(1); return randomUUID(); } };
+  const form = { login: uniq(), password: "purple-kite-42", password2: "purple-kite-42", app: code };
+  for (const r of [await get(`/signup/join/${cls.join_code}?app=${code}`), await get(`/signup/existing?join=${cls.join_code}&app=${code}`), await post(`/signup/join/${cls.join_code}`, form)]) {
+    assert.equal(r.status, 403);
+    assert.match(r.html, /App isn&#39;t open for sign-up yet/);
+  }
+  await assert.rejects(createJoiningPupil({ code: cls.join_code, login: form.login, password: form.password, appCode: code, kc: counting }), { code: "teacher_flow_off" });
+  assert.equal(logins.length, 0);
+  assert.equal((await one(`select count(*)::int as n from account where username = $1`, [form.login])).n, 0);
+  assert.equal((await get(`/signup/join/${cls.join_code}`)).status, 200, "a class link opened in UMS itself");
   assert.equal((await join("ums")).status, "pending");
   await inst.saveAppFlows(pool, { [code]: { teacher: true } });
   assert.equal((await join(code)).status, "pending");
