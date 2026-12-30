@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { config } from "./config.js";
 import { audit } from "./people.js";
 import { installation } from "./installation.js";
+import { isPreview } from "./mailer.js";
 import { REGIONS, pupilNoticeVersions } from "./pupilnotice.js";
 
 export const DOCS = ["terms", "privacy"];
@@ -391,7 +392,29 @@ ${doc.html}
 </article>` });
 }
 
+/**
+ * UK texts still being agreed, to read on the preview only (legal/drafts/uk/). They stand beside the texts in
+ * force and never in their place: nobody is asked to accept one, and no server but a preview shows them.
+ * When the final version is in legal/uk/, delete them.
+ */
+export const DRAFTS = ["school-agreement", "privacy", "pupils-ks3-5", "pupils-ks2"];
+const draftDoc = (name) => parseFrontMatter(readFileSync(new URL(`drafts/uk/${name}.md`, LEGAL_ROOT), "utf8"));
+function draftPage(res, name) {
+  const { meta, body } = draftDoc(name);
+  shell(res, { title: `Draft: ${meta.title}`, signedIn: true, body: `<article class="lg-doc">
+<p class="kp-alert kp-alert-warning" role="note"><strong>Preview draft, not in force.</strong> Nobody can accept or sign this text. The final version gets its own number and date. Still to change: ${esc(meta.waiting)}.</p>
+<h1 class="lg-h1">${esc(meta.title)}</h1>
+<p class="lg-meta">Version ${esc(meta.version)}${meta.audience ? ` · ${esc(meta.audience)}` : ""} · <a href="/legal/drafts">All drafts</a></p>
+${renderMarkdown(body.replace(/ \{icon=\w+\}/g, "").replace(/^<!--.*-->$/gm, ""))}
+</article>` });
+}
+
 export const legalRoutes = express.Router();
+legalRoutes.use("/legal/drafts", (_req, _res, next) => next(isPreview() ? undefined : "router"));
+legalRoutes.get("/legal/drafts", (_req, res) => shell(res, { title: "UK drafts", signedIn: true, body: `<article class="lg-doc"><h1 class="lg-h1">UK drafts</h1>
+<p>Texts still being agreed, with the words about parents' email addresses. None is in force.</p>
+<ul>${DRAFTS.map((d) => { const { meta } = draftDoc(d); return `<li><a href="/legal/drafts/${d}">${esc(meta.title)}</a>${meta.audience ? `: ${esc(meta.audience)}` : ""}</li>`; }).join("")}</ul></article>` }));
+legalRoutes.get("/legal/drafts/:name", (req, res, next) => (DRAFTS.includes(req.params.name) ? draftPage(res, req.params.name) : next()));
 legalRoutes.get("/", (_req, res) => (installation().name === "uk" ? ukHomePage : homePage)(res));
 legalRoutes.get("/legal", (_req, res) => res.redirect(302, "/"));
 legalRoutes.get("/docs/integration", (_req, res) => integrationPage(res));
