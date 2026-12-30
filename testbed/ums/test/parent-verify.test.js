@@ -19,6 +19,7 @@ const { schoolExport } = await import("../src/exports.js");
 const { capsFor } = await import("../src/caps.js");
 const { currentVersions } = await import("../src/legal.js");
 const { removeParentLink, tellSchoolsOfLinks } = await import("../src/parents.js");
+const { _setSender } = await import("../src/mailer.js");
 const pv = await import("../src/parentverify.js");
 const { tx } = await import("../src/db.js");
 const { planJobs } = await import("../src/retentionjobs.js");
@@ -107,7 +108,7 @@ test("a teacher sends to the whole class: saved first, checked once more, then o
   await deliver();
   assert.equal(mails.length, 0, "looking at the list sends nothing");
 
-  assert.equal((await post(`${HOME}/${t.dt.id}/send`, tom, [pick(t.sara, "mother", "mum@home.test"), pick(t.sara, "father", "dad@home.test")])).headers.get("location"), `${HOME}/${t.dt.id}?done=sent`);
+  assert.equal((await post(`${HOME}/${t.dt.id}/send`, tom, [pick(t.sara, "mother", "mum@home.test"), pick(t.sara, "father", "dad@home.test")])).headers.get("location"), `${HOME}/${t.dt.id}?done=sent&n=0&left=2&unticked=1`);
   assert.match(await html(t.dt, tom), /Sending the email/);
   await deliver();
   assert.deepEqual(mails.map((m) => m.to).sort(), ["dad@home.test", "mum@home.test"], "two parents, two emails; not the one left unticked");
@@ -286,7 +287,7 @@ test("who may send: the class's teachers and the school's admins, while parent a
   assert.equal((await post(`${HOME}/${t.ma.id}/send`, mia, [pick(t.omar, "mother", "omars@home.test")])).status, 409, "a pupil who isn't in her class");
   await pool.query(`update school set parent_access = false where id = $1`, [t.school.id]);
   assert.equal(await go(t.tom), 403);
-  assert.doesNotMatch(await html(t.dt, tom), /Send verify emails<\/button>/);
+  assert.doesNotMatch(await html(t.dt, tom), /Send verify to the whole class/);
   await pool.query(`update school set parent_access = true where id = $1`, [t.school.id]);
   assert.equal(await go(t.admin), 303);
   // Underneath: staff see what a parent asked and can't change it.
@@ -312,7 +313,7 @@ test("a new key: a parent's answer stays with the address", async () => {
 test("until it is switched on: no buttons, no email, and links answer as dead ones", async () => {
   const { t, tom, mail, page, again } = await asked();
   pv.asking.on = false;
-  assert.doesNotMatch(await page(), /Send verify email/);
+  assert.doesNotMatch(await page(), /Send verify/);
   assert.match(await page(), /can't send the emails/);
   assert.equal((await get(`${HOME}/${t.dt.id}/send`, tom)).status, 303);
   assert.equal((await again()).status, 404);
@@ -534,4 +535,45 @@ test("asking parents is off until it is switched on: no button, no code, no emai
   pv.asking.on = true;
   assert.match((await row()).note, /^Always on/);
   assert.equal((await row()).due, 1);
+});
+
+test("one button for the class and one on each row; after a press the page says how many went, how many were skipped and why", async () => {
+  const t = await school(), tom = await session(t.tom), zed = await t.mk("pupil", "Zed", "Cole"), sent = [];
+  await pool.query(`insert into class_member (class_id, person_id, role, status) values ($1,$2,'pupil','active')`, [t.dt.id, zed.id]);
+  await save(t.dt, tom, { [M(t.sara)]: ["mum@home.test"], [F(t.sara)]: ["dad@home.test"], [M(t.omar)]: ["omars@home.test"], [M(zed)]: ["zeds@home.test"], [F(zed)]: ["zeds.dad@home.test"] });
+  await pool.query(`update parent_contact set verified_at = now() where pupil_person_id = $1 and box = 'father'`, [t.sara.id]);
+  await pool.query(`update membership set parents_blocked_at = now() where person_id = $1`, [zed.id]);
+  await pool.query(`update membership set parent_boxes_locked = '{father}' where person_id = $1`, [t.omar.id]);
+  const page = await html(t.dt, tom);
+  assert.match(page, /name="then" value="all">Send verify to the whole class</);
+  for (const p of [t.sara, t.omar, zed]) assert.ok(page.includes(`name="then" value="${p.id}" aria-label="Save, then send the verify email for`), "a button on each row");
+
+  _setSender(async (m) => { sent.push(m); return true; });
+  try {
+    const r = await post(`${HOME}/${t.dt.id}/send`, tom, [pick(t.sara, "mother", "mum@home.test"), pick(t.omar, "mother", "omars@home.test")]);
+    assert.deepEqual(sent.map((m) => m.to).sort(), ["mum@home.test", "omars@home.test"], "a separate email to each, none to the verified or blocked");
+    const after = await (await get(r.headers.get("location"), tom)).text();
+    assert.match(after, /2 emails sent, a separate one to each address\. 4 skipped: 1 already verified, 2 parents blocked for the pupil, 1 box locked by a school admin\./);
+    assert.match(after, /Email sent \d\d-/);
+    // A row counts only that pupil's addresses.
+    await pool.query(`delete from parent_contact_mail`);
+    const row = await post(`${HOME}/${t.dt.id}/send?pupil=${t.sara.id}`, tom, [pick(t.sara, "mother", "mum@home.test")]);
+    assert.match(await (await get(row.headers.get("location"), tom)).text(), /1 email sent\. 1 skipped: 1 already verified\./);
+  } finally { _setSender(null); }
+  assert.doesNotMatch(await (await get(`${HOME}/${t.dt.id}?done=sent&n=%3Cb%3E&verified=x`, tom)).text(), /<b>/);
+});
+
+test("asking parents can be on only on a preview; everywhere else it is off whatever is set", () => {
+  assert.equal(pv.mayAsk({ NODE_ENV: "preview", UMS_PARENT_EMAILS: "on" }), true);
+  for (const env of [{ NODE_ENV: "production", UMS_PARENT_EMAILS: "on" }, { UMS_PARENT_EMAILS: "on" }, { NODE_ENV: "preview" }, {}]) assert.equal(pv.mayAsk(env), false, JSON.stringify(env));
+});
+
+test("switching it on deletes nothing typed in the last 30 days", async () => {
+  const { t } = await asked("kept@home.test");
+  pv.asking.on = false;
+  await pool.query(`update parent_contact set entered_at = now() - interval '29 days'`);
+  await pool.query(`delete from parent_contact_mail`);
+  pv.asking.on = true;
+  assert.equal((await pv.deleteUnconfirmed()).addresses, 0);
+  assert.ok((await stored(t.sara)).mother);
 });

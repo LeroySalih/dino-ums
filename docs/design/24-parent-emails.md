@@ -8,9 +8,14 @@ His request, in short: a teacher picks a class and types a mother's and a father
 pupil; the parent confirms by a link in an email that the child is theirs; UMS writes only to
 confirmed addresses; the rest are red; addresses are encrypted; every email goes to one person.
 
-**State: the class table works. The email, its links and everything behind them are written and tested but
-switched off** (`asking.on` in `src/parentverify.js`), until Leroy has answered whether a parent must type the
-child's username before an address counts as verified. Codes (16-parents-and-records.md) work as before.
+**State: the class table works. The email, its links and everything behind them work on the preview only**
+(`mayAsk` in `src/parentverify.js`: `NODE_ENV=preview` and `UMS_PARENT_EMAILS=on`, both set in
+`deploy/preview.compose.yml`). On every other server they are off whatever is set, until Leroy has answered whether a
+parent must type the child's username before an address counts as verified. **When they are opened elsewhere, addresses
+typed before then need a fresh 30 days first**, or the old ones are deleted at once.
+
+No email leaves the preview: UMS there refuses any mail server but the preview's own mailbox (`src/mailer.js`), which has
+no relay set. Read them at `/mail`; "Delete all" there clears them. Codes (16-parents-and-records.md) work as before.
 
 ## The class table
 
@@ -49,10 +54,11 @@ Suggested by mr-salih ltd on data protection grounds; **not Leroy's decision yet
 - The same wrong address typed for a brother or sister is changed there separately. The admins' email
   says to look.
 
-## The email and its three links (switched off)
+## The email and its three links
 
-- Sent to a whole class or for one pupil. The teacher first sees every address again, with a tick each;
-  a likely typing mistake (gmial.com) starts unticked.
+- One button for the whole class, one on each row. Both save first. The teacher then sees every address again, with a
+  tick each; a likely typing mistake (gmial.com) starts unticked. Afterwards the page says how many went and how many
+  were skipped, and why.
 - It names the child by **first name** and the school, in the text only. The class is on the page behind
   the link. A pupil with no first name gets no email.
 - **Verified**, **Report an issue**, **Unsubscribe from updates**. Opening a link does nothing; its page has a

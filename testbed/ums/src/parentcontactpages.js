@@ -9,7 +9,7 @@
 import express from "express";
 import { asViewer, pool } from "./db.js";
 import { BOXES, RELATIONS, classContacts, contactClass, contactClasses, saveContacts } from "./parentcontacts.js";
-import { ADDRESS_TRIES, KEEP_DAYS, LINK_DAYS, REASONS, asking, cantSend, checkWith, codeFor, likelyMeant, queueVerify, sendSoon } from "./parentverify.js";
+import { ADDRESS_TRIES, KEEP_DAYS, LINK_DAYS, REASONS, SKIPPED, asking, cantSend, checkWith, codeFor, likelyMeant, queueVerify, sendSoon, sentOf } from "./parentverify.js";
 import { classLabel } from "./schoolpeople.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -49,6 +49,13 @@ ${problem ? `<span class="kp-error" id="${id}_s">${esc(problem.message)}</span>`
   }).join("\n")}${sending ? `<td class="pe-send"><button class="kp-btn kp-secondary sa-icon-btn" type="submit" name="then" value="${p.id}" aria-label="Save, then send the verify email for ${esc(who)}" title="Send verify email">${MAIL}</button></td>` : ""}</tr>`;
 }
 
+/** What a press did: how many emails, how many addresses it left out and why. The numbers are in the page's address. */
+function sentNote(q) {
+  const num = (k) => (/^\d{1,4}$/.test(String(q[k] ?? "")) ? Number(q[k]) : 0);
+  const n = num("n"), left = num("left"), out = Object.keys(SKIPPED).filter(num), total = out.reduce((a, k) => a + num(k), 0);
+  return `<p class="kp-alert kp-alert-success" role="status">${n === 1 ? "1 email sent." : `${n} emails sent, a separate one to each address.`}${left ? ` ${left} still on the way: UMS keeps trying.` : ""} ${total ? `${total} skipped: ${out.map((k) => `${num(k)} ${SKIPPED[k][1]}`).join(", ")}.` : "None skipped."} The table shows who has answered. Reload the page to see new answers.</p>`;
+}
+
 export function parentContactPages({ signedIn, page, message }) {
   const r = express.Router();
   const refuse = (res, e) => {
@@ -76,16 +83,17 @@ ${classes.map((c) => `<tr data-label="${esc([c.code, c.name, c.subject, schools 
 <p class="lg-small"><a href="${HOME}">${TITLE}</a></p>
 <h1 class="lg-h1">${esc(classLabel(cls))}</h1>
 ${ends.length ? `<p class="kp-alert kp-alert-warning" role="alert">Not saved yet. ${many ? `${ends.length} parents` : "A parent"} can see ${many ? "their children's" : "their child's"} progress through ${many ? "addresses" : "an address"} you changed or cleared, marked below. If you save, they lose that access at once, and the school's admins are told. A parent with a new address has to confirm it before they get access again.</p>`
-    : error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error.message)}</p>` : req.query.done === "saved" ? `<p class="kp-alert kp-alert-success" role="status">Saved.</p>` : req.query.done === "sent" ? `<p class="kp-alert kp-alert-success" role="status">The emails are on their way, one to each parent. Reload the page to see what has gone and who has answered.</p>` : ""}
+    : error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error.message)}</p>` : req.query.done === "saved" ? `<p class="kp-alert kp-alert-success" role="status">Saved.</p>` : req.query.done === "sent" ? sentNote(req.query) : ""}
 ${cls.parent_access === false ? `<p class="kp-alert kp-alert-warning">Your school has switched parent access off. You can clear addresses here, but not add them.</p>` : ""}
 <p>Type each parent's own email address. It belongs to the pupil, so their other classes show the same one. Leave a box empty for a parent the school should not contact.</p>
 <p class="lg-small">Addresses in red are not verified: the parent has not confirmed them yet. If you change or clear an address that a parent has confirmed, the access they got through it ends.${asking.on ? "" : " This page can't send the emails that ask parents to confirm yet."}</p>
-${sending ? `<p class="lg-small">"Send verify emails" asks each parent to confirm that the child is theirs. You see the addresses once more before anything goes. The parent then types the child's username, which the child knows. <strong>Where a pupil has a code, the parent types the code instead: give it to them on paper, by phone or in person, and never in an email to the address you are checking.</strong> An address nobody confirms is deleted after ${KEEP_DAYS} days.</p>` : ""}
+${sending ? `<p class="lg-small">"Send verify" asks each parent to confirm that the child is theirs. You see the addresses once more before anything goes. The parent then types the child's username, which the child knows. <strong>Where a pupil has a code, the parent types the code instead: give it to them on paper, by phone or in person, and never in an email to the address you are checking.</strong> An address nobody confirms is deleted after ${KEEP_DAYS} days.</p>` : ""}
 ${pupils.length ? `<form method="post" action="${HOME}/${cls.id}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}"><button type="submit" hidden></button>
-<div class="lg-tablewrap pe-wrap"><table class="pe-table"><thead><tr><th scope="col">Pupil</th><th scope="col">Mother's email</th><th scope="col">Father's email</th>${sending ? `<th scope="col">Send</th>` : ""}</tr></thead><tbody>
+${sending ? `<p class="pe-all"><button class="kp-btn kp-secondary lg-inline-btn" type="submit" name="then" value="all">Send verify to the whole class</button></p>` : ""}
+<div class="lg-tablewrap pe-wrap"><table class="pe-table"><thead><tr><th scope="col">Pupil</th><th scope="col">Mother's email</th><th scope="col">Father's email</th>${sending ? `<th scope="col">Send verify</th>` : ""}</tr></thead><tbody>
 ${pupils.map((p) => row(p, typed, error?.boxes ?? {}, ends, sending)).join("\n")}
 </tbody></table></div>
-${ends.map((k) => `<input type="hidden" name="end" value="${esc(k)}">`).join("")}<button class="kp-btn kp-primary lg-inline-btn" type="submit">${ends.length ? "Save and end access" : "Save"}</button>${ends.length ? ` <a href="${HOME}/${cls.id}">Don't save</a>` : ""}${sending ? ` <button class="kp-btn kp-secondary lg-inline-btn" type="submit" name="then" value="all">Send verify emails</button>` : ""}</form>` : `<p>This class has no pupils yet.</p>`}</article>` });
+${ends.map((k) => `<input type="hidden" name="end" value="${esc(k)}">`).join("")}<button class="kp-btn kp-primary lg-inline-btn" type="submit">${ends.length ? "Save and end access" : "Save"}</button>${ends.length ? ` <a href="${HOME}/${cls.id}">Don't save</a>` : ""}</form>` : `<p>This class has no pupils yet.</p>`}</article>` });
   }
 
   r.get("/:class", signedIn, async (req, res) => {
@@ -140,14 +148,18 @@ ${not.length ? `<h2>Not sent to</h2><ul class="pe-not">${not.map(({ p, b, at, no
     try {
       const cls = await contactClass(pool, req.web.account.id, req.params.class);
       const picks = [req.body?.send ?? []].flat().map((x) => /^([0-9a-f-]{36}):(mother|father):(.+)$/.exec(String(x))).filter(Boolean).map(([, pupil, box, email]) => ({ pupil, box, email }));
+      const only = String(req.query.pupil ?? "");
+      let out;
       try {
-        await asViewer(cls.personId, (db) => queueVerify(db, { cls, picks, actor: { accountId: req.web.account.id, personId: cls.personId, capacity: cls.capacity } }));
+        out = await asViewer(cls.personId, (db) => queueVerify(db, { cls, picks, only: /^[0-9a-f-]{36}$/.test(only) ? only : null, actor: { accountId: req.web.account.id, personId: cls.personId, capacity: cls.capacity } }));
       } catch (e) {
         if (!["nothing_picked", "changed"].includes(e.code)) throw e;
         return await sendPage(req, res, cls, { error: e });
       }
-      sendSoon();
-      res.redirect(303, `${HOME}/${cls.id}?done=sent`);
+      // Most go within a moment, so the table can say "Email sent" at once. A slow mail server isn't waited for.
+      await Promise.race([sendSoon(), new Promise((r) => { setTimeout(r, 4000); })]);
+      const n = await sentOf(out.mails);
+      res.redirect(303, `${HOME}/${cls.id}?${new URLSearchParams({ done: "sent", n, left: out.queued - n, ...out.skipped })}`);
     } catch (e) { refuse(res, e); }
   });
   return r;

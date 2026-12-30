@@ -23,9 +23,9 @@ import { agreeBox, currentVersions, parseAgree, shell } from "./legal.js";
 import { fingerprints } from "./fieldcrypt.js";
 import { installation } from "./installation.js";
 import * as keycloak from "./keycloak.js";
-import { mailConfigured, send } from "./mailer.js";
+import { isPreview, mailConfigured, send } from "./mailer.js";
 import { audit } from "./people.js";
-import { addressOf, classContacts } from "./parentcontacts.js";
+import { BOXES, addressOf, classContacts } from "./parentcontacts.js";
 import { isPupilAccount, linkParent, schoolAdminEmails } from "./parents.js";
 import { normaliseLogin, parentsWelcome } from "./signup.js";
 import { why } from "./why.js";
@@ -35,10 +35,13 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const hash = (token) => createHash("sha256").update(`parent-email:${token}`).digest("hex");
 
 /**
- * Off until Leroy has answered what a parent types to show who they are (checkWith, below; asked Dec 30
- * 2026). While it is off there is no send button, no email goes and the links answer as dead ones.
+ * On only on the preview, whose emails all stay in its own mailbox (src/mailer.js), so Leroy can try it (Dec 30
+ * 2026). Off everywhere else, whatever is set, until Leroy has answered what a parent types to show who they are
+ * (checkWith, below). To open it, change this one line; addresses typed before then need a fresh KEEP_DAYS first.
+ * While it is off there is no send button, no email goes and the links answer as dead ones.
  */
-export const asking = { on: false };
+export const mayAsk = (env = process.env) => isPreview(env) && env.UMS_PARENT_EMAILS === "on";
+export const asking = { on: mayAsk() };
 
 /** How long the "verified" link works. The other two work for as long as the school keeps the address. */
 export const LINK_DAYS = 14;
@@ -52,19 +55,36 @@ export const KEEP_DAYS = 30;
 export const REASONS = { wrong_person: "Not this child's parent", other: "Something is wrong" };
 const MAX_TRIES = 5, RETRY_MINUTES = 5;
 
-/** Why this saved address can't get the email now, or null when it can. `at` is one box of classContacts(). */
-export function cantSend(pupil, at, now = new Date()) {
-  if (at.verified_at) return "Already verified";
-  if (pupil.blocked) return "A school admin has blocked parents for this pupil";
-  if (at.reported) return "The person who got the email reported a problem. Check the address with the parent, and change it here";
-  if (at.unsubscribed) return "They asked not to get emails";
-  if (!pupil.given_name) return "This pupil has no first name in UMS, so the parent couldn't tell who the email is about. Ask a school admin to add it";
-  if (at.waiting) return "An email is on its way";
-  if (at.tries >= ADDRESS_TRIES) return "Too many wrong tries at the username or code. Check the address with the parent. If it is right, clear it, save, and type it again";
-  if (at.emails >= MAX_EMAILS) return `${MAX_EMAILS} emails have had no answer. Check the address with the parent`;
-  if (at.last_sent_at && now - new Date(at.last_sent_at) < HOURS_BETWEEN * 3600_000) return "Sent less than a day ago";
+/** Why an address gets no email: [in full, in the count after a press]. */
+export const SKIPPED = {
+  verified: ["Already verified", "already verified"],
+  blocked: ["A school admin has blocked parents for this pupil", "parents blocked for the pupil"],
+  reported: ["The person who got the email reported a problem. Check the address with the parent, and change it here", "reported as a problem"],
+  unsubscribed: ["They asked not to get emails", "asked not to get emails"],
+  no_name: ["This pupil has no first name in UMS, so the parent couldn't tell who the email is about. Ask a school admin to add it", "no first name in UMS for the pupil"],
+  waiting: ["An email is on its way", "an email already on its way"],
+  tries: ["Too many wrong tries at the username or code. Check the address with the parent. If it is right, clear it, save, and type it again", "too many wrong answers"],
+  limit: [`${MAX_EMAILS} emails have had no answer. Check the address with the parent`, `no answer to ${MAX_EMAILS} emails`],
+  recent: ["Sent less than a day ago", "sent less than a day ago"],
+  unticked: ["Not ticked", "not ticked"],
+  locked: ["Locked by a school admin", "box locked by a school admin"],
+};
+
+/** Why this saved address can't get the email now, a key of SKIPPED, or null when it can. `at` is one box of classContacts(). */
+export function whyNot(pupil, at, now = new Date()) {
+  if (at.verified_at) return "verified";
+  if (pupil.blocked) return "blocked";
+  if (at.reported) return "reported";
+  if (at.unsubscribed) return "unsubscribed";
+  if (!pupil.given_name) return "no_name";
+  if (at.waiting) return "waiting";
+  if (at.tries >= ADDRESS_TRIES) return "tries";
+  if (at.emails >= MAX_EMAILS) return "limit";
+  if (at.last_sent_at && now - new Date(at.last_sent_at) < HOURS_BETWEEN * 3600_000) return "recent";
   return null;
 }
+/** The same in words, or null. */
+export const cantSend = (...x) => SKIPPED[whyNot(...x)]?.[0] ?? null;
 
 const letters = (s) => String(s ?? "").normalize("NFKD").toLowerCase().replace(/[^\p{L}]/gu, "");
 /**
@@ -113,7 +133,7 @@ export function likelyMeant(email) {
  * `email` is what the page showed them. All or nothing. Run it as the person asking (asViewer),
  * with a class from contactClass(); then call sendSoon().
  */
-export async function queueVerify(db, { cls, picks, actor }) {
+export async function queueVerify(db, { cls, picks, actor, only = null }) {
   if (!asking.on) throw fail(404, "not_found", "Emails to parents are not switched on yet");
   if (!picks.length) throw fail(400, "nothing_picked", "Tick at least one address");
   await requirePupilData(db, cls.group_id);
@@ -132,10 +152,18 @@ export async function queueVerify(db, { cls, picks, actor }) {
   const added = (await db.query(
     `insert into parent_contact_mail (contact_id, class_id, sent_by) select c, $2, $3 from unnest($1::uuid[]) c
       where not exists (select 1 from parent_contact_mail m where m.contact_id = c and m.queued_at > now() - interval '1 minute') returning id`,
-    [contacts, cls.id, actor.personId])).rowCount;
+    [contacts, cls.id, actor.personId])).rows;
   await audit(db, { actorAccount: actor.accountId, actorPerson: actor.personId, capacity: actor.capacity, via: "ums", groupId: cls.group_id,
     action: "parent_email.ask", targetType: "class", targetId: cls.id, after: { school: cls.school_id, boxes: picks.map((k) => ({ pupil: k.pupil, box: k.box })) } });
-  return { queued: added };
+  // What a press for the class (or for one pupil, `only`) left out, and why: { verified: 2, locked: 1 }.
+  const skipped = {}, skip = (k) => { skipped[k] = (skipped[k] ?? 0) + 1; };
+  for (const p of pupils.values()) {
+    if (only && p.id !== only) continue;
+    for (const box of BOXES) {
+      if (p[box]) { if (!contacts.includes(p[box].id)) skip(whyNot(p, p[box]) ?? "unticked"); } else if (p.locked.includes(box)) skip("locked");
+    }
+  }
+  return { queued: added.length, mails: added.map((m) => m.id), skipped };
 }
 
 /** The email itself. */
@@ -189,6 +217,9 @@ export async function sendVerifyEmails({ sendMail = send, publicUrl = config.pub
     out[ok ? "sent" : "failed"]++;
   }
 }
+
+/** How many of these have gone by now. */
+export const sentOf = async (ids) => (await pool.query(`select count(*)::int as n from parent_contact_mail where id = any($1::uuid[]) and sent_at is not null`, [ids])).rows[0].n;
 
 let running = null;
 /** Starts sending in the background, unless it is running already. */

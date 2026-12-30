@@ -5,7 +5,8 @@ import test, { before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
 import { config } from "../src/config.js";
-import { send } from "../src/mailer.js";
+import { readFileSync } from "node:fs";
+import { requirePreviewMailbox, send } from "../src/mailer.js";
 
 let server, was;
 const sockets = new Set();
@@ -109,3 +110,23 @@ test("only src/mailer.js talks to the mail server, so nothing goes round the che
     assert.ok(!/nodemailer|createTransport/.test(await readFile(new URL(f, src), "utf8")), f);
   }
 });
+
+test("a preview hands email to its own mailbox only, whatever server is set", async () => {
+  const env = process.env.NODE_ENV, count = messages.length;
+  process.env.NODE_ENV = "preview";
+  try { await assert.rejects(send({ to: "real.looking@example.com", subject: "s", text: "t" }), /only to its own mailbox/); }
+  finally { if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env; }
+  assert.equal(messages.length, count);
+  requirePreviewMailbox("mailpit", { NODE_ENV: "preview" });
+  requirePreviewMailbox("smtp.example.com", { NODE_ENV: "production" });
+});
+
+test("the preview's mailbox passes nothing on, and no live server can ask parents", { skip: !readable("../../../deploy/preview.compose.yml") }, () => {
+  const preview = readable("../../../deploy/preview.compose.yml"), live = readable("../../../deploy/docker-compose.yml");
+  assert.match(preview, /NODE_ENV: preview/);
+  assert.match(preview, /UMS_SMTP_HOST: mailpit\n/);
+  assert.doesNotMatch(preview, /MP_SMTP_(RELAY|FORWARD)|MP_WEBHOOK/, "Mailpit passes emails on only when one of these is set");
+  assert.deepEqual([...live.matchAll(/NODE_ENV: (\w+)/g)].map((m) => m[1]).filter((x) => x !== "production"), []);
+  assert.doesNotMatch(live, /UMS_PARENT_EMAILS/);
+});
+function readable(p) { try { return readFileSync(new URL(p, import.meta.url), "utf8"); } catch { return ""; } }

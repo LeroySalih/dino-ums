@@ -12,6 +12,16 @@ export const mailConfigured = () => Boolean(testSender || config.smtp.host);
 /** Tests only: catch every email UMS sends (null puts the real sender back). */
 export function _setSender(fn) { testSender = fn; }
 
+/**
+ * The preview's own mailbox (Mailpit, deploy/preview.compose.yml). People type real-looking addresses there, so
+ * UMS on a preview hands its email to nothing else, whatever UMS_SMTP_HOST says (Leroy's preview, Dec 30 2026).
+ */
+const PREVIEW_MAILBOX = "mailpit";
+export const isPreview = (env = process.env) => env.NODE_ENV === "preview";
+export function requirePreviewMailbox(host = config.smtp.host, env = process.env) {
+  if (isPreview(env) && host !== PREVIEW_MAILBOX) throw new Error("A preview sends email only to its own mailbox, so nothing was sent");
+}
+
 // One address and nothing else: no list, no "Name <address>", nothing a mail program could read as two.
 const ONE_ADDRESS = /^[^\s@,;:<>()[\]"\\]+@[^\s@,;:<>()[\]"\\]+$/;
 
@@ -25,6 +35,7 @@ export async function send({ to, subject, text, html, ...more }) {
   if (typeof to !== "string" || !ONE_ADDRESS.test(to)) throw Object.assign(new Error("That email address does not look right. An email goes to one address at a time"), { status: 400, code: "bad_email" });
   if (testSender) return testSender({ to, subject, text, html });
   if (!mailConfigured()) return false;
+  requirePreviewMailbox();
   transport ??= nodemailer.createTransport({
     host: config.smtp.host, port: config.smtp.port, secure: config.smtp.port === 465,
     auth: config.smtp.user ? { user: config.smtp.user, pass: config.smtp.password } : undefined,

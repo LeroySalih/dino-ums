@@ -210,6 +210,7 @@ a.adm-card:hover { border-color: var(--green); }
 .adm-body .pe-table .adm-badge, .adm-body .pe-table .kp-error { margin-top: 6px; }
 .adm-body .pe-table .kp-error { display: block; font-size: 13px; }
 .adm-body .pe-table .is-unverified { color: #7a1712; border-color: var(--danger); background: var(--danger-soft); }
+.adm-body .pe-all { margin: 0 0 12px; }
 .adm-body .pe-table .pe-send { min-width: 0; width: 56px; }
 .adm-body .pe-check { list-style: none; margin: 0 0 14px; padding: 0; }
 .adm-body .pe-check li { border-bottom: 1px solid var(--border); padding: 10px 0; }
