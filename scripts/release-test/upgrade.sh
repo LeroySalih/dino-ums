@@ -108,6 +108,7 @@ echo "OK  version 1.0's server, on $(sql "select max(name) from schema_migration
 
 backup() { docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/backup.sh backup </dev/null >"$work/backup.log" 2>&1 || { cat "$work/backup.log"; fail "the backup"; }; }
 newest_backup() { ls "$work/backups" | grep -E '^20.*Z$' | tail -1; }
+docker compose up -d --wait --wait-timeout 300 keycloak >"$work/up.log" 2>&1 || { cat "$work/up.log"; fail "version 1.0's Keycloak"; }
 backup; ts_old="$(newest_backup)"
 
 docker compose up -d --no-deps caddy >"$work/up.log" 2>&1 || { cat "$work/up.log"; fail "version 1.0's Caddy"; }

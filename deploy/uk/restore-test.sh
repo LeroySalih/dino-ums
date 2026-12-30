@@ -107,6 +107,22 @@ touch "$t/units/dino-backup-expire.timer"
 [[ "$(timer "")" == "enable --now dino-backup-expire.timer" && -z "$(timer 1)" ]] || fail "the timer that deletes old backups"
 echo "   the timer that deletes old backups starts again, but not in a practice"
 
+# UMS's part, with stand-ins: nothing starts the backup container before the restore (version 1.0's would back up the empty
+# database), a new backup is made after it, and an empty UMS is pointed out.
+mkdir -p "$t/umsdir/deploy/scripts"; echo 'BACKUP_DIR=./backups' > "$t/umsdir/deploy/.env"
+printf '#!/usr/bin/env bash\necho "restore $*, there: $(ls backups)" >> "$OUT/calls"\n' > "$t/umsdir/deploy/scripts/restore.sh"; chmod +x "$t/umsdir/deploy/scripts/restore.sh"
+{ echo 'set -euo pipefail; ok() { echo "ok $*"; }; warn() { echo "warn $*"; }; die() { exit 1; }; say() { :; }; practice=""; keyfile=k'
+  echo 'open() { mkdir "$OUT/20260101T000000Z"; tar -C "$OUT" -c 20260101T000000Z; rmdir "$OUT/20260101T000000Z"; }; field() { echo 20260101T000000Z; }'
+  echo 'compose_all() { echo "compose $*" >> "$OUT/calls"; case "$*" in *"select "*) echo "$PEOPLE" ;; esac; }'
+  awk '/^compose_all build --quiet/{on=1} /^wait_healthy\(\) \{/{on=0} on' restore-server.sh; awk '/^counts=/{on=1} /SKIP_CHECKS/{exit} on' restore-server.sh; } > "$t/ums.sh"
+ums() { rm -rf "$t/calls" "$t/umsdir/deploy/backups"; OUT="$t" PEOPLE="$1" UMS_DIR="$t/umsdir" WORK="$t/work" bash "$t/ums.sh" > "$t/said" 2>&1 || { cat "$t/said"; fail "UMS's part of restore-server.sh"; }; }
+ums "26 people and 1 schools"
+grep -v 'select ' "$t/calls" > "$t/order"
+[[ "$(cat "$t/order")" == "$(printf '%s\n' "compose build --quiet" "compose up -d --wait --wait-timeout 300 postgres" "restore -k k 20260101T000000Z, there: 20260101T000000Z" "compose exec -T backup /usr/local/bin/backup.sh")" ]] || { cat "$t/order"; fail "the order of UMS's restore and backup"; }
+ums "0 people and 0 schools"
+grep -q "warn UMS has 0 people.*EMPTY.*older copy" "$t/said" && ! grep -q backup.sh "$t/calls" || { cat "$t/said"; fail "an empty UMS is not pointed out, or is backed up"; }
+echo "   UMS is backed up after its restore, never before, and an empty one is pointed out"
+
 # --- 2. The practice block, exactly as restore-server.sh writes it
 awk '/dino-practice-block <<.EOF.$/{on=1; next} on && /^EOF$/{exit} on' restore-server.sh > "$t/block"
 grep -q DOCKER-USER "$t/block" || fail "the block was not found in restore-server.sh"

@@ -501,6 +501,10 @@ good one. Each failed run sends an urgent alert to the phone (ntfy, below). `doc
 shows `backup` as unhealthy if the last good backup is more than 26 hours old.
 `docker compose logs backup` shows each run.
 
+An empty UMS is never backed up: with no tables, or with 0 people where the last backup had some, the run fails, sends
+the alert and keeps the last good backup. With less than half of the people or logins of last time (from 20 on) the backup is
+made and the alert says so, once: the older ones still go within 14 days, so look at once. While a restore runs, a backup waits.
+
 The folder is readable only by root. Copies on the same server do not survive
 a lost server. For a second copy (it holds only encrypted files), either:
 

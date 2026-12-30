@@ -367,6 +367,9 @@ fi
 step "The second copy of the backups (deploy/backup/common.sh), with the backup image's own rsync"
 compose run --rm -T --no-deps --entrypoint sh -v "$PWD/scripts/release-test/second-copy.sh:/second-copy.sh:ro" backup /second-copy.sh </dev/null || fail "scripts/release-test/second-copy.sh"
 
+step "No backup of an empty or half-restored UMS (deploy/backup/backup.sh)"
+bash scripts/release-test/empty-backup.sh || fail "scripts/release-test/empty-backup.sh"
+
 # A real backup, someone deleted after it, and a real restore: they must be gone again before UMS opens
 # (GDPR rule 31, deploy/scripts/delete-again.sh). Unencrypted, because it holds only made-up data.
 step "Restoring a backup (deploy/scripts/restore.sh): people deleted since then are deleted again"

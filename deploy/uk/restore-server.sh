@@ -266,7 +266,8 @@ compose_all up -d --wait --wait-timeout 300 postgres
 if [[ -n "$practice" ]] && compose_all exec -T postgres nc -z -w 5 1.1.1.1 443 >/dev/null 2>&1; then
   compose_all stop postgres; die "a container can still reach the internet, so the practice stops here."
 fi
-compose_all up -d --no-deps backup
+# The backup container starts only after the restore: version 1.0's backs up at its start whatever is there, and an
+# empty backup would then be the newest one, here and in the next off-server copy.
 backups="$(grep -E '^BACKUP_DIR=' "$UMS_DIR/deploy/.env" | cut -d= -f2- | tr -d '"' || true)"
 backups="$(cd "$UMS_DIR/deploy" && realpath -m "${backups:-backups}")"
 install -d "$backups"
@@ -333,7 +334,14 @@ if [[ -z "${SKIP_SYSTEMD:-}" && -x "$UMS_DIR/deploy/uk/limit-logs.sh" ]]; then "
 
 say "Checks"
 counts="$(compose_all exec -T postgres psql -U postgres -d ums -tAc "select (select count(*) from person)||' people and '||(select count(*) from school)||' schools'" 2>/dev/null || true)"
-[[ -n "$counts" ]] && ok "UMS has $counts" || warn "could not count the people and schools in UMS"
+if [[ -z "$counts" ]]; then warn "could not count the people and schools in UMS"
+elif [[ "$counts" == "0 people"* ]]; then warn "UMS has $counts: this copy was made of an EMPTY UMS. Don't open this server: start again on a fresh one and choose an older copy"
+else
+  ok "UMS has $counts"
+  # So that the next off-server copy holds what is here now.
+  if compose_all exec -T backup /usr/local/bin/backup.sh </dev/null > "$WORK/ums-backup.log" 2>&1; then ok "UMS has a new backup"
+  else warn "UMS has no new backup (log: $WORK/ums-backup.log). Before the next off-server copy: cd $UMS_DIR/deploy && sudo -u deploy scripts/backup-now.sh"; fi
+fi
 if [[ -z "${SKIP_CHECKS:-}" ]]; then
   mapfile -t sites < <(cat /etc/dino-caddy/apps/*.caddy 2>/dev/null | grep -oE '^[a-z0-9-]+(\.[a-z0-9-]+)+' | sort -u)
   # In a practice the real addresses lead to the live server, which would answer and prove nothing.
@@ -367,7 +375,7 @@ cat <<EOF
 It took $mins minutes from when the copy arrived.
 Before you open the firewall for schools (GDPR rule 31): someone deleted after the copy of $(basename "$copy") was
 made is back. Look at the rights log and the privacy mailbox since then, and delete them again at Site admin > People.
-Next: sign in to the dashboard and look at the apps and the Backups page. Then:
+Next: sign in to the dashboard and look at the apps and the Backups page. Press Back up now for each app, then Copy now. Then:
   - Add repo, Connect GitHub:       the dashboard's GitHub key is not in the copy
   - delete the downloaded copy:     sudo rm -r $WORK
   - Fasthosts firewall panel:       remove TCP 22 and 2224 again; in ufw: sudo ufw delete allow 22/tcp

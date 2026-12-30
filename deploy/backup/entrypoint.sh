@@ -1,6 +1,6 @@
 #!/bin/sh
-# Schedules backup.sh with busybox crond. Runs one backup at start if there
-# has been none in the last 24 hours.
+# Schedules backup.sh with busybox crond. If there has been none in the last 24 hours, it runs one as soon as there is
+# something to back up: on a new or rebuilt server not before the databases have been made or restored.
 set -eu
 . /usr/local/bin/common.sh
 if [ -d /root/.ssh-mounted ]; then
@@ -25,7 +25,7 @@ echo "7 * * * * /usr/local/bin/prune.sh > /proc/1/fd/1 2>&1" >> /etc/crontabs/ro
 /usr/local/bin/prune.sh || echo "backup: WARNING: old backups were not removed" >&2   # this container may have been off for days
 echo "backup: schedule '${BACKUP_SCHEDULE}' (${TZ:-UTC}), keep ${BACKUP_KEEP_DAYS} days, target ${BACKUP_RSYNC_TARGET:-this server only}, $enc"
 if [ -z "$(find /backups/.last-success -mmin -1440 2>/dev/null)" ]; then
-  until pg_isready -q; do sleep 2; done
-  /usr/local/bin/backup.sh || echo "backup: first backup failed; will retry on schedule"
+  ( until contents >/dev/null; do sleep "${FIRST_WAIT:-15}"; done
+    /usr/local/bin/backup.sh || echo "backup: first backup failed; will retry on schedule" ) &
 fi
 exec crond -f -l 6

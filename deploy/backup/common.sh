@@ -65,6 +65,21 @@ sealed_fields() {
   fi
 }
 
+# contents: how many people UMS has and how many logins Keycloak has, "300 310". Fails while either has no tables: a new
+# server that isn't set up yet, or one that is waiting for its restore.
+contents() {
+  [ "$(psql -X -d ums -tAc "select to_regclass('public.person') is not null" 2>/dev/null)" = t ] || return 1
+  [ "$(psql -X -d keycloak -tAc "select to_regclass('public.user_entity') is not null" 2>/dev/null)" = t ] || return 1
+  p=$(psql -X -d ums -tAc "select count(*) from person") && k=$(psql -X -d keycloak -tAc "select count(*) from user_entity") && echo "$p $k"
+}
+
+# A restore replaces the databases, so no backup is made meanwhile: it would hold half of them. Each waits for the other.
+no_backups_now() { exec 7>>/backups/.restoring; flock -x 7; }   # until the script that calls it ends
+no_restore_now() {
+  exec 7>>/backups/.restoring; n=0
+  until flock -n -s 7; do n=$((n + 1)); [ "$n" -le "${RESTORE_WAIT:-720}" ] || return 1; sleep 5; done   # an hour
+}
+
 # save_deleted: adds everyone UMS has deleted to /backups/deleted-people.csv
 # (person id, when, why; ids only), and drops lines older than any backup kept.
 # After a restore they are deleted again (GDPR rule 31, deploy/scripts/delete-again.sh).
@@ -133,7 +148,7 @@ prune_now() {
 copy_away() {
   [ -n "${BACKUP_RSYNC_TARGET:-}" ] || return 0
   if [ -z "$(newest_whole)" ]; then echo "backup: WARNING: no whole backup here, so the second copy is left as it is" >&2; return 0; fi
-  set -- --exclude '.partial-*' --exclude .lock --exclude .copy-to-do; d=0
+  set -- --exclude '.partial-*' --exclude .lock --exclude .restoring --exclude .copy-to-do; d=0
   while [ "$d" -le $(( ${BACKUP_KEEP_DAYS:-14} - 2 )) ]; do   # P: protected from --delete
     set -- "$@" --filter "P /$(date -u -d "@$(( ${PRUNE_NOW:-$(date +%s)} - d * 86400 ))" +%Y%m%d)T*"; d=$((d + 1))
   done
@@ -141,7 +156,7 @@ copy_away() {
   rm -f "${BACKUPS:-/backups}/.copy-to-do"; echo "backup: copied to $BACKUP_RSYNC_TARGET"
 }
 
-# urgent <text>: an urgent alert to Leroy's phone, through our own ntfy (UMS_NTFY_*, as UMS itself uses).
+# urgent <text> [title]: an urgent alert to Leroy's phone, through our own ntfy (UMS_NTFY_*, as UMS itself uses).
 urgent() {
   if [ -z "${UMS_NTFY_URL:-}" ] || [ -z "${UMS_NTFY_TOPIC:-}" ] || [ -z "${UMS_NTFY_TOKEN:-}" ]; then
     echo "backup: WARNING: no phone alert sent: UMS_NTFY_URL, UMS_NTFY_TOPIC and UMS_NTFY_TOKEN are not all set" >&2; return 0
@@ -149,6 +164,6 @@ urgent() {
   # The token goes in on standard input, so no list of running programs shows it. Never the public ntfy (rule 26).
   case "$UMS_NTFY_URL" in *://ntfy.sh*|*.ntfy.sh*) echo "backup: WARNING: no phone alert sent: UMS_NTFY_URL is the public ntfy server" >&2; return 0 ;; esac
   printf 'header = "Authorization: Bearer %s"\n' "$UMS_NTFY_TOKEN" | curl -sS -f -m 20 --retry 3 --retry-connrefused -o /dev/null -K - -H 'Content-Type: application/json' \
-    -d "{\"topic\":\"$UMS_NTFY_TOPIC\",\"title\":\"UMS backup FAILED\",\"priority\":5,\"tags\":[\"rotating_light\"],\"message\":\"$1\"}" "$UMS_NTFY_URL" \
+    -d "{\"topic\":\"$UMS_NTFY_TOPIC\",\"title\":\"${2:-UMS backup FAILED}\",\"priority\":5,\"tags\":[\"rotating_light\"],\"message\":\"$1\"}" "$UMS_NTFY_URL" \
     && echo "backup: urgent phone alert sent" || echo "backup: WARNING: the phone alert could not be sent" >&2
 }
