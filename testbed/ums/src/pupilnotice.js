@@ -129,7 +129,7 @@ const PARENT_TEXT = {
     no: "No parent or carer can see your progress now. If your school links one, we will tell you here first." },
 };
 
-// Only Maths Ranger keeps working out, and parents never see it from practice. The exact words wait for Leroy's yes before live.
+// Only Maths Ranger keeps working out, and parents never see it from practice. Leroy agreed these exact words, Dec 30 2026.
 const WORKING_OUT_TEXT = " They can also see your working out in Maths Ranger, in tests you have handed in.";
 
 // A pupil in a class without a school (src/noschool.js) has a notice of their own,
