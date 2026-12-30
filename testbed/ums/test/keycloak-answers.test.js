@@ -4,7 +4,7 @@ import test, { after, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
-const VALUE = "value-one", EMAIL = "value-one@example.test";
+const VALUE = "value-one", ID = "5eed0000-0000-4000-8000-000000000001", EMAIL = "value-one@example.test";
 let server, keycloak, answer, asked, logged;
 const realError = console.error;
 before(async () => {
@@ -37,6 +37,22 @@ test("an answer UMS didn't expect is one line with the action and the status cod
   ]) {
     logged = [];
     assert.deepEqual(await refused(status, work), [`[keycloak] error ${status}: ${action}`]);
+  }
+});
+
+test("what the page or job that failed logs next holds no id either", async () => {
+  const { why } = await import("../src/why.js");
+  for (const [action, work] of [
+    ["set names", () => keycloak.setNames(ID, { firstName: VALUE, lastName: VALUE })],
+    ["set password", () => keycloak.setPassword(ID, VALUE)],
+    ["switch login on or off", () => keycloak.setEnabled(ID, false)],
+    ["delete session", () => keycloak.deleteSession(ID)],
+    ["find user by username", () => keycloak.findUserByUsername(VALUE)],
+  ]) {
+    answer = { other: [409, said] };
+    const e = await work().then(() => assert.fail("it should have failed"), (x) => x);
+    assert.match(why(e), new RegExp(`^error: keycloak ${action}: 409( at |$)`));
+    assert.doesNotMatch([why(e), ...logged].join(), new RegExp(`${ID}|${VALUE}|http`));
   }
 });
 

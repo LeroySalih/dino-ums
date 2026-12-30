@@ -33,7 +33,11 @@ test("the place is UMS's own code, nearest first", async () => {
 
 test("addresses, usernames and quoted text stay out of the other errors too", () => {
   for (const [e, want] of [
-    [new Error(`keycloak GET http://kc/admin/realms/m/users?exact=true&email=value-one%40example.test: 500 {"value-one":1}`), "error: keycloak GET http://kc/admin/realms/m/users: 500"],
+    [new Error(`keycloak GET http://kc/admin/realms/m/users?exact=true&email=value-one%40example.test: 500 {"value-one":1}`), "error: keycloak GET: 500"],
+    [new Error("keycloak PUT http://kc/admin/realms/m/users/5eed0000-0000-4000-8000-000000000001/reset-password: 500 x"), "error: keycloak PUT: 500"],
+    [new Error(`keycloak set names: 409 {"errorMessage":"value-one"}`), "error: keycloak set names: 409"],
+    [Object.assign(new Error("Paddle PATCH /subscriptions/sub_01hv8x29kz0t586xy6zn1a62ny/cancel: 404 not_found Subscription sub_01hv8x29kz0t586xy6zn1a62ny of value-one"), { paddleStatus: 404 }),
+      "error: Paddle PATCH /subscriptions/<id>/cancel: 404 not_found"],
     [new Error("keycloak create user value-one: 409"), "error: keycloak create user: 409"],
     [new Error(`keycloak service token: 401 {"error":"value-one"}`), "error: keycloak service token: 401"],
     [Object.assign(new Error(`550 <${VALUE}> refused`), { responseCode: 550, code: "EENVELOPE" }), "mail error 550 EENVELOPE"],

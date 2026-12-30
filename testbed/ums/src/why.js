@@ -24,10 +24,12 @@ export function why(e) {
   const text = String(e?.message ?? e).split("\n")[0];
   // A mail server's answer names the address it refused.
   if (e?.responseCode || e?.command) return `mail error ${[e.responseCode, e.code].filter(Boolean).join(" ")}${at}`;
-  // Keycloak's errors (keycloak.js) hold the address or username asked for, and its answer.
+  // Keycloak's errors (keycloak.js) hold its answer, which can name a person. An address asked for would too.
   if (text.startsWith("keycloak ")) {
-    return `error: ${text.replace(/^(keycloak create user) .*: (\d{3})$/, "$1: $2").replace(/\?\S*(?=: \d{3}\b)/, "").replace(/(: \d{3})\b.*$/, "$1")}${at}`;
+    return `error: ${text.replace(/^(keycloak create user) .*: (\d{3})$/, "$1: $2").replace(/ \S*\/\S*(?=: \d{3}\b)/, "").replace(/(: \d{3})\b.*$/, "$1")}${at}`;
   }
+  // Paddle's (paddle.js): the action and its code, without the ids in the path or its words about them.
+  if (e?.paddleStatus) return `error: ${text.replace(/\b[a-z]+_[0-9a-z]{20,}/g, "<id>").replace(/(: \d{3}(?: [a-z_]+)?)(?: .*)?$/, "$1")}${at}`;
   // "Unexpected token ... is not valid JSON" quotes the text it read.
   if (e instanceof SyntaxError) return `SyntaxError${at}`;
   const cause = e?.cause?.code ? ` (${e.cause.code})` : "";

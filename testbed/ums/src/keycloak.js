@@ -63,7 +63,8 @@ async function call(action, method, url, body) {
       const refusal = passwordRefusal(text);
       if (refusal) throw Object.assign(new Error(refusal), { status: 400, code: "password_refused" });
     }
-    throw unexpected(action, res.status, `keycloak ${method} ${url}: ${res.status} ${text}`);
+    // The action, not the address: that holds the id, username or email address of the person.
+    throw unexpected(action, res.status, `keycloak ${action}: ${res.status} ${text}`);
   }
   return res;
 }
