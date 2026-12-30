@@ -237,5 +237,5 @@ takes two releases of your app:
 2. The site admin switches on what is in use, at Site admin > Functions.
 3. A release that obeys them.
 
-On a preview one release is enough: switch the functions on after the push. Maths Ranger's are switched on for School there by the
-preview's own made-up data (`testbed/ums/src/previewapps.js`), also after a reset. Live never does that.
+On a preview one release is enough: switch the functions on after the push. Maths Ranger's are switched on there for Guest and School, where
+its list allows each, by the preview's own made-up data (`testbed/ums/src/previewapps.js`), also after a reset. Live never does that.
