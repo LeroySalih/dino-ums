@@ -8,6 +8,7 @@ process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/um
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
 
 const { pool, tx } = await import("../src/db.js");
+const { byOwner } = await import("./logins.js");
 const { migrate } = await import("../src/migrate.js");
 const { setPreviewLogins, setPreviewTestSchool, TEST_SCHOOL, MORE_SCHOOLS, A02, T02, SITE_ADMIN, SCHOOL_ADMIN } = await import("../src/previewlogins.js");
 const { findApp, safeReturnTo } = await import("../src/signup.js");
@@ -130,7 +131,7 @@ test("a second school in BISAK (Test)'s group and a teacher in two groups, added
     [{ person_id: pupil, role: "pupil" }, { person_id: teacher, role: "teacher" }], "26-6H has the same people");
 
   const app = readPreviewApp(JSON.stringify({ client: "maths-ranger", name: "Maths Ranger", origin: "https://maths-ranger-preview.example.org", callback: "/auth/callback", secret: "s".repeat(43) }));
-  await tx((db) => connectUms(db, [app]));
+  await byOwner((db) => connectUms(db, [app]));
   for (const g of [TEST_SCHOOL.group, oakfield.group])
     await pool.query(`insert into school_agreement (group_id, version, is_interim, method, signer_name, signer_role) values ($1,'testbed',true,'recorded','Testbed','Testbed')`, [g]);
   const { _setInstallation, readInstallation } = await import("../src/installation.js");
@@ -143,7 +144,7 @@ test("a second school in BISAK (Test)'s group and a teacher in two groups, added
   assert.deepEqual(a02, { id: A02.id, at: [`${north.id} school_admin`] });
   await tx((db) => setSchoolApp(db, { schoolId: north.id, appCode: "maths-ranger", enabled: false, actor: { via: "test" } }));
   await go();
-  await tx((db) => connectUms(db, [app]));
+  await byOwner((db) => connectUms(db, [app]));
   for (const id of [teacher, pupil]) assert.deepEqual(await places(id), [schoolId]);
 
   // t02 has to choose a group, and both have the same ids after a reset.

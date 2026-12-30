@@ -153,7 +153,7 @@ for (const product of products) {
 if (mapPlans) {
   if (!process.env.UMS_DATABASE_URL) die("--map needs UMS_DATABASE_URL (run it in the ums container)");
   const { default: pg } = await import("pg");
-  const db = new pg.Client({ connectionString: process.env.UMS_DATABASE_URL });
+  const db = new pg.Client({ connectionString: (await import("../src/config.js")).config.databaseUrl });
   await db.connect();
   const plans = new Set((await db.query(`select code from plan where tier = 'paid' and active`)).rows.map((r) => r.code));
   for (const r of rows) {

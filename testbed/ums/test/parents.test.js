@@ -10,6 +10,7 @@ process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/um
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
 
 const { pool, tx } = await import("../src/db.js");
+const { owner } = await import("./logins.js");
 const { migrate } = await import("../src/migrate.js");
 const pa = await import("../src/parents.js");
 const ag = await import("../src/agreements.js");
@@ -223,7 +224,7 @@ test("records: no edits, one end, no deletes until 6 years after the end, then t
   const id = out.acceptance_id;
   await assert.rejects(pool.query(`update parent_acceptance set terms_version = 'x' where id = $1`, [id]), /cannot be edited/);
   await assert.rejects(pool.query(`delete from parent_acceptance where id = $1`, [id]), /kept until 6 years/);
-  await assert.rejects(pool.query(`truncate parent_acceptance`), /cannot be truncated/);
+  await assert.rejects(owner.query(`truncate parent_acceptance`), /cannot be truncated/);
   await pool.query(`update parent_acceptance set ended_at = now(), ended_reason = 'test' where id = $1`, [id]);
   await assert.rejects(pool.query(`update parent_acceptance set ended_at = now() - interval '7 years' where id = $1`, [id]), /cannot be edited/,
     "the end can't be moved back to make it deletable");

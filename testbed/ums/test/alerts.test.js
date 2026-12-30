@@ -10,6 +10,7 @@ if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Er
 
 import { changeAuditLog } from "./unlocked.js";
 const { pool, tx } = await import("../src/db.js");
+const { owner } = await import("./logins.js");
 const { migrate } = await import("../src/migrate.js");
 const al = await import("../src/alerts.js");
 const { audit } = await import("../src/people.js");
@@ -47,7 +48,7 @@ test("a second bulk export from one school in 24 hours is high, whoever asks (de
   assert.deepEqual(await ex(a, "export.school_request"), { flag: "high", reason: "bulk export asked for: 2 bulk exports from one school in 24 hours" });
   assert.deepEqual(await ex(a, "export.download"), { flag: "high", reason: "bulk export downloaded: 2 bulk exports from one school in 24 hours" });
   assert.equal((await ex(b)).flag, "warn", "another school in the same group has its own count");
-  await changeAuditLog(pool, `update audit_log set occurred_at = now() - interval '25 hours' where group_id = $1`, [g]);
+  await changeAuditLog(`update audit_log set occurred_at = now() - interval '25 hours' where group_id = $1`, [g]);
   assert.equal((await ex(a)).flag, "warn", "older ones don't count");
 
   // Rows from before the school was kept count for the whole group.
@@ -263,7 +264,7 @@ test("heartbeat: /health-style status, and 30 minutes without one is a high aler
   assert.equal((await last("system.heartbeat")).flag, null);
 
   // Pretend the last heartbeat was some minutes ago (in a transaction that is rolled back).
-  const c = await pool.connect();
+  const c = await owner.connect();
   const ago = async (minutes) => {
     await c.query("rollback");
     await c.query("begin");

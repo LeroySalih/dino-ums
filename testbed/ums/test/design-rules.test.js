@@ -11,6 +11,7 @@ process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/um
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
 
 const { pool, tx } = await import("../src/db.js");
+const { owner } = await import("./logins.js");
 const { migrate } = await import("../src/migrate.js");
 const { adminOp } = await import("../src/admin.js");
 const { audit } = await import("../src/people.js");
@@ -142,7 +143,8 @@ test("the audit log can't be changed, cut short or emptied; only alerted_at is f
   await assert.rejects(pool.query(`update audit_log set action = 'x' where id = $1`, [id]), locked);
   await assert.rejects(pool.query(`update audit_log set alerted_at = now(), outcome = 'error' where id = $1`, [id]), locked);
   await assert.rejects(pool.query(`delete from audit_log where id = $1`, [id]), locked);
-  await assert.rejects(pool.query(`truncate audit_log`), locked);
+  await assert.rejects(owner.query(`truncate audit_log`), locked);
+  await assert.rejects(pool.query(`truncate audit_log`), { code: "42501" });
   await pool.query(`update audit_log set alerted_at = now() where id = $1`, [id]);
   await assert.rejects(pool.query(`update audit_log set alerted_at = null where id = $1`, [id]), locked);
   const old = (await one(`insert into audit_log (action, outcome, occurred_at) values ('class.create','ok', now() - interval '6 years 1 day') returning id`)).id;

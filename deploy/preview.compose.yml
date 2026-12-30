@@ -49,18 +49,22 @@ services:
       -c, log_parameter_max_length_on_error=0, -c, log_error_verbosity=terse, -c, log_min_error_statement=panic]
     environment:
       POSTGRES_PASSWORD: ${PREVIEW_DB_PASSWORD:?run scripts/preview.sh, which makes .env.preview}
+      UMS_DB_PASSWORD: ${PREVIEW_UMS_DB_PASSWORD:?run scripts/preview.sh, which adds it to .env.preview}
     volumes:
       - pgdata:/var/lib/postgresql/data
       # The testbed's init: databases keycloak, ums and dino (fake DINO data to import from).
       - ../testbed/postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
       - ../testbed/dino-lite/db:/seed/dino:ro
+      - ./postgres:/ums-postgres:ro
+      - ums-login:/ums-login          # the password of UMS's everyday login, made here
     # apps-db: only for the servers of apps with their own database here (deploy/preview/app-database.sh).
     # They reach this at ums-postgres:5432. No way out to the internet, and no port on the host.
     networks:
       default:
       apps-db: { aliases: [ums-postgres] }
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres"]
+      # As on live: UMS's two logins are there too (postgres/ums-logins.sh).
+      test: ["CMD", "sh", "/ums-postgres/ums-logins.sh"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -116,14 +120,30 @@ services:
       retries: 10
     logging: *logging
 
+  # As on live: changes the tables with the login that owns them, before UMS starts. connect-apps.sh also uses it,
+  # because it adds a trigger that only the preview has.
+  ums-migrate:
+    build: ../testbed/ums
+    image: dino-ums/ums-migrate:preview   # a name of its own: two builds of one name at once can fail
+    command: ["node", "src/migrate.js"]
+    restart: "no"
+    environment:
+      NODE_ENV: preview
+      UMS_DATABASE_URL: postgres://ums:${PREVIEW_UMS_DB_PASSWORD}@postgres:5432/ums
+      KC_PUBLIC_URL: ${PREVIEW_URL}/auth
+      KC_INTERNAL_URL: http://keycloak:8080/auth
+    depends_on:
+      postgres: { condition: service_healthy }
+    logging: *logging
+
   ums:
     build: ../testbed/ums
     image: dino-ums/ums:preview
     restart: unless-stopped
     environment:
       NODE_ENV: preview          # not production, so the made-up logins can be seeded
-      UMS_DATABASE_URL: postgres://postgres:${PREVIEW_DB_PASSWORD}@postgres:5432/ums
-      DINO_DATABASE_URL: postgres://postgres:${PREVIEW_DB_PASSWORD}@postgres:5432/dino   # fake DINO
+      UMS_DATABASE_URL: postgres://ums_app@postgres:5432/ums   # rows only, as on live
+      UMS_DATABASE_PASSWORD_FILE: /run/ums-login/password
       UMS_PUBLIC_URL: ${PREVIEW_URL}
       KC_PUBLIC_URL: ${PREVIEW_URL}/auth
       KC_INTERNAL_URL: http://keycloak:8080/auth
@@ -153,8 +173,10 @@ services:
     volumes:
       - ums-data:/app/data       # the preview's own context-token signing key
       - ums-out:/app/out         # PIN cards from the made-up import
+      - ums-login:/run/ums-login:ro
     depends_on:
       postgres: { condition: service_healthy }
+      ums-migrate: { condition: service_completed_successfully }
       keycloak: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/health"]
@@ -225,4 +247,5 @@ networks:
 volumes:
   pgdata:
   ums-data:
+  ums-login:
   ums-out:

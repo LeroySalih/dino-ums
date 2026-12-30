@@ -108,6 +108,7 @@ compose config -q && ok "deploy/docker-compose.yml (+ release-test.compose.yml)"
 cat >"$work/.env.preview" <<EOF
 PREVIEW_URL=https://ums-preview.release-test.invalid
 PREVIEW_DB_PASSWORD=x
+PREVIEW_UMS_DB_PASSWORD=x
 PREVIEW_KC_ADMIN_PASSWORD=x
 PREVIEW_UMS_BACKEND_SECRET=x
 PREVIEW_DINO_SECRET=x
@@ -474,6 +475,7 @@ JS
     [[ "$out" == "true 401 200" ]] || fail "$app on the preview: sign-in page, wrong secret, feed of deleted people = '$out', not 'true 401 200'"
   done
   [[ "$($pv exec -T postgres psql -U postgres -d ums -tAc "select count(*) from class_member where class_id = '3da7ae1c-0ad0-4817-867a-0e3877cdcdab'" | tr -d '[:space:]')" == 2 ]] || fail "the made-up school for Maths Ranger's preview is not there"
+  [[ "$($pv exec -T postgres psql -U postgres -d ums -tAc "select string_agg(distinct usename, ',') || (select ':' || count(*) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and relowner <> 'ums'::regrole) from pg_stat_activity where datname = 'ums' and usename <> 'postgres'" | tr -d '[:space:]')" == ums_app:0 ]] || fail "UMS on the preview doesn't run with its own login, or a table isn't owned by the other one"
   $pv down -v --remove-orphans >/dev/null 2>&1; rm -f .env.preview
   ok "the preview starts in a small server's memory; both apps sign in, and no secret is printed"
 fi

@@ -6,14 +6,14 @@ import assert from "node:assert/strict";
 process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
 
-const pg = (await import("pg")).default;
 const { pool, query, tx } = await import("../src/db.js");
+const { admin } = await import("./logins.js");
 const { migrate } = await import("../src/migrate.js");
 const { ROOM, diskPercent, flagRoom, overLimit } = await import("../src/serverlimits.js");
 
-const other = new pg.Client({ connectionString: process.env.UMS_DATABASE_URL });
-before(async () => { await migrate({ log: () => {} }); await other.connect(); });
-after(async () => { await other.end(); await pool.end(); });
+const other = await admin.connect();
+before(async () => { await migrate({ log: () => {} });});
+after(async () => { other.release(); await pool.end(); });
 
 const cut = (pid) => other.query(`select pg_terminate_backend($1)`, [pid]);
 
@@ -69,9 +69,10 @@ test("nearly no connections left, or a very big database, is found", async () =>
 });
 
 test("a login that may not measure other databases still gets an answer", async () => {
-  await query(`drop role if exists room_test_plain`);
-  await query(`create role room_test_plain`);
+  await admin.query(`drop role if exists room_test_plain`);
+  await admin.query(`create role room_test_plain`);
+  await admin.query(`grant room_test_plain to ums_app`);
   try {
     await tx(async (db) => { await db.query(`set local role room_test_plain`); assert.deepEqual(await overLimit(db, { disk: async () => 1 }), []); });
-  } finally { await query(`drop role room_test_plain`); }
+  } finally { await admin.query(`drop role room_test_plain`); }
 });

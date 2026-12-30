@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The path a live server takes: set up by version 1.0's own files (its compose file, Postgres set-up, code and
 # migrations, with UMS's live login), then this commit started over it as the deploy does. UMS must come up at the
-# first try, without the backup container. Then a backup of it, restored on a new, empty server.
+# first try, without the backup container. Then back to version 1.0 and forward again, and a new, empty server with a
+# backup of each version. Each time UMS must have the rows only: another login owns the tables (design rule 39).
 # Caddy, which carries every site on the server, must stay up meanwhile, also when this UMS doesn't start at all,
 # and must show nothing but errors for UMS and sign-in until they are ready (watch-sites.mjs).
 #   scripts/release-test/upgrade.sh <an empty or new folder for its files>
@@ -29,6 +30,7 @@ finish() {
 }
 trap finish EXIT
 { sed -nE 's/.*\$\{([A-Z_]+):\?.*/\1/p' deploy/docker-compose.yml | sort -u | sed 's/$/=made-up/'
+  echo UMS_DB_PASSWORD=made-up-owner; echo POSTGRES_PASSWORD=made-up-postgres
   echo AUTH_DOMAIN=auth.release-test.invalid; echo UMS_DOMAIN=ums.release-test.invalid; echo CADDY_GLOBAL_OPTIONS=local_certs; } >"$work/.env"
 printf 'services:\n  caddy:\n    ports: !reset []\n' >"$work/caddy.yml"   # nothing published, and certificates of its own
 
@@ -47,14 +49,46 @@ watched() { # what
 sql() { docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d ums -qtAc "$1" </dev/null; }
 newest="$(ls testbed/ums/migrations | grep '\.sql$' | sort | tail -1)"
 made_up=5eed0000-0000-4000-8000-000000000009
-# Healthy, on the newest migration, with its live login, and it never had to start twice.
+# From inside UMS's container, with all that it has there: rows yes, tables no.
+rows_only() { # what
+  local cid
+  cid="$(docker compose ps -q ums)"
+  if docker inspect -f '{{json .Config.Env}}' "$cid" | grep -qE 'made-up-(owner|postgres)'; then fail "$1: UMS has the password of a login that may change tables"; fi
+  docker compose exec -T ums node --input-type=module - >"$work/rows.log" 2>&1 <<'JS' || { cat "$work/rows.log"; fail "$1: UMS's own login"; }
+const { pool } = await import("/app/src/db.js");
+const got = async (sql) => {
+  const c = await pool.connect();
+  try { await c.query("begin"); return (await c.query(sql)).rows ?? true; } catch (e) { return e.code; } finally { await c.query("rollback"); c.release(); }
+};
+let bad = 0;
+const say = (sql, what) => { bad++; console.log(`${what}: ${sql}`); };
+for (const sql of ["insert into audit_log (action, outcome) values ('class.create','ok')", 'update "group" set name = name', "delete from class_member", "select 1 from schema_migrations"]) {
+  const r = await got(sql); if (!Array.isArray(r)) say(sql, `refused (${r})`);
+}
+const { rows: tables } = await pool.query("select c.oid::regclass::text as t, relkind from pg_class c where relnamespace = 'public'::regnamespace and relkind in ('r','p') and not exists (select from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')");
+if (tables.length < 40) say("the list of tables", "too short");
+const tries = tables.flatMap(({ t }) => [`alter table ${t} add column made_up int`, `drop table ${t} cascade`, `truncate ${t} cascade`, `alter table ${t} disable trigger user`, `alter table ${t} disable row level security`, `alter table ${t} no force row level security`]);
+tries.push("create table made_up (i int)", "create temp table made_up (i int)", "create schema made_up", "create role made_up", "alter role ums_app superuser", "alter role ums_app bypassrls", "alter role ums_app createrole",
+  "set role ums", "set role keycloak", "set role postgres", "insert into schema_migrations (name) values ('made up')", "update schema_migrations set name = name", "delete from schema_migrations",
+  "select setval(pg_get_serial_sequence('audit_log', 'id'), 1)");
+for (const sql of tries) { const r = await got(sql); if (r !== "42501") say(sql, `not refused (${JSON.stringify(r)})`); }
+// Nothing lifts it above the row rules (testbed/ums/test/parent-links-rls.test.js tests those with this login).
+const { rows: [me] } = await pool.query("select rolsuper or rolbypassrls as free from pg_roles where rolname = current_user");
+if (me.free) say("current_user", "above the row rules");
+console.log(`${tables.length} tables, ${tries.length} changes tried`);
+process.exit(bad ? 1 : 0);
+JS
+  echo "OK  $1: UMS can change rows, not tables ($(tail -1 "$work/rows.log"))"
+}
+# Healthy, on the newest migration, with its own login, and it never had to start twice.
 up_to_date() { # what
   # shellcheck disable=SC2086
   docker compose up -d --wait --wait-timeout 600 $OPEN_SERVICES >"$work/up.log" 2>&1 || { cat "$work/up.log"; fail "$1: UMS did not start"; }
   [[ "$(sql "select max(name) from schema_migrations")" == "$newest" ]] || fail "$1: the database is not on $newest"
   [[ "$(docker inspect -f '{{.RestartCount}}' "$(docker compose ps -q ums)")" == 0 ]] || fail "$1: UMS had to start more than once"
-  [[ "$(sql "select string_agg(distinct usename, ',') from pg_stat_activity where datname = 'ums' and usename <> 'postgres'")" == ums ]] || fail "the test itself: UMS doesn't use its live login"
-  [[ "$(sql "select rolsuper from pg_roles where rolname = 'ums'")" == f ]] || fail "the test itself: that login is not an ordinary one"
+  [[ "$(sql "select string_agg(distinct usename, ',') from pg_stat_activity where datname = 'ums' and usename <> 'postgres'")" == ums_app ]] || fail "$1: UMS doesn't use its own login"
+  [[ "$(sql "select rolsuper from pg_roles where rolname = 'ums'")" == f ]] || fail "the test itself: the owner's login is not an ordinary one"
+  rows_only "$1"
   [[ -z "$(docker compose ps -aq backup)" ]] || fail "the test itself: the backup container ran"
   [[ "$(sql "select name from \"group\" where id = '$made_up'")" == "Upgrade test" ]] || fail "$1: the data is not there"
   # The right is that one only: not to pass on, and for no other login.
@@ -72,6 +106,10 @@ sql "insert into \"group\" (id, kind, name, country_code) values ('$made_up', 's
 [[ "$(sql "select has_parameter_privilege('ums', 'ums.viewer', 'set')")" == f ]] || fail "the test itself: version 1.0 gave that right already"
 echo "OK  version 1.0's server, on $(sql "select max(name) from schema_migrations")"
 
+backup() { docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/backup.sh backup </dev/null >"$work/backup.log" 2>&1 || { cat "$work/backup.log"; fail "the backup"; }; }
+newest_backup() { ls "$work/backups" | grep -E '^20.*Z$' | tail -1; }
+backup; ts_old="$(newest_backup)"
+
 docker compose up -d --no-deps caddy >"$work/up.log" 2>&1 || { cat "$work/up.log"; fail "version 1.0's Caddy"; }
 old_caddy="$(docker compose ps -q caddy)"
 watch 15
@@ -88,8 +126,18 @@ up_to_date "the upgrade"
 [[ "$(docker compose ps -q caddy)" == "$caddy" ]] || fail "starting UMS again replaced Caddy as well"
 watched "the upgrade"
 
-docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/backup.sh backup </dev/null >"$work/backup.log" 2>&1 || { cat "$work/backup.log"; fail "the backup"; }
-ts="$(ls "$work/backups" | grep -E '^20.*Z$' | tail -1)"
+# Back to version 1.0, with its own code and settings, on the changed database; then forward again.
+printf 'services:\n  ums:\n    volumes: ["%s/old/testbed/ums/src:/app/src:ro", "%s/old/testbed/ums/migrations:/app/migrations:ro"]\n' "$work" "$work" >"$work/old-code.yml"
+export COMPOSE_FILE="$old_files:$work/old-code.yml"
+# shellcheck disable=SC2086
+docker compose up -d --wait --wait-timeout 600 $OPEN_SERVICES >"$work/up.log" 2>&1 || { cat "$work/up.log"; fail "back to version 1.0"; }
+[[ "$(sql "select string_agg(distinct usename, ',') from pg_stat_activity where datname = 'ums' and usename <> 'postgres'")" == ums ]] || fail "back to version 1.0: that is not its login"
+echo "OK  back to version 1.0, with the login it had"
+export COMPOSE_FILE="$new_files"
+up_to_date "forward again"
+
+backup; ts="$(newest_backup)"
+[[ "$ts" != "$ts_old" ]] || fail "the test itself: one backup only"
 docker compose stop >/dev/null 2>&1
 # As deploy/uk/restore-server.sh does on a new server: Postgres first, then UMS's own restore.
 export COMPOSE_PROJECT_NAME="$second" APPS_DB_NETWORK="$second-apps-db"
@@ -98,3 +146,5 @@ watch ""
 deploy/scripts/restore.sh "$ts" <<<restore >"$work/restore.log" 2>&1 || { cat "$work/restore.log"; fail "the restore on a new server"; }
 up_to_date "a restore on a new server"
 watched "a restore on a new server"
+deploy/scripts/restore.sh "$ts_old" <<<restore >"$work/restore.log" 2>&1 || { cat "$work/restore.log"; fail "the restore of version 1.0's backup"; }
+up_to_date "a restore of version 1.0's backup"

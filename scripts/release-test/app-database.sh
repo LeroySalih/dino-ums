@@ -22,7 +22,7 @@ cleanup() { local c=$?; docker rm -f ums-appdb-test-client >/dev/null 2>&1 || tr
 trap cleanup EXIT
 fail() { echo "FAILED  $*"; exit 1; }
 rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40 || true; }
-for v in URL DB_PASSWORD KC_ADMIN_PASSWORD UMS_BACKEND_SECRET DINO_SECRET MCP_SECRET SIGNUP_SECRET; do echo "PREVIEW_$v=$(rnd)"; done >"$work/env"
+for v in URL DB_PASSWORD UMS_DB_PASSWORD KC_ADMIN_PASSWORD UMS_BACKEND_SECRET DINO_SECRET MCP_SECRET SIGNUP_SECRET; do echo "PREVIEW_$v=$(rnd)"; done >"$work/env"
 printf 'maths-ranger mr_pupil mr_teacher mr_parent jobs:mr_jobs\nother-app oa_pupil\n' >"$APPS_CONF"
 if [[ $mode == live ]]; then   # UMS's own compose file makes the network
   sed -nE 's/.*\$\{([A-Z_]+):\?.*/\1/p' deploy/docker-compose.yml | sort -u | sed 's/$/=made-up/' >>"$work/env"

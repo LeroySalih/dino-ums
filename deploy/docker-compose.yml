@@ -48,21 +48,16 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+      - ./postgres:/ums-postgres:ro   # the folder, so that a new version of a file is seen
+      - ums-login:/ums-login          # the password of UMS's everyday login, made here
     # apps-db: only for the servers of apps with their own database here (scripts/app-database.sh). They reach
     # this at ums-postgres:5432. No port on the host.
     networks:
       default:
       apps-db: { aliases: [ums-postgres] }
-    # Healthy also means that UMS's login may make functions that run with ums.viewer set (testbed/ums/migrations/066), which
-    # Postgres lets only its own login do otherwise. Here because UMS waits for this on every server, new, older or
-    # restored, so it never starts without. Test: scripts/release-test/upgrade.sh.
     healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          pg_isready -qU postgres &&
-          { [ "$$(psql -XqtAU postgres -c "select has_parameter_privilege('ums', 'ums.viewer', 'set')")" = t ] ||
-          psql -XqU postgres -c "grant set on parameter ums.viewer to ums"; }
+      # Healthy also means that UMS's two logins are there, as they should be (postgres/ums-logins.sh).
+      test: ["CMD", "sh", "/ums-postgres/ums-logins.sh"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -115,13 +110,29 @@ services:
       retries: 10
     logging: *logging
 
+  # Changes UMS's tables, with the login that owns them, and ends; UMS starts only after it (design rule 39). Every
+  # "up" runs it again: with nothing to change it takes a second.
+  ums-migrate:
+    build: ../testbed/ums
+    image: dino-ums/ums-migrate:local   # a name of its own: two builds of one name at once can fail
+    command: ["node", "src/migrate.js"]
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      UMS_DATABASE_URL: postgres://ums:${UMS_DB_PASSWORD}@postgres:5432/ums
+    depends_on:
+      postgres: { condition: service_healthy }
+    logging: *logging
+
   ums:
     build: ../testbed/ums
     image: dino-ums/ums:local
     restart: unless-stopped
     environment:
       NODE_ENV: production
-      UMS_DATABASE_URL: postgres://ums:${UMS_DB_PASSWORD}@postgres:5432/ums
+      # Its own login: rows only. It never gets the password of ums, which owns the tables.
+      UMS_DATABASE_URL: postgres://ums_app@postgres:5432/ums
+      UMS_DATABASE_PASSWORD_FILE: /run/ums-login/password
       UMS_PUBLIC_URL: https://${UMS_DOMAIN}
       KC_PUBLIC_URL: https://${AUTH_DOMAIN}
       KC_INTERNAL_URL: http://keycloak:8080
@@ -171,8 +182,10 @@ services:
       UMS_BOOTSTRAP_ADMIN_PASSWORD: ${UMS_BOOTSTRAP_ADMIN_PASSWORD:-}
     volumes:
       - ums-data:/app/data          # the context-token signing key; backed up nightly
+      - ums-login:/run/ums-login:ro
     depends_on:
       postgres: { condition: service_healthy }
+      ums-migrate: { condition: service_completed_successfully }
       keycloak: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/health"]
@@ -246,5 +259,6 @@ networks:
 volumes:
   pgdata:
   ums-data:
+  ums-login:     # not in the backups: a new server makes its own
   caddy-data:
   caddy-config:

@@ -10,6 +10,7 @@ process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/um
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
 
 const { pool, tx } = await import("../src/db.js");
+const { byOwner, owner } = await import("./logins.js");
 const { migrate } = await import("../src/migrate.js");
 const { readList, saveList, saveSwitches } = await import("../src/functions.js");
 const { setPreviewLogins, setPreviewTestSchool, TEST_SCHOOL } = await import("../src/previewlogins.js");
@@ -53,7 +54,7 @@ test("the made-up school has the ids Maths Ranger's preview expects, once, howev
 
 test("UMS: approved, with the preview's address, and on at the made-up schools; a school's later choice is kept", async () => {
   const apps = [app(), app({ client: "db-sim", name: "Database Practice", origin: "https://db-sim-preview.example.org" }), app({ client: "dash-preview", name: "Dashboard", schools: false })];
-  const run = () => tx((db) => connectUms(db, apps));
+  const run = () => byOwner((db) => connectUms(db, apps));
   await run();
   const row = async (code) => (await pool.query(`select approved, return_urls from app where code = $1`, [code])).rows[0];
   assert.deepEqual(await row("maths-ranger"), { approved: true, return_urls: ["https://maths-ranger-preview.example.org/"] });
@@ -77,8 +78,8 @@ const send = (appCode, release, ...functions) => tx((db) => saveList(db, appCode
 const on = async (appCode) => Object.fromEntries((await pool.query(`select code, on_flows from app_function where app_code = $1 order by code`, [appCode])).rows.map((r) => [r.code, r.on_flows]));
 
 test("Maths Ranger's functions are on for Guest and School, where it lists them, on the preview, whichever comes first; a later choice is kept, and other apps' stay off", async () => {
-  const connect = () => tx((db) => connectUms(db, [app(), app({ client: "db-sim", name: "Database Practice", origin: "https://db-sim-preview.example.org" })]));
-  const clean = async () => { await pool.query(`drop trigger if exists preview_guest_school_on_maths_ranger on app_function`); await pool.query(`delete from app_function`); };
+  const connect = () => byOwner((db) => connectUms(db, [app(), app({ client: "db-sim", name: "Database Practice", origin: "https://db-sim-preview.example.org" })]));
+  const clean = async () => { await owner.query(`drop trigger if exists preview_guest_school_on_maths_ranger on app_function`); await pool.query(`delete from app_function`); };
   const list = [FN("practice"), FN("guest_only", ["guest"]), FN("set_tests", ["school", "teacher_no_school"]), FN("home_only", ["pupil"])];
   const both = { practice: ["guest", "school"], guest_only: ["guest"], set_tests: ["school"], home_only: [] };
   // The app sends its list first, then the preview's data is made.
@@ -100,7 +101,7 @@ test("Maths Ranger's functions are on for Guest and School, where it lists them,
   assert.deepEqual(await on("maths-ranger"), { practice: [], guest_only: ["guest"], set_tests: ["school"], home_only: [], later: ["guest", "school"] });
   // A preview that had School only, from the version before: what nobody changed gets Guest too.
   await clean(); await send("maths-ranger", "a1", ...list, FN("unticked"));
-  await pool.query(`create trigger preview_functions_on_maths_ranger before insert on app_function for each row when (new.app_code = 'maths-ranger') execute function preview_function_on()`);
+  await owner.query(`create trigger preview_functions_on_maths_ranger before insert on app_function for each row when (new.app_code = 'maths-ranger') execute function preview_function_on()`);
   await pool.query(`update app_function set on_flows = '{school}' where app_code = 'maths-ranger' and 'school' = any(flows) and code <> 'unticked'`);
   await connect();
   assert.deepEqual(await on("maths-ranger"), { ...both, unticked: [] });
@@ -126,7 +127,7 @@ test("GET /v1/installation?app=maths-ranger on the preview: all 10 on for School
   // As scripts/preview.sh does on an empty preview: every way in is on.
   await pool.query(`insert into installation_settings (self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, guest, teacher, school, teacher_no_school) values (true, 13, true, true, true, true, true, true) on conflict do nothing`);
   await pool.query(`update app set guest = true, self_signup = true, parent_home_accounts = true, teacher_flow = true, school_flow = true, no_school_classes = true where code = 'maths-ranger'`);
-  const connect = () => tx((db) => connectUms(db, [app()]));
+  const connect = () => byOwner((db) => connectUms(db, [app()]));
   const port = 20000 + Math.floor(Math.random() * 20000);
   const ums = spawn(process.execPath, ["src/server.js"], { cwd: new URL("..", import.meta.url), env: { ...process.env, PORT: String(port) } });
   try {
@@ -136,7 +137,7 @@ test("GET /v1/installation?app=maths-ranger on the preview: all 10 on for School
       ums.on("exit", () => no(new Error(`UMS stopped: ${log}`)));
     });
     for (const [order, steps] of Object.entries({ "list first": [() => send("maths-ranger", "975c11b", ...MATHS), connect], "reset first": [connect, () => send("maths-ranger", "975c11b", ...MATHS)] })) {
-      await pool.query(`drop trigger if exists preview_guest_school_on_maths_ranger on app_function`);
+      await owner.query(`drop trigger if exists preview_guest_school_on_maths_ranger on app_function`);
       await pool.query(`delete from app_function`);
       for (const step of steps) await step();
       const r = await fetch(`http://127.0.0.1:${port}/v1/installation?app=maths-ranger`);

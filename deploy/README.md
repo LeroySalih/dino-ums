@@ -402,7 +402,7 @@ docker compose up -d
 docker compose ps                     # all healthy again
 ```
 
-UMS applies its own database migrations on start. If it won't start and its log says that a migration "was edited" or
+`ums-migrate` applies UMS's database migrations before UMS starts. If it won't start and its log says that a migration "was edited" or
 "comes too late", nothing in the database was changed: the release itself is wrong, so go back to the version before (the
 commands `scripts/deploy.sh` prints, without restoring a backup) and correct the file in the repo. Keycloak upgrades its
 database on start too, but the extension uses Keycloak internals that can
@@ -533,6 +533,15 @@ connects to `ums-postgres:5432`.
 - **Once an app uses its database, don't go back** to a UMS version without the network `apps-db`: the app would stop.
 - **Preview:** `scripts/preview.sh --reset` empties them. The logins come back by themselves; press **Redeploy now**
   for each app it names, so the app makes its tables again.
+
+### UMS's two database logins
+
+UMS runs as `ums_app`, which can read and change rows and nothing else. The tables belong to `ums`, which only
+`ums-migrate` uses: it changes the tables before UMS starts, on every `docker compose up -d`, and ends ("Exited (0)" is right).
+If it fails, UMS doesn't start: `docker compose logs ums-migrate` says why. The password of `ums_app` is made on the
+server by Postgres's health check (`postgres/ums-logins.sh`) and kept in the volume `ums-login`. It is not in `.env` and not in
+the backups: a new server, or one that lost it, makes a new one. For a new password, delete the file and start UMS again:
+`docker compose exec postgres rm /ums-login/password`, wait 15 seconds, `docker compose restart ums`.
 
 ### Postgres's log
 

@@ -34,6 +34,10 @@ fi
 if ! grep -q '^PREVIEW_FIELD_KEYS=' "$envf"; then
   ( umask 077; echo "PREVIEW_FIELD_KEYS=p1:$(head -c 32 /dev/urandom | base64 | tr -d '\n')" >>"$envf" )
 fi
+# Added in December 2026: the login that owns UMS's tables, as on live (deploy/postgres/ums-logins.sh).
+if ! grep -q '^PREVIEW_UMS_DB_PASSWORD=' "$envf"; then
+  ( umask 077; echo "PREVIEW_UMS_DB_PASSWORD=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40 || true)" >>"$envf" )
+fi
 set -a; . "./$envf"; set +a
 case "$PREVIEW_URL" in
   https://ums.mr-salih.org*|https://auth.mr-salih.org*) echo "ERROR: PREVIEW_URL in $envf is the live address" >&2; exit 1 ;;
@@ -95,7 +99,8 @@ accounts() { compose exec -T postgres psql -U postgres -d ums -tAc "select count
 site_admin=leroy@mr-salih-test.org
 if [[ "$(accounts)" == 0 ]]; then
   echo "== Empty database: adding the made-up schools and logins"
-  compose exec -T -e IMPORT_PLATFORM_ADMIN_EMAILS="$site_admin" ums npm run --silent import:dino -- --activate-guardians
+  DINO_DATABASE_URL="postgres://postgres:$PREVIEW_DB_PASSWORD@postgres:5432/dino" \
+    compose exec -T -e DINO_DATABASE_URL -e IMPORT_PLATFORM_ADMIN_EMAILS="$site_admin" ums npm run --silent import:dino -- --activate-guardians
 fi
 compose exec -T ums node scripts/preview-logins.js
 compose exec -T ums npm run --silent seed:extra

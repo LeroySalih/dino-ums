@@ -48,7 +48,8 @@ export async function backAgain(db, list) {
  * only owner, say, can go once the others have.
  */
 export async function deleteAgain({ tx, deleteLogin }, people) {
-  await tx((db) => db.query(`select setval(pg_get_serial_sequence('account_change', 'id'), nextval(pg_get_serial_sequence('account_change', 'id')) + $1::bigint)`, [SKIP]));
+  // One at a time, under a second: setting the counter itself is not for UMS's own login (design rule 39).
+  await tx((db) => db.query(`select count(nextval(pg_get_serial_sequence('account_change', 'id'))) from generate_series(0, $1::int)`, [SKIP]));
   let todo = people, deleted = 0;
   for (;;) {
     const left = [];

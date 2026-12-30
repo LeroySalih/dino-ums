@@ -1,7 +1,9 @@
 // The audit log can't be changed (migration 057). A test that has to pretend rows
 // are older, or gone, does it here: in one transaction, with the lock back on after.
-export async function changeAuditLog(pool, sql, params) {
-  const c = await pool.connect();
+import { owner } from "./logins.js";
+
+export async function changeAuditLog(sql, params) {
+  const c = await owner.connect(); // UMS's own login can't take the lock off
   try {
     await c.query("begin");
     await c.query("alter table audit_log disable trigger audit_log_locked");

@@ -16,6 +16,7 @@ process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/um
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
 
 const { pool, tx } = await import("../src/db.js");
+const { owner } = await import("./logins.js");
 const { migrate } = await import("../src/migrate.js");
 const inst = await import("../src/installation.js");
 const ns = await import("../src/noschool.js");
@@ -733,9 +734,9 @@ test("a closed class takes no new pupils, another teacher can't open it, and it 
 test("a teacher who accepted an older version accepts the new one before another class or more pupils; their class keeps working", async () => {
   const { t, cls, pupils } = await classOf(1);
   // As if they had accepted the version before this one. The record itself can't be changed.
-  await pool.query(`alter table class_agreement disable trigger class_agreement_locked`);
+  await owner.query(`alter table class_agreement disable trigger class_agreement_locked`);
   await pool.query(`update class_agreement set version = '1' where account_id = $1`, [t.id]);
-  await pool.query(`alter table class_agreement enable trigger class_agreement_locked`);
+  await owner.query(`alter table class_agreement enable trigger class_agreement_locked`);
   assert.match(await (await get("/account/classes", t)).text(), /The class agreement has changed\. Read and accept it/);
   await assert.rejects(ns.createNoSchoolClass({ account: t, name: "Next", pupils: 1 }), { code: "agreement_required" });
   await assert.rejects(ns.addPupils({ account: t, classId: cls.id, pupils: 1 }), { code: "agreement_required" });
@@ -803,9 +804,9 @@ test("product emails: a separate, empty box at sign-up; the choice and its date 
 
   // A new version of the agreement doesn't ask again, or change the choice.
   await post("/account/classes/product-emails", t, { product_emails: "yes" });
-  await pool.query(`alter table class_agreement disable trigger class_agreement_locked`);
+  await owner.query(`alter table class_agreement disable trigger class_agreement_locked`);
   await pool.query(`update class_agreement set version = '1' where account_id = $1`, [t.id]);
-  await pool.query(`alter table class_agreement enable trigger class_agreement_locked`);
+  await owner.query(`alter table class_agreement enable trigger class_agreement_locked`);
   assert.equal(box(await (await get("/account/classes/agree", t)).text()), null);
   await post("/account/classes/agree", t, accept);
   assert.equal((await ns.productEmails(pool, t.id)).agreed, true);

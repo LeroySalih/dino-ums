@@ -30,6 +30,8 @@ for db in keycloak ums; do
   psql -v ON_ERROR_STOP=1 -d postgres -c "drop database if exists $db with (force)" -c "create database $db owner $db"
   # As deploy/postgres/init.sh did: only its own login may open it. A new database lets every login in.
   psql -v ON_ERROR_STOP=1 -d postgres -c "revoke all on database $db from public"
+  # And UMS's everyday login (postgres/ums-logins.sh). Its rights on the tables come from ums-migrate, before UMS opens.
+  [ "$db" != ums ] || psql -v ON_ERROR_STOP=1 -d postgres -c "do \$\$ begin if exists (select from pg_roles where rolname = 'ums_app') then grant connect on database ums to ums_app; end if; end \$\$"
   open_file "$dir" "$db.dump" "$identity" | pg_restore --exit-on-error --no-owner --role="$db" --dbname="$db"
 done
 echo "restore: UMS signing key"

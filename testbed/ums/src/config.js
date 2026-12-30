@@ -1,11 +1,22 @@
 // All settings come from the environment; defaults suit `docker compose up`
 // and also a local run (see testbed/README.md).
+import { readFileSync } from "node:fs";
+
 const env = (k, d) => process.env[k] ?? d;
+// On a server the password of UMS's own database login (ums_app) is in a file that only UMS gets
+// (deploy/postgres/ums-logins.sh), not in the settings.
+function databaseUrl() {
+  const url = env("UMS_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/ums"), file = process.env.UMS_DATABASE_PASSWORD_FILE;
+  if (!file) return url;
+  const u = new URL(url);
+  u.password = readFileSync(file, "utf8").trim();
+  return u.href;
+}
 
 export const config = {
   port: Number(env("PORT", 4000)),
   publicUrl: env("UMS_PUBLIC_URL", "http://localhost:4000"),
-  databaseUrl: env("UMS_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/ums"),
+  databaseUrl: databaseUrl(),
   keyFile: env("UMS_KEY_FILE", new URL("../data/context-signing-key.json", import.meta.url).pathname),
   contextTokenSeconds: Number(env("UMS_CONTEXT_TOKEN_SECONDS", 900)),
   // Above this many classes, a teacher's cap says "classes": "*" (ask the API).
