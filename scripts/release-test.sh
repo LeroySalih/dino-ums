@@ -154,7 +154,7 @@ expect() { # url status [text in the body or location]
 # inside it is UP), so "healthy" can come before the realm import ends. Wait for the realm itself.
 kc_discovery=http://keycloak:8080/realms/mrsalih/.well-known/openid-configuration
 for _ in $(seq 100); do out="$(http "$kc_discovery")"; [[ "$(head -1 <<<"$out" | cut -d' ' -f1)" == 200 ]] && break; sleep 3; done
-newest="$(ls testbed/ums/migrations | sort | tail -1)"
+newest="$((cd testbed/ums/migrations && ls -- *.sql) | sort | tail -1)"
 expect http://127.0.0.1:4000/health 200 "\"schema\":\"$newest\""
 expect http://127.0.0.1:4000/.well-known/jwks.json 200 '"keys"'
 expect http://127.0.0.1:4000/v1/me 401
