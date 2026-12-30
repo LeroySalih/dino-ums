@@ -34,6 +34,12 @@ export function why(e) {
   return `${e?.name && e.name !== "Error" ? e.name : "error"}: ${text}${cause}${at}`;
 }
 
+/**
+ * What the person is told. Only UMS's own refusals carry a status, and their words are written for people. Any other
+ * error's words can hold a value from the database, or the address Keycloak was asked about.
+ */
+export const publicMessage = (e) => (e?.status ? e.message : "Something went wrong");
+
 /** An error nobody caught: Node would print all of it, so say why and stop as Node does. */
 export function stopOnUncaught(proc = process) {
   proc.on("uncaughtException", (e) => { console.error("[ums] stopped:", why(e)); proc.exit(1); });

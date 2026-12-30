@@ -53,7 +53,7 @@ import { runBootstrap } from "./platformadmin.js";
 import { aloneGroup, homeGroups } from "./selfsignup.js";
 import { NO_SCHOOL, deleteOn, manageUrl, noSchoolAppAllowed, noSchoolGroups, refuseNoSchoolWrites, startClassSweep, touchClasses, usedByPupil } from "./noschool.js";
 import { sweepWizards, wizard } from "./wizard.js";
-import { fromDatabase, stopOnUncaught, why } from "./why.js";
+import { publicMessage, stopOnUncaught, why } from "./why.js";
 
 stopOnUncaught();
 
@@ -672,7 +672,7 @@ app.use(async (err, req, res, _next) => {
     await noteCrossSchool(pool, { accountId: req.ctx.acct, personId: req.ctx.sub, via: req.ctx.aud, target: targetOf(req.path), code: err.code })
       .catch((e) => console.error("[audit] refused request:", why(e)));
   }
-  res.status(status).json({ error: err.code ?? "internal", message: fromDatabase(err) ? "Something went wrong" : err.message, ...(err.details ? { details: err.details } : {}) });
+  res.status(status).json({ error: err.code ?? "internal", message: publicMessage(err), ...(err.details ? { details: err.details } : {}) });
 });
 
 // GDPR rule 9: an installation with region checks on won't start unless its

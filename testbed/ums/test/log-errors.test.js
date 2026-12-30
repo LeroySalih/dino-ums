@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { migrate } from "../src/migrate.js";
 import { asViewer, pool, tx } from "../src/db.js";
-import { fromDatabase, why } from "../src/why.js";
+import { fromDatabase, publicMessage, why } from "../src/why.js";
 
 const VALUE = "value-one@example.test";
 const caught = (p) => p.then(() => assert.fail("it should have failed"), (e) => e);
@@ -41,6 +41,12 @@ test("addresses, usernames and quoted text stay out of the other errors too", ()
   ]) assert.equal(why(e), want);
   let bad; try { JSON.parse(`value-one`); } catch (e) { bad = e; }
   assert.equal(why(bad), "SyntaxError");
+});
+
+test("the person is told UMS's own refusals, and never the words of any other error", async () => {
+  assert.equal(publicMessage(Object.assign(new Error("No such pupil"), { status: 404 })), "No such pupil");
+  const cast = await caught(pool.query("select $1::uuid", [VALUE]));
+  for (const e of [cast, new Error("keycloak GET http://kc/users?email=value-one%40example.test: 500")]) assert.equal(publicMessage(e), "Something went wrong");
 });
 
 test("an error nobody caught stops UMS without printing its values", () => {
