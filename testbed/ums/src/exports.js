@@ -71,7 +71,7 @@ export async function schoolExport(db, groupId, schoolId = null) {
   return {
     exported_at: new Date().toISOString(), kind: "school", note: APP_WORK, ...(schoolId ? { only_school: schoolId } : {}), group,
     schools: await rows(db, `select id, name, short_code, website, email_domain, country_code, city, verification, status,
-      pupil_leaderboards, pupil_rankings, pupil_sharing, parent_access, parent_averages, anonymised_use, identifiable_use,
+      pupil_leaderboards, pupil_rankings, pupil_sharing, parent_access, parent_averages, parent_working_out, anonymised_use, identifiable_use,
       breach_contact_person_id, breach_contact_email, breach_alert_method, breach_contact_phone from school
       where group_id = $1 and not is_personal and ($2::uuid is null or id = $2) order by name`, p),
     apps: await rows(db, `select sa.school_id, sa.app_code, a.name, a.purpose, a.data_used, sa.enabled, sa.changed_at

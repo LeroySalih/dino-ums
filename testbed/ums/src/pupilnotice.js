@@ -24,6 +24,7 @@ import { signingKey } from "./keys.js";
 import { installation } from "./installation.js";
 import { legalText, renderMarkdown, shell, LEGAL_CSS, DINO_CSS_V, pageHeaders } from "./legal.js";
 import { audit } from "./people.js";
+import { WORKING_OUT_ON } from "./schoolsettings.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -133,7 +134,7 @@ const PARENT_TEXT = {
 const NO_SCHOOL_TEXT = "Work in this class is deleted 90 days after the class was last used.";
 
 /**
- * What a parent or carer who can sign in now sees of this pupil: { progress, details }.
+ * What a parent or carer who can sign in now sees of this pupil: { progress, details, workingOut }.
  * Rule 20: the sign on the pupil's screen says this, so it must be true. A link that has
  * ended, a school with parent access off, a child who has left and a parent whose
  * account is closed or suspended don't count.
@@ -149,8 +150,12 @@ export async function parentSees(db, accountId) {
             exists (select 1 from link l join membership m on m.person_id = l.pupil and m.role = 'pupil' and m.status = 'active'
                       join school s on s.id = m.school_id and s.access_rules = 'on' and s.parent_access
                       join pupil_field f on f.school_id = s.id
-                      join pupil_field_role fr on fr.field_key = f.key and fr.role = 'guardian') as details`, [accountId])).rows[0];
-  return { progress: r.progress, details: r.details };
+                      join pupil_field_role fr on fr.field_key = f.key and fr.role = 'guardian') as details,
+            -- Working out is part of a pupil's progress, where one of their schools hasn't turned it off for parents.
+            exists (select 1 from link l join membership m on m.person_id = l.pupil and m.role = 'pupil' and m.status = 'active'
+                      join school s on s.id = m.school_id and s.status = 'active' and ${WORKING_OUT_ON}
+                     where l.can_view_progress) as "workingOut"`, [accountId])).rows[0];
+  return { progress: r.progress, details: r.details, workingOut: r.workingOut };
 }
 
 /** The small sign that stays on a pupil's screen while a parent can see something (rule 20), or null. */
@@ -203,7 +208,7 @@ export async function pupilNoticeStatus(db, accountId) {
   return {
     applies: true, key_stage: ks, version, title: n.title,
     url: noticeUrl(ks), sheet_url: `${noticeUrl(ks)}/sheet`,
-    parent_can_see: parentCanSee, parent_can_see_progress: sees.progress, parent_can_see_details: sees.details, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"],
+    parent_can_see: parentCanSee, parent_can_see_progress: sees.progress, parent_can_see_details: sees.details, parent_can_see_working_out: sees.workingOut, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"],
     needs_showing: !seen, seen_at: seen?.seen_at ?? null,
   };
 }
