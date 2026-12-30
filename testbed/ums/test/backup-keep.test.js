@@ -17,7 +17,7 @@ const FILES = ["keycloak.dump.age", "ums.dump.age", "ums-data.tgz.age"];
 function folder(t, made) {
   const dir = mkdtempSync(join(tmpdir(), "backups-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const names = {};
+  const names = {}, run = (script, now) => execFileSync("sh", ["-euc", `. "${common}"; ${script}`], { env: { ...process.env, BACKUPS: dir, ...(now ? { PRUNE_NOW: String(now) } : {}) }, stdio: "pipe" });
   for (const [nights, wrong] of Object.entries(made)) {
     const at = new Date(Date.now() - nights * 86400_000 + (Number(nights) ? 30_000 : 0)); // that night's run ended half a minute later in the day
     const name = `${wrong === "partial" ? ".partial-" : ""}${at.toISOString().replace(/[-:]|\.\d+/g, "")}`, b = join(dir, name);
@@ -32,11 +32,35 @@ function folder(t, made) {
     if (wrong === "missing") rmSync(join(b, FILES[0]));
     utimesSync(b, at, at);
   }
-  return { clean() {
-    execFileSync("sh", ["-euc", `. "${common}"; prune`], { env: { ...process.env, BACKUPS: dir }, stdio: "pipe" });
-    return readdirSync(dir).map((n) => names[n]).sort((a, b) => a - b);
-  } };
+  const left = () => readdirSync(dir).filter((n) => n !== ".lock").map((n) => names[n]).sort((a, b) => a - b);
+  return { dir, run, left, clean: (now) => { run("prune", now); return left(); } };
 }
+
+test("made at any time of day, a backup is gone before it is 14 days old, and not hours too early", (t) => {
+  const made = [0, 13, 13.3, 13.6, 13.9], b = folder(t, Object.fromEntries(made.map((d) => [d, null]))), start = Math.floor(Date.now() / 1000);
+  for (let hour = 0; hour <= 24; hour++) {   // the hourly check, for a day; ages are half a minute less than named
+    const left = b.clean(start + hour * 3600);
+    for (const d of made.slice(1)) {
+      const age = d * 24 + hour;
+      if (age >= 13 * 24 + 22) assert.ok(!left.includes(d), `made ${d} days before: still there after ${age} hours`);
+      if (age <= 13 * 24 + 20) assert.ok(left.includes(d), `made ${d} days before: gone after only ${age} hours`);
+    }
+    assert.ok(left.includes(0));
+  }
+});
+
+test("its age is when it was made, also after its folder was copied or changed", (t) => {
+  const b = folder(t, { 0: null, 13: null, 20: null });
+  for (const n of readdirSync(b.dir)) utimesSync(join(b.dir, n), new Date(), new Date());
+  assert.deepEqual(b.clean(), [0, 13]);
+});
+
+test("a backup being restored or tested is not deleted under way, but the next time", (t) => {
+  const b = folder(t, { 0: null, 20: null });
+  b.run("in_use; (exec 8>&-; prune)");
+  assert.deepEqual(b.left(), [0, 20]);
+  assert.deepEqual(b.clean(), [0]);
+});
 
 test("the nightly run deletes the backup from 14 nights ago, and keeps the one from 13", (t) => {
   assert.deepEqual(folder(t, { 0: null, 1: null, 13: null, 14: null, 15: null }).clean(), [0, 1, 13]);

@@ -63,9 +63,5 @@ prune   # the ones too old to keep (common.sh)
 # Who was deleted, for after a restore (GDPR rule 31). The backup above is fine without it.
 save_deleted || echo "backup: WARNING: could not update deleted-people.csv" >&2
 
-# Optional second copy, e.g. user@backup.example.sa:/srv/ums-backups
-if [ -n "${BACKUP_RSYNC_TARGET:-}" ]; then
-  rsync -a --delete --exclude '.partial-*' \
-    -e "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes" \
-    /backups/ "$BACKUP_RSYNC_TARGET/" && echo "backup: copied to $BACKUP_RSYNC_TARGET"
-fi
+# The optional second copy, on another server.
+copy_away

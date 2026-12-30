@@ -6,6 +6,7 @@ set -eu
 set -o pipefail
 . /usr/local/bin/common.sh
 dir="${1:?usage: restore.sh /backups/<timestamp>}"
+in_use   # not deleted for its age half way
 [ -f "$dir/SHA256SUMS" ] || { echo "restore: $dir has no SHA256SUMS"; exit 1; }
 (cd "$dir" && sha256sum -c SHA256SUMS)
 

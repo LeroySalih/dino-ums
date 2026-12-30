@@ -105,7 +105,7 @@ An app that is unticked for these classes still gets the rows of every teacher w
 pupils, also those who never signed in: it may hold work set for them (migration 049, `app.had_no_school_classes`).
 An app that was never ticked gets nothing about these pupils unless one signed in to it.
 
-Deleted data leaves UMS's own backups within 14 days: the nightly run deletes a backup on day 14.
+Deleted data leaves UMS's own backups within 14 days: an hourly check deletes each backup shortly before it is 14 days old.
 
 ## Closing the account
 

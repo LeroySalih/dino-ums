@@ -89,16 +89,36 @@ whole() {
 newest_whole() { for b in $(backups); do if whole "${BACKUPS:-/backups}/$b"; then echo "$b"; return 0; fi; done; }
 
 # prune: no backup gets older than BACKUP_KEEP_DAYS, because deleted data must have left every backup by then
-# (GDPR rules 9 and 13). The run that finds one half a day short of the limit deletes it: the next run would be
-# too late. (-mtime +14 would keep it until it is 15 days old.) Runs after a failed backup too. The newest whole
-# one always stays, however old, until there is a new good one (Leroy, 30 December 2026); with no
-# whole one at all nothing is deleted.
-prune() {
+# (GDPR rules 9 and 13). Runs every hour (prune.sh) and after each backup, a failed one too, and deletes a backup in
+# the last three hours before its limit: so a night's backup stays until the evening of day 13, and one made
+# by hand at any time of day is gone in time too. A backup's age is the time in its name, when it was
+# begun: a folder's own date changes when it is copied or encrypted later. The newest whole one always stays, however
+# old, until there is a new good one (Leroy, 30 December 2026); with no whole one at all nothing is
+# deleted. While a backup is being restored or tested (in_use) it waits for the next hour.
+prune() { ( flock -n -x 9 || { echo "backup: a backup is in use, so old ones are removed later"; exit 0; }; prune_now ) 9>>"${BACKUPS:-/backups}/.lock"; }
+in_use() { exec 8>>"${BACKUPS:-/backups}/.lock"; flock -s 8; }   # until the script that calls it ends
+prune_now() {
+  find "${BACKUPS:-/backups}" -mindepth 1 -maxdepth 1 -type d -name '.partial-*' -mmin +1440 -exec rm -rf {} \;
+  before=$(( ${PRUNE_NOW:-$(date +%s)} - (${BACKUP_KEEP_DAYS:-14} * 24 - 3) * 3600 )); old=""   # PRUNE_NOW: tests only
+  for b in $(backups); do
+    made=$(date -u -d "$(echo "$b" | sed 's/^\(....\)\(..\)\(..\)T\(..\)\(..\)\(..\)Z$/\1-\2-\3 \4:\5:\6/')" +%s) || continue
+    if [ "$made" -le "$before" ]; then old="$old $b"; fi
+  done
+  [ -n "$old" ] || return 0
   keep=$(newest_whole)
   if [ -z "$keep" ]; then echo "backup: WARNING: no whole backup here, so none is removed" >&2; return 0; fi
-  keep_minutes=$(( ${BACKUP_KEEP_DAYS:-14} * 1440 - 720 ))
-  find "${BACKUPS:-/backups}" -mindepth 1 -maxdepth 1 -type d \( -name '20*Z' ! -name "$keep" -mmin +"$keep_minutes" -o -name '.partial-*' -mmin +1440 \) \
-    -exec sh -c 'echo "backup: removing old $1"; rm -rf "${1:?}"' _ {} \;
+  for b in $old; do
+    [ "$b" != "$keep" ] || continue
+    echo "backup: removing old $b"; rm -rf "${BACKUPS:-/backups}/${b:?}"
+  done
+}
+
+# Makes the optional second copy, e.g. user@backup.example.sa:/srv/ums-backups, the same as the backups here.
+copy_away() {
+  [ -n "${BACKUP_RSYNC_TARGET:-}" ] || return 0
+  rsync -a --delete --exclude '.partial-*' --exclude .lock \
+    -e "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes" \
+    /backups/ "$BACKUP_RSYNC_TARGET/" && echo "backup: copied to $BACKUP_RSYNC_TARGET"
 }
 
 # urgent <text>: an urgent alert to Leroy's phone, through our own ntfy (UMS_NTFY_*, as UMS itself uses).

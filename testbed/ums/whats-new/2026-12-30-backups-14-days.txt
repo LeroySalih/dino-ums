@@ -1,0 +1,1 @@
+Backups made during the day, by hand or by an update, are now also deleted before they are 14 days old. Before, one could stay up to half a day longer. Nothing to switch on.

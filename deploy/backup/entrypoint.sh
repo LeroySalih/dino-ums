@@ -15,6 +15,8 @@ else
   enc="NOT RUNNING: BACKUP_AGE_RECIPIENTS is missing or wrong"
 fi
 echo "${BACKUP_SCHEDULE} /usr/local/bin/backup.sh > /proc/1/fd/1 2>&1" > /etc/crontabs/root
+echo "7 * * * * /usr/local/bin/prune.sh > /proc/1/fd/1 2>&1" >> /etc/crontabs/root
+/usr/local/bin/prune.sh || echo "backup: WARNING: old backups were not removed" >&2   # this container may have been off for days
 echo "backup: schedule '${BACKUP_SCHEDULE}' (${TZ:-UTC}), keep ${BACKUP_KEEP_DAYS} days, target ${BACKUP_RSYNC_TARGET:-this server only}, $enc"
 if [ -z "$(find /backups/.last-success -mmin -1440 2>/dev/null)" ]; then
   until pg_isready -q; do sleep 2; done
