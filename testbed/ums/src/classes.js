@@ -13,7 +13,8 @@
 // no personal data outside schools), so pupils only ever join a school.
 import express from "express";
 import { randomInt } from "node:crypto";
-import { asViewer, query, tx } from "./db.js";
+import { requireAppOn } from "./appschools.js";
+import { asViewer, pool, query, tx } from "./db.js";
 import { capacityForClass } from "./caps.js";
 import { waitingThroughRules } from "./access.js";
 import { audit, ensurePerson } from "./people.js";
@@ -52,6 +53,7 @@ export async function classTarget(db, ctx, schoolId) {
 /** A school admin makes a class from an app, and is its first teacher until the school changes that. */
 export async function createClass(db, { ctx, schoolId, name, subject, yearGroup, academicYear, code, joinPolicy }) {
   const { school, capacity } = await classTarget(db, ctx, schoolId);
+  await requireAppOn(db, { ctx, schoolId: school.id, capacity });
   if (!name?.trim()) throw Object.assign(new Error("name is required"), { status: 400, code: "bad_request" });
   await requireWritable(db, school.group_id);
   if (joinPolicy && !["open", "approval", "closed"].includes(joinPolicy)) throw Object.assign(new Error("join_policy must be open, approval or closed"), { status: 400, code: "bad_request" });
@@ -138,6 +140,7 @@ export async function decideJoin(db, { ctx, classId, personId, approve }) {
   const cls = (await db.query(`select * from class where id = $1`, [classId])).rows[0];
   if (!cls || cls.group_id !== ctx.grp) throw Object.assign(new Error("No such class"), { status: 404, code: "not_found" });
   const capacity = capacityForClass(ctx.caps ?? [], cls);
+  await requireAppOn(db, { ctx, schoolId: cls.school_id, capacity });
   if (!capacity) throw Object.assign(new Error("Only the class's teachers or a school admin can decide"), { status: 403, code: "forbidden" });
   const r = await settleJoin(db, { cls, personId, approve, by: ctx.sub });
   await audit(db, { actorAccount: ctx.acct, actorPerson: ctx.sub, capacity, via: ctx.aud, groupId: cls.group_id,
@@ -190,6 +193,7 @@ export function classRoutes({ keycloakAuth, contextAuth }) {
   r.get("/v1/classes/:id/join-requests", contextAuth, async (req, res) => {
     const cls = (await query(`select * from class where id = $1`, [req.params.id])).rows[0];
     if (!cls || cls.group_id !== req.ctx.grp) throw Object.assign(new Error("No such class"), { status: 404, code: "not_found" });
+    await requireAppOn(pool, { ctx: req.ctx, schoolId: cls.school_id, capacity: capacityForClass(req.ctx.caps ?? [], cls) });
     if (!capacityForClass(req.ctx.caps ?? [], cls)) throw Object.assign(new Error("Only the class's teachers or a school admin can see this"), { status: 403, code: "forbidden" });
     // As the person asking (row level security), then through the school's access rules (rule 3).
     const r = await asViewer(req.ctx.sub, async (db) => waitingThroughRules(db, { ctx: req.ctx, cls, rows: (await db.query(

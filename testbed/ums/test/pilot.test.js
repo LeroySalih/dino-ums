@@ -24,6 +24,7 @@ async function pilotSchool({ agreement = true, until = null, verification = "ver
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school',$1,'SA') returning id`, [`Pl ${++n}`])).id;
   const s = await one(`insert into school (group_id, name, short_code, country_code, verification) values ($1,$2,$3,'SA',$4) returning *`, [g, `Pl ${n}`, `pl-${n}-${Date.now()}`, verification]);
   if (agreement) await pool.query(`insert into school_agreement (group_id, version, method, signer_name, signer_role) values ($1,'t','recorded','X','Principal')`, [g]);
+  await pool.query(`insert into school_app (school_id, app_code) values ($1,'dino')`, [s.id]);
   const acc = await account();
   const t = (await one(`insert into person (account_id, group_id, given_name) values ($1,$2,'Tess') returning id`, [acc.id, g])).id;
   await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'teacher','active')`, [t, s.id]);

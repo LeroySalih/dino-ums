@@ -5,6 +5,7 @@
 // Only the school changes these, from its school admin page. Apps read them
 // with GET /v1/me/school-settings and must not offer what is off. Site admin
 // and the admin connector can see them but not change them.
+import { appOnSql } from "./appschools.js";
 import { audit } from "./people.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -215,8 +216,7 @@ export function breachContactSummary(b) {
 export async function settingsForPerson(db, { personId, groupId, appCode = null }) {
   const rows = (await db.query(
     `select s.id, ${COLUMNS},
-            exists (select 1 from school_app sa join app a on a.code = sa.app_code and a.approved
-                     where sa.school_id = s.id and sa.app_code = $3 and sa.enabled) as app_on
+            ${appOnSql("s.id", "$3")} as app_on
        from school s
       where s.group_id = $2 and s.status = 'active'
         and (exists (select 1 from membership m where m.person_id = $1 and m.school_id = s.id and m.status = 'active')

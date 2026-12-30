@@ -123,6 +123,8 @@ In memory only, for the "Signed in as" line.
 - Leave `licensed: false` classes out of class lists; refuse new work in them; keep old work
   readable and exportable. A pupil whose classes are all `false`: "Your school hasn't added
   your class to <app>. Ask your teacher."
+- A class of a school that has **your app** off isn't in the list (since Dec 30 2026), and a call about it gets `403 app_not_enabled`:
+  see [Schools where your app is off](#schools-where-your-app-is-off).
 - Re-read at each renewal. Don't store it.
 - `code_open`: in a class without a school, `false` while the teacher has closed the class code (its pupils
   can't sign in), else `true`. `null` on every other class.
@@ -135,7 +137,22 @@ In memory only, for the "Signed in as" line.
 
 For a `year_leader`: `{ "classes": [ { "id", "code", "name", "subject", "year_group", "academic_year", "school_id", "school_name" } ] }`,
 the active classes in the years they lead. Open each with `GET /v1/classes/{id}/members`. Empty where the
-school's access rules aren't on.
+school's access rules aren't on or your app is off.
+
+### Schools where your app is off
+
+In a trust, one school may have your app on and another off. Someone who signs in through the first hears nothing about the
+people of the second (since Dec 30 2026):
+
+- Its classes aren't in `/v1/me/classes` or `/v1/me/year-classes`, and children who are only at that school aren't in
+  `/v1/me/children`. A child at both stays, with only the first school in `school_ids` and only its `classes`.
+- New context tokens have no `caps` for that school, and no `pupils` who are only there. A token you already have can be up to 15
+  minutes old; the calls here follow the switch at once.
+- The roster, join requests, making a class or pupils, password and PIN resets, and pupil fields answer `403 app_not_enabled` to its
+  own staff. A teacher who shares a pupil with a school that has your app on can still reset that pupil's PIN or password.
+- `GET /v1/me/school-settings` still lists the school, with `app_on` `false`.
+- **Off is not deleted.** Nothing goes on `GET /v1/apps/changes`, so delete nothing. When the school switches you on again, the same
+  people, classes and schools come back with the same ids.
 
 ### `GET /v1/me/licensed-classes?app=<code>`
 
@@ -207,8 +224,8 @@ children's schools). Only the school changes them, in UMS.
 - Show a child's progress only when `can_view_progress` is true (nothing in UMS sets it to false today), and then only the items in
   `parents.sees` of `GET /v1/me/school-settings` for the school the work belongs to.
 - `username` is there only for a child with no name in UMS, so that a parent can tell two children apart. Otherwise `null`.
-- `school_ids`: the child's schools; empty for a home account. In a trust, one of them may not have switched your app on: read
-  `app_on` in `GET /v1/me/school-settings`.
+- `school_ids`: the child's schools that have your app on; empty for a home account. `classes` are only of those schools, and a child
+  whose schools all have your app off isn't in the list (since Dec 30 2026).
 - A child is left out as soon as the school removes the link or switches parent access off. This list is live; the `guardian` cap in a
   token you already have can be up to 15 minutes old, so ask this list before you show a child's work.
 

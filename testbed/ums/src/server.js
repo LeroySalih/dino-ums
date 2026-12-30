@@ -8,7 +8,8 @@ import { asViewer, pool, query, tx } from "./db.js";
 import { migrate } from "./migrate.js";
 import { pages } from "./pages.js";
 import { signingKey } from "./keys.js";
-import { capsFor, capacityForClass } from "./caps.js";
+import { requireAppOn, schoolShownSql } from "./appschools.js";
+import { capsFor, capacityForClass, childShownSql } from "./caps.js";
 import { audit, createPinPupil } from "./people.js";
 import { licensedClassesFor, licensedMap } from "./licensedclasses.js";
 import { admin } from "./admin.js";
@@ -341,7 +342,7 @@ app.post("/v1/context", (req, res, next) => keycloakAuth(req, res, (err) => {
     throw e;
   }
 
-  const caps = await capsFor(pool, person.id);
+  const caps = await capsFor(pool, person.id, { app: req.app_code });
   const ent = await entVersion(pool, person.id);
   const key = await signingKey();
   const token = await new SignJWT({ acct: req.account.id, grp: groupId, caps, ent: new Date(ent).toISOString(), sid: req.kc.sid, data: dataState.state, flow })
@@ -387,7 +388,7 @@ app.get("/v1/me/classes", contextAuth, async (req, res) => {
             case when cm.role = 'teacher' then c.join_code end as join_code,
             case when cm.role = 'teacher' and c.join_code is not null then $2 || '/join/' || c.join_code end as join_url
        from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id
-      where cm.person_id = $1 and cm.status = 'active' and c.status = 'active' order by c.code`, [req.ctx.sub, config.publicUrl])).rows;
+      where cm.person_id = $1 and cm.status = 'active' and c.status = 'active' and ${schoolShownSql("s", "$3")} order by c.code`, [req.ctx.sub, config.publicUrl, req.ctx.aud])).rows;
   // `licensed`: does the school's licence for the calling app cover this class?
   // null = the school hasn't chosen (src/licensedclasses.js).
   const lic = await licensedMap(pool, rows.map((r) => r.id), req.ctx.aud);
@@ -399,7 +400,7 @@ app.get("/v1/me/classes", contextAuth, async (req, res) => {
 
 /** The classes in the years a year leader leads (rosters only where the school's access rules are on). */
 app.get("/v1/me/year-classes", contextAuth, async (req, res) => {
-  res.json({ classes: await yearClasses(pool, req.ctx.sub) });
+  res.json({ classes: await yearClasses(pool, req.ctx.sub, req.ctx.aud) });
 });
 
 /** Which classes the school licence for an app (default: the calling app) covers, per school of the person. */
@@ -435,13 +436,13 @@ app.get("/v1/me/children", contextAuth, async (req, res) => {
             case when coalesce(btrim(p.given_name), '') = '' then a.username end as username,
             g.relationship, g.can_view_progress,
             coalesce((select json_agg(m.school_id order by m.school_id) from membership m join school s on s.id = m.school_id
-                       where m.person_id = p.id and m.role = 'pupil' and m.status = 'active' and s.status = 'active'), '[]') as school_ids,
+                       where m.person_id = p.id and m.role = 'pupil' and m.status = 'active' and s.status = 'active' and ${schoolShownSql("s", "$2")}), '[]') as school_ids,
             coalesce((select json_agg(json_build_object('code', c.code, 'name', c.name) order by c.code)
-                        from class_member cm join class c on c.id = cm.class_id
-                       where cm.person_id = p.id and cm.role = 'pupil' and cm.status = 'active' and c.status = 'active'), '[]') as classes
+                        from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id
+                       where cm.person_id = p.id and cm.role = 'pupil' and cm.status = 'active' and c.status = 'active' and ${schoolShownSql("s", "$2")}), '[]') as classes
        from guardianship g join person p on p.id = g.pupil_person_id join account a on a.id = p.account_id
-      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and child_visible(p.id)
-      order by p.given_name`, [req.ctx.sub]))).rows;
+      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and child_visible(p.id) and ${childShownSql("p", "$2")}
+      order by p.given_name`, [req.ctx.sub, req.ctx.aud]))).rows;
   res.json({ children: rows });
 });
 
@@ -455,6 +456,7 @@ app.get("/v1/classes/:id/members", contextAuth, async (req, res) => {
   const cls = await loadClass(req.params.id);
   if (cls.group_id !== req.ctx.grp) throw fail(404, "not_found", "No such class");
   const capacity = capacityForClass(req.ctx.caps, cls) ?? await yearCapacity(pool, req.ctx.sub, cls);
+  await requireAppOn(pool, { ctx: req.ctx, schoolId: cls.school_id, capacity });
   if (!capacity) throw fail(403, "forbidden", "Only the class's teachers, its year leader or a school admin can see its roster");
   // The teacher opened it (src/noschool.js), unless the app says it only needs the list.
   if (req.query.use !== "false") await touchClasses(pool, [cls.id]);
@@ -478,6 +480,7 @@ app.post("/v1/classes/:id/pupils", contextAuth, async (req, res) => {
   refuseNoSchoolWrites(req.ctx);
   const cls = await loadClass(req.params.id);
   if (cls.group_id !== req.ctx.grp) throw fail(404, "not_found", "No such class");
+  await requireAppOn(pool, { ctx: req.ctx, schoolId: cls.school_id, capacity: capacityForClass(req.ctx.caps, cls) });
   const list = Array.isArray(req.body) ? req.body : [req.body];
   const capacity = await requireAddPupils(pool, { ctx: req.ctx, cls, capacity: capacityForClass(req.ctx.caps, cls), withFamilyName: list.some((p) => p?.family_name) });
   if (!list.length || list.length > 60) throw fail(400, "bad_request", "Send 1 to 60 pupils");

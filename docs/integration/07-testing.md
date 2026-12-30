@@ -49,7 +49,7 @@ const token = await new SignJWT({ acct: "5eed…c001", grp: "5eed…0001", caps:
   flow's people are signed out.
 - [ ] Functions: the list in [08-functions.md](08-functions.md) section 6.
 - [ ] Parents: another pupil's id refused; each item in `parents.sees` off, missing, and at the other of a pupil's two schools;
-  nothing from the school where your app is off (`app_on` false or missing); the sign on
+  nothing from the school where your app is off (`app_on` false or missing), and nothing deleted when a school switches it off; the sign on
   the pupil's screen comes and goes with the two flags.
 - [ ] Sign-out clears the person's browser data and redirects to Keycloak's logout.
 - [ ] No names, emails or tokens in logs (capture logs during a sign-in test and search them).

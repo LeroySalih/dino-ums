@@ -47,7 +47,7 @@ groups has two different `person_id`s, one per group.
 
 ## `caps`
 
-A list, one entry per capacity. **Never merge them.** Check one capacity at a time and,
+A list, one entry per capacity, only for schools that have your app on. **Never merge them.** Check one capacity at a time and,
 if you log the decision, log which capacity allowed it.
 
 | `r` | Other fields | Meaning |

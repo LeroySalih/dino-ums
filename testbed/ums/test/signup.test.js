@@ -39,6 +39,7 @@ async function schoolWithAdmin({ verified = true } = {}) {
   const s = (await pool.query(`insert into school (group_id, name, short_code, country_code, verification) values ($1,$2,$3,'SA',$4) returning *`,
     [g, `Inv School ${n}`, `inv-${n}-${Date.now()}`, verified ? "verified" : "unverified"])).rows[0];
   await pool.query(`insert into subscription (group_id, plan_code, status, source) values ($1,'free','active','default')`, [g]);
+  await pool.query(`insert into school_app (school_id, app_code) values ($1,'dino'),($1,'material-shop')`, [s.id]);
   const acc = (await pool.query(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `adm${n}-${Date.now()}@example.test`])).rows[0].id;
   const pe = (await pool.query(`insert into person (account_id, group_id, given_name) values ($1,$2,'Adm') returning id`, [acc, g])).rows[0].id;
   await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'school_admin','active')`, [pe, s.id]);

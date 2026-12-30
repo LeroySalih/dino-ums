@@ -24,7 +24,7 @@ Replace `<app>` with your app's name.
 | 409 | `group_required` | Several groups, none chosen | Show the group picker. |
 | 403 | `school_data_expired` | Agreement ended over 12 months ago | "Your school's account has closed." |
 | 403 | `school_agreement_required` | No agreement yet; pupils and parents can't sign in | "Your school hasn't finished setting up yet. Ask your teacher." |
-| 403 | `app_not_enabled` | The school hasn't switched your app on (`details.app` names the app code UMS took your client to be) | "Your school hasn't switched on <app> yet. Ask your school admin." |
+| 403 | `app_not_enabled` | The school hasn't switched your app on (`details.app` names the app code UMS took your client to be). Also the answer to a call about a class or pupil of a school in the same trust that has your app off | "Your school hasn't switched on <app> yet. Ask your school admin." |
 | 403 | `parent_access_off` | A parent whose children's schools have all switched parent access off | "Your child's school has switched off parent access." |
 | 403 | `school_flow_off` | A school's staff, pupil or parent, while School is off for your app | "Signing in with a school account is switched off for now." |
 | 403 | `no_role` | They are in the group but have no role left there: for example, every role ended, or they only wait to be let into a class | "Your school hasn't given your account a role yet. Ask your teacher." |

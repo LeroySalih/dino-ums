@@ -17,6 +17,7 @@
 // shadow = work out the new answer, log only ids and field names where it
 // differs, and still return today's; on = return the new answer. If the check
 // fails while on, UMS refuses rather than return data (fail closed).
+import { appOff, schoolShownSql, staffAt } from "./appschools.js";
 import { requireAppFlow } from "./installation.js";
 import { audit, renamePerson } from "./people.js";
 import { open, seal } from "./fieldcrypt.js";
@@ -242,11 +243,14 @@ async function readDetails(db, { fields, access }) {
 export async function setPupilField(db, { ctx, personId, field, value, auditDb = db, kc }) {
   const f = (await db.query(`select key, encrypted, kind, school_id from pupil_field where key = $1`, [field])).rows[0];
   if (!f || !(f.encrypted || NAMES[f.key])) throw fail(404, "not_found", "No such pupil field that can be set here");
+  const off = await appOffAt(db, { ctx, personId });
   const at = (await db.query(
     `select m.school_id, s.access_rules, p.group_id, p.given_name, p.family_name
        from membership m join school s on s.id = m.school_id join person p on p.id = m.person_id
       where m.person_id = $1 and m.role = 'pupil' and m.status = 'active' and p.group_id = $2 and ($3::uuid is null or m.school_id = $3)
-      order by m.school_id`, [personId, ctx.grp, f.school_id])).rows;
+        and not m.school_id = any($4::uuid[])
+      order by m.school_id`, [personId, ctx.grp, f.school_id, off.schools])).rows;
+  if (!at.length && off.staff) throw appOff(ctx.aud);
   if (!at.length) throw fail(404, "not_found", "No such pupil");
   const on = at.filter((m) => m.access_rules === "on");
   if (!on.length) throw fail(409, "access_rules_off", "This field can only be set once the school's access rules are on");
@@ -316,6 +320,21 @@ export async function requireAddPupils(db, { ctx, cls, capacity, withFamilyName,
 }
 
 /**
+ * The pupil's schools that have the app off: { schools, all, staff }. all: they are at no other.
+ * staff: the caller works at one of them, so may be told that the app is off there (src/appschools.js).
+ */
+async function appOffAt(db, { ctx, personId }) {
+  if (ctx.aud === "ums") return { schools: [], all: false, staff: false };
+  const at = (await db.query(
+    `select distinct s.id, ${schoolShownSql("s", "$3")} as shown from membership m join school s on s.id = m.school_id
+      where m.person_id = $1 and m.role = 'pupil' and m.status = 'active' and s.group_id = $2`, [personId, ctx.grp, ctx.aud])).rows;
+  const schools = at.filter((s) => !s.shown).map((s) => s.id);
+  let staff = false;
+  for (const id of schools) staff ||= await staffAt(db, ctx.sub, id);
+  return { schools, all: at.length > 0 && schools.length === at.length, staff };
+}
+
+/**
  * May this person reset a pupil's password or PIN? Returns the capacity, or
  * throws 403. Before the rules (off, shadow): a teacher of one of the pupil's
  * classes, or a school admin. On: a rule that lets them change (update) the
@@ -323,12 +342,15 @@ export async function requireAddPupils(db, { ctx, cls, capacity, withFamilyName,
  */
 export async function requireReset(db, { ctx, personId, what, log = console.log }) {
   if (!/^[0-9a-f-]{36}$/i.test(personId)) throw fail(404, "not_found", "No such pupil");
+  // Only the schools that have the app on count.
+  const off = await appOffAt(db, { ctx, personId });
+  if (off.all) throw off.staff ? appOff(ctx.aud) : fail(403, "forbidden", `Only a teacher of one of the pupil's classes, or a school admin, can reset a ${what}`);
   const classes = (await db.query(
     `select c.*, s.access_rules from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id
-      where cm.person_id = $1 and cm.role = 'pupil' and cm.status = 'active' and c.group_id = $2`, [personId, ctx.grp])).rows;
+      where cm.person_id = $1 and cm.role = 'pupil' and cm.status = 'active' and c.group_id = $2 and not s.id = any($3::uuid[])`, [personId, ctx.grp, off.schools])).rows;
   const schools = (await db.query(
     `select distinct s.id, s.access_rules from membership m join school s on s.id = m.school_id
-      where m.person_id = $1 and m.role = 'pupil' and m.status = 'active' and s.group_id = $2 and s.access_rules <> 'off'`, [personId, ctx.grp])).rows;
+      where m.person_id = $1 and m.role = 'pupil' and m.status = 'active' and s.group_id = $2 and s.access_rules <> 'off' and not s.id = any($3::uuid[])`, [personId, ctx.grp, off.schools])).rows;
   const older = (list) => list.map((c) => capacityForClass(ctx.caps ?? [], c)).find(Boolean);
   const byRules = async (schoolId) => (await pupilAccess(db, { personId: ctx.sub, schoolId, appCode: ctx.aud, pupilIds: [personId] })).get(personId)?.get("username")?.has("update");
   const before = older(classes.filter((c) => c.access_rules !== "on"));
@@ -343,6 +365,7 @@ export async function requireReset(db, { ctx, personId, what, log = console.log 
     const role = (await effectiveRules(db, { personId: ctx.sub, schoolId: s.id, appCode: ctx.aud })).find((r) => r.actions.includes("update"))?.role ?? "staff";
     return older(classes.filter((c) => c.school_id === s.id)) ?? `${role}:school:${s.id}`;
   }
+  if (off.staff) throw appOff(ctx.aud);
   throw fail(403, "forbidden", schools.some((x) => x.access_rules === "on") ? `The access rules don't let you reset this pupil's ${what} through this app`
     : `Only a teacher of one of the pupil's classes, or a school admin, can reset a ${what}`);
 }
@@ -384,10 +407,12 @@ async function throughRules(db, { ctx, schoolId, rows }) {
  * rules are on; 404 when the caller reaches nothing of this pupil.
  */
 export async function onePupil(db, { ctx, personId }) {
+  const off = await appOffAt(db, { ctx, personId });
+  if (off.all && off.staff) throw appOff(ctx.aud);
   const at = (await db.query(
     `select m.school_id, s.access_rules, p.id as person_id, p.given_name, p.family_name, a.email, a.username, m.pupil_code
        from membership m join school s on s.id = m.school_id join person p on p.id = m.person_id join account a on a.id = p.account_id
-      where m.person_id = $1 and p.group_id = $2 and m.role = 'pupil' and m.status = 'active' and p.status = 'active' order by m.school_id`, [personId, ctx.grp])).rows;
+      where m.person_id = $1 and p.group_id = $2 and m.role = 'pupil' and m.status = 'active' and p.status = 'active' and not m.school_id = any($3::uuid[]) order by m.school_id`, [personId, ctx.grp, off.schools])).rows;
   const on = at.filter((m) => m.access_rules === "on");
   if (at.length && !on.length) throw fail(409, "access_rules_off", "Pupils' fields can only be read here once the school's access rules are on");
   const schools = [];

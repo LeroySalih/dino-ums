@@ -29,6 +29,7 @@ async function school() {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school','API','GB') returning id`)).id;
   const s = (await one(`insert into school (group_id, name, short_code, country_code, verification, access_rules) values ($1,'API school',$2,'GB','verified','off') returning id`, [g, `api-${++n}-${Date.now().toString(36)}`])).id;
   await pool.query(`insert into school_agreement (group_id, version, method, signer_name, signer_role) values ($1,'t','recorded','X','Principal')`, [g]);
+  await pool.query(`insert into school_app (school_id, app_code) values ($1,'dino')`, [s]);
   const c = (await one(`insert into class (school_id, group_id, name) values ($1,$2,'7A') returning id`, [s, g])).id;
   const acct = (await one(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `api-${n}-${Date.now()}@example.test`])).id;
   const p = (await one(`insert into person (account_id, group_id, given_name) values ($1,$2,'Tess') returning id`, [acct, g])).id;

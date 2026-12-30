@@ -29,6 +29,7 @@ async function school({ verified = true } = {}) {
   const s = await one(`insert into school (group_id, name, short_code, country_code, verification) values ($1,$2,$3,'SA',$4) returning *`,
     [g, `Ag School ${n}`, `ag-${n}-${Date.now()}`, verified ? "verified" : "unverified"]);
   await pool.query(`insert into subscription (group_id, plan_code, status, source) values ($1,'free','active','default')`, [g]);
+  await pool.query(`insert into school_app (school_id, app_code) values ($1,'dino')`, [s.id]);
   const mk = async (role, given) => {
     const acc = await account();
     const pe = (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,'Zed') returning id`, [acc.id, g, given])).id;
@@ -147,6 +148,7 @@ test("verification: a confirmed address on the school's own domain", async () =>
 
 test("apps: only approved ones, switched on per school; the list downloads as CSV", async () => {
   const t = await school();
+  await pool.query(`delete from school_app where school_id = $1`, [t.school.id]);
   const apps = await ag.schoolApps(pool, t.school.id);
   const dino = apps.find((a) => a.app === "dino");
   assert.ok(dino, "dino is approved");
