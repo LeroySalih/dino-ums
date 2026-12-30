@@ -31,6 +31,8 @@ export function parseKeys(spec) {
 
 let keys;
 const loaded = () => (keys ??= parseKeys(config.fieldKeys));
+/** Is there a key to seal with? */
+export const hasFieldKey = () => loaded().length > 0;
 /** Tests swap keys in; null goes back to UMS_FIELD_KEYS. */
 export const _setFieldKeys = (spec) => { keys = spec == null ? undefined : parseKeys(spec); };
 

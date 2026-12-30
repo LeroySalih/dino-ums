@@ -23,7 +23,8 @@ import { agreeBox, currentVersions, parseAgree, shell } from "./legal.js";
 import { fingerprints } from "./fieldcrypt.js";
 import { installation } from "./installation.js";
 import * as keycloak from "./keycloak.js";
-import { isPreview, mailConfigured, send } from "./mailer.js";
+import { mailConfigured, send } from "./mailer.js";
+import { asking, mayAsk } from "./parentway.js";
 import { audit } from "./people.js";
 import { BOXES, addressOf, classContacts } from "./parentcontacts.js";
 import { isPupilAccount, linkParent, schoolAdminEmails } from "./parents.js";
@@ -34,14 +35,8 @@ const fail = (status, code, message, extra = {}) => Object.assign(new Error(mess
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const hash = (token) => createHash("sha256").update(`parent-email:${token}`).digest("hex");
 
-/**
- * On only on the preview, whose emails all stay in its own mailbox (src/mailer.js), so Leroy can try it (Dec 30
- * 2026). Off everywhere else, whatever is set, until the school agreement and privacy wording that cover it are
- * approved (what the parent types is settled: Leroy, Dec 30 2026). To open it, change this one line; addresses typed before then need a fresh KEEP_DAYS first.
- * While it is off there is no send button, no email goes and the links answer as dead ones.
- */
-export const mayAsk = (env = process.env) => isPreview(env) && env.UMS_PARENT_EMAILS === "on";
-export const asking = { on: mayAsk() };
+// Whether any of this is on: src/parentway.js.
+export { asking, mayAsk };
 
 /** How long the "verified" link works. The other two work for as long as the school keeps the address. */
 export const LINK_DAYS = 14;
@@ -184,11 +179,11 @@ export function verifyEmail({ child, school, token, needs, publicUrl = config.pu
   const links = [
     ["verified", "Verified", `${child} is my child, and this is my email address. ${needs === "code" ? `You will need ${child}'s parent code. It has 8 letters and numbers, with a dash in the middle. If you don't have it, ask ${child}'s teacher or the school office` : `You will need the username ${child} signs in with at school`}`],
     ["report", "Report an issue", `I am not ${child}'s parent or carer, or something else is wrong`],
-    ["unsubscribe", "Unsubscribe from updates", "Don't send me updates"],
+    ["unsubscribe", "Unsubscribe from updates", `Don't send me updates about ${child} later on. You still get emails about your own account, such as one to set a new password`],
   ];
   const intro = `${school} gave us this email address for a parent or carer of ${child}. Is that right?`;
   const after = [`Each link opens a page with a button. Nothing happens until you press the button. The "Verified" link works until ${until}.`,
-    `If you do nothing, ${school} can't send you updates here. If nobody confirms this address, we delete it ${KEEP_DAYS} days after our last email about it.`,
+    `If you do nothing, ${school} can't use this address. If nobody confirms this address, we delete it ${KEEP_DAYS} days after our last email about it.`,
     `The school uses mr-salih.org for its pupils' accounts. How we use your email address:`];
   return {
     subject: `Please check your email address for ${school}`,
@@ -454,10 +449,11 @@ export function parentVerifyPages({ kc = keycloak } = {}) {
     shell(res, { title, status, noStore: true, body: `<article class="lg-doc"><h1 class="lg-h1">${esc(title)}</h1>\n${body}</article>` });
   };
   const dead = (res) => show(res, "This link can't be used", `<p>It may be too old, the school may have changed the address, or there were too many wrong tries.</p>
-<p>If you want updates from the school, ask the school to send the email again. If you don't, you have nothing to do.</p>`, 410);
+<p>If you want to see your child's progress, ask the school to send the email again. If you don't, you have nothing to do.</p>`, 410);
   const alert = (error) => (error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : "");
   const form = (token, what, inside, button, kind = "kp-primary") => `<form class="kp-form" method="post" action="/parent-email/${esc(token)}/${what}">${inside}<button class="kp-btn ${kind} lg-inline-btn" type="submit">${esc(button)}</button></form>`;
   const field = (id, label, more) => `<div class="kp-field"><label class="kp-label" for="${id}">${esc(label)}</label><input class="kp-input" id="${id}" name="${id}" required ${more}></div>`;
+  const ACCOUNT_MAIL = "This is only about updates. If you have an account here, you still get emails about it, such as one to set a new password.";
   const wrongWords = (l) => `That isn't ${l.child}'s ${checkWith(l) === "code" ? "parent code. Check it with the school" : `username. Check it with ${l.child} or the school`}. You have ${l.tries_left === 1 ? "1 try" : `${l.tries_left} tries`} left.`;
   const undo = `<input type="hidden" name="undo" value="1">`;
 
@@ -466,8 +462,8 @@ export function parentVerifyPages({ kc = keycloak } = {}) {
       const all = form(token, what, `<input type="hidden" name="all" value="1">`, `Unsubscribe for all my children at ${l.school_name}`, "kp-secondary");
       return l.unsubscribed
         ? show(res, "You are unsubscribed", `<p>${l.unsubscribed_all ? `${esc(l.school_name)} won't send updates about any of your children to this address.` : `${esc(l.school_name)} won't send updates about this child to this address.`}</p>
-<p class="lg-small">If you have an account here, you still get the emails it needs, such as one to set a new password.</p>${form(token, what, undo, "Turn updates back on")}${l.unsubscribed_all ? "" : all}`)
-        : show(res, "Unsubscribe from updates", `<p>Press a button if you don't want updates from the school at this address.</p>${form(token, what, "", "Unsubscribe for this child")}${all}`);
+<p class="lg-small">${ACCOUNT_MAIL}</p>${form(token, what, undo, "Turn updates back on")}${l.unsubscribed_all ? "" : all}`)
+        : show(res, "Unsubscribe from updates", `<p>We don't send updates yet. If they start later, none will come to this address after you press a button.</p><p class="lg-small">${ACCOUNT_MAIL}</p>${form(token, what, "", "Unsubscribe for this child")}${all}`);
     }
     if (what === "report") {
       return l.reported
@@ -492,7 +488,7 @@ ${form(token, "verified", field("typed", code ? "Parent code from the school" : 
     if (l.linked) return show(res, "You're all set", `<p>You can see how ${who} is doing. Sign in with this email address and your password, here or in the school's apps.</p><p><a class="kp-btn kp-primary lg-inline-btn" href="/account">Sign in</a></p>${wrong}`);
     const { state } = await accountAt(pool, addressOf(l), kc);
     const pw = state === "none" ? `${field("password", "Choose a password (8 characters or more)", `type="password" autocomplete="new-password" minlength="8" maxlength="200"`)}${field("password2", "Type it again", `type="password" autocomplete="new-password" maxlength="200"`)}` : `<p>You already have an account with this address, so you keep its password.</p>`;
-    return show(res, "Thank you, that's confirmed", `${alert(error)}<p>${who}: ${l.unsubscribed ? "you asked not to get updates, so none will come." : "the school can now send you updates at this address."}</p>
+    return show(res, "Thank you, that's confirmed", `${alert(error)}<p>${who}: ${l.unsubscribed ? "you asked not to get updates, so none will come." : "this is now your confirmed address. We don't send updates yet. If they start later, they come here."}</p>
 ${state === "pupil" || state === "unfinished" ? `<p>To see your child's progress online too, ask the school: this address can't be used for a parent's account as it is.</p>` : `<h2>See your child's progress online</h2>
 ${form(token, "account", `${pw}<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="responsibility" value="yes" required><span>I have parental responsibility for this child.</span></label>${agreeBox()}`, "See my child's progress")}
 <p class="lg-small">You don't have to. You can come back to this link later.</p>`}${wrong}`, error ? 400 : 200);

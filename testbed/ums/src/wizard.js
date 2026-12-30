@@ -34,6 +34,7 @@ import { createSelfSignedUpPupil, emailProblem, homeAccountsOn, oldEnough, passw
 import { PERMISSION, WHAT_WE_KEEP, checkChildForm, createHomeChild, verifiedParent } from "./homeaccounts.js";
 import { markPupilNoticeSeen, pupilNoticeStatus } from "./pupilnotice.js";
 import { send } from "./mailer.js";
+import { codesStopped } from "./parentway.js";
 import { endWebSession } from "./websession.js";
 import { why } from "./why.js";
 
@@ -644,7 +645,7 @@ ${form(goTo(w, "password"), passwordField("Your password", "At least 8 character
       body: `${lead("Home accounts are for children 7 years old or over. Choose the username your child signs in with. It is not linked to a school or a class.")}
 ${form(goTo(w, "child"), field({ id: "login", label: "Username for your child", value: typed?.login ?? w.data.login, hint: "3 to 30 letters, numbers, - or _. Not their real name.", error: error === AGE_7_MISSING ? null : error, max: 30 }),
     tick("age7", "yes", "My child is 7 years old or over.", typed?.age7), next())}
-<p><a class="kp-textlink" href="/account/link-child">My child's school gave me a code</a></p>` }),
+${codesStopped() ? `<p class="kp-hint">For your child's account at school, ask the school. It sends you an email with a link.</p>` : `<p><a class="kp-textlink" href="/account/link-child">My child's school gave me a code</a></p>`}` }),
     async save(req, w) {
       const login = normaliseLogin(req.body?.login);
       // Asked for each child and never kept: UMS holds no ages or school years (rule 2).

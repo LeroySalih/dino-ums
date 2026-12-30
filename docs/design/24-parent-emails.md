@@ -9,7 +9,7 @@ pupil; the parent confirms by a link in an email that the child is theirs; UMS w
 confirmed addresses; the rest are red; addresses are encrypted; every email goes to one person.
 
 **State: the class table works. The email, its links and everything behind them work on the preview only**
-(`mayAsk` in `src/parentverify.js`: `NODE_ENV=preview` and `UMS_PARENT_EMAILS=on`, both set in
+(`mayAsk` in `src/parentway.js`: `NODE_ENV=preview` and `UMS_PARENT_EMAILS=on`, both set in
 `deploy/preview.compose.yml`). On every other server they are off whatever is set, until the school
 agreement and the privacy wording that cover them are approved. **If the class table is live before they are opened there, the
 addresses typed before then need a fresh 30 days first**, or the old ones are deleted at once.
@@ -20,7 +20,7 @@ no relay set. Read them at `/mail`; "Delete all" there clears them.
 One way out exists, for trying a real email: `deploy/preview/real-email.sh`, run on the preview server, keeps one address
 and a sending-only Resend key in `.env.preview`. UMS's emails to exactly that address then also go out. Keycloak's emails and
 every other address stay in the mailbox. Live servers ignore it. While the key is there, code on the preview could read it, so
-`--off` takes it away and the key is deleted at Resend. Codes (16-parents-and-records.md) work as before.
+`--off` takes it away and the key is deleted at Resend.
 
 ## The class table
 
@@ -98,6 +98,11 @@ Suggested by mr-salih ltd on data protection grounds; **not Leroy's decision yet
 - After the right answer the page shows the class. The parent ticks parental responsibility and the terms,
   chooses a password (or keeps the account they have), and sees the child's progress.
 
+## The old parent codes stop when this opens
+
+Leroy, Dec 30 2026. One switch decides both (`src/parentway.js`), so a server never has neither: codes stop only where the emails are on
+and can go. Parents who linked with a code stay linked. A pupil has two boxes, so a third adult can't be linked any more.
+
 ## Every email goes to one person (design rule 40)
 
 `send()` in `src/mailer.js` is the only way out, and refuses a list, a name with an address, Cc and Bcc.
@@ -106,5 +111,6 @@ person, so don't put a group's address there.
 
 ## Not built
 
-- Updates to parents: UMS sends none today. When it does, only to an address that is verified, not
+- Updates to parents: version 1.1 sends none (Leroy, Dec 30 2026), and the pages say so. Unsubscribe stops later updates, not emails
+  about the parent's own account. When it does, only to an address that is verified, not
   unsubscribed and not reported. When a parent link is removed or an address reported, the other must follow.

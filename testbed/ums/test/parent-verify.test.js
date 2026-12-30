@@ -671,3 +671,62 @@ test("a repeat email starts the 30 days again, as the email says", async () => {
   assert.equal((await pv.deleteUnconfirmed()).addresses, 1);
   assert.equal((await stored(t.sara)).mother, undefined);
 });
+
+test("the old parent codes stop where the emails can go, and only there; parents linked with one stay linked", async () => {
+  const { createParentCode, redeemParentCode, redeemWithLimit, schoolParentLinks } = await import("../src/parents.js");
+  const { codesStopped } = await import("../src/parentway.js");
+  const t = await school(), ctx = { sub: t.admin.id, acct: t.admin.account.id, grp: t.g, aud: "ums", caps: await capsFor(pool, t.admin.id) };
+  const make = (pupil) => tx((db) => createParentCode(db, { ctx, pupilPersonId: pupil.id }));
+  const mum = await one(`insert into account (keycloak_sub, email, display_name) values ($1,$2,'Mum') returning *`, [randomUUID(), `mum${++n}-${Date.now()}@home.test`]);
+  const use = (code) => ({ account: mum, code, relationship: "mother", responsibility: true, versions: currentVersions() });
+  const gone = { status: 410, code: "parent_codes_stopped" };
+
+  // No mail server or no key: the codes are the only way, so they work.
+  assert.equal(codesStopped(), false);
+  const first = await make(t.sara);
+  await tx((db) => redeemParentCode(db, use(first.code)));
+  _setSender(async () => true);
+  try {
+    _setFieldKeys("");
+    assert.equal(codesStopped(), false, "no key");
+    const open = await make(t.omar);
+    _setFieldKeys(KEY);
+    pv.asking.on = false;
+    assert.equal(codesStopped(), false, "emails off");
+    pv.asking.on = true;
+    assert.equal(codesStopped(), true);
+
+    await assert.rejects(make(t.omar), (e) => e.status === 410 && e.code === gone.code && /\/account\/parent-emails$/.test(e.details.url));
+    await assert.rejects(redeemWithLimit(use(open.code)), gone);
+    await assert.rejects(tx((db) => redeemParentCode(db, use(open.code))), gone);
+    const parent = await session({ account: mum }), admin = await session(t.admin);
+    for (const r of [await get("/account/link-child", parent), await post("/account/link-child", parent, [["code", open.code]])]) {
+      assert.equal(r.status, 410);
+      assert.match(await r.text(), /Ask the school to send you an email/);
+    }
+    assert.doesNotMatch(await (await get("/account", parent)).text(), /link-child/);
+    assert.equal((await post(`/school/${t.school.id}/parent-codes`, admin, [["pupil", t.omar.id]])).status, 410);
+    const section = await (await get(`/school/${t.school.id}?section=parents&q=Omar`, admin)).text();
+    assert.doesNotMatch(section, /Make a parent code|Codes not used yet|parent-codes/);
+    assert.match(section, /Block all parents/);
+    assert.match(section, /Parents who linked with one stay linked/);
+    assert.match(section, /parent-links\/[0-9a-f-]{36}\/remove/, "a link made with a code can still be removed");
+
+    const { links, codes } = await schoolParentLinks(pool, t.school.id);
+    assert.equal(codes.length, 0);
+    assert.equal(links.length, 1);
+    const me = await one(`select id from person where account_id = $1`, [mum.id]);
+    assert.deepEqual((await capsFor(pool, me.id)).find((c) => c.r === "guardian").pupils, [t.sara.id], "still linked");
+  } finally { _setSender(null); }
+});
+
+test("no updates are promised, and unsubscribe says it leaves account emails alone", async () => {
+  const { t, mail } = await asked();
+  for (const part of [mail.text, mail.html.replace(/&#39;/g, "'")]) assert.match(part, /Don't send me updates about Sara later on\. You still get emails about your own account/);
+  const words = async (r) => (await r).text.replace(/&#39;/g, "'");
+  assert.match(await words(open(link(mail, "unsubscribe"))), /We don't send updates yet[\s\S]*you still get emails about it/);
+  const done = await words(press(link(mail, "verified"), right(t)));
+  assert.match(done, /We don't send updates yet/);
+  assert.doesNotMatch(done, /can now send you updates/);
+  assert.match(await words(press(link(mail, "unsubscribe"))), /You are unsubscribed[\s\S]*you still get emails about it/);
+});

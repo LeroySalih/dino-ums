@@ -57,6 +57,7 @@ At **renewal**, any 403 ends the session: show the matching message, not just "s
 | 403 | `adult_account_required` | A pupil's account tried to pay, start a trial or link as a parent | Hide the action for pupils. "Ask a parent or your school." |
 | 403 | `parent_access_off` | The school switched parent access off | "Your school doesn't use parent accounts." |
 | 404 | `bad_code` | Parent code wrong, used, cancelled or out of date | "That code doesn't work. Check it, or ask the school for a new one." |
+| 410 | `parent_codes_stopped` | Making or using a parent code on a UMS where schools send parents an email instead (version 1.1) | Show `message`. For staff, link to `details.url`, where they type the address. |
 | 429 | `too_many_tries` | 10 wrong parent codes in an hour | "Too many tries. Try again in an hour." |
 | 409 | `used_elsewhere` | Password or PIN reset for a login that also opens something outside this school group (`details.reset_by`: `own_email`, `parent` or `mr_salih`) | Show `message` from UMS: it says who can reset it. |
 | 409 | `not_a_pupil` | Password reset for a staff account | "Staff reset their own password from the sign-in page." |

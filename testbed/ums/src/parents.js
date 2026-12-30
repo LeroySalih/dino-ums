@@ -12,6 +12,7 @@
 // A code works once, for UMS_PARENT_CODE_DAYS (30) days; making a new code for
 // the same pupil cancels the old one. Only a hash of the code is kept. The
 // school sees every link and every open code, and can remove either.
+// Where the emails to parents are open, nobody can make or use a code any more (src/parentway.js).
 // Pupil accounts can't link as parents, and can't pay (rule 7, isPupilAccount).
 import { appOff, requireAppOn, schoolShown, staffAt } from "./appschools.js";
 import express from "express";
@@ -19,6 +20,7 @@ import { createHash, randomInt } from "node:crypto";
 import { config } from "./config.js";
 import { asViewer, query, tx } from "./db.js";
 import { send } from "./mailer.js";
+import { codesGone, codesStopped } from "./parentway.js";
 import { audit, ensurePerson } from "./people.js";
 import { requirePupilData, requireWritable } from "./agreements.js";
 import { currentVersions, recordAcceptance } from "./legal.js";
@@ -103,6 +105,7 @@ export async function createParentCode(db, { ctx, pupilPersonId, via = "ums" }) 
   const a = await codeAccess(db, ctx, pupilPersonId);
   if (!a) throw fail(404, "not_found", "No such pupil");
   if (a.forbidden) throw fail(403, "forbidden", "Only a school admin or the pupil's teacher can make a parent code");
+  if (codesStopped()) throw codesGone({ staff: true });
   if (a.parent_access === false) throw fail(403, "parent_access_off", "This school has switched parent access off");
   if (a.parents_blocked_at) throw fail(403, "parents_blocked", "Parents are blocked for this pupil. A school admin can lift that in the school's Parents section");
   await requirePupilData(db, a.group_id);
@@ -131,6 +134,7 @@ export async function recentFailures(db, accountId) {
  * on the form they ticked; they must be today's. Returns the new link.
  */
 export async function redeemParentCode(db, { account, code, relationship, responsibility, versions, via = "ums", ip = null }) {
+  if (codesStopped()) throw codesGone();
   if (await isPupilAccount(db, account.id)) throw fail(403, "adult_account_required", "Pupil accounts can't link to a child. Sign in with a parent's own account");
   const rel = String(relationship ?? "");
   if (!RELATIONSHIPS.includes(rel)) throw fail(400, "bad_relationship", `relationship must be one of ${RELATIONSHIPS.join(", ")}`);
@@ -196,6 +200,7 @@ export async function linkParent(db, { account, pupil, schoolId, groupId, relati
  * logged (ids only) after the rollback, so the limit counts it.
  */
 export async function redeemWithLimit(args) {
+  if (codesStopped()) throw codesGone();
   if (await recentFailures({ query }, args.account.id) >= MAX_TRIES_PER_HOUR) {
     throw fail(429, "too_many_tries", "Too many wrong codes. Try again in an hour");
   }
@@ -293,7 +298,7 @@ export async function schoolParentLinks(db, schoolId) {
        from guardianship g join person pp on pp.id = g.pupil_person_id join person gp on gp.id = g.guardian_person_id
       where g.status <> 'revoked' and exists (select 1 from membership m where m.person_id = pp.id and m.school_id = $1 and m.role = 'pupil' and m.status = 'active')
       order by pp.given_name, pp.family_name, gp.given_name`, [schoolId])).rows;
-  const codes = (await db.query(
+  const codes = codesStopped() ? [] : (await db.query(
     `select k.id, k.pupil_person_id, short_name(p.given_name, p.family_name) as pupil_name, k.created_at, k.expires_at
        from parent_link_code k join person p on p.id = k.pupil_person_id
       where k.school_id = $1 and k.used_at is null and k.revoked_at is null and k.expires_at > now()

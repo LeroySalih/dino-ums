@@ -40,6 +40,7 @@ import { currentAgreementVersion } from "./agreements.js";
 import { isPupilAccount } from "./parents.js";
 import { askParentForPassword } from "./pupilemail.js";
 import { continueParentWizard } from "./wizard.js";
+import { codesStopped } from "./parentway.js";
 import { why } from "./why.js";
 
 const kc = config.keycloak;
@@ -250,6 +251,8 @@ export const qs = (app, returnTo, extra = {}) => {
 // Parents of a school's pupils come under School, with no switch of their own (rule 37, Leroy, Dec 30 2026).
 const PARENT_FLOWS = ["school", "parentHomeAccounts"];
 export const parentsWelcome = () => PARENT_FLOWS.some((f) => installation()[f]);
+/** No home accounts here, and no codes any more: a parent makes an account only through the school's email. */
+const onlyByEmail = () => codesStopped() && !installation().parentHomeAccounts;
 
 /**
  * The page for a sign-up that came from an app where its flow is off: UMS makes no
@@ -279,7 +282,8 @@ ${on.teacherNoSchool ? `<p class="kp-lead"><strong>Teachers without a school her
 ${on.teacher ? `<p class="kp-lead"><strong>Pupils:</strong> your teacher gives you a class link or a class code.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/join${esc(qs(app, null))}">I have a class code</a>` : ""}
 ${on.guest ? `<p class="kp-hint">Without an account you can still use the apps as a guest. Nothing about you is kept.</p>` : ""}
-${PARENT_FLOWS.some((f) => on[f]) ? `<p class="kp-lead"><strong>Parents:</strong> make your own parent account, then link to your child with the code from their school.</p>
+${on.school && codesStopped() ? `<p class="kp-lead"><strong>Parents:</strong> your child's school sends you an email. Use the link in it to see your child's progress. If you didn't get one, ask the school.</p>`
+    : PARENT_FLOWS.some((f) => on[f]) ? `<p class="kp-lead"><strong>Parents:</strong> make your own parent account, then link to your child with the code from their school.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/parent${qs(app, returnTo)}">Make a parent account</a>` : ""}
 ${on.school ? `<p class="kp-hint">Is your school new to mr-salih.org? A teacher who may sign for the school can <a class="kp-textlink" href="/signup/school${esc(qs(app, null))}">sign up the school</a>. We check every school by hand before it can invite teachers or take pupils.</p>` : ""}
 ${signedIn ? "" : `<a class="kp-btn kp-primary kp-linkbtn" href="/signup/existing${qs(app, returnTo)}">Sign in</a>`}` }, res);
@@ -408,6 +412,7 @@ signup.use("/school", flowOn("school", "School sign-up is switched off"));
 signup.use("/class", flowOn("teacherNoSchool", "Classes without a school are switched off"));
 signup.use("/parent", async (req, res, go) => {
   if (!parentsWelcome()) return messagePage(res, { status: 403, title: "Parent accounts are switched off", text: "New parent accounts are switched off for now. If you already have one, you can still sign in to it here.", link: { href: "/signup/existing", label: "Sign in" } });
+  if (onlyByEmail()) return messagePage(res, { status: 403, title: "Your child's school sends you an email", text: "Use the link in that email to make your account. If you didn't get one, ask the school. If you already have an account, you can sign in to it here.", link: { href: "/signup/existing", label: "Sign in" } });
   const c = await ctx(req);
   const refused = await appRefuses(pool, PARENT_FLOWS, c.app?.code);
   if (refused) return signupRefused(res, refused, c);
@@ -518,7 +523,7 @@ signup.post("/", async (req, res) => {
   const c = await ctx(req);
   const b = req.body ?? {};
   const kind = b.kind;
-  if ((kind === "parent" || kind === "parent_existing") && !parentsWelcome()) return res.redirect(303, "/signup/parent");
+  if ((kind === "parent" || kind === "parent_existing") && (!parentsWelcome() || onlyByEmail())) return res.redirect(303, "/signup/parent");
   // The app they came from: refused on the pages above, and again when the form is sent.
   const flows = { parent: PARENT_FLOWS, parent_existing: PARENT_FLOWS, class_teacher: "teacherNoSchool", teacher: "school", existing: "school" }[kind];
   const refused = flows ? await appRefuses(pool, flows, c.app?.code) : null;

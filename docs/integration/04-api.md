@@ -32,8 +32,8 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/licensed-classes` | CTX | staff | The school's class choice for an app |
 | `GET /v1/me/children` | CTX | guardians | Their children and classes |
 | `GET /v1/me/school-settings` | CTX | anyone | The school's privacy, parent and data-use settings |
-| `POST /v1/persons/{id}/parent-code` | CTX | school admin, the pupil's teacher | A single-use code for the pupil's parent (shown once) |
-| `POST /v1/me/parent-links` | KC | adults | A parent uses the school's code (UMS's own page `/account/link-child` does the same) |
+| `POST /v1/persons/{id}/parent-code` | CTX | school admin, the pupil's teacher | A single-use code for the pupil's parent (shown once). **Stops with version 1.1**, see below |
+| `POST /v1/me/parent-links` | KC | adults | A parent uses the school's code. **Stops with version 1.1**, see below |
 | `GET /v1/me/access` | CTX | anyone | What this person may do to pupils' fields through your app |
 | `GET /v1/me/entitlements` | CTX | anyone | Plan and features for this person |
 | `GET /v1/groups/{grp}/entitlements` | CTX | anyone in the group | Plan and features for the group |
@@ -211,6 +211,17 @@ children's schools). Only the school changes them, in UMS.
 - `pupil.older`: show the older-pupil notice, and any setting a pupil may change themselves, only
   when `true` (school pupils from Year 9; UMS holds no ages).
 - Re-read at each renewal. Don't store it.
+
+### Parents link by email, not by code (version 1.1)
+
+Schools type each parent's email address in UMS, and UMS sends the parent an email with a link (since Dec 30 2026 on the preview;
+on live when version 1.1 opens it). There the older codes stop at the same moment:
+
+- `POST /v1/persons/{id}/parent-code` and `POST /v1/me/parent-links` answer `410 parent_codes_stopped`. Show `message`, and for staff
+  link to `details.url`. Take the buttons for parent codes out of your app.
+- `GET /v1/schools/{id}/parent-links` keeps its shape, with `codes` always `[]`.
+- **Parents who linked with a code stay linked**, with the same ids. `GET /v1/me/children`, the `guardian` capacity, removing a link and
+  the school settings don't change, however the parent was linked.
 
 ### `GET /v1/me/children` (guardians)
 

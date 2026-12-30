@@ -51,6 +51,7 @@ import { addPupilField, additionalFields, changePupilField, fieldRoles, removePr
 import { setYearLeader, yearLeaderChoices, yearLeaders } from "./yearleaders.js";
 import { parentContactPages } from "./parentcontactpages.js";
 import { parentVerifyPages } from "./parentverify.js";
+import { codesGone, codesStopped } from "./parentway.js";
 import { findPupilEmails, setChildPassword, setPupilEmail } from "./pupilemail.js";
 import { isSelfSignedUp, myPick, pickSchool, removePick, searchDirectory } from "./selfsignup.js";
 import { installation } from "./installation.js";
@@ -305,7 +306,7 @@ ${selfMade && installation().schoolPickList ? `<h2>My school (optional)</h2>
 ${children.length || home.length || ended.length ? `<h2>My children</h2><ul>${children.map((c) => `<li><strong>${esc(c.name)}</strong>${c.schools ? `, ${esc(c.schools)}` : ""} <span class="lg-small">(${esc(c.relationship)}, linked ${day(c.linked_at)})</span></li>`).join("")}
 ${home.map((h) => `<li><strong>${esc(h.username)}</strong>, home account${h.paid ? ` <span class="lg-small">(paid plan)</span>` : ""}${h.paused_at ? " (paused)" : ""} · <a href="/account/children/${h.group_id}">Password and permission</a></li>`).join("")}
 ${ended.map((h) => `<li><strong>${esc(h.username)}</strong>, home account: you ended your permission. ${h.paused_at ? "The account is paused, so nothing is deleted yet" : `Deleted on ${longDay(h.delete_after)}`} · <a href="/account/children/${h.group_id}/data.json">Download the data</a></li>`).join("")}</ul>` : ""}
-${isPupil ? "" : `<p><a href="/account/link-child">Link to my child with a code from the school</a> (one code for each child)</p>
+${isPupil ? "" : `${codesStopped() ? `<p>To see your child's work at school, ask the school to send you an email. The link in it links you to your child.</p>` : `<p><a href="/account/link-child">Link to my child with a code from the school</a> (one code for each child)</p>`}
 ${parentOk ? `<p><a href="/account/children/new">Set up an account for my child at home</a></p>` : ""}`}
 ${pn.applies && pn.parent_can_see ? `<p class="pn-parent" role="status"><strong>${esc(pn.parent_text)}</strong></p>` : ""}
 <h2>My data</h2>
@@ -695,7 +696,7 @@ ${school.rollout === "pilot" && installation().schoolPilots ? `<h2>Pilot</h2>
 <a class="adm-card" href="${href("pupil-data")}"><strong>Pupil data</strong><span>Rules are ${esc({ off: "off", shadow: "being tried out", on: "on" }[rules.mode] ?? rules.mode)}.${rules.apps.some((x) => x.waiting) ? " <strong>An app is waiting for your approval.</strong>" : ""}</span></a>
 <a class="adm-card" href="${href("settings")}"><strong>Privacy and parents</strong><span>${esc(settingsSummary(settings.values))}</span></a>
 <a class="adm-card" href="${href("breach")}"><strong>Breach contact</strong><span>${esc(breachSummary(breach))}</span></a>
-<a class="adm-card" href="${href("parents")}"><strong>Parents</strong><span>Give a parent a single-use code to link to their child, and see or remove links.</span></a>
+<a class="adm-card" href="${href("parents")}"><strong>Parents</strong><span>${codesStopped() ? "See which parents are linked, remove links, and block parents for a pupil." : "Give a parent a single-use code to link to their child, and see or remove links."}</span></a>
 <a class="adm-card" href="${href("apps")}"><strong>Apps</strong><span>${on.length ? `${on.length} switched on: ${esc(on.map((a) => a.name).join(", "))}` : "No apps switched on yet."}</span></a>
 ${keys.has("classes") ? `<a class="adm-card" href="${href("classes")}"><strong>Classes each app covers</strong><span>Choose which classes ${esc(limited.map((a) => a.name).join(", "))} cover${limited.length === 1 ? "s" : ""}.</span></a>` : ""}
 <a class="adm-card" href="${href("roles")}"><strong>Roles</strong><span>${roleList.filter((x) => !x.archived).length} roles in use: ${esc(roleList.filter((x) => !x.archived).map((x) => x.label).join(", "))}.</span></a>
@@ -785,7 +786,7 @@ web.use("/school/:id", schoolPeoplePages({ signedIn, page, message, ICON, school
 // --- school settings and breach contact (GDPR rules 5, 8, 11, 16; src/schoolsettings.js) ---------
 
 const PART_TITLE = { pupils: ["Pupils", "Every pupil at the school gets these. Pupils can't change them. They start at the most private setting."],
-  parents: ["Parents", "Parents link to a pupil only with a single-use code the school gives them."],
+  get parents() { return ["Parents", codesStopped() ? "Parents link to a pupil only with the email the school sends them." : "Parents link to a pupil only with a single-use code the school gives them."]; },
   data_use: ["How mr-salih.org may use the school's data", "Both are off unless you switch them on. You can switch them off again at any time."],
   join: ["What the school keeps about pupils", "A pupil who opens a class link or types a class code makes an account with a username and a password. Add more only if the school needs it."] };
 
@@ -1322,19 +1323,20 @@ const blockForm = (school, x, csrf, what, on) => `<form method="post" action="/s
 
 /** The school page's "Parents" section: find a pupil and make a code; the links and open codes. */
 export function parentsSection(school, p, csrf) {
-  const off = school.parent_access === false;
+  const off = school.parent_access === false, byEmail = codesStopped();
   return `<h2>Parents</h2>
-<p>A parent links to their child with a code that works once. Make the code here and give it to the parent through the school's own channels (a letter, or the school's own messages). You can remove any link.</p>
-<p><a href="/account/parent-emails">Type parents' email addresses, class by class</a></p>
-${off ? `<p class="kp-alert kp-alert-warning" role="status">Parent access is switched off for ${esc(school.name)}, so you can't make codes and parents can't link.</p>` : `
-<h3>Make a code</h3>
+<p>${byEmail ? "A parent links to their child with the email the school sends them. Here you see who is linked, and can remove any link or block parents for a pupil. Codes for parents have stopped. Parents who linked with one stay linked."
+    : "A parent links to their child with a code that works once. Make the code here and give it to the parent through the school's own channels (a letter, or the school's own messages). You can remove any link."}</p>
+<p><a href="/account/parent-emails">Type parents' email addresses${byEmail ? " and send the emails" : ""}, class by class</a></p>
+${off ? `<p class="kp-alert kp-alert-warning" role="status">Parent access is switched off for ${esc(school.name)}, so ${byEmail ? "no emails go to parents" : "you can't make codes"} and parents can't link.</p>` : `
+<h3>${byEmail ? "Block parents for a pupil" : "Make a code"}</h3>
 <form class="sa-filter" method="get" action="/school/${school.id}"><input type="hidden" name="section" value="parents">
 <label class="kp-label" for="pq">Find a pupil</label><input class="kp-input" id="pq" name="q" value="${esc(p.q)}" placeholder="Name or pupil ID" maxlength="60">
 <button class="kp-btn kp-secondary" type="submit">Find</button></form>
-${p.q ? (p.found.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Classes</th><th scope="col"><span class="sa-sr">Make a code, or block parents</span></th></tr></thead><tbody>
+${p.q ? (p.found.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Classes</th><th scope="col"><span class="sa-sr">${byEmail ? "Block parents" : "Make a code, or block parents"}</span></th></tr></thead><tbody>
 ${p.found.map((x) => `<tr><td>${esc(x.name)}${x.pupil_code ? ` <span class="lg-small">${esc(x.pupil_code)}</span>` : ""}</td><td>${esc(x.classes ?? "")}</td>
-<td>${x.parents_blocked_at ? "Parents blocked" : `<span class="sa-actions"><form method="post" action="/school/${school.id}/parent-codes">${csrf}<input type="hidden" name="pupil" value="${x.id}">
-<button class="kp-btn kp-primary sa-icon-btn" type="submit" aria-label="Make a parent code for ${esc(x.name)}" title="Make a parent code">${ICON.key}</button></form>${blockForm(school, x, csrf, "all", true)}${["mother", "father"].filter((b) => !x.locked.includes(b)).map((b) => blockForm(school, x, csrf, b, true)).join("")}</span>`}</td></tr>`).join("")}
+<td>${x.parents_blocked_at ? "Parents blocked" : `<span class="sa-actions">${byEmail ? "" : `<form method="post" action="/school/${school.id}/parent-codes">${csrf}<input type="hidden" name="pupil" value="${x.id}">
+<button class="kp-btn kp-primary sa-icon-btn" type="submit" aria-label="Make a parent code for ${esc(x.name)}" title="Make a parent code">${ICON.key}</button></form>`}${blockForm(school, x, csrf, "all", true)}${["mother", "father"].filter((b) => !x.locked.includes(b)).map((b) => blockForm(school, x, csrf, b, true)).join("")}</span>`}</td></tr>`).join("")}
 </tbody></table></div>` : `<p>No pupil at ${esc(school.name)} matches that.</p>`) : ""}`}
 ${p.blocked?.length ? `<h3>Parents blocked</h3>
 <p>Blocked: no parent sees the pupil's work or gets emails about them. Links are kept, and work again when you lift the block. Locked box: no address can be typed there. A parent who linked with a code is not stopped by a locked box: remove their link below.</p>
@@ -1345,12 +1347,12 @@ ${p.blocked.map((x) => `<tr><td>${esc(x.name ?? x.pupil_code ?? "Pupil")}</td><t
 ${p.links.length ? `<p><strong>After you remove a link, the parent may still see the child's work in the apps for up to 15 minutes.</strong></p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Parent</th><th scope="col">Relationship</th><th scope="col">Linked</th><th scope="col"><span class="sa-sr">Remove</span></th></tr></thead><tbody>
 ${p.links.map((l) => `<tr><td>${esc(l.pupil_name)}</td><td>${esc(l.parent_name ?? "")}</td><td>${esc(REL_TEXT[l.relationship] ?? l.relationship)}</td>
-<td>${day(l.linked_at)}${l.confirmed_via === "school_code" ? "" : ` <span class="lg-small">(${l.confirmed_via ? esc(l.confirmed_via.replace(/_/g, " ")) : "before codes"})</span>`}${l.status === "pending" ? " <span class=\"lg-small\">(pending)</span>" : ""}</td>
+<td>${day(l.linked_at)}${l.confirmed_via === (byEmail ? "parent_email" : "school_code") ? "" : ` <span class="lg-small">(${l.confirmed_via ? esc(l.confirmed_via.replace(/_/g, " ")) : "before codes"})</span>`}${l.status === "pending" ? " <span class=\"lg-small\">(pending)</span>" : ""}</td>
 <td><form method="post" action="/school/${school.id}/parent-links/${l.id}/remove">${csrf}
 <button class="kp-btn kp-secondary sa-icon-btn" type="submit" aria-label="Remove the link between ${esc(l.parent_name ?? "this parent")} and ${esc(l.pupil_name)}" title="Remove the link">${ICON.trash}</button></form></td></tr>`).join("")}
 </tbody></table></div>` : "<p>No parents are linked yet.</p>"}
-<h3>Codes not used yet</h3>
-${p.codes.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Made</th><th scope="col">Works until</th><th scope="col"><span class="sa-sr">Cancel</span></th></tr></thead><tbody>
+${byEmail ? "" : `<h3>Codes not used yet</h3>`}
+${byEmail ? "" : p.codes.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Made</th><th scope="col">Works until</th><th scope="col"><span class="sa-sr">Cancel</span></th></tr></thead><tbody>
 ${p.codes.map((c) => `<tr><td>${esc(c.pupil_name)}</td><td>${day(c.created_at)}</td><td>${day(c.expires_at)}</td>
 <td><form method="post" action="/school/${school.id}/parent-codes/${c.id}/cancel">${csrf}
 <button class="kp-btn kp-secondary sa-icon-btn" type="submit" aria-label="Cancel the code for ${esc(c.pupil_name)}" title="Cancel the code">${ICON.trash}</button></form></td></tr>`).join("")}
@@ -1557,6 +1559,7 @@ web.get("/account/children/:gid/data.json", signedIn, async (req, res) => {
 });
 
 web.get("/account/link-child", signedIn, async (req, res) => {
+  if (codesStopped()) return message(res, { status: 410, title: "Codes have stopped", text: `${codesGone().message}.`, link: { href: "/account", label: "My account" } });
   if (await isPupilAccount(pool, req.web.account.id)) {
     return message(res, { status: 403, title: "Parents only", text: "Pupil accounts can't link to a child. A parent signs in with their own account.", link: { href: "/account", label: "My account" } });
   }
@@ -1566,6 +1569,7 @@ web.get("/account/link-child", signedIn, async (req, res) => {
 web.post("/account/link-child", signedIn, async (req, res) => {
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
   const b = req.body ?? {};
+  if (codesStopped()) return message(res, { status: 410, title: "Codes have stopped", text: `${codesGone().message}.`, link: { href: "/account", label: "My account" } });
   let out;
   try {
     out = await redeemWithLimit({ account: req.web.account, code: b.code, relationship: b.relationship, responsibility: b.responsibility,
