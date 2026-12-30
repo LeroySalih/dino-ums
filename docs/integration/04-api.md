@@ -154,7 +154,7 @@ The settings of the schools this person belongs to in the token's group (for a p
 children's schools). Only the school changes them, in UMS.
 
 ```json
-{ "schools": [ { "school_id": "…",
+{ "schools": [ { "school_id": "…", "app_on": true,
   "pupils": { "leaderboards": false, "rankings": false, "sharing": false },
   "parents": { "access": true, "averages": { "on": false, "min_group": 10, "average_only": true },
     "sees": { "scores": true, "practice": true, "topics": true, "working_out": false, "averages": false } },
@@ -164,6 +164,10 @@ children's schools). Only the school changes them, in UMS.
   "pupil": { "older": false, "older_from_year": 9, "in_totals": false } }
 ```
 
+- `app_on` (added Dec 30 2026): `true` while **your app** is on at that school: approved by a site admin, and switched on by the
+  school. The same rule as signing in to your app. Show a parent nothing from a school where it isn't `true`: in a trust, a parent
+  let in through one school may have a child at another that has your app off. **Missing means off**, and so does a school that
+  isn't in the list. It is live, so a switch-off shows at your next request. It says nothing about the licence (see entitlements).
 - `pupils`: leaderboards, rankings and showing a pupil's work to other pupils. All start
   `false`. Don't offer a feature that is `false`, and don't give pupils a switch for it.
 - `parents.access: false`: show parents nothing from that school (UMS already leaves those
@@ -203,7 +207,8 @@ children's schools). Only the school changes them, in UMS.
 - Show a child's progress only when `can_view_progress` is true (nothing in UMS sets it to false today), and then only the items in
   `parents.sees` of `GET /v1/me/school-settings` for the school the work belongs to.
 - `username` is there only for a child with no name in UMS, so that a parent can tell two children apart. Otherwise `null`.
-- `school_ids`: the child's schools; empty for a home account. In a trust, one of them may not have switched your app on.
+- `school_ids`: the child's schools; empty for a home account. In a trust, one of them may not have switched your app on: read
+  `app_on` in `GET /v1/me/school-settings`.
 - A child is left out as soon as the school removes the link or switches parent access off. This list is live; the `guardian` cap in a
   token you already have can be up to 15 minutes old, so ask this list before you show a child's work.
 

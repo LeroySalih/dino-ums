@@ -94,8 +94,8 @@ APP_BASE_URL=https://<app>.mr-salih.org
 
 - [ ] **D6.** Functions: keep one list in your code, send it with each release (`PUT /v1/apps/functions`), ask UMS every 10 seconds
   which are on for the person's `flow`, and refuse the rest on your server ([08-functions.md](08-functions.md)).
-- [ ] **D7.** Parents (only if your app has a parent view): children from `GET /v1/me/children`, and for each school only the items in
-  `parents.sees`. While a parent can see something, the pupil's screen keeps the sign ([06-rules.md](06-rules.md) section 6a).
+- [ ] **D7.** Parents (only if your app has a parent view): children from `GET /v1/me/children`, and for each school with
+  `app_on` true only the items in `parents.sees`. While a parent can see something, the pupil's screen keeps the sign ([06-rules.md](06-rules.md) section 6a).
 
 ## E. Teacher tools (only if teachers manage classes in your app) — see [04-api.md](04-api.md)
 

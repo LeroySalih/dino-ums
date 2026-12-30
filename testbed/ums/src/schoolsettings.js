@@ -210,15 +210,20 @@ export function breachContactSummary(b) {
  * The settings of the schools a context token's person belongs to in its
  * group (active membership of any role), for apps.
  */
-export async function settingsForPerson(db, { personId, groupId }) {
+// `app_on`: is the asking app (appCode) approved and switched on at that school? The same rule as signing in to it
+// (appEnabledFor, src/agreements.js). Not about the licence. Apps take a missing value as off.
+export async function settingsForPerson(db, { personId, groupId, appCode = null }) {
   const rows = (await db.query(
-    `select s.id, ${COLUMNS} from school s
+    `select s.id, ${COLUMNS},
+            exists (select 1 from school_app sa join app a on a.code = sa.app_code and a.approved
+                     where sa.school_id = s.id and sa.app_code = $3 and sa.enabled) as app_on
+       from school s
       where s.group_id = $2 and s.status = 'active'
         and (exists (select 1 from membership m where m.person_id = $1 and m.school_id = s.id and m.status = 'active')
           or exists (select 1 from guardianship g join membership m on m.person_id = g.pupil_person_id and m.role = 'pupil' and m.status = 'active'
                       where g.guardian_person_id = $1 and g.status = 'active' and m.school_id = s.id))
-      order by s.name`, [personId, groupId])).rows;
-  return rows.map((r) => ({ school_id: r.id, ...settingsView(r) }));
+      order by s.name`, [personId, groupId, appCode])).rows;
+  return rows.map((r) => ({ school_id: r.id, app_on: r.app_on, ...settingsView(r) }));
 }
 
 /**

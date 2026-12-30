@@ -105,6 +105,7 @@ Read `GET /v1/me/school-settings` ([04-api.md](04-api.md)).
   with scores), `practice` (recent practice), `topics` (progress by topic), `working_out` (what the pupil writes or draws
   to work out an answer, in tests handed in, never in practice) and `averages` (groups of 10 or more, average only). Each school chooses them (Leroy, 30 December
   2026). Working out and averages start off. A name that is missing is **off**. Check it on your server.
+- DO show a parent nothing from a school whose `app_on` isn't `true` (your app is off there), whatever `parents.sees` says.
 - DO keep a small sign on the pupil's screen, on every page and screen size, while `pupil_notice.parent_can_see_progress` or
   `parent_can_see_details` is true: "Your parent can see your progress", "Your parent can see some details about you", or
   "Your parent can see your progress and some details about you" (rule 20). No sign when both are false.
