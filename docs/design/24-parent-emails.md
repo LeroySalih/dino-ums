@@ -77,7 +77,9 @@ Suggested by mr-salih ltd on data protection grounds; **not Leroy's decision yet
   else at the school has that fingerprint.
 - **Sending again** (Leroy, Dec 30 2026): the button on a row always sends again. The class button leaves out addresses
   that got an email in the last 24 hours, says how many, and has a link to include them. The page shows when the last
-  one went. At most ten emails to one address in 24 hours; two presses within a minute count as one. Earlier links
+  one went. At most three emails to one address in 24 hours and ten in all
+  (data protection advice from mr-salih ltd, not yet Leroy's decision). The page says why it stops and what to do; clearing the
+  address and typing it again starts the count again. Two presses within a minute count as one. Earlier links
   keep working for their own 14 days, and a new email doesn't give new tries at the username or code. An address nobody confirms is deleted after 30 days
   (only while the emails are switched on).
 

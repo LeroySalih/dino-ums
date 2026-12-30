@@ -289,10 +289,20 @@ test("no email: a pupil with no first name, an address changed since the check, 
   }
   await earlier("5 minutes");
   assert.equal((await again()).status, 409, "enough for one day");
-  assert.match(await (await get(`${HOME}/${t.dt.id}/send?pupil=${t.sara.id}`, tom)).text(), /the most one address can get/);
+  const why = async () => (await get(`${HOME}/${t.dt.id}/send?pupil=${t.sara.id}`, tom)).text();
+  assert.match(await why(), /got 3 emails in the last 24 hours[^<]*send again tomorrow/);
   assert.match(await page(), />Not verified</);
   await earlier("1 day");
   assert.equal((await again()).status, 303, "and again the next day");
+  await deliver();
+  // Ten in all, however far apart. Then staff check it and type it again.
+  for (let i = pv.DAY_LIMIT + 2; i <= pv.MAX_EMAILS; i++) { await earlier("1 day"); assert.equal((await again()).status, 303); await deliver(); }
+  await earlier("2 days");
+  assert.equal((await again()).status, 409, "ten in all");
+  assert.match(await why(), /got 10 emails and nobody confirmed it[^<]*clear it, save, and type it again/);
+  await save(t.dt, tom, { [M(t.sara)]: ["", "mum@home.test"] });
+  await save(t.dt, tom, { [M(t.sara)]: ["mum@home.test"] });
+  assert.equal((await again()).status, 303, "typed again");
   await deliver();
 
   await save(t.dt, tom, { [M(t.omar)]: ["omars@home.test"] });
@@ -623,6 +633,7 @@ test("the email and the page say what the parent types and who to ask, never the
     assert.match(part, /You will need Sara's parent code\. It has 8 letters and numbers, with a dash in the middle\./);
     assert.ok(!part.includes(code));
   }
+  for (const part of [mail.text, mail.html]) assert.match(part, /If nobody confirms this address, we delete it 30 days after our last email about it\./);
   const page = (await open(link(mail, "verified"))).text;
   assert.match(page, /type Sara's parent code\./);
   assert.match(page, /Parent code from the school/);
@@ -647,4 +658,16 @@ test("the email and the page say what the parent types and who to ask, never the
   assert.doesNotMatch(await done(), /class="pe-codes"/);
   for (const left of ["3 tries", "2 tries", "1 try"]) assert.match((await press(link(mails[0], "verified"), [["typed", "wrong"]])).text.replace(/&#39;/g, "'"), new RegExp(`That isn't Sara's username\\. Check it with Sara or the school\\. You have ${left} left\\.`));
   assert.equal((await press(link(mails[0], "verified"), [["typed", "wrong"]])).status, 410);
+});
+
+test("a repeat email starts the 30 days again, as the email says", async () => {
+  const { t, again } = await asked(), old = (d) => pool.query(`update parent_contact set entered_at = entered_at - $1::interval`, [d]).then(() => earlier(d));
+  await old("29 days");
+  await again();
+  await deliver();
+  await old("29 days");
+  assert.equal((await pv.deleteUnconfirmed()).addresses, 0, "29 days after the last email");
+  await old("2 days");
+  assert.equal((await pv.deleteUnconfirmed()).addresses, 1);
+  assert.equal((await stored(t.sara)).mother, undefined);
 });

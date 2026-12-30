@@ -46,11 +46,12 @@ export const asking = { on: mayAsk() };
 /** How long the "verified" link works. The other two work for as long as the school keeps the address. */
 export const LINK_DAYS = 14;
 /**
- * A teacher may send again whenever it is needed (Leroy, Dec 30 2026), up to this many emails to one address in
- * 24 hours. The class button leaves out who got one in that time unless the teacher includes them (sentToday).
+ * A teacher may send again when it is needed (Leroy, Dec 30 2026), up to this many emails to one address in
+ * 24 hours, and MAX_EMAILS in all. Then staff check the address and type it again, which starts the count again. The class button leaves out who got one in that time unless the teacher includes them (sentToday).
  * Every email's own link works for its LINK_DAYS, so it doesn't matter which one the parent opens.
  */
-export const DAY_LIMIT = 10;
+export const DAY_LIMIT = 3;
+export const MAX_EMAILS = 10;
 /** Two presses this close together are one. */
 export const SECONDS_BETWEEN = 60;
 /** Wrong answers for one address in all, over every email and link it got. Then staff must check it and type it again. */
@@ -69,7 +70,8 @@ export const SKIPPED = {
   no_name: ["This pupil has no first name in UMS, so the parent couldn't tell who the email is about. Ask a school admin to add it", "no first name in UMS for the pupil"],
   waiting: ["An email is on its way", "an email already on its way"],
   tries: ["Too many wrong tries at the username or code. Check the address with the parent. If it is right, clear it, save, and type it again", "too many wrong answers"],
-  limit: [`${DAY_LIMIT} emails in 24 hours, which is the most one address can get. Try again tomorrow, and check the address with the parent`, `already ${DAY_LIMIT} emails in 24 hours`],
+  limit: [`This address got ${DAY_LIMIT} emails in the last 24 hours. That is the most in one day, in case it belongs to someone else. Ask the parent to look in junk mail, or send again tomorrow`, `already ${DAY_LIMIT} emails in 24 hours`],
+  many: [`This address got ${MAX_EMAILS} emails and nobody confirmed it, so it may be wrong. Check it with the parent. If it is right, clear it, save, and type it again. Then you can send again`, `no answer to ${MAX_EMAILS} emails`],
   just: ["An email went less than a minute ago. Wait a minute, then try again", "sent less than a minute ago"],
   recent: ["Sent in the last 24 hours", "sent in the last 24 hours"],
   unticked: ["Not ticked", "not ticked"],
@@ -86,6 +88,7 @@ export function whyNot(pupil, at, now = new Date()) {
   if (at.waiting) return "waiting";
   if (at.tries >= ADDRESS_TRIES) return "tries";
   if (at.last_sent_at && now - new Date(at.last_sent_at) < SECONDS_BETWEEN * 1000) return "just";
+  if (at.emails >= MAX_EMAILS) return "many";
   if (at.emails_today >= DAY_LIMIT) return "limit";
   return null;
 }
@@ -185,7 +188,7 @@ export function verifyEmail({ child, school, token, needs, publicUrl = config.pu
   ];
   const intro = `${school} gave us this email address for a parent or carer of ${child}. Is that right?`;
   const after = [`Each link opens a page with a button. Nothing happens until you press the button. The "Verified" link works until ${until}.`,
-    `If you do nothing, ${school} can't send you updates here.`,
+    `If you do nothing, ${school} can't send you updates here. If nobody confirms this address, we delete it ${KEEP_DAYS} days after our last email about it.`,
     `The school uses mr-salih.org for its pupils' accounts. How we use your email address:`];
   return {
     subject: `Please check your email address for ${school}`,

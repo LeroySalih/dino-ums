@@ -9,7 +9,7 @@
 import express from "express";
 import { asViewer, pool } from "./db.js";
 import { BOXES, RELATIONS, classContacts, contactClass, contactClasses, saveContacts } from "./parentcontacts.js";
-import { ADDRESS_TRIES, DAY_LIMIT, KEEP_DAYS, LINK_DAYS, REASONS, SKIPPED, asking, cantSend, checkWith, codeFor, likelyMeant, queueVerify, sendSoon, sentOf, sentToday } from "./parentverify.js";
+import { ADDRESS_TRIES, DAY_LIMIT, KEEP_DAYS, LINK_DAYS, MAX_EMAILS, REASONS, SKIPPED, asking, cantSend, checkWith, codeFor, likelyMeant, queueVerify, sendSoon, sentOf, sentToday } from "./parentverify.js";
 import { classLabel } from "./schoolpeople.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -99,7 +99,7 @@ ${ends.length ? `<p class="kp-alert kp-alert-warning" role="alert">Not saved yet
 ${cls.parent_access === false ? `<p class="kp-alert kp-alert-warning">Your school has switched parent access off. You can clear addresses here, but not add them.</p>` : ""}
 <p>Type each parent's own email address. It belongs to the pupil, so their other classes show the same one. Leave a box empty for a parent the school should not contact.</p>
 <p class="lg-small">Addresses in red are not verified: the parent has not confirmed them yet. If you change or clear an address that a parent has confirmed, the access they got through it ends.${asking.on ? "" : " This page can't send the emails that ask parents to confirm yet."}</p>
-${sending ? `<p class="lg-small">"Send verify" asks each parent to confirm that the child is theirs. You see the addresses once more before anything goes. Send again whenever a parent needs it, up to ${DAY_LIMIT} emails to one address in 24 hours. The links in the earlier emails keep working. The parent then types the child's username, which the child knows. <strong>Where a pupil has a code, the parent types the code instead: give it to them on paper, by phone or in person, and never in an email to the address you are checking.</strong> An address nobody confirms is deleted after ${KEEP_DAYS} days.</p>` : ""}
+${sending ? `<p class="lg-small">"Send verify" asks each parent to confirm that the child is theirs. You see the addresses once more before anything goes. You can send again if a parent needs it: up to ${DAY_LIMIT} emails to one address in 24 hours, and ${MAX_EMAILS} in all. After that, check the address with the parent and type it again. The links in the earlier emails keep working. The parent then types the child's username, which the child knows. <strong>Where a pupil has a code, the parent types the code instead: give it to them on paper, by phone or in person, and never in an email to the address you are checking.</strong> An address nobody confirms is deleted ${KEEP_DAYS} days after the last email.</p>` : ""}
 ${pupils.length ? `<form method="post" action="${HOME}/${cls.id}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}"><button type="submit" hidden></button>
 ${sending ? `<p class="pe-all"><button class="kp-btn kp-secondary lg-inline-btn" type="submit" name="then" value="all">Send verify to the whole class</button></p>` : ""}
 <div class="lg-tablewrap pe-wrap"><table class="pe-table"><thead><tr><th scope="col">Pupil</th><th scope="col">Mother's email</th><th scope="col">Father's email</th>${sending ? `<th scope="col">Send verify</th>` : ""}</tr></thead><tbody>
