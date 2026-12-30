@@ -1,0 +1,1 @@
+When a school switches an app off, that app is still told to delete its copy when one of the school's people is deleted, also for people who never signed in to it.

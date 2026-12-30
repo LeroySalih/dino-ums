@@ -466,9 +466,11 @@ A person's token is refused (`403 app_token_required`). Answer:
   `change`, not by `reason`. `person_id` is all zeros and is nobody. A trust with several schools in one group is
   one row. You get it if your app was ever switched on at the school, or anyone there used it. Schools deleted
   before a server has this version have no such row.
-- You see only people whose school had your app switched on, whose login used your app, or, for a class
+- You see only people whose school ever had your app switched on (also if it is off now, so go on asking after a switch-off), whose login used your app, or, for a class
   without a school, everyone in it while your app takes such classes. If a site admin unticks your app for them
   later, you still get the rows for the pupils of every teacher who has used your app, so that nothing is left behind.
+  Switching your app off at a school writes no row, and never means "delete". A row is dated when it is added, so one may name
+  someone you were told of before: deleting twice must do no harm.
   Rows hold ids only. UMS keeps them for about 400 days, so don't stop polling for longer.
 
 ### Your app's part of an export

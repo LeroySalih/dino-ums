@@ -25,7 +25,11 @@ const run = async (files, o = {}) => { const said = []; await migrate({ dir: fil
 const rows = async () => (await pool.query("select name, sha256 from schema_migrations order by name")).rows;
 const there = async (t) => (await pool.query("select to_regclass($1) is not null as yes", [t])).rows[0].yes;
 
-beforeEach(() => pool.query("drop schema public cascade; create schema public"));
+beforeEach(async () => {
+  // New connections: 040 makes a function that lasts as long as its connection, so it can't run twice on one.
+  for (const c of await Promise.all(Array.from({ length: pool.totalCount }, () => pool.connect()))) c.release(true);
+  await pool.query("drop schema public cascade; create schema public");
+});
 after(async () => { for (const p of made) await rm(p, { recursive: true, force: true }); await pool.end(); });
 
 test("each file is applied once, in order, with its fingerprint", async () => {
@@ -73,6 +77,29 @@ for (const [what, last] of [["version 1.0, live today", "059_app_sign_in_flows.s
     assert.deepEqual(await run(real), []);
   });
 }
+
+test("065: apps that were off when someone was deleted are told now, once, with today's date", async () => {
+  await older("064_parent_items.sql");
+  const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
+  await pool.query("insert into app (code, name, keycloak_client_id) values ('app-on','On','app-on'),('app-off','Off','app-off'),('app-never','Never','app-never')");
+  const g = (await one(`insert into "group" (kind, name, country_code) values ('school','S','GB') returning id`)).id;
+  const s = (await one("insert into school (group_id, name, short_code, country_code, verification) values ($1,'S','s-065','GB','verified') returning id", [g])).id;
+  await pool.query("insert into school_app (school_id, app_code, enabled) values ($1,'app-on',true),($1,'app-off',false)", [s]);
+  const person = async () => {
+    const a = (await one("insert into account (keycloak_sub, username) values (gen_random_uuid(), gen_random_uuid()::text) returning id")).id;
+    return (await one("insert into person (account_id, group_id) values ($1,$2) returning id", [a, g])).id;
+  };
+  const [gone, stays] = [await person(), await person()];
+  await pool.query("delete from person where id = $1", [gone]);
+  await pool.query("update account_change set occurred_at = now() - interval '30 days'");
+  // Someone whose own school is gone too, and someone put back by a restore: nothing is added for them.
+  await pool.query("insert into account_change (person_id, group_id, change, reason, apps) values (gen_random_uuid(), gen_random_uuid(), 'removed', 'removed', '{app-on}'), ($1, $2, 'removed', 'removed', '{app-on}')", [stays, g]);
+  const last = (await one("select max(id) as id from account_change")).id;
+  await run(real);
+  const { rows } = await pool.query("select person_id, change, reason, apps, occurred_at > now() - interval '1 minute' as today from account_change where id > $1", [last]);
+  assert.deepEqual(rows, [{ person_id: gone, change: "removed", reason: "removed", apps: ["app-off"], today: true }]);
+  assert.deepEqual((await one("select apps from account_change where person_id = $1 order by id limit 1", [gone])).apps, ["app-on"], "the first row stays as it was");
+});
 
 test("a file that was edited before fingerprints were kept doesn't stop it (023, 024 and 031 changed on their branches)", async () => {
   await run({ "001_a.sql": "create table a (i int, on_the_branch int);" });
