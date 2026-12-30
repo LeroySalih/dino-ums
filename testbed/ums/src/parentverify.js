@@ -36,8 +36,8 @@ const hash = (token) => createHash("sha256").update(`parent-email:${token}`).dig
 
 /**
  * On only on the preview, whose emails all stay in its own mailbox (src/mailer.js), so Leroy can try it (Dec 30
- * 2026). Off everywhere else, whatever is set, until Leroy has answered what a parent types to show who they are
- * (checkWith, below). To open it, change this one line; addresses typed before then need a fresh KEEP_DAYS first.
+ * 2026). Off everywhere else, whatever is set, until the school agreement and privacy wording that cover it are
+ * approved (what the parent types is settled: Leroy, Dec 30 2026). To open it, change this one line; addresses typed before then need a fresh KEEP_DAYS first.
  * While it is off there is no send button, no email goes and the links answer as dead ones.
  */
 export const mayAsk = (env = process.env) => isPreview(env) && env.UMS_PARENT_EMAILS === "on";
@@ -174,12 +174,12 @@ export async function queueVerify(db, { cls, picks, actor, only = null }) {
   return { queued: added.length, mails: added.map((m) => m.id), skipped };
 }
 
-/** The email itself. */
-export function verifyEmail({ child, school, token, publicUrl = config.publicUrl, now = new Date() }) {
+/** The email itself. `needs` is what the parent will type, "username" or "code" (checkWith): named, never shown. */
+export function verifyEmail({ child, school, token, needs, publicUrl = config.publicUrl, now = new Date() }) {
   const at = (what) => `${publicUrl}/parent-email/${token}/${what}`;
   const until = new Date(now.getTime() + LINK_DAYS * 86400_000).toLocaleDateString("en-GB", { timeZone: "Europe/London" }).replace(/\//g, "-");
   const links = [
-    ["verified", "Verified", `${child} is my child, and this is my email address. You will be asked for something only ${child}'s family or school would know`],
+    ["verified", "Verified", `${child} is my child, and this is my email address. ${needs === "code" ? `You will need ${child}'s parent code. It has 8 letters and numbers, with a dash in the middle. If you don't have it, ask ${child}'s teacher or the school office` : `You will need the username ${child} signs in with at school`}`],
     ["report", "Report an issue", `I am not ${child}'s parent or carer, or something else is wrong`],
     ["unsubscribe", "Unsubscribe from updates", "Don't send me updates"],
   ];
@@ -213,12 +213,13 @@ export async function sendVerifyEmails({ sendMail = send, publicUrl = config.pub
     if (!m) return out;
     // Looked at again now: the address, the pupil or the school may have changed since the teacher pressed the button.
     const c = (await pool.query(
-      `select c.*, p.given_name, s.name as school_name, s.group_id from parent_contact c join person p on p.id = c.pupil_person_id join school s on s.id = c.school_id
+      `select c.*, p.given_name, p.family_name, s.name as school_name, s.short_code as school_code, s.group_id,
+              (select a.username::text from account a where a.id = p.account_id) as username from parent_contact c join person p on p.id = c.pupil_person_id join school s on s.id = c.school_id
         where c.id = $1 and c.verified_at is null and nullif(trim(p.given_name), '') is not null and ${LIVE} and not (${STOPPED("report")}) and not (${STOPPED("unsubscribe")})`, [m.contact_id])).rows[0];
     const allowed = c && await requirePupilData(pool, c.group_id).then(() => requireWritable(pool, c.group_id)).then(() => true, (e) => { if (e.status) return false; throw e; });
     if (!allowed) { await pool.query(`delete from parent_contact_mail where id = $1`, [m.id]); out.dropped++; continue; }
     let ok = false;
-    try { ok = (await sendMail({ to: addressOf(c), ...verifyEmail({ child: c.given_name.trim(), school: c.school_name, token, publicUrl }) })) !== false; } catch (e) {
+    try { ok = (await sendMail({ to: addressOf(c), ...verifyEmail({ child: c.given_name.trim(), school: c.school_name, token, needs: checkWith(c), publicUrl }) })) !== false; } catch (e) {
       console.error(`[parent emails] ${m.id}: not sent (${e.responseCode ?? e.code ?? "error"})`); // the message may hold the address
     }
     if (ok) await pool.query(`update parent_contact_mail set sent_at = now() where id = $1`, [m.id]);
@@ -308,6 +309,7 @@ export async function findLink(db, token, { lock = false } = {}) {
             exists (select 1 from guardianship g where g.id = c.guardianship_id and g.status = 'active') as linked,
             ${STOPPED("report")} as reported, ${STOPPED("unsubscribe")} as unsubscribed,
             exists (select 1 from parent_email_stop_all x where x.email_fingerprint = c.email_fingerprint and x.school_id = c.school_id) as unsubscribed_all, (${LIVE}) as live,
+            ${ADDRESS_TRIES} - (select sum(o.wrong_tries) from parent_contact_mail o where o.contact_id = c.id)::int as tries_left,
             (${LIVE}) and m.tried_at > now() - make_interval(days => ${LINK_DAYS})
               and (select sum(o.wrong_tries) from parent_contact_mail o where o.contact_id = c.id) < ${ADDRESS_TRIES} as confirmable
        from parent_contact_mail m join parent_contact c on c.id = m.contact_id join person p on p.id = c.pupil_person_id join school s on s.id = c.school_id
@@ -453,6 +455,7 @@ export function parentVerifyPages({ kc = keycloak } = {}) {
   const alert = (error) => (error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : "");
   const form = (token, what, inside, button, kind = "kp-primary") => `<form class="kp-form" method="post" action="/parent-email/${esc(token)}/${what}">${inside}<button class="kp-btn ${kind} lg-inline-btn" type="submit">${esc(button)}</button></form>`;
   const field = (id, label, more) => `<div class="kp-field"><label class="kp-label" for="${id}">${esc(label)}</label><input class="kp-input" id="${id}" name="${id}" required ${more}></div>`;
+  const wrongWords = (l) => `That isn't ${l.child}'s ${checkWith(l) === "code" ? "parent code. Check it with the school" : `username. Check it with ${l.child} or the school`}. You have ${l.tries_left === 1 ? "1 try" : `${l.tries_left} tries`} left.`;
   const undo = `<input type="hidden" name="undo" value="1">`;
 
   async function view(res, token, what, l, error = null) {
@@ -475,9 +478,10 @@ ${l.deleted ? `<p>We have deleted your address from this child's record. Please 
     if (l.reported || !l.live || !l.verified_at && !l.confirmable) return dead(res);
     if (!l.verified_at) {
       const code = checkWith(l) === "code";
-      return show(res, `Are you ${l.child}'s parent or carer?`, `${alert(error)}<p>${esc(l.school_name)} gave us this address for a parent or carer of <strong>${esc(l.child)}</strong>. To show that it reached the right person, type ${code ? "the code the school has for you" : "your child's username"}.</p>
-${form(token, "verified", field("typed", code ? "Code from the school" : "Your child's username", `maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false"${code ? ` placeholder="ABCD-EFGH"` : ""}`), "Yes, this is my child")}
-<p class="lg-small">${code ? "Don't have the code? Ask the school. It is not in the email." : "Don't know it? Ask your child: they sign in with it. Or ask the school."} You can come back to this link later.</p>
+      return show(res, `Are you ${l.child}'s parent or carer?`, `${alert(error)}<p>${esc(l.school_name)} gave us this address for a parent or carer of <strong>${esc(l.child)}</strong>. To show that this email reached the right person, type ${code ? `${esc(l.child)}'s parent code` : `the username ${esc(l.child)} signs in with`}.</p>
+${form(token, "verified", field("typed", code ? "Parent code from the school" : `${l.child}'s username`, `maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false"${code ? ` placeholder="ABCD-EFGH"` : ""}`), "Yes, this is my child")}
+<p class="lg-small">${code ? `It has 8 letters and numbers, with a dash in the middle. ${esc(l.child)}'s teacher can see it and give it to you: phone the school or ask in person. For safety, it is not in the email.`
+        : `It is what ${esc(l.child)} types to sign in to the school's learning apps, before the password or PIN. It may be on ${esc(l.child)}'s sign-in card. Type all of it, with any dots. It is not an email address. Don't know it? Ask ${esc(l.child)}, or phone the school.`} You can come back to this link later.</p>
 <p><a href="/parent-email/${esc(token)}/report">I am not this child's parent, or something else is wrong</a></p>`, error ? 400 : 200);
     }
     const who = `<strong>${esc(l.child)}</strong>${l.class_name ? `, class ${esc(l.class_name)},` : ""} at ${esc(l.school_name)}`;
@@ -502,7 +506,7 @@ ${form(token, "account", `${pw}<label class="kp-check"><input class="kp-checkbox
     try {
       if (what === "account") return await view(res, token, what, await giveAccess({ token, password: b.password, password2: b.password2, responsibility: b.responsibility, versions: parseAgree(b.agree), ip: req.ip }, kc));
       const l = await tx((db) => useLink(db, { token, what, typed: b.typed, reason: b.reason, all: b.all === "1", undo: b.undo === "1" }));
-      return await view(res, token, what, l, l.wrong ? "That isn't right. Check it and try again." : null);
+      return await view(res, token, what, l, l.wrong ? wrongWords(l) : null);
     } catch (e) {
       if (e.code === "pick_one" || e.code === "form") {
         const l = await findLink(pool, token);

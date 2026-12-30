@@ -10,9 +10,9 @@ confirmed addresses; the rest are red; addresses are encrypted; every email goes
 
 **State: the class table works. The email, its links and everything behind them work on the preview only**
 (`mayAsk` in `src/parentverify.js`: `NODE_ENV=preview` and `UMS_PARENT_EMAILS=on`, both set in
-`deploy/preview.compose.yml`). On every other server they are off whatever is set, until Leroy has answered whether a
-parent must type the child's username before an address counts as verified. **When they are opened elsewhere, addresses
-typed before then need a fresh 30 days first**, or the old ones are deleted at once.
+`deploy/preview.compose.yml`). On every other server they are off whatever is set, until the school
+agreement and the privacy wording that cover them are approved. **If the class table is live before they are opened there, the
+addresses typed before then need a fresh 30 days first**, or the old ones are deleted at once.
 
 No email leaves the preview: UMS there refuses any mail server but the preview's own mailbox (`src/mailer.js`), which has
 no relay set. Read them at `/mail`; "Delete all" there clears them.
@@ -81,13 +81,15 @@ Suggested by mr-salih ltd on data protection grounds; **not Leroy's decision yet
   keep working for their own 14 days, and a new email doesn't give new tries at the username or code. An address nobody confirms is deleted after 30 days
   (only while the emails are switched on).
 
-### What the parent types (waiting for Leroy)
+### What the parent types (stays, on live too: Leroy, Dec 30 2026)
 
-- The child's username, `<school>.<pupil ID>` too. The page and the email never say what a username looks like.
+- The child's username, `<school>.<pupil ID>` too. The email and the page say which of the two the parent
+  needs, what it is in general words and who to ask, never the username or the code itself. A wrong answer says how many
+  tries are left.
 - **A code instead** where there is no username or it holds a part of the child's name, because the email gives the first
   name; the username is refused there. A part is three letters in a row of a first or family name, or the whole
   of a two-letter name. The initials in an ID UMS made (`ae47`) and the school's code in front don't count.
-- Staff see the code in the class table and must not email it to the address being checked. It is worked out
+- Staff see the code in the class table, and in a list right after sending, and must not email it to the address being checked. It is worked out
   from the field key and stored nowhere.
 - **Five wrong answers in all for an address**, over every email and link. Then no link works, the admins and
   the teacher get an email, and staff check the address, clear it and type it again.

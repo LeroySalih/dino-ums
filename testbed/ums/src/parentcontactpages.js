@@ -60,6 +60,14 @@ function sentNote(q) {
   return `<p class="kp-alert kp-alert-success" role="status">${n === 1 ? "1 email sent." : `${n} emails sent, a separate one to each address.`}${left ? ` ${left} still on the way: UMS keeps trying.` : ""} ${total ? `${total} skipped: ${out.map((k) => `${num(k)} ${SKIPPED[k][1]}`).join(", ")}.` : "None skipped."} The table shows who has answered. Reload the page to see new answers.</p>`;
 }
 
+/** After a press: the pupils whose parents have an email and need a code to answer it, with the code. */
+function codesNote(pupils) {
+  const open = (at) => at && !at.verified_at && !at.reported && !at.unsubscribed && at.tries < ADDRESS_TRIES && (at.last_sent_at || at.waiting);
+  const need = pupils.filter((p) => !p.blocked && BOXES.some((b) => open(p[b])) && checkWith(p) === "code");
+  return need.length ? `<div class="kp-alert kp-alert-warning"><p><strong>${need.length === 1 ? "1 pupil's parents need" : `${need.length} pupils' parents need`} a code before they can confirm.</strong> Give it to them by phone, on paper or in person, never by email.</p>
+<ul class="pe-codes">${need.map((p) => `<li>${esc(nameOf(p))}: <strong class="pe-code">${codeFor(p.id)}</strong></li>`).join("")}</ul></div>` : "";
+}
+
 export function parentContactPages({ signedIn, page, message }) {
   const r = express.Router();
   const refuse = (res, e) => {
@@ -87,7 +95,7 @@ ${classes.map((c) => `<tr data-label="${esc([c.code, c.name, c.subject, schools 
 <p class="lg-small"><a href="${HOME}">${TITLE}</a></p>
 <h1 class="lg-h1">${esc(classLabel(cls))}</h1>
 ${ends.length ? `<p class="kp-alert kp-alert-warning" role="alert">Not saved yet. ${many ? `${ends.length} parents` : "A parent"} can see ${many ? "their children's" : "their child's"} progress through ${many ? "addresses" : "an address"} you changed or cleared, marked below. If you save, they lose that access at once, and the school's admins are told. A parent with a new address has to confirm it before they get access again.</p>`
-    : error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error.message)}</p>` : req.query.done === "saved" ? `<p class="kp-alert kp-alert-success" role="status">Saved.</p>` : req.query.done === "sent" ? sentNote(req.query) : ""}
+    : error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error.message)}</p>` : req.query.done === "saved" ? `<p class="kp-alert kp-alert-success" role="status">Saved.</p>` : req.query.done === "sent" ? sentNote(req.query) + (sending ? codesNote(pupils) : "") : ""}
 ${cls.parent_access === false ? `<p class="kp-alert kp-alert-warning">Your school has switched parent access off. You can clear addresses here, but not add them.</p>` : ""}
 <p>Type each parent's own email address. It belongs to the pupil, so their other classes show the same one. Leave a box empty for a parent the school should not contact.</p>
 <p class="lg-small">Addresses in red are not verified: the parent has not confirmed them yet. If you change or clear an address that a parent has confirmed, the access they got through it ends.${asking.on ? "" : " This page can't send the emails that ask parents to confirm yet."}</p>

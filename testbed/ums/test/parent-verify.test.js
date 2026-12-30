@@ -376,7 +376,7 @@ test("the parent types the child's username, or a code where that is easy to gue
   const { username } = await one(`select username::text from account where id = $1`, [t.sara.account.id]);
   const no = await press(link(mail, "verified"), [["typed", username]]);
   assert.equal(no.status, 400);
-  assert.match(no.text, /isn&#39;t right/);
+  assert.match(no.text, /You have 4 tries left/);
   assert.doesNotMatch(no.text, /class DT/);
   assert.ok(!no.text.includes(username));
 
@@ -384,7 +384,7 @@ test("the parent types the child's username, or a code where that is easy to gue
   await pool.query(`update account set username = 'fox' || substr(id::text, 1, 6) where id = $1`, [t.sara.account.id]);
   const good = (await one(`select username::text from account where id = $1`, [t.sara.account.id])).username;
   assert.ok(!(await page()).includes(pv.codeFor(t.sara.id)));
-  assert.match((await open(link(mail, "verified"))).text, /Your child&#39;s username/);
+  assert.match((await open(link(mail, "verified"))).text, /Sara&#39;s username/);
   assert.equal((await press(link(mail, "verified"), right(t))).status, 400);
   assert.equal((await stored(t.sara)).mother.verified_at, null);
   // Two wrong so far. The next email has a new link, and doesn't start the count again.
@@ -615,4 +615,36 @@ test("switching it on deletes nothing typed in the last 30 days", async () => {
   pv.asking.on = true;
   assert.equal((await pv.deleteUnconfirmed()).addresses, 0);
   assert.ok((await stored(t.sara)).mother);
+});
+
+test("the email and the page say what the parent types and who to ask, never the answer; the teacher gets the codes to pass on", async () => {
+  const { t, tom, mail, again } = await asked(), code = pv.codeFor(t.sara.id);
+  for (const part of [mail.text, mail.html.replace(/&#39;/g, "'")]) {
+    assert.match(part, /You will need Sara's parent code\. It has 8 letters and numbers, with a dash in the middle\./);
+    assert.ok(!part.includes(code));
+  }
+  const page = (await open(link(mail, "verified"))).text;
+  assert.match(page, /type Sara's parent code\./);
+  assert.match(page, /Parent code from the school/);
+  assert.match(page, /phone the school or ask in person/);
+  assert.ok(!page.includes(code));
+  assert.match((await press(link(mail, "verified"), [["typed", "wrong"]])).text.replace(/&#39;/g, "'"), /That isn't Sara's parent code\. Check it with the school\. You have 4 tries left\./);
+
+  const done = async () => (await get(`${HOME}/${t.dt.id}?done=sent&n=1`, tom)).text();
+  assert.match(await done(), /1 pupil's parents need a code before they can confirm[\s\S]*never by email/);
+  assert.ok((await done()).split('class="pe-codes"')[1].split("</ul>")[0].includes(code));
+  assert.doesNotMatch(await html(t.dt, tom), /class="pe-codes"/, "only right after sending");
+
+  await pool.query(`update account set username = 'fox' || substr(id::text, 1, 6) where id = $1`, [t.sara.account.id]);
+  const { username } = await one(`select username::text from account where id = $1`, [t.sara.account.id]);
+  await earlier("5 minutes");
+  await again();
+  await deliver();
+  assert.match(mails[0].text, /You will need the username Sara signs in with at school/);
+  const asks = await open(link(mails[0], "verified"));
+  assert.match(asks.text, /type the username Sara signs in with\./);
+  assert.ok(!mails[0].text.includes(username) && !asks.text.includes(username));
+  assert.doesNotMatch(await done(), /class="pe-codes"/);
+  for (const left of ["3 tries", "2 tries", "1 try"]) assert.match((await press(link(mails[0], "verified"), [["typed", "wrong"]])).text.replace(/&#39;/g, "'"), new RegExp(`That isn't Sara's username\\. Check it with Sara or the school\\. You have ${left} left\\.`));
+  assert.equal((await press(link(mails[0], "verified"), [["typed", "wrong"]])).status, 410);
 });
