@@ -109,16 +109,24 @@ prune_now() {
   if [ -z "$keep" ]; then echo "backup: WARNING: no whole backup here, so none is removed" >&2; return 0; fi
   for b in $old; do
     [ "$b" != "$keep" ] || continue
+    [ -z "${BACKUP_RSYNC_TARGET:-}" ] || : > "${BACKUPS:-/backups}/.copy-to-do"   # it must leave the second copy too
     echo "backup: removing old $b"; rm -rf "${BACKUPS:-/backups}/${b:?}"
   done
 }
 
-# Makes the optional second copy, e.g. user@backup.example.sa:/srv/ums-backups, the same as the backups here.
+# Brings the optional second copy up to date, e.g. user@backup.example.sa:/srv/ums-backups: adds what is new, and
+# removes what is gone here because of its age. One of the last 12 days stays there whatever happened here, and without
+# a whole backup here nothing is touched, so losing the backups on this server never empties the second copy.
+# .copy-to-do says that one was removed here but not there yet: prune.sh tries every hour until it works.
 copy_away() {
   [ -n "${BACKUP_RSYNC_TARGET:-}" ] || return 0
-  rsync -a --delete --exclude '.partial-*' --exclude .lock \
-    -e "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes" \
-    /backups/ "$BACKUP_RSYNC_TARGET/" && echo "backup: copied to $BACKUP_RSYNC_TARGET"
+  if [ -z "$(newest_whole)" ]; then echo "backup: WARNING: no whole backup here, so the second copy is left as it is" >&2; return 0; fi
+  set -- --exclude '.partial-*' --exclude .lock --exclude .copy-to-do; d=0
+  while [ "$d" -le $(( ${BACKUP_KEEP_DAYS:-14} - 2 )) ]; do   # P: protected from --delete
+    set -- "$@" --filter "P /$(date -u -d "@$(( ${PRUNE_NOW:-$(date +%s)} - d * 86400 ))" +%Y%m%d)T*"; d=$((d + 1))
+  done
+  rsync -a --delete "$@" -e "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes" "${BACKUPS:-/backups}/" "$BACKUP_RSYNC_TARGET/" || return 1
+  rm -f "${BACKUPS:-/backups}/.copy-to-do"; echo "backup: copied to $BACKUP_RSYNC_TARGET"
 }
 
 # urgent <text>: an urgent alert to Leroy's phone, through our own ntfy (UMS_NTFY_*, as UMS itself uses).

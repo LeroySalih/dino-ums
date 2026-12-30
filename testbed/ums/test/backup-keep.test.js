@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,7 @@ function folder(t, made) {
     if (wrong === "missing") rmSync(join(b, FILES[0]));
     utimesSync(b, at, at);
   }
-  const left = () => readdirSync(dir).filter((n) => n !== ".lock").map((n) => names[n]).sort((a, b) => a - b);
+  const left = () => readdirSync(dir).filter((n) => !n.startsWith(".") || names[n] !== undefined).map((n) => names[n]).sort((a, b) => a - b);
   return { dir, run, left, clean: (now) => { run("prune", now); return left(); } };
 }
 
@@ -60,6 +60,33 @@ test("a backup being restored or tested is not deleted under way, but the next t
   b.run("in_use; (exec 8>&-; prune)");
   assert.deepEqual(b.left(), [0, 20]);
   assert.deepEqual(b.clean(), [0]);
+});
+
+test("a second copy that can't be reached is tried again every hour, until the old backup is gone there too", (t) => {
+  const b = folder(t, { 0: null, 20: null }), bin = mkdtempSync(join(tmpdir(), "bin-")), said = join(bin, "said");
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(join(bin, "rsync"), `#!/bin/sh\necho "$*" >> ${said}\n[ ! -e ${bin}/down ]\n`, { mode: 0o755 });
+  const hourly = readFileSync(new URL("../../../deploy/backup/prune.sh", import.meta.url), "utf8").replace(". /usr/local/bin/common.sh", "");
+  const run = (target) => { try { b.run(`export PATH="${bin}:$PATH" BACKUP_RSYNC_TARGET=${target}; ${hourly}`); return true; } catch { return false; } };
+  const tries = () => (existsSync(said) ? readFileSync(said, "utf8").trim().split("\n").length : 0);
+  writeFileSync(join(bin, "down"), "");
+  assert.equal(run("x@made-up:/copy"), false);
+  assert.deepEqual([b.left(), tries()], [[0], 1], "gone here, not there");
+  assert.equal(run("x@made-up:/copy"), false);
+  assert.equal(tries(), 2, "tried again, though nothing changed here");
+  rmSync(join(bin, "down"));
+  assert.equal(run("x@made-up:/copy"), true);
+  assert.equal(run("x@made-up:/copy"), true);
+  assert.equal(tries(), 3, "and not again once it worked");
+  assert.match(readFileSync(said, "utf8"), /--delete .*--exclude \.copy-to-do/);
+  // All backups here gone: the second copy is not touched, however often this runs.
+  const empty = folder(t, {});
+  writeFileSync(join(empty.dir, ".copy-to-do"), "");
+  empty.run(`export PATH="${bin}:$PATH" BACKUP_RSYNC_TARGET=x@made-up:/copy; ${hourly}`);
+  assert.equal(tries(), 3);
+  const alone = folder(t, { 0: null, 20: null });
+  alone.run(`BACKUP_RSYNC_TARGET=; ${hourly}`);
+  assert.ok(!readdirSync(alone.dir).includes(".copy-to-do"), "no second copy, nothing to do");
 });
 
 test("the nightly run deletes the backup from 14 nights ago, and keeps the one from 13", (t) => {
