@@ -10,11 +10,17 @@ if (/^\w+_test$/.test(name) && !process.env.UMS_TEST_OWNER_URL) {
   const db = new pg.Client({ connectionString: admin.href });
   await db.connect();
   if ((await db.query("select rolsuper from pg_roles where rolname = current_user")).rows[0].rolsuper) {
+    // The logins belong to the whole Postgres server: one at a time, also for runs on other databases. Such a lock counts
+    // within one database only, so it is taken in the one that they all have.
+    const shared = new pg.Client({ connectionString: Object.assign(new URL(admin), { pathname: "/postgres" }).href });
+    await shared.connect();
+    await shared.query("select pg_advisory_lock(20261231)");
     for (const role of ["ums_test_owner", "ums_app"]) {
       if (!(await db.query("select 1 from pg_roles where rolname = $1", [role])).rowCount) await db.query(`create role ${role}`);
       await db.query(`alter role ${role} login noinherit nosuperuser nocreatedb nocreaterole nobypassrls password 'made-up'`);
     }
     await db.query(`grant set on parameter ums.viewer to ums_test_owner; alter database ${name} owner to ums_test_owner; revoke all on database ${name} from public; grant connect on database ${name} to ums_app`);
+    await shared.end(); // and the lock with it
     // What an earlier run made with Postgres's own login.
     if ((await db.query("select 1 from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and relowner = 'postgres'::regrole limit 1")).rowCount) {
       await db.query("drop schema public cascade; create schema public authorization pg_database_owner");
