@@ -2,6 +2,8 @@
 // Ranger's preview expects (src/previewlogins.js), against a throwaway *_test database.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
 process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
@@ -9,8 +11,9 @@ if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Er
 
 const { pool, tx } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
+const { readList, saveList, saveSwitches } = await import("../src/functions.js");
 const { setPreviewLogins, setPreviewTestSchool, TEST_SCHOOL } = await import("../src/previewlogins.js");
-const { readPreviewApp, connectKeycloak, connectUms, keycloakClient } = await import("../src/previewapps.js");
+const { readPreviewApp, connectKeycloak, connectUms, functionsOnForSchool, keycloakClient } = await import("../src/previewapps.js");
 
 async function ensureAccount(db, { email }) {
   const found = (await db.query(`select * from account where email = $1`, [email])).rows[0];
@@ -67,4 +70,42 @@ test("UMS: approved, with the preview's address, and on at the made-up schools; 
   assert.equal((await flows("maths-ranger"))[0], false, "a later choice on the page is kept");
   assert.equal(await on("school_app_scope", "maths-ranger"), 2);
   assert.equal((await pool.query(`select count(*)::int n from school_app where app_code = 'maths-ranger' and not enabled`)).rows[0].n, 2);
+});
+
+const FN = (code, flows) => ({ code, name: code, description: code, ...(flows ? { flows } : {}) });
+const send = (appCode, release, ...functions) => tx((db) => saveList(db, appCode, readList({ release, functions })));
+const on = async (appCode) => Object.fromEntries((await pool.query(`select code, on_flows from app_function where app_code = $1 order by code`, [appCode])).rows.map((r) => [r.code, r.on_flows]));
+
+test("Maths Ranger's functions are on for School on the preview, whichever comes first; a later choice is kept, and other apps' stay off", async () => {
+  const connect = () => tx((db) => connectUms(db, [app(), app({ client: "db-sim", name: "Database Practice", origin: "https://db-sim-preview.example.org" })]));
+  const clean = async () => { await pool.query(`drop trigger if exists preview_functions_on_maths_ranger on app_function`); await pool.query(`delete from app_function`); };
+  const both = { practice: ["school"], guest_only: [] };
+  // The app sends its list first, then the preview's data is made.
+  await connect(); await clean();
+  await send("maths-ranger", "a1", FN("practice"), FN("guest_only", ["guest"]));
+  assert.deepEqual(await on("maths-ranger"), { practice: [], guest_only: [] }, "off without the preview's own data, as on live");
+  await connect();
+  assert.deepEqual(await on("maths-ranger"), both);
+  // The other way round.
+  await clean(); await connect();
+  await send("maths-ranger", "a1", FN("practice"), FN("guest_only", ["guest"]));
+  await send("db-sim", "b1", FN("practice"));
+  assert.deepEqual(await on("maths-ranger"), both);
+  assert.deepEqual(await on("db-sim"), { practice: [] });
+  // Switched off at Site admin > Functions: neither the next start nor the app's next release puts it back.
+  await tx((db) => saveSwitches(db, { apps: { "maths-ranger": { practice: [] } } }));
+  await connect();
+  await send("maths-ranger", "a2", FN("practice"), FN("guest_only", ["guest"]), FN("set_tests", ["school"]));
+  assert.deepEqual(await on("maths-ranger"), { practice: [], guest_only: [], set_tests: ["school"] });
+});
+
+test("nothing of this runs on live: the script and the switch both refuse there, and no migration makes the trigger", async () => {
+  const r = spawnSync(process.execPath, ["scripts/preview-apps.js"], { cwd: new URL("..", import.meta.url), env: { ...process.env, NODE_ENV: "production" }, input: "p\n", encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /will not run when NODE_ENV=production/);
+  const was = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try { await assert.rejects(functionsOnForSchool(pool, "maths-ranger"), /by hand on live/); } finally { if (was === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = was; }
+  const holds = (dir) => readdirSync(new URL(`../${dir}/`, import.meta.url)).filter((f) => /preview_function|previewapps\.js"/.test(readFileSync(new URL(`../${dir}/${f}`, import.meta.url), "utf8")));
+  assert.deepEqual([holds("migrations"), holds("src"), holds("scripts")], [[], ["previewapps.js"], ["preview-apps.js"]]);
 });

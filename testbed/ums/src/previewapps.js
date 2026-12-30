@@ -49,6 +49,29 @@ export async function connectKeycloak(apps, { url, password, realm = "mrsalih", 
   }
 }
 
+/** Previews whose functions start on for School, so that school sign-in can be tried there (rule 38 has them all off). */
+const FUNCTIONS_ON = ["maths-ranger"];
+
+/**
+ * Switches an app's functions on for School in the preview's database: the ones it has sent already, and,
+ * by a trigger that only this makes, each one it sends later. So it works whether the app or the preview's
+ * reset comes first. Done once per database: a choice made later at Site admin > Functions is kept.
+ * Live has no such trigger, and nothing there runs this.
+ */
+export async function functionsOnForSchool(db, code) {
+  if (process.env.NODE_ENV === "production") throw bad("functions are switched on by hand on live");
+  if (!FUNCTIONS_ON.includes(code)) return;
+  const name = `preview_functions_on_${code.replaceAll("-", "_")}`;
+  if ((await db.query(`select 1 from pg_trigger where tgname = $1 and tgrelid = 'app_function'::regclass`, [name])).rowCount) return;
+  await db.query(`create or replace function preview_function_on() returns trigger language plpgsql as $$
+    begin
+      if 'school' = any(new.flows) then new.on_flows := '{school}'; end if;
+      return new;
+    end $$`);
+  await db.query(`create trigger ${name} before insert on app_function for each row when (new.app_code = '${code}') execute function preview_function_on()`);
+  await db.query(`update app_function set on_flows = '{school}' where app_code = $1 and 'school' = any(flows) and on_flows = '{}'`, [code]);
+}
+
 /** UMS's side: approved, and on at every made-up school that is checked. */
 export async function connectUms(db, apps) {
   const scopes = ["basic", "sign_in"].map((field_group) => ({ field_group, actions: ["read"] }));
@@ -61,6 +84,7 @@ export async function connectUms(db, apps) {
     // An app the migrations made has its live address: the preview's own replaces it here.
     await db.query(`update app set approved = true, keycloak_client_id = $2, return_urls = $3 where code = $1`, [code, a.client, [`${a.origin}/`]]);
     if (!a.schools) continue;
+    await functionsOnForSchool(db, code);
     // Every sign-in flow, to try them; only the first time, so a choice made at Site admin > Sign In Flows is kept.
     if (!(await db.query(`select 1 from school_app where app_code = $1`, [code])).rowCount)
       await saveAppFlows(db, { [code]: Object.fromEntries(SIGN_IN_FLOWS.map((f) => [f.api, true])) });
