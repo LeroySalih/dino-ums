@@ -503,7 +503,8 @@ shows `backup` as unhealthy if the last good backup is more than 26 hours old.
 
 An empty UMS is never backed up: with no tables, or with 0 people where the last backup had some, the run fails, sends
 the alert and keeps the last good backup. With less than half of the people or logins of last time (from 20 on) the backup is
-made and the alert says so, once: the older ones still go within 14 days, so look at once. While a restore runs, a backup waits.
+made and the alert says so, once: the older ones still go within 14 days, so look at once. While a restore runs, a backup waits
+(an hour at most, then it fails); a restore waits for a running backup 20 minutes at most, then stops with nothing changed.
 
 The folder is readable only by root. Copies on the same server do not survive
 a lost server. For a second copy (it holds only encrypted files), either:
@@ -577,6 +578,9 @@ stays closed: sort it out and run `scripts/delete-again.sh`. Anything else chang
 after that backup is lost. To read the key from a file instead of pasting:
 `scripts/restore.sh -k /path/to/ums-backup-key.txt <timestamp>` (and delete
 the file afterwards).
+
+This also works when UMS's or Keycloak's database is empty or gone, as long as Postgres runs. "Back up now" is refused
+then, and the dashboard's own restore stops when only Keycloak is empty: use `scripts/restore.sh`.
 
 On a new server (the old one is gone):
 

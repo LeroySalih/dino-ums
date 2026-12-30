@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 p=ums-empty-backup-test image="${BACKUP_IMAGE:-dino-ums/backup:release-test}"
-clean() { docker rm -fv $p-pg $p-new $p-backup >/dev/null 2>&1 || true; docker volume rm $p-b $p-b2 $p-data >/dev/null 2>&1 || true; docker network rm $p >/dev/null 2>&1 || true; }
+clean() { docker rm -fv $p-pg $p-new $p-backup >/dev/null 2>&1 || true; docker volume rm $p-b $p-b2 $p-data >/dev/null 2>&1 || true; docker network rm $p >/dev/null 2>&1 || true; rm -rf "${box:-/nonexistent}"; }
 trap 'c=$?; [[ $c == 0 ]] || docker logs $p-backup 2>&1 | tail -20 || true; clean; exit $c' EXIT
 clean; docker network create $p >/dev/null
 fail() { echo "FAILED  $*"; exit 1; }
@@ -19,7 +19,7 @@ box() { # pg volume, then docker run's own options and the command
 backup() { box "$pg" "$vol" --rm --entrypoint /usr/local/bin/backup.sh "${@:-$image}" >"$log" 2>&1 </dev/null; }
 sql() { docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$1" -qtAc "$2"; }
 count() { docker run --rm -v "$vol:/b" --entrypoint sh "$image" -c 'ls /b | grep -cE "^20.*Z$" || true'; }
-log="$(mktemp)"; pg=$p-pg vol=$p-b
+log="$(mktemp)" box="$(mktemp -d)"; pg=$p-pg vol=$p-b
 people() { sql ums "delete from person; insert into person select generate_series(1, $1)"; }
 
 server $pg
@@ -63,6 +63,22 @@ echo "   a rebuilt server makes its first backup after the restore, with everyon
 # A backup never holds a half-restored database: it waits, and says so if that takes too long.
 docker exec -d $p-backup sh -c '. /usr/local/bin/common.sh; no_backups_now; sleep 12'; sleep 1
 if docker exec -e RESTORE_WAIT=0 $p-backup /usr/local/bin/backup.sh >"$log" 2>&1; then fail "a backup during a restore"; fi
-grep -q "REFUSED: a restore is still running" "$log" || { cat "$log"; fail "during a restore: what it says"; }
+grep -q "a restore is running; waiting for it" "$log" && grep -q "REFUSED: a restore is still running" "$log" || { cat "$log"; fail "during a restore: what it says"; }
 docker exec $p-backup /usr/local/bin/backup.sh >"$log" 2>&1 || { cat "$log"; fail "a backup does not go on after the restore"; }
+[[ "$(grep -c "waiting for it" "$log")" == 1 ]] || { cat "$log"; fail "a wait is not said once"; }
+
+# A restore waits for a backup, but not for ever: then nothing is changed, and UMS opens again.
+sql ums "delete from person"
+docker exec -d $p-backup sh -c '. /usr/local/bin/common.sh; no_restore_now; sleep 12'; sleep 1
+rc=0; docker exec -e BACKUP_WAIT=0 $p-backup /usr/local/bin/restore.sh "/backups/$ts" >"$log" 2>&1 || rc=$?
+[[ $rc == 75 && "$(sql ums "select count(*) from person")" == 0 ]] && grep -q "a backup is being made; waiting for it" "$log" && grep -q "STOPPED: .*Nothing was changed" "$log" || { cat "$log"; fail "a restore during a stuck backup: $rc"; }
+docker exec $p-backup /usr/local/bin/restore.sh "/backups/$ts" >"$log" 2>&1 || { cat "$log"; fail "the restore does not go on after the backup"; }
+[[ "$(sql ums "select count(*) from person")" == 30 && "$(grep -c "waiting for it" "$log")" == 1 ]] || { cat "$log"; fail "the restore after the wait"; }
+mkdir -p "$box/bin" "$box/deploy/scripts" "$box/deploy/backups/$ts"; cp deploy/scripts/restore.sh deploy/scripts/lib-key.sh "$box/deploy/scripts/"
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncase "$*" in *" run "*) exit $CODE ;; esac\n' "$box" >"$box/bin/docker"; chmod +x "$box/bin/docker"
+for code in 75 1; do
+  : >"$box/calls"; rc=0; PATH="$box/bin:$PATH" CODE=$code "$box/deploy/scripts/restore.sh" "$ts" <<<restore >"$log" 2>&1 || rc=$?
+  [[ $rc == "$code" && "$(grep -c "^compose up -d" "$box/calls" || true)" == $((code == 75)) ]] || { cat "$log" "$box/calls"; fail "scripts/restore.sh after exit $code"; }
+done
+echo "   a backup and a restore wait for each other and say so; a stuck backup doesn't hold a restore for ever"
 echo "OK  no backup of an empty or half-restored UMS"

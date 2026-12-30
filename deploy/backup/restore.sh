@@ -7,7 +7,8 @@ set -o pipefail
 . /usr/local/bin/common.sh
 dir="${1:?usage: restore.sh /backups/<timestamp>}"
 in_use   # not deleted for its age half way
-no_backups_now   # and one that is being made is finished first
+# One that is being made is finished first. 75: nothing was changed, so scripts/restore.sh opens UMS again.
+no_backups_now || { echo "restore: STOPPED: a backup has been running for 20 minutes. Nothing was changed. If it is stuck: docker compose restart backup, then restore again." >&2; exit 75; }
 [ -f "$dir/SHA256SUMS" ] || { echo "restore: $dir has no SHA256SUMS"; exit 1; }
 (cd "$dir" && sha256sum -c SHA256SUMS)
 

@@ -21,7 +21,12 @@ read -r -p "This REPLACES all current Keycloak and UMS data with backup $ts. Typ
 [[ "$ok" == "restore" ]] || { echo "Stopped."; exit 1; }
 get_key "$ts"
 docker compose stop caddy ums keycloak
-printf '%s\n' "$KEY" | docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/restore.sh backup "/backups/$ts"
+printf '%s\n' "$KEY" | docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/restore.sh backup "/backups/$ts" || {
+  code=$?; unset KEY
+  # 75: a backup was in the way for too long and nothing was changed, so UMS opens again as it was.
+  [[ $code -ne 75 ]] || docker compose up -d ${OPEN_SERVICES:-}
+  exit "$code"
+}
 unset KEY
 # Everyone deleted since that backup is deleted again before UMS opens (GDPR rule 31).
 scripts/delete-again.sh

@@ -109,6 +109,10 @@ echo "OK  version 1.0's server, on $(sql "select max(name) from schema_migration
 backup() { docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/backup.sh backup </dev/null >"$work/backup.log" 2>&1 || { cat "$work/backup.log"; fail "the backup"; }; }
 newest_backup() { ls "$work/backups" | grep -E '^20.*Z$' | tail -1; }
 docker compose up -d --wait --wait-timeout 300 keycloak >"$work/up.log" 2>&1 || { cat "$work/up.log"; fail "version 1.0's Keycloak"; }
+# Its health check says "healthy" before its tables are there, and a backup without them is refused.
+for _ in $(seq 100); do
+  [[ "$(docker compose exec -T postgres psql -X -U postgres -d keycloak -tAc "select count(*) > 0 from user_entity" </dev/null 2>/dev/null)" == t ]] && break; sleep 3
+done
 backup; ts_old="$(newest_backup)"
 
 docker compose up -d --no-deps caddy >"$work/up.log" 2>&1 || { cat "$work/up.log"; fail "version 1.0's Caddy"; }
@@ -149,3 +153,12 @@ up_to_date "a restore on a new server"
 watched "a restore on a new server"
 deploy/scripts/restore.sh "$ts_old" <<<restore >"$work/restore.log" 2>&1 || { cat "$work/restore.log"; fail "the restore of version 1.0's backup"; }
 up_to_date "a restore of version 1.0's backup"
+
+# By hand on a server that is still there, with one of the two databases empty: the dashboard's own restore can't do that.
+for db in ums keycloak; do
+  docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d $db -qc "drop schema public cascade" -c "create schema public" </dev/null >"$work/empty.log" 2>&1 || { cat "$work/empty.log"; fail "the test itself: emptying $db"; }
+  if docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/backup.sh backup </dev/null >"$work/backup.log" 2>&1; then fail "an empty $db is backed up"; fi
+  deploy/scripts/restore.sh "$ts" <<<restore >"$work/restore.log" 2>&1 || { cat "$work/restore.log"; fail "the restore over an empty $db"; }
+  up_to_date "a restore over an empty $db"
+  [[ "$(docker compose exec -T postgres psql -X -U postgres -d keycloak -tAc "select count(*) > 0 from user_entity" </dev/null)" == t ]] || fail "after the restore over an empty $db Keycloak has no logins"
+done

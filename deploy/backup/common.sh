@@ -74,11 +74,16 @@ contents() {
 }
 
 # A restore replaces the databases, so no backup is made meanwhile: it would hold half of them. Each waits for the other.
-no_backups_now() { exec 7>>/backups/.restoring; flock -x 7; }   # until the script that calls it ends
-no_restore_now() {
+# Either holds until the script that calls it ends. The wait is counted in turns of 5 seconds.
+wait_lock() { # -x or -s, the most turns, what to say when it has to wait
   exec 7>>/backups/.restoring; n=0
-  until flock -n -s 7; do n=$((n + 1)); [ "$n" -le "${RESTORE_WAIT:-720}" ] || return 1; sleep 5; done   # an hour
+  until flock -n "$1" 7; do
+    [ "$n" -gt 0 ] || echo "$3" >&2
+    n=$((n + 1)); [ "$n" -le "$2" ] || return 1; sleep 5
+  done
 }
+no_backups_now() { wait_lock -x "${BACKUP_WAIT:-240}" "restore: a backup is being made; waiting for it, 20 minutes at most"; }
+no_restore_now() { wait_lock -s "${RESTORE_WAIT:-720}" "backup: a restore is running; waiting for it, an hour at most"; }
 
 # save_deleted: adds everyone UMS has deleted to /backups/deleted-people.csv
 # (person id, when, why; ids only), and drops lines older than any backup kept.
