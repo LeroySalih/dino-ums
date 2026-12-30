@@ -75,10 +75,10 @@ rc=0; docker exec -e BACKUP_WAIT=0 $p-backup /usr/local/bin/restore.sh "/backups
 docker exec $p-backup /usr/local/bin/restore.sh "/backups/$ts" >"$log" 2>&1 || { cat "$log"; fail "the restore does not go on after the backup"; }
 [[ "$(sql ums "select count(*) from person")" == 30 && "$(grep -c "waiting for it" "$log")" == 1 ]] || { cat "$log"; fail "the restore after the wait"; }
 mkdir -p "$box/bin" "$box/deploy/scripts" "$box/deploy/backups/$ts"; cp deploy/scripts/restore.sh deploy/scripts/lib-key.sh "$box/deploy/scripts/"
-printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncase "$*" in *" run "*) exit $CODE ;; esac\n' "$box" >"$box/bin/docker"; chmod +x "$box/bin/docker"
-for code in 75 1; do
-  : >"$box/calls"; rc=0; PATH="$box/bin:$PATH" CODE=$code "$box/deploy/scripts/restore.sh" "$ts" <<<restore >"$log" 2>&1 || rc=$?
-  [[ $rc == "$code" && "$(grep -c "^compose up -d" "$box/calls" || true)" == $((code == 75)) ]] || { cat "$log" "$box/calls"; fail "scripts/restore.sh after exit $code"; }
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncase "$*" in *" run "*) exit $CODE ;; *" up "*) exit ${UP:-0} ;; esac\n' "$box" >"$box/bin/docker"; chmod +x "$box/bin/docker"
+for case in "75 0" "75 1" "1 0"; do   # also when UMS doesn't open again: the dashboard's tool puts a backup back on any other code
+  code=${case% *}; : >"$box/calls"; rc=0; PATH="$box/bin:$PATH" CODE=$code UP=${case#* } "$box/deploy/scripts/restore.sh" "$ts" <<<restore >"$log" 2>&1 || rc=$?
+  [[ $rc == "$code" && "$(grep -c "^compose up -d" "$box/calls" || true)" == $((code == 75)) ]] || { cat "$log" "$box/calls"; fail "scripts/restore.sh after exit $case: $rc"; }
 done
 echo "   a backup and a restore wait for each other and say so; a stuck backup doesn't hold a restore for ever"
 echo "OK  no backup of an empty or half-restored UMS"

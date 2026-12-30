@@ -24,7 +24,9 @@ docker compose stop caddy ums keycloak
 printf '%s\n' "$KEY" | docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/restore.sh backup "/backups/$ts" || {
   code=$?; unset KEY
   # 75: a backup was in the way for too long and nothing was changed, so UMS opens again as it was.
-  [[ $code -ne 75 ]] || docker compose up -d ${OPEN_SERVICES:-}
+  # The code stays 75 whatever happens here: the dashboard's tool puts an older backup back on any other.
+  # shellcheck disable=SC2086
+  [[ $code -ne 75 ]] || docker compose up -d ${OPEN_SERVICES:-} || echo "UMS did not open again: docker compose up -d" >&2
   exit "$code"
 }
 unset KEY
