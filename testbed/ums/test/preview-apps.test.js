@@ -2,7 +2,7 @@
 // Ranger's preview expects (src/previewlogins.js), against a throwaway *_test database.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
@@ -115,4 +115,39 @@ test("nothing of this runs on live: the script and the switch both refuse there,
   try { await assert.rejects(previewFunctionsOn(pool, "maths-ranger"), /by hand on live/); } finally { if (was === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = was; }
   const holds = (dir) => readdirSync(new URL(`../${dir}/`, import.meta.url)).filter((f) => /preview_function|previewapps\.js"/.test(readFileSync(new URL(`../${dir}/${f}`, import.meta.url), "utf8")));
   assert.deepEqual([holds("migrations"), holds("src"), holds("scripts")], [[], ["previewapps.js"], ["preview-apps.js"]]);
+});
+
+// Maths Ranger's own list, copied from its server/functions.mjs at 975c11b (Dec 30 2026).
+const TAUGHT = ["school", "teacher_no_school"];
+const MATHS = [FN("practice"), FN("timed_tests"), FN("printing"), FN("progress", ["pupil", "pupil_parent", ...TAUGHT]), FN("set_tests", TAUGHT), FN("class_results", TAUGHT),
+  FN("interventions", TAUGHT), FN("presentation", TAUGHT), FN("school_averages", ["school"]), FN("parent_view", ["school", "pupil_parent"])];
+
+test("GET /v1/installation?app=maths-ranger on the preview: all 10 on for School, three for Guest, the rest off; list first and reset first", async () => {
+  // As scripts/preview.sh does on an empty preview: every way in is on.
+  await pool.query(`insert into installation_settings (self_signup, self_signup_min_age, parent_home_accounts, school_pick_list, guest, teacher, school, teacher_no_school) values (true, 13, true, true, true, true, true, true) on conflict do nothing`);
+  await pool.query(`update app set guest = true, self_signup = true, parent_home_accounts = true, teacher_flow = true, school_flow = true, no_school_classes = true where code = 'maths-ranger'`);
+  const connect = () => tx((db) => connectUms(db, [app()]));
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const ums = spawn(process.execPath, ["src/server.js"], { cwd: new URL("..", import.meta.url), env: { ...process.env, PORT: String(port) } });
+  try {
+    let log = "";
+    await new Promise((ok, no) => {
+      for (const o of [ums.stdout, ums.stderr]) o.on("data", (d) => { log += d; if (log.includes("UMS listening")) ok(); });
+      ums.on("exit", () => no(new Error(`UMS stopped: ${log}`)));
+    });
+    for (const [order, steps] of Object.entries({ "list first": [() => send("maths-ranger", "975c11b", ...MATHS), connect], "reset first": [connect, () => send("maths-ranger", "975c11b", ...MATHS)] })) {
+      await pool.query(`drop trigger if exists preview_guest_school_on_maths_ranger on app_function`);
+      await pool.query(`delete from app_function`);
+      for (const step of steps) await step();
+      const r = await fetch(`http://127.0.0.1:${port}/v1/installation?app=maths-ranger`);
+      const body = await r.json();
+      assert.deepEqual([r.status, body.app, body.flows.guest, body.flows.school], [200, "maths-ranger", true, true], order);
+      const codes = MATHS.map((f) => f.code);
+      assert.deepEqual(Object.keys(body.functions), codes, order);
+      const onFor = (flow) => codes.filter((c) => body.functions[c][flow] === true);
+      assert.deepEqual(onFor("school"), codes, order);
+      assert.deepEqual(onFor("guest"), ["practice", "timed_tests", "printing"], order);
+      for (const flow of ["pupil", "pupil_parent", "teacher_no_school"]) assert.deepEqual(onFor(flow), [], `${order}: ${flow}`);
+    }
+  } finally { ums.removeAllListeners("exit"); ums.kill(); }
 });
