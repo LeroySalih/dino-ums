@@ -2,9 +2,10 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
@@ -138,4 +139,25 @@ test("migrations/fingerprints.txt lists every file as it is", async () => {
   const listed = (await readFile(new URL("fingerprints.txt", real), "utf8")).trim().split("\n");
   assert.deepEqual(listed, now, "A new migration: add its line at the end (sha256sum <file>). Never change a line that is there: a server or the preview has applied that file, so put the file back and write a new one with the next number.");
   assert.equal(new Set(files.map((f) => f.slice(0, 3))).size, files.length, "two migrations have the same number");
+});
+
+test("every migration also runs as on live: an ordinary login, with what the Postgres set-up gives it and no more", async () => {
+  const setup = await readFile(new URL("../../../deploy/postgres/init.sh", import.meta.url), "utf8");
+  const older = await readFile(new URL("../../../deploy/backup/entrypoint.sh", import.meta.url), "utf8");
+  const grants = setup.split("\n").filter((l) => /^grant .* to ums;$/.test(l));
+  assert.ok(grants.length);
+  for (const g of grants) assert.ok(older.includes(`-c "${g.slice(0, -1)}"`), "a server set up earlier gets it too");
+  const name = `ums_ordinary_${process.pid}_test`, url = new URL(process.env.UMS_DATABASE_URL);
+  await pool.query(`create role ${name} login password 'x'`);
+  try {
+    await pool.query(`create database ${name} owner ${name}`);
+    for (const g of grants) await pool.query(g.replace(/ to ums;$/, ` to ${name}`));
+    Object.assign(url, { username: name, password: "x", pathname: `/${name}` });
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../src/migrate.js", import.meta.url))], { env: { ...process.env, UMS_DATABASE_URL: url.href }, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+  } finally {
+    await pool.query(`drop database if exists ${name} with (force)`);
+    for (const g of grants) await pool.query(g.replace(/^grant /, "revoke ").replace(/ to ums;$/, ` from ${name}`));
+    await pool.query(`drop role ${name}`);
+  }
 });
