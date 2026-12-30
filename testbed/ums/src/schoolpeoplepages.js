@@ -85,19 +85,19 @@ export async function staffSection(school, csrf, ICON) {
 <p>Only school admins can invite staff. An invitation goes by email, and you choose the classes a teacher will have when you send it.</p>
 ${closed || `<p><a class="kp-btn kp-primary lg-inline-btn" href="${base}/invite">Invite someone</a></p>`}
 ${filterBox("staff-rows", "Find someone", "Name, email, role or class")}
-<div class="lg-tablewrap"><table><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Roles</th><th scope="col">Classes</th><th scope="col"><span class="sa-sr">Change or archive</span></th></tr></thead><tbody id="staff-rows">
+<div class="lg-tablewrap sp-acts"><table><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Roles</th><th scope="col">Classes</th><th scope="col"><span class="sa-sr">Change or archive</span></th></tr></thead><tbody id="staff-rows">
 ${staff.map((p) => { const roles = p.roles.map((r) => `${r.label}${r.status === "suspended" ? " (paused)" : ""}`).join(", ");
     return `<tr data-label="${esc(`${p.name} ${login(p)} ${roles} ${p.classes.map(classLabel).join(" ")}`)}"><td><a href="${base}/${p.person_id}">${esc(p.name)}</a></td><td>${esc(login(p))}</td><td>${esc(roles)}</td><td>${isTeacher(p) || p.classes.length ? names(p.classes) : ""}</td>
 <td><span class="sa-actions">${iconLink(`${base}/${p.person_id}`, ICON.edit, "Edit", `Edit ${p.name}`)}<form method="post" action="${base}/${p.person_id}/archive">${csrf}${iconBtn(ICON.archive, "Archive", `Archive ${p.name}`)}</form></span></td></tr>`; }).join("")}
 </tbody></table></div>${noMatch("staff-rows", "staff")}
 <h2>Invited, not joined yet</h2>
-${waiting.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Classes</th><th scope="col">Status</th><th scope="col"><span class="sa-sr">Change or withdraw</span></th></tr></thead><tbody>
+${waiting.length ? `<div class="lg-tablewrap sp-acts"><table><thead><tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Classes</th><th scope="col">Status</th><th scope="col"><span class="sa-sr">Change or withdraw</span></th></tr></thead><tbody>
 ${waiting.map((i) => `<tr><td>${esc(i.email)}</td><td>${esc(i.label)}</td><td>${i.role === "teacher" ? names(i.classes) : ""}</td><td>${i.expired ? `Ran out on ${esc(longDay(i.expires_at))}` : `${i.sent_at ? "Emailed" : "Not emailed"}, works until ${esc(longDay(i.expires_at))}`}</td>
 <td><span class="sa-actions">${iconLink(`${base}/invitations/${i.id}`, ICON.edit, "Change or send again", `Change or send again the invitation to ${i.email}`)}<form method="post" action="${base}/invitations/${i.id}/withdraw">${csrf}${iconBtn(ICON.cross, "Withdraw", `Withdraw the invitation to ${i.email}`)}</form></span></td></tr>`).join("")}
 </tbody></table></div>` : `<p>Nobody is waiting.</p>`}
 ${gone.length ? `<h2>Archived</h2>
 <p>You can restore someone for ${restoreDays()} days. They get their roles back, but not their classes.</p>
-<div class="lg-tablewrap"><table><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Roles they had</th><th scope="col">Archived</th><th scope="col">Deleted on</th><th scope="col"><span class="sa-sr">Restore</span></th></tr></thead><tbody>
+<div class="lg-tablewrap sp-acts"><table><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Roles they had</th><th scope="col">Archived</th><th scope="col">Deleted on</th><th scope="col"><span class="sa-sr">Restore</span></th></tr></thead><tbody>
 ${gone.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(login(p))}</td><td>${esc(p.roles.map((r) => r.label).join(", "))}</td><td>${esc(longDay(p.left_at))}</td><td>${p.delete_on ? esc(longDay(p.delete_on)) : "Not deleted: at another school in your group"}</td>
 <td><form method="post" action="${base}/${p.person_id}/restore">${csrf}${iconBtn(ICON.unarchive, "Restore", `Restore ${p.name}`)}</form></td></tr>`).join("")}
 </tbody></table></div>` : ""}`;
@@ -115,10 +115,10 @@ export async function classListSection(school, csrf, ICON) {
 <p>Only school admins can make classes. Pupils join a class with its link or code, and a teacher of the class or a school admin lets each one in.</p>
 ${closedNote(school) || `<p><a class="kp-btn kp-primary lg-inline-btn" href="${base}/new">Make a class</a></p>`}
 ${live.length ? `${filterBox("class-rows", "Find a class", "Class, subject, year or teacher")}
-<div class="lg-tablewrap"><table>${head()}<tbody id="class-rows">${live.map((c) => row(c, "archive", ICON.archive, "Archive")).join("")}</tbody></table></div>${noMatch("class-rows", "classes")}` : `<p>Your school has no classes yet.</p>`}
+<div class="lg-tablewrap sp-acts"><table>${head()}<tbody id="class-rows">${live.map((c) => row(c, "archive", ICON.archive, "Archive")).join("")}</tbody></table></div>${noMatch("class-rows", "classes")}` : `<p>Your school has no classes yet.</p>`}
 ${gone.length ? `<h2>Archived classes</h2>
 <p>Apps don't show an archived class and nobody can join it. Its people and their work are kept, and come back if you restore it.</p>
-<div class="lg-tablewrap"><table>${head(`<th scope="col">Archived</th>`)}<tbody>${gone.map((c) => row(c, "restore", ICON.unarchive, "Restore")).join("")}</tbody></table></div>` : ""}`;
+<div class="lg-tablewrap sp-acts"><table>${head(`<th scope="col">Archived</th>`)}<tbody>${gone.map((c) => row(c, "restore", ICON.unarchive, "Restore")).join("")}</tbody></table></div>` : ""}`;
 }
 
 // --- the pages behind them ------------------------------------------------------------

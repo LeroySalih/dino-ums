@@ -203,12 +203,16 @@ UMS exports what UMS holds, and asks your app for its work when a teacher or sch
 
 ## 9. Hosting
 
-The rule is that data is **hosted in Saudi Arabia**.
+Each country has its own UMS, and **its data stays in that country** (design rules 9 and 36): UK schools' data is hosted in the UK, and
+Saudi schools' data in Saudi Arabia.
 
-- DO keep your database, files and backups on servers in Saudi Arabia.
-- A proxy or tunnel in front (e.g. Cloudflare Tunnel) is fine; the data stays hosted in Saudi Arabia.
-- DON'T send personal data to services outside Saudi Arabia (analytics, error trackers,
-  AI APIs, email providers) without Leroy's say-so.
+- DO run a separate copy of your app for each country, with its own database, and connect it only to that country's UMS.
+- DO keep that copy's database and files on servers in its country, and every backup too, also a supplier's copy and a test restore.
+- DON'T copy data from one country's copy to the other's.
+- In the UK, DON'T put a Cloudflare Tunnel or proxy in front of your app once it holds real data (design rule 9). In Saudi Arabia a tunnel is
+  allowed, because the data stays hosted there.
+- DON'T send personal data to services abroad (analytics, error trackers, AI, email providers) without Leroy's say-so. AI marking goes
+  only through OpenRouter, with no name or id, under design rule 6.
 
 ## 10. Billing
 

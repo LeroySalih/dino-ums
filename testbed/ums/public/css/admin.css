@@ -198,3 +198,8 @@ a.adm-card:hover { border-color: var(--green); }
 .adm-body .sp-link { overflow-wrap: anywhere; }
 /* Functions (/admin/functions): the first way in is a switch too, not an "all" column. */
 .adm-body .fn-off { display: block; font-size: 12px; color: var(--muted); }
+/* Staff and classes: on a narrow screen the table slides sideways under its buttons, which stay in view. */
+@media (max-width: 900px) {
+  .adm-body .sp-acts tr > :last-child { position: sticky; right: 0; z-index: 1; background: var(--card); border-left: 1px solid var(--border); }
+  .adm-body .sp-acts thead tr > :last-child { z-index: 2; background: var(--alt); }
+}

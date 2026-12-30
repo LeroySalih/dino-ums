@@ -36,7 +36,10 @@ own data on the UMS ids in that token. Your app stores no copies of UMS data.
 | Context token keys | `https://ums.mr-salih.org/.well-known/jwks.json` |
 | Context token life | 900 seconds (15 minutes) |
 | Context token audience (`aud`) | your **app code**, e.g. `db-sim` |
-| Where data lives | Saudi Arabia. Your app's database, files and backups must be hosted there too. |
+| Where data lives | In the country of that UMS: the UK for UK schools, Saudi Arabia for Saudi schools. Your app's database, files and backups for those schools stay there too ([06-rules.md](06-rules.md) section 9). |
+
+These are the addresses of the Saudi installation. Each country has its own UMS and Keycloak at its own addresses, so read them from
+your settings (checklist B) and never write them into your code.
 
 App codes in UMS today: `dino`, `material-shop` (the Materials Shop), `db-sim`, `kerf-sabre`.
 Each app's Keycloak client id is normally the same as its app code.

@@ -87,6 +87,7 @@ test("an admin invites a teacher with classes: the email and the accept page lis
   const page = await (await fetch(/\S+\/signup\/invite\/(\S+)/.exec(mails[0].text)[0].replace(/^https?:\/\/[^/]+/, base))).text();
   assert.match(page, /You will teach: 26-6H · Class 26-6H, 26-7A/);
   const list = await html(`/school/${t.school.id}?section=staff`, me);
+  assert.equal(list.match(/<table>/g).length, list.match(/class="lg-tablewrap sp-acts"/g).length, "the buttons of every table stay on screen on a phone (admin.css)");
   assert.ok(list.includes(email) && list.includes("26-6H"), "waiting invitation shows with its classes");
   // A class archived before the teacher accepts is left out.
   await tx((db) => sp.setClassArchived(db, { schoolId: t.school.id, classId: c.id, archived: true, actor: t.actor }));
