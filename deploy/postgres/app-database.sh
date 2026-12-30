@@ -64,6 +64,9 @@ login() { # name connections password-variable: made if missing, then set to exa
   for l in "${db}_owner" "${db}_app" ${jobs:+"${db}_jobs"}; do
     echo "alter role $l set idle_in_transaction_session_timeout = '60s'; alter role $l set temp_file_limit = '512MB';"
   done
+  # The first line of an error can hold a value too (invalid input syntax for type integer: "..."). The app gets every
+  # error itself, so none is kept in Postgres's log. Not for the logins to change.
+  for l in "${db}_owner" "${db}_app" ${jobs:+"${db}_jobs"}; do echo "alter role $l set log_min_messages = 'log';"; done
   echo "alter role ${db}_app set statement_timeout = '30s';"
   echo "commit;"
 } | psql -d postgres

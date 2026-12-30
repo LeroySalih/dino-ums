@@ -1,0 +1,1 @@
+Postgres's log no longer keeps values from the databases, such as an email address in an error. This update restarts Postgres once. Nothing to switch on.

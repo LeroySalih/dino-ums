@@ -109,7 +109,37 @@ for l in "owner $owner $n1" "app $app $n2" "jobs $jobs $n3"; do set -- $l
 done
 is 100 "and every row is still there" as maths_ranger_jobs "$n3" maths_ranger "select count(*) from work"
 as other_app_app "$a2" other_app "select 1" >/dev/null || fail "another app's login changed too"
+# Nothing a person typed or a table holds reaches Postgres's log, whatever fails: a parameter, a duplicate key, a failing row, a copied one.
+cat >"$work/fail.sql" <<'SQL'
+create table if not exists leak (id int primary key, email text unique, n int check (n < 100));
+insert into leak values ($1, $2, 1) on conflict do nothing \bind 1 'VALUE-key' \g
+insert into leak values ($1, $2, 1) \bind 2 'VALUE-key' \g
+insert into leak values ($1, $2, $3) \bind 3 'VALUE-row' 500 \g
+insert into leak values (4, 'VALUE-typed', 500);
+copy leak from stdin;
+5	VALUE-copied	500
+\.
+set log_parameter_max_length_on_error = -1;
+select 1 / ($1::int - 1), $2::text \bind 1 'VALUE-parameter' \g
+set debug_print_parse = on;
+select 'VALUE-debug';
+SQL
+failing() { docker exec -i -e PGPASSWORD="$2" ums-appdb-test-client psql -X -h ums-postgres -U "$1" -d "$3" -qtA; }
+{ cat "$work/fail.sql"; echo "select \$1::int \\bind 'VALUE-cast' \\g"; } | failing maths_ranger_owner "$n1" maths_ranger >"$work/app-errors" 2>&1 || true
+dc exec -T postgres psql -X -U postgres -d ums -qtA <"$work/fail.sql" >"$work/ums-errors" 2>&1 || true
+for f in app-errors ums-errors; do for v in 'Key (email)=(VALUE-key)' '(3, VALUE-row, 500)' 'division by zero'; do grep -qF "$v" "$work/$f" || fail "the test itself: the client was not told '$v' ($f)"; done; done
+grep -q VALUE-cast "$work/app-errors" || fail "the test itself: no failed cast"
+for set in "log_statement = 'all'" "log_min_duration_statement = 0" "log_parameter_max_length = -1" "log_error_verbosity = 'default'" "log_min_error_statement = 'error'" "log_min_messages = 'error'"; do
+  is "*permission denied*" "an app's owner can't set $set" as maths_ranger_owner "$n1" maths_ranger "set $set"
+  is "*permission denied*" "nor for its next connections" as maths_ranger_owner "$n1" maths_ranger "alter role maths_ranger_owner set $set"
+done
+as maths_ranger_owner "$n1" maths_ranger "alter role maths_ranger_owner reset log_min_messages" >/dev/null || true
+as maths_ranger_owner "$n1" maths_ranger "alter role maths_ranger_owner reset all" >/dev/null || true
+is log "nor take away what is set for it" as maths_ranger_owner "$n1" maths_ranger "show log_min_messages"
+is "duplicate key*" "UMS's and Keycloak's errors are still logged, without values" bash -c "$(declare -f dc); work='$work'; dc logs postgres 2>&1 | grep -oE 'duplicate key value violates.*' | tail -1"
 logs="$(dc logs postgres 2>&1)"
+if grep -F VALUE- <<<"$logs"; then fail "a value is in Postgres's log"; fi
+echo "   ok  no value from a failed statement is in Postgres's log"
 for p in "$owner" "$app" "$jobs" "$o2" "$a2" "$n1" "$n2" "$n3" SCRAM-SHA; do
   if grep -qF -- "$p" "$work/log" || grep -qF -- "$p" <<<"$logs"; then fail "a password is in a log"; fi
   [[ "$p" == SCRAM* ]] || ! grep -rqsF -- "$p" "$work/saved" || fail "a password is saved as it is"

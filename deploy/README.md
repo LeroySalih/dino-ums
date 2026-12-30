@@ -519,6 +519,12 @@ connects to `ums-postgres:5432`.
 - **Preview:** `scripts/preview.sh --reset` empties them. The logins come back by themselves; press **Redeploy now**
   for each app it names, so the app makes its tables again.
 
+### Postgres's log
+
+It holds no statements, no parameters and only the first line of an error (`command` in `docker-compose.yml`), so
+"Key (email)=(...) already exists" and the failing row stay out. An app's logins log no errors there at all: look in the
+app's own log. To look for a fault in UMS's or Keycloak's queries, use their logs too.
+
 ## 5. Restore
 
 Have the private key ready (password manager). On the same server:
