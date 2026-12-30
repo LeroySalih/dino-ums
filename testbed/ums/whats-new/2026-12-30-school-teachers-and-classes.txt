@@ -1,0 +1,1 @@
+School admins can invite, edit and archive teachers, and make, edit and archive classes, on their school's page. Teachers can no longer make classes in the apps.

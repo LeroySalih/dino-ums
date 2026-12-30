@@ -51,7 +51,7 @@ The teacher can also, at any time:
   classes" instead, which deletes them at once (`deleteAllClasses`).
 
 Anyone with a pupil's account, an unchecked email address or a staff place at a school is
-refused. A school's teacher makes classes at the school, under the school's agreement.
+refused. A school's classes are made by its school admins, under the school's agreement.
 
 ## In the data
 

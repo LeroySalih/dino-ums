@@ -92,7 +92,8 @@ APP_BASE_URL=https://<app>.mr-salih.org
 
 ## E. Teacher tools (only if teachers manage classes in your app) — see [04-api.md](04-api.md)
 
-- [ ] **E1.** Make a class: `POST /v1/classes`. Show its join code and link from `/v1/me/classes`.
+- [ ] **E1.** Show each class with its join code and link from `/v1/me/classes`. Only school admins
+  make classes, on their school's page in UMS: show teachers no "make a class" button.
 - [ ] **E2.** Waiting pupils: `GET /v1/classes/{id}/join-requests`, then approve or reject.
 - [ ] **E3.** Roster for staff screens: `GET /v1/classes/{id}/members`. Drop `email` and
   `username` on arrival; never store or log names.

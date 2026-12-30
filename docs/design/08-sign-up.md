@@ -52,8 +52,8 @@ So:
    app; UMS never forces a pupil to sign in.
 2. **A verified school invites a teacher by email**; the teacher opens the
    link and makes an account with that email, checked by a link.
-3. **The teacher makes a class** in an app (`POST /v1/classes`; `school_id`
-   may be left out when they teach at one school only).
+3. **A school admin makes the class** on the school's page in UMS and chooses its
+   teachers, or picks the classes in the invitation ([23-staff-and-classes.md](23-staff-and-classes.md)).
 4. **The teacher shares the class link** (`https://UMS/join/<code>`) **or the
    join code** (typed at `https://UMS/join`). Either opens the pupil's
    "make your account" page.
@@ -139,7 +139,7 @@ signs in; `POST /v1/context` adds Dino on the spot.
 
 | Method | Path | Who |
 |---|---|---|
-| POST | `/v1/classes` | Context token, teacher or school admin of a verified school. `{ name, school_id?, subject?, year_group?, academic_year?, code? }`. `school_id` may be left out by someone at exactly one school. Returns the class with a 6-character `join_code` (no 0/O/1/I/L) and `join_url`. |
+| POST | `/v1/classes` | Context token, school admin of a verified school (a teacher gets `403 school_admins_only`). `{ name, school_id?, subject?, year_group?, academic_year?, code? }`. `school_id` may be left out by someone at exactly one school. Returns the class with a 6-character `join_code` (no 0/O/1/I/L) and `join_url`. |
 | POST | `/v1/classes/join` | Keycloak token. `{ join_code }`, for a signed-in pupil joining another class. Same as the join page: pending until the teacher says yes. |
 | GET | `/v1/classes/{id}/join-requests` | Teacher of the class or school admin |
 | POST | `/v1/classes/{id}/join-requests/{person_id}/approve` · `/reject` | Same |

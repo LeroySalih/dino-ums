@@ -24,7 +24,7 @@ import { config } from "./config.js";
 import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
-import { acceptInvitation, findInvitation } from "./invitations.js";
+import { acceptInvitation, findInvitation, invitationClasses } from "./invitations.js";
 import { joinClass } from "./classes.js";
 import { agreeBox, footer, homeTermsDue, parseAgree, recordAcceptance, DINO_CSS_V, SIGNUP_CSS_V } from "./legal.js";
 import { createWebSession, landingAfterSignIn, readWebSession, safeNext } from "./websession.js";
@@ -438,9 +438,11 @@ signup.get("/invite/:token", async (req, res) => {
   }
   const inv = found.invitation;
   const role = withArticle(inv.role_name ?? inv.role);
+  const classes = await invitationClasses(pool, inv.id);
   page({ title: `Join ${inv.school_name}`, body: `
 ${req.query.agree === "missing" ? `<p class="kp-alert kp-alert-error" role="alert">Tick the box to agree to the Terms and Conditions and the Privacy Statement.</p>` : ""}
 <p class="kp-lead">You're invited to join <strong>${esc(inv.school_name)}</strong> as ${esc(role)}. Use <strong>${esc(inv.email)}</strong>, the address the invitation went to.</p>
+${classes.length ? `<p class="kp-hint">You will teach: ${esc(classes.map((c) => c.label).join(", "))}.</p>` : ""}
 <form class="kp-form" method="post" action="/signup">${hidden(null, null, { invite: req.params.token })}
 ${agreeBox()}
 <button class="kp-btn kp-primary" type="submit" name="kind" value="teacher">Create my account</button>

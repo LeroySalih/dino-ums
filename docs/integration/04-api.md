@@ -38,7 +38,7 @@ never store or log them. Drop `email` and `username` the moment they arrive.
 | `GET /v1/me/entitlements` | CTX | anyone | Plan and features for this person |
 | `GET /v1/groups/{grp}/entitlements` | CTX | anyone in the group | Plan and features for the group |
 | `GET /v1/classes/{id}/members` | CTX | class teacher, school admin, year leader of that year | Roster |
-| `POST /v1/classes` | CTX | teacher, school admin | Make a class |
+| `POST /v1/classes` | CTX | school admin | Make a class (teachers are refused) |
 | `GET /v1/classes/{id}/join-requests` | CTX | class teacher, school admin | Pupils waiting |
 | `POST /v1/classes/{id}/join-requests/{person_id}/approve` | CTX | class teacher, school admin | Let a pupil in |
 | `POST /v1/classes/{id}/join-requests/{person_id}/reject` | CTX | class teacher, school admin | Turn a pupil away |
@@ -218,9 +218,13 @@ Your app has no pricing, trial or checkout code.
 
 ### `POST /v1/classes`
 
+School admins only. A teacher gets `403 school_admins_only`, so don't show teachers this action.
+School admins can also make classes, choose their teachers and archive them at `<UMS>/school/<school id>`;
+new and changed classes reach your app through `/v1/me/classes` and the context token as usual.
+
 ```json
 { "name": "Year 10 D&T", "code": "26-10-DT", "subject": "D&T", "year_group": 10,
-  "academic_year": "2026-27", "school_id": "…optional if the teacher is at one school…" }
+  "academic_year": "2026-27", "school_id": "…optional if the school admin is at one school…" }
 ```
 
 `201`:
@@ -232,7 +236,7 @@ Your app has no pricing, trial or checkout code.
   "note": "Renew the context token to see this class in caps." }
 ```
 
-Refusals: `403 school_not_verified`, `403 forbidden`, `403 school_read_only`, `400 bad_request`.
+Refusals: `403 school_admins_only`, `403 school_not_verified`, `403 forbidden`, `403 school_read_only`, `400 bad_request`.
 
 ### `GET /v1/classes/{id}/join-requests`
 

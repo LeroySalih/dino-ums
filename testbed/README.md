@@ -61,7 +61,8 @@ DINO-lite's home page links to UMS's teacher sign-up (**Create a teacher
 account**) and to **Join your class** for pupils with a code
 ([design](../docs/design/08-sign-up.md)). Keycloak emails teachers a link to
 confirm the address; open it from Mailpit (http://localhost:8025). In
-DINO-lite a teacher makes a class and gets a join code and link; a pupil opens
+UMS a school admin makes a class and invites its teacher (`/school/<id>`); the teacher sees
+its join code and link in DINO-lite; a pupil opens
 the link, makes a username (or email) account, and waits until the teacher
 lets them in from the class roster. Run `npm run seed:extra` first so UMS may
 send people back to DINO-lite.

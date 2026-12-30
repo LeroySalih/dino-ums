@@ -59,7 +59,7 @@ original outline.
 | POST | `/v1/schools/{id}/join-requests` | A teacher asks to join. Makes a person in the school's group (if none) and a `pending` membership. |
 | GET | `/v1/schools/{id}/memberships?status=&role=` | Roster of staff and pupils |
 | POST | `/v1/memberships/{id}/approve` · `/reject` · `/suspend` · `/end` | Decide or end a membership |
-| POST | `/v1/schools/{id}/invitations` | `{ email, role }` (school_admin) |
+| POST | `/v1/schools/{id}/invitations` | `{ email, role, class_ids? }` (school_admin; `class_ids` for a teacher only) |
 | POST | `/v1/groups/{id}/invitations` | Group admin invitations |
 | GET | `/v1/invitations/{token}` | What the invitation is for (no login needed) |
 | POST | `/v1/invitations/{token}/accept` | Keycloak token; makes or reuses the person and activates the membership |

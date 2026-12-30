@@ -17,6 +17,7 @@ const inv = await import("../src/invitations.js");
 const { capsFor } = await import("../src/caps.js");
 
 let n = 0;
+const { asAdmin } = await import("./asadmin.js");
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
 
 async function account(email = `ag${++n}-${Date.now()}@example.test`) {
@@ -46,7 +47,7 @@ after(async () => { await pool.end(); });
 test("no agreement: staff can set up, but no pupil joins", async () => {
   const t = await school();
   assert.equal((await ag.agreementState(pool, t.groupId)).state, "none");
-  const cls = await tx(async (db) => cl.createClass(db, { ctx: await t.ctx(t.teacher), name: "7A" }));
+  const cls = await tx(async (db) => cl.createClass(db, { ctx: asAdmin(await t.ctx(t.teacher)), name: "7A" }));
   const pupil = await account();
   await assert.rejects(tx((db) => cl.joinClass(db, { account: pupil, joinCode: cls.join_code, via: "dino" })),
     (e) => e.code === "school_agreement_required");
@@ -63,7 +64,7 @@ test("recorded interim agreement (placeholder text) turns pupil features on", as
   const stored = await one(`select signer_name from school_agreement where id = $1`, [row.id]);
   assert.equal(stored.signer_name, "Ada Zed");
 
-  const cls = await tx(async (db) => cl.createClass(db, { ctx: await t.ctx(t.teacher), name: "8B" }));
+  const cls = await tx(async (db) => cl.createClass(db, { ctx: asAdmin(await t.ctx(t.teacher)), name: "8B" }));
   const pupil = await account();
   const joined = await tx((db) => cl.joinClass(db, { account: pupil, joinCode: cls.join_code, via: "dino" }));
   assert.equal(joined.status, "pending");
@@ -92,14 +93,14 @@ test("online signing needs the current version, a name and a role", async () => 
 test("ending: 12 months read-only, no writes, and a new agreement restores everything", async () => {
   const t = await school();
   await tx((db) => ag.recordAgreement(db, { groupId: t.groupId, signerPersonId: t.admin.personId, role: "Principal" }));
-  const cls = await tx(async (db) => cl.createClass(db, { ctx: await t.ctx(t.teacher), name: "9C" }));
+  const cls = await tx(async (db) => cl.createClass(db, { ctx: asAdmin(await t.ctx(t.teacher)), name: "9C" }));
   const s = await tx((db) => ag.endAgreement(db, { groupId: t.groupId, reason: "left", actor: { accountId: t.admin.account.id, via: "test" } }));
   assert.equal(s.state, "read_only");
   const months = (new Date(s.read_only_until) - Date.now()) / (30.44 * 86400_000);
   assert.ok(months > 11.9 && months < 12.1, `about 12 months, got ${months}`);
   assert.equal((await one(`select delete_after from "group" where id = $1`, [t.groupId])).delete_after.toISOString(), s.delete_after);
 
-  await assert.rejects(tx(async (db) => cl.createClass(db, { ctx: await t.ctx(t.teacher), name: "10D" })), (e) => e.code === "school_read_only");
+  await assert.rejects(tx(async (db) => cl.createClass(db, { ctx: asAdmin(await t.ctx(t.teacher)), name: "10D" })), (e) => e.code === "school_read_only");
   await assert.rejects(tx((db) => inv.createInvitation(db, { schoolId: t.school.id, email: `x${n}@example.test` })), (e) => e.code === "school_read_only");
   await assert.rejects(tx(async (db) => cl.joinClass(db, { account: await account(), joinCode: cls.join_code, via: "dino" })), (e) => e.code === "school_read_only");
   await assert.rejects(tx((db) => ag.endAgreement(db, { groupId: t.groupId, actor: {} })), (e) => e.code === "no_agreement");
@@ -107,7 +108,7 @@ test("ending: 12 months read-only, no writes, and a new agreement restores every
   await tx((db) => ag.recordAgreement(db, { groupId: t.groupId, signerPersonId: t.admin.personId, role: "Principal" }));
   assert.equal((await ag.agreementState(pool, t.groupId)).state, "active");
   assert.equal((await one(`select delete_after from "group" where id = $1`, [t.groupId])).delete_after, null);
-  await tx(async (db) => cl.createClass(db, { ctx: await t.ctx(t.teacher), name: "10D" }));
+  await tx(async (db) => cl.createClass(db, { ctx: asAdmin(await t.ctx(t.teacher)), name: "10D" }));
   const audit = await one(`select after from audit_log where group_id = $1 and action = 'agreement.sign' order by id desc limit 1`, [t.groupId]);
   assert.equal(audit.after.restored, true);
 });

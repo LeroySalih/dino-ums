@@ -9,6 +9,8 @@
 //   /account/join-requests       teachers (and school admins): pupils waiting to join their classes
 //   /school/:id?section=...      school admin, in sections (left menu): overview, data agreement, apps,
 //                                classes each app covers, roles, export
+//   /school/:id/staff/...        school admin: invite, change and archive staff (src/schoolpeoplepages.js)
+//   /school/:id/class-list/...   school admin: make, change and archive classes (same file)
 //   /account/classes             a teacher without a school: their own classes (src/noschoolpages.js)
 //   /account/link-child          a parent types the school's single-use code for their child
 //   /school-check/:token         a school's contact confirms their address (public)
@@ -55,6 +57,7 @@ import { acceptanceStatus, agreeBox, currentVersions, homeTermsDue, parseAgree, 
 import { HOME_END_DAYS, HOME_LAPSE_DAYS, endHomeChild, endedHomeChildren, homeChildren, verifiedParent } from "./homeaccounts.js";
 import { startChild, wizardPage } from "./wizard.js";
 import { noSchoolPages } from "./noschoolpages.js";
+import { PEOPLE_DONE, PEOPLE_DONE_SECTION, classListSection, schoolPeoplePages, staffSection } from "./schoolpeoplepages.js";
 import { mayRunClasses } from "./noschool.js";
 import { closeAccount, closeCheck } from "./closeaccount.js";
 import { addSchoolRole, isRoleKey, previewLines, renameSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles } from "./schoolroles.js";
@@ -77,6 +80,9 @@ const ICON = {
   trash: icon('<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>'),
   key: icon('<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>'),
   archive: icon('<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>'),
+  edit: icon('<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>'),
+  cross: icon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+  copy: icon('<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>'),
   unarchive: icon('<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/>'),
 };
 // Signed-in pages are in the admin frame with the left menu (src/adminshell.js, Dec 19 2026).
@@ -626,9 +632,12 @@ const STATE_TEXT = {
 // The school admin page is in sections (Leroy, Dec 19 2026): ?section=<key>, listed
 // in the left menu under the school. Each section is its own page load, so it
 // works without scripts, and each change comes back to its section.
-const SCHOOL_SECTIONS = [["overview", "Overview"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["pupil-rules", "Rules for each role"], ["pupil-groups", "Field groups"], ["pupil-fields", "Additional fields"], ["year-leaders", "Year leaders"], ["settings", "Privacy and parents"], ["parents", "Parents"], ["emails", "Pupil emails"], ["breach", "Breach contact"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
+const SCHOOL_SECTIONS = [["overview", "Overview"], ["staff", "Teachers and staff"], ["class-list", "Classes"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["pupil-rules", "Rules for each role"], ["pupil-groups", "Field groups"], ["pupil-fields", "Additional fields"], ["year-leaders", "Year leaders"], ["settings", "Privacy and parents"], ["parents", "Parents"], ["emails", "Pupil emails"], ["breach", "Breach contact"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
 /** Which section a "done" message belongs to, for links that name only the message. */
-const DONE_SECTION = { export_sent: "export", signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data", access_rules: "pupil-rules", access_groups: "pupil-groups", field_saved: "pupil-fields", field_matrix: "pupil-fields", field_removed: "pupil-fields", year_leader: "year-leaders", settings: "settings", breach: "breach", link_removed: "parents", code_cancelled: "parents", email: "emails" };
+const DONE_SECTION = { ...PEOPLE_DONE_SECTION, export_sent: "export", signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data", access_rules: "pupil-rules", access_groups: "pupil-groups", field_saved: "pupil-fields", field_matrix: "pupil-fields", field_removed: "pupil-fields", year_leader: "year-leaders", settings: "settings", breach: "breach", link_removed: "parents", code_cancelled: "parents", email: "emails" };
+/** The sections this school has: one that needs an app or a setting is left out without it. */
+const sectionsFor = ({ limited, settings }) => SCHOOL_SECTIONS.filter(([k]) => (k !== "classes" || limited.length) && (k !== "emails" || settings.values.pupil_emails));
+const sectionLinks = (school, sections, open) => sections.map(([k, label]) => ({ href: schoolHref(school, k), label, current: k === open }));
 const schoolHref = (school, section, done) => `/school/${school.id}?section=${section}${done ? `&done=${done}` : ""}`;
 
 web.get("/school/:id", signedIn, async (req, res) => {
@@ -644,13 +653,13 @@ web.get("/school/:id", signedIn, async (req, res) => {
   const rules = await accessSettings(pool, school.id);
   const settings = await schoolSettings(pool, school.id);
   const breach = await breachContact(pool, school.id);
-  const sections = SCHOOL_SECTIONS.filter(([k]) => (k !== "classes" || limited.length) && (k !== "emails" || settings.values.pupil_emails));
+  const sections = sectionsFor({ limited, settings });
   const keys = new Set(sections.map(([k]) => k));
   const wanted = String(req.query.section ?? DONE_SECTION[req.query.done] ?? "overview");
   const section = keys.has(wanted) ? wanted : "overview";
   const classes = section === "classes" ? await schoolClasses(pool, school.id) : [];
   const parents = section === "parents" ? { ...(await schoolParentLinks(pool, school.id)), q: String(req.query.q ?? ""), found: await findPupils(pool, school.id, req.query.q) } : null;
-  const done = { export_sent: `We emailed a link to ${String(req.query.to ?? "your school address").slice(0, 80)}. It works once, for 24 hours, after you sign in with your authenticator app code.`,
+  const done = { ...PEOPLE_DONE, export_sent: `We emailed a link to ${String(req.query.to ?? "your school address").slice(0, 80)}. It works once, for 24 hours, after you sign in with your authenticator app code.`,
     signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", role_added: "Role added.", role_renamed: "Role renamed.", role_archived: "Role archived.", role_restored: "Role restored.", classes: "Saved. The app picks up the change within a few minutes.",
     access_mode: "Saved. Apps follow the new setting from their next call.", access_app: "Saved. The app gets only what you approved from its next call.",
     access_rules: "Rules saved. Apps follow them from their next call.", access_groups: "Field groups saved.", field_saved: "Field saved.", field_matrix: "Saved. Apps follow it from their next call.", field_removed: "Field removed, with every pupil's value of it.", year_leader: "Year leaders saved.",
@@ -667,6 +676,8 @@ ${school.verification !== "verified" ? `<p class="lg-small">mr-salih.org checks 
 ${school.rollout === "pilot" && installation().schoolPilots ? `<h2>Pilot</h2>
 <p>${esc(school.name)} is running a pilot${school.pilot_until ? ` until ${esc(longDay(school.pilot_until))}` : ""}. All classes can use the apps as normal during the pilot. After the pilot, the school needs to be verified and to sign the data agreement, and then it carries on as before.</p>` : ""}
 <div class="adm-cards">
+<a class="adm-card" href="${href("staff")}"><strong>Teachers and staff</strong><span>Invite teachers, choose their classes, and archive people who leave.</span></a>
+<a class="adm-card" href="${href("class-list")}"><strong>Classes</strong><span>Make classes, change them, and archive the ones that have finished.</span></a>
 <a class="adm-card" href="${href("agreement")}"><strong>Data agreement</strong><span>${esc(STATE_TEXT[ag.state])}</span>${ag.needs_new_version ? `<span><strong>A new version is ready to sign.</strong></span>` : ""}</a>
 <a class="adm-card" href="${href("pupil-data")}"><strong>Pupil data</strong><span>Rules are ${esc({ off: "off", shadow: "being tried out", on: "on" }[rules.mode] ?? rules.mode)}.${rules.apps.some((x) => x.waiting) ? " <strong>An app is waiting for your approval.</strong>" : ""}</span></a>
 <a class="adm-card" href="${href("settings")}"><strong>Privacy and parents</strong><span>${esc(settingsSummary(settings.values))}</span></a>
@@ -677,6 +688,9 @@ ${keys.has("classes") ? `<a class="adm-card" href="${href("classes")}"><strong>C
 <a class="adm-card" href="${href("roles")}"><strong>Roles</strong><span>${roleList.filter((x) => !x.archived).length} roles in use: ${esc(roleList.filter((x) => !x.archived).map((x) => x.label).join(", "))}.</span></a>
 <a class="adm-card" href="${href("export")}"><strong>Export</strong><span>Get a link by email to download everything UMS keeps about the school.</span></a>
 </div>`,
+
+    staff: () => staffSection(school, csrf, ICON),
+    "class-list": () => classListSection(school, csrf, ICON),
 
     agreement: () => `<h2>Data agreement</h2>
 <p><strong>${esc(STATE_TEXT[ag.state])}</strong>${ag.read_only_until ? ` Read-only until ${day(ag.read_only_until)}.` : ""}</p>
@@ -741,7 +755,7 @@ ${roleList.map((x) => `<tr><td><form class="sa-rename" method="post" action="/sc
 <form method="post" action="/school/${school.id}/exports">${csrf}<button class="kp-btn kp-primary lg-inline-btn" type="submit">Email me an export link</button></form>`,
   };
 
-  page(res, { title: school.name, wide: true, sub: sections.map(([k, label]) => ({ href: href(k), label, current: k === section })), subLabel: `${school.name}: sections`,
+  page(res, { title: school.name, wide: true, sub: sectionLinks(school, sections, section), subLabel: `${school.name}: sections`,
     body: `<article class="lg-doc">
 <h1 class="lg-h1">${esc(school.name)}</h1>
 ${statusBadges(status)}
@@ -750,6 +764,10 @@ ${done ? `<p class="kp-alert kp-alert-success" role="status">${esc(done)}</p>` :
 ${await BODY[section]()}
 </article>` });
 });
+
+// The pages behind "Teachers and staff" and "Classes".
+web.use("/school/:id", schoolPeoplePages({ signedIn, page, message, ICON, schoolPageAccess, askFirst,
+  sectionMenu: async (school, open) => sectionLinks(school, sectionsFor({ limited: await classChoiceApps(pool, school), settings: await schoolSettings(pool, school.id) }), open) }));
 
 // --- school settings and breach contact (GDPR rules 5, 8, 11, 16; src/schoolsettings.js) ---------
 

@@ -45,7 +45,8 @@ Nobody has checked these teachers, and their pupils may be of any age. Check
 
 Staff accounts come from a verified school's invitation in UMS (a teacher without a school makes
 their own there, rule 1a). Pupils join a class in UMS
-with the teacher's link or code, and the teacher lets each one in.
+with the teacher's link or code, and the teacher lets each one in. A school's classes are made by its
+school admins in UMS, not by teachers in your app.
 
 - DO have one "Sign in" button (and optionally "Sign in with pupil card" and "Sign in with a class code").
 - DON'T build sign-up, "create account", "join your class", "I have a code", password or

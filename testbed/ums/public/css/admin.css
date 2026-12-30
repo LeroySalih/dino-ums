@@ -192,5 +192,9 @@ a.adm-card:hover { border-color: var(--green); }
   .adm-body .lg-doc .sf-swipe { display: block; }
 }
 
+/* Choosing classes or teachers from a long list: the list scrolls, the form stays short. */
+.adm-body .sp-pick { max-height: 340px; overflow-y: auto; }
+.adm-body .sp-pick .kp-check { margin: 0; }
+.adm-body .sp-link { overflow-wrap: anywhere; }
 /* Functions (/admin/functions): the first way in is a switch too, not an "all" column. */
 .adm-body .fn-off { display: block; font-size: 12px; color: var(--muted); }

@@ -202,8 +202,8 @@ async function dashboard(s) {
       const { classes } = await ums("/v1/me/classes", s.context);
       const mine = classes.filter((x) => x.role === "teacher");
       parts.push(`<div class="card"><h3>Classes you teach</h3>${mine.length ? `<table><tr><th>Code (DINO group_id)</th><th>Name</th><th>School</th><th>Join code</th><th>Join link</th><th></th></tr>${mine.map((x) => `<tr><td><code>${esc(x.code ?? "")}</code></td><td>${esc(x.name)}</td><td>${esc(x.school_name)}</td><td><code>${esc(x.join_code ?? "")}</code></td><td>${x.join_url ? `<a href="${esc(x.join_url)}?app=${esc(cfg.clientId)}&return_to=${esc(encodeURIComponent(`${cfg.baseUrl}/login`))}">${esc(x.join_url)}</a>` : ""}</td><td><a href="/classes/${esc(x.id)}">roster</a></td></tr>`).join("")}</table>` : '<p class="muted">None.</p>'}
-        <form method="post" action="/classes" style="margin-top:12px"><input name="name" placeholder="New class name" required>
-        <button class="btn">Make class</button></form></div>`);
+        ${c.caps.some((x) => x.r === "school_admin") ? `<form method="post" action="/classes" style="margin-top:12px"><input name="name" placeholder="New class name" required>
+        <button class="btn">Make class</button></form>` : '<p class="muted">Your school admin makes classes in UMS.</p>'}</div>`);
       break;
     }
   }

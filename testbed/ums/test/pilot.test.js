@@ -17,6 +17,7 @@ const ag = await import("../src/agreements.js");
 
 let n = 0;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
+const { asAdmin } = await import("./asadmin.js");
 const account = async () => one(`insert into account (keycloak_sub, email) values ($1,$2) returning *`, [randomUUID(), `pl${++n}-${Date.now()}@example.test`]);
 
 async function pilotSchool({ agreement = true, until = null, verification = "verified" } = {}) {
@@ -28,8 +29,8 @@ async function pilotSchool({ agreement = true, until = null, verification = "ver
   await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'teacher','active')`, [t, s.id]);
   const ctx = { sub: t, acct: acc.id, grp: g, aud: "dino", caps: await capsFor(pool, t) };
   await tx((db) => pl.setSchoolRollout(db, { schoolId: s.id, rollout: "pilot", pilotUntil: until, actor: { via: "test" } }));
-  const classA = await tx((db) => cl.createClass(db, { ctx, name: "7A" }));
-  const classB = await tx((db) => cl.createClass(db, { ctx, name: "7B" }));
+  const classA = await tx((db) => cl.createClass(db, { ctx: asAdmin(ctx), name: "7A" }));
+  const classB = await tx((db) => cl.createClass(db, { ctx: asAdmin(ctx), name: "7B" }));
   return { groupId: g, school: s, teacherPerson: t, ctx: { ...ctx, caps: await capsFor(pool, t) }, classA, classB };
 }
 

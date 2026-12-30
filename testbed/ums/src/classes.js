@@ -1,7 +1,9 @@
-// Classes that teachers make from inside an app, and pupils joining them with
+// Classes that school admins make from inside an app, and pupils joining them with
 // a join code (docs/design/03-api.md, "Classes and pupils"; 08-sign-up.md).
+// Only school admins make classes (Leroy, Dec 16 2026), mostly on UMS's own
+// page (src/schoolpeople.js); a teacher who tries gets 403 school_admins_only.
 //
-//   POST /v1/classes                         context token: a teacher makes a class
+//   POST /v1/classes                         context token: a school admin makes a class
 //   POST /v1/classes/join                    Keycloak token: a signed-in pupil types a join code
 //   GET  /v1/classes/:id/join-requests       context token: teacher sees who is waiting
 //   POST /v1/classes/:id/join-requests/:person_id/approve | reject
@@ -28,12 +30,13 @@ export const joinUrl = (code) => `${config.publicUrl}/join/${code}`;
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const newJoinCode = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
 
-/** Which school a teacher's new class goes in, and the capacity that allows it. */
+/** Which school a new class goes in, and the capacity that allows it. */
 export async function classTarget(db, ctx, schoolId) {
   const caps = ctx.caps ?? [];
   if (!schoolId) {
-    // A teacher at exactly one school needn't say which.
-    const mine = [...new Set(caps.filter((c) => ["teacher", "school_admin"].includes(c.r) && c.school).map((c) => c.school))];
+    // An admin of exactly one school needn't say which. Nor need a teacher, who is told why not below.
+    const at = (roles) => [...new Set(caps.filter((c) => roles.includes(c.r) && c.school).map((c) => c.school))];
+    const mine = at(["school_admin"]).length ? at(["school_admin"]) : at(["teacher"]);
     if (mine.length !== 1) throw Object.assign(new Error("school_id is required"), { status: 400, code: "bad_request" });
     schoolId = mine[0];
   }
@@ -42,11 +45,11 @@ export async function classTarget(db, ctx, schoolId) {
   if (!isSchoolOpen(school)) {
     throw Object.assign(new Error("Classes can only be made in a verified school"), { status: 403, code: "school_not_verified" });
   }
-  if (caps.some((c) => c.r === "teacher" && c.school === school.id)) return { school, capacity: `teacher:school:${school.id}` };
   if (caps.some((c) => c.r === "school_admin" && c.school === school.id)) return { school, capacity: `school_admin:school:${school.id}` };
-  throw Object.assign(new Error("Only a teacher or school admin of that school can make classes there"), { status: 403, code: "forbidden" });
+  throw Object.assign(new Error("Only a school admin can make classes. Ask your school admin"), { status: 403, code: "school_admins_only" });
 }
 
+/** A school admin makes a class from an app, and is its first teacher until the school changes that. */
 export async function createClass(db, { ctx, schoolId, name, subject, yearGroup, academicYear, code, joinPolicy }) {
   const { school, capacity } = await classTarget(db, ctx, schoolId);
   if (!name?.trim()) throw Object.assign(new Error("name is required"), { status: 400, code: "bad_request" });
