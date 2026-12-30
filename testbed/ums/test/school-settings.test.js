@@ -255,6 +255,6 @@ test("the pages say how long apps can go on showing a parent what the school too
   assert.match(await page(parents), LINE);
   const gone = await post(`/school/${t.school.id}/parent-links/${links[0]}/remove`, who, []);
   html = await page(gone.headers.get("location"));
-  assert.match(html, /Link removed\. The parent may still see the child's work in the apps for up to 15 minutes\./);
+  assert.match(html, /Link removed\. The parent may still see the child(?:'|&#39;)s work in the apps for up to 15 minutes\./);
   assert.match(html, LINE);
 });
