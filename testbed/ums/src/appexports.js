@@ -24,15 +24,15 @@ export const EXPORT_TYP = "app-export+jwt";
 const TOKEN_SECONDS = 120;
 export const LIMITS = { ms: 120_000, bytes: 500 * 1024 * 1024 };
 
-/** The apps UMS asks for this export (a data_export row), by name. */
+/** The apps UMS asks for this export (a data_export row), by name. Only the asker's own school's, also in a group of schools. */
 export async function appsForExport(db, e) {
   // A whole school: also apps that are switched off now, because they may still keep its work.
   // Classes: the request names pupils, so only apps that are on at the school.
   return (await db.query(
-    `select distinct a.code, a.name, a.export_url from app a join school_app sa on sa.app_code = a.code join school s on s.id = sa.school_id
+    `select distinct a.code, a.name, a.export_url from app a join school_app sa on sa.app_code = a.code
       where a.export_url is not null and a.status = 'active'
-        and case when $1 = 'school' then s.group_id = $2 else s.id = $3 and sa.enabled end
-      order by a.name`, [e.kind, e.group_id, e.school_id])).rows;
+        and sa.school_id = $2 and ($1 = 'school' or sa.enabled)
+      order by a.name`, [e.kind, e.school_id])).rows;
 }
 
 /** The classes with the ids of the pupils in them now: apps don't keep class lists. */
@@ -41,6 +41,17 @@ export async function classesWithPupils(db, classIds) {
     `select c.id, coalesce(array_agg(cm.person_id order by cm.person_id) filter (where cm.person_id is not null), '{}') as pupils
        from class c left join class_member cm on cm.class_id = c.id and cm.role = 'pupil' and cm.status = 'active'
       where c.id = any($1::uuid[]) group by c.id order by c.id`, [classIds])).rows;
+}
+
+/** One school's classes, archived ones too, with its pupils, also those who have left, unless they are a pupil at another school now. */
+export async function schoolClasses(db, schoolId) {
+  return (await db.query(
+    `select c.id, array_agg(distinct cm.person_id order by cm.person_id) as pupils
+       from class c join class_member cm on cm.class_id = c.id and cm.role = 'pupil' and cm.status in ('active','left')
+       join membership m on m.person_id = cm.person_id and m.school_id = c.school_id and m.role = 'pupil'
+      where c.school_id = $1 and (m.status = 'active' or (m.status in ('left','suspended')
+        and not exists (select 1 from membership e where e.person_id = cm.person_id and e.school_id <> $1 and e.role = 'pupil' and e.status = 'active')))
+      group by c.id order by c.id`, [schoolId])).rows;
 }
 
 /** The signed request for one app. classes = null asks for the whole school. */

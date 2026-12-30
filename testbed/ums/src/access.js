@@ -356,8 +356,9 @@ async function openDetails(db, where, params) {
     value: fromStored(r, r.encrypted ? open(r.value, { personId: r.person_id, field: r.field_key }) : r.value), updated_at: r.updated_at }));
 }
 
-/** Every detail of every pupil in a school group, whoever may see it, for the school export. */
-export const exportDetails = (db, groupId) => openDetails(db, "p.group_id = $1", [groupId]);
+/** Every detail of every pupil in a school group, whoever may see it, for the school export. `only` (SQL, with $2 = one school) keeps it to that school. */
+export const exportDetails = (db, groupId, only = null, schoolId = null) =>
+  (only ? openDetails(db, `p.group_id = $1 and ${only}`, [groupId, schoolId]) : openDetails(db, "p.group_id = $1", [groupId]));
 
 /** A pupil's own details that their school lets pupils see, for their own data export. */
 export const ownDetails = (db, accountId) => openDetails(db,
@@ -401,6 +402,37 @@ export async function onePupil(db, { ctx, personId }) {
   }
   if (!schools.length) throw fail(404, "not_found", "No such pupil");
   return { person_id: personId, schools };
+}
+
+/**
+ * Pupils waiting to be let into a class (GET /v1/classes/:id/join-requests), through the same rules as
+ * the class's roster. They may have no active place at the school yet, so a rule reaches them as if they
+ * were in this class. Everyone waiting stays in the list, or nobody could let them in; what the
+ * person may not read is "restricted".
+ */
+export async function waitingThroughRules(db, { ctx, cls, rows, log = console.log }) {
+  const schoolId = cls.school_id;
+  const mode = await accessMode(db, schoolId);
+  if (mode === "off") return { mode, rows };
+  try {
+    const who = (await db.query(
+      `select exists (select 1 from class_member where class_id = $1 and person_id = $2 and role <> 'pupil' and status = 'active') as own_classes,
+              exists (select 1 from staff_year where school_id = $3 and person_id = $2 and year_group = $4) as year_group, true as school`,
+      [cls.id, ctx.sub, schoolId, cls.year_group])).rows[0];
+    const rules = (await effectiveRules(db, { personId: ctx.sub, schoolId, appCode: ctx.aud })).filter((r) => who[r.reach]);
+    const allowed = new Map([...await groupsByField(db, schoolId)].map(([field, groups]) =>
+      [field, new Set(rules.filter((r) => groups.has(r.group_key)).flatMap((r) => r.actions))]));
+    const seen = rows.map((r) => restrictRow({ ...r, family_initial: initial(r.family_name) }, ["given_name", "family_name", "family_initial"], allowed));
+    if (mode === "on") return { mode, rows: seen };
+    for (const r of seen) if (r.restricted.length) log(`[access shadow] school=${schoolId} app=${ctx.aud} person=${ctx.sub} pupil=${r.person_id} waiting would_restrict=${r.restricted.join(",")}`);
+    return { mode, rows };
+  } catch (e) {
+    if (mode === "shadow") {
+      log(`[access shadow] school=${schoolId} app=${ctx.aud} check failed: ${e.code ?? e.message}`);
+      return { mode, rows };
+    }
+    throw fail(503, "access_check_failed", "UMS could not check the access rules, so it returns no pupil data");
+  }
 }
 
 /**

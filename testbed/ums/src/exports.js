@@ -1,7 +1,7 @@
 // Exports of what UMS holds (Leroy, Dec 5 2026; docs/design/10-school-agreements.md).
 //
-// - A school admin exports everything about the school group, at any time,
-//   also while it is read-only. A teacher exports only their own classes.
+// - A school admin exports everything about the school, at any time, also while
+//   it is read-only; in a group of schools, only their own school's part. A teacher exports only their own classes.
 // - Both are bulk exports (GDPR day 4, design rule 14; Leroy, Dec 20 2026):
 //   UMS emails a single-use link, valid for at most a day, to the person's
 //   school address. Opening it needs a fresh sign-in as the same account with
@@ -19,7 +19,7 @@
 // when a bulk export's link is used, from every app with an export address
 // (src/appexports.js). Work in other apps is exported from that app.
 import { exportDetails, ownDetails } from "./access.js";
-import { appsForExport, classesWithPupils } from "./appexports.js";
+import { appsForExport, classesWithPupils, schoolClasses } from "./appexports.js";
 import { createHash, randomBytes } from "node:crypto";
 import { config } from "./config.js";
 import { audit } from "./people.js";
@@ -44,36 +44,65 @@ function workNote(parts) {
 
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 
-/** Everything UMS holds about a school group. */
-export async function schoolExport(db, groupId) {
+/**
+ * The school to keep an export to, or null when the group has only this one. In a group
+ * of schools (a trust) an admin of one school never gets another school's people. An
+ * archived school counts: its data is still here.
+ */
+async function onlySchool(db, groupId, schoolId) {
+  const n = (await db.query(`select count(*)::int as n from school where group_id = $1 and not is_personal`, [groupId])).rows[0].n;
+  return n > 1 ? schoolId : null;
+}
+
+/** SQL: this person (column `id`) is a pupil elsewhere now and not at school $2 any more. */
+const movedOn = (id) => `(not exists (select 1 from membership h where h.person_id = ${id} and h.school_id = $2 and h.role = 'pupil' and h.status not in ('left','rejected'))
+  and exists (select 1 from membership e where e.person_id = ${id} and e.school_id <> $2 and e.role = 'pupil' and e.status = 'active'))`;
+
+/** Everything UMS holds about a school group, or about one school of it (schoolId). */
+export async function schoolExport(db, groupId, schoolId = null) {
   const group = (await db.query(`select id, kind, name, country_code, status, created_at from "group" where id = $1`, [groupId])).rows[0];
   if (!group) throw fail(404, "not_found", "No such group");
-  const people = `select id from person where group_id = $1`;
+  const p = [groupId, schoolId];
+  // $2 is null for the whole group. At one school: everyone with a place there, now or before, and its pupils' parents.
+  const links = `select g.* from guardianship g join person c on c.id = g.pupil_person_id where c.group_id = $1 and ($2::uuid is null
+    or (exists (select 1 from membership m where m.person_id = c.id and m.school_id = $2 and m.role = 'pupil') and not ${movedOn("c.id")}))`;
+  const placed = `select p.id from person p where p.group_id = $1 and ($2::uuid is null or exists (select 1 from membership m where m.person_id = p.id and m.school_id = $2))`;
+  const people = `${placed} union select guardian_person_id from (${links}) l`;
   return {
-    exported_at: new Date().toISOString(), kind: "school", note: APP_WORK, group,
+    exported_at: new Date().toISOString(), kind: "school", note: APP_WORK, ...(schoolId ? { only_school: schoolId } : {}), group,
     schools: await rows(db, `select id, name, short_code, website, email_domain, country_code, city, verification, status,
       pupil_leaderboards, pupil_rankings, pupil_sharing, parent_access, parent_averages, anonymised_use, identifiable_use,
-      breach_contact_person_id, breach_contact_email, breach_alert_method, breach_contact_phone from school where group_id = $1 and not is_personal order by name`, [groupId]),
+      breach_contact_person_id, breach_contact_email, breach_alert_method, breach_contact_phone from school
+      where group_id = $1 and not is_personal and ($2::uuid is null or id = $2) order by name`, p),
     apps: await rows(db, `select sa.school_id, sa.app_code, a.name, a.purpose, a.data_used, sa.enabled, sa.changed_at
-                            from school_app sa join app a on a.code = sa.app_code join school s on s.id = sa.school_id where s.group_id = $1`, [groupId]),
-    data_agreements: (await rows(db, `select * from school_agreement where group_id = $1 order by signed_at`, [groupId]))
-      .map((a) => ({ ...publicAgreement(a), signer_name: a.signer_name, signer_person_id: a.signer_person_id })),
+                            from school_app sa join app a on a.code = sa.app_code join school s on s.id = sa.school_id
+                           where s.group_id = $1 and ($2::uuid is null or s.id = $2)`, p),
+    // One agreement covers the group; who signed it is named only if they belong to this school.
+    data_agreements: (await rows(db, `select a.*, ($2::uuid is null or a.signer_person_id in (${people})) as named from school_agreement a where a.group_id = $1 order by a.signed_at`, p))
+      .map((a) => ({ ...publicAgreement(a), signer_name: a.named ? a.signer_name : null, signer_person_id: a.named ? a.signer_person_id : null })),
     subscriptions: await rows(db, `select scope, plan_code, status, starts_at, ends_at, is_trial from subscription where group_id = $1 order by starts_at`, [groupId]),
     people: await rows(db, `select p.id, p.given_name, p.family_name, p.external_ref, p.status, p.created_at, a.email, a.username
-                              from person p join account a on a.id = p.account_id where p.group_id = $1 order by p.family_name, p.given_name`, [groupId]),
-    memberships: await rows(db, `select person_id, school_id, role, status, year_group, pupil_code, started_at, ended_at from membership where person_id in (${people})`, [groupId]),
+                              from person p join account a on a.id = p.account_id where p.id in (${people}) order by p.family_name, p.given_name`, p),
+    memberships: await rows(db, `select person_id, school_id, role, status, year_group, pupil_code, started_at, ended_at from membership
+                                  where person_id in (${people}) and ($2::uuid is null or school_id = $2)`, p),
     additional_fields: await rows(db, `select f.school_id, f.key, f.label, f.kind, f.subject, f.secure, f.purpose,
         coalesce((select json_agg(json_build_object('role', r.role, 'write', r.can_write) order by r.role) from pupil_field_role r where r.field_key = f.key), '[]') as roles
-      from pupil_field f join school s on s.id = f.school_id where s.group_id = $1 order by f.label`, [groupId]),
-    year_leaders: await rows(db, `select y.school_id, y.person_id, y.year_group from staff_year y join school s on s.id = y.school_id where s.group_id = $1 order by y.year_group`, [groupId]),
-    pupil_details: await exportDetails(db, groupId),
-    group_roles: await rows(db, `select person_id, role from group_role where person_id in (${people})`, [groupId]),
-    classes: await rows(db, `select id, school_id, name, code, subject, year_group, academic_year, status from class where group_id = $1 order by code, name`, [groupId]),
+      from pupil_field f join school s on s.id = f.school_id where s.group_id = $1 and ($2::uuid is null or s.id = $2) order by f.label`, p),
+    year_leaders: await rows(db, `select y.school_id, y.person_id, y.year_group from staff_year y join school s on s.id = y.school_id
+                                   where s.group_id = $1 and ($2::uuid is null or s.id = $2) order by y.year_group`, p),
+    pupil_details: await exportDetails(db, groupId, schoolId && `p.id in (${placed}) and (f.school_id = $2 or (f.school_id is null and not ${movedOn("p.id")}))`, schoolId),
+    group_roles: await rows(db, `select person_id, role from group_role where person_id in (${placed})`, p),
+    classes: await rows(db, `select id, school_id, name, code, subject, year_group, academic_year, status from class where group_id = $1 and ($2::uuid is null or school_id = $2) order by code, name`, p),
     class_members: await rows(db, `select cm.class_id, cm.person_id, cm.role, cm.status, cm.joined_at, cm.left_at
-                                     from class_member cm join class c on c.id = cm.class_id where c.group_id = $1`, [groupId]),
-    guardianships: await rows(db, `select guardian_person_id, pupil_person_id, relationship, status, confirmed_at from guardianship where pupil_person_id in (${people})`, [groupId]),
-    activity: await rows(db, `select app_code, person_id, school_id, class_id, event_type, occurred_at, object_type, object_ref, object_title, score, max_score, duration_seconds
-                                from activity_event where group_id = $1 order by occurred_at`, [groupId]),
+                                     from class_member cm join class c on c.id = cm.class_id where c.group_id = $1 and ($2::uuid is null or c.school_id = $2)`, p),
+    guardianships: await rows(db, `select guardian_person_id, pupil_person_id, relationship, status, confirmed_at from (${links}) l`, p),
+    // An event with neither a school nor a class (a sign-in) counts only for people who were never at another school.
+    activity: await rows(db, `select v.app_code, v.person_id, v.school_id, v.class_id, v.event_type, v.occurred_at, v.object_type, v.object_ref, v.object_title, v.score, v.max_score, v.duration_seconds
+        from activity_event v left join class c on c.id = v.class_id
+       where v.group_id = $1 and ($2::uuid is null or coalesce(v.school_id, c.school_id) = $2
+         or (v.school_id is null and v.class_id is null and v.person_id in (${placed})
+             and not exists (select 1 from membership m where m.person_id = v.person_id and m.school_id <> $2)))
+       order by v.occurred_at`, p),
   };
 }
 
@@ -182,7 +211,7 @@ async function isSchoolAdmin(db, personId, schoolId) {
 
 /**
  * A school admin asks for an export of everything UMS keeps about the
- * school's group: an emailed link, like a teacher's. Returns { export, emailed_to }.
+ * school (in a group of schools, not the others): an emailed link, like a teacher's. Returns { export, emailed_to }.
  */
 export async function requestSchoolExport(db, { personId, accountId, schoolId, via = "ums", sendMail = send }) {
   const who = (await db.query(WHO, [personId, accountId, schoolId])).rows[0];
@@ -245,10 +274,13 @@ export async function planAppExports(db, { token, accountId }) {
   const e = found.export;
   await checkAsker(db, e, accountId);
   let classes = null;
-  if (e.kind !== "school") {
+  if (e.kind === "school") {
+    // In a group of schools: this school's classes and pupils only, because an app takes "school" as the whole group.
+    if (await onlySchool(db, e.group_id, e.school_id)) classes = await schoolClasses(db, e.school_id);
+  } else {
     classes = await classesWithPupils(db, (await taughtClasses(db, e.person_id, e.class_ids)).map((c) => c.id));
-    if (!classes.length) return { apps: [], ask: null };
   }
+  if (classes && !classes.length) return { apps: [], ask: null };
   return { apps: await appsForExport(db, e), ask: { personId: e.person_id, groupId: e.group_id, classes } };
 }
 
@@ -267,7 +299,8 @@ export async function useExport(db, { token, accountId, parts = [], via = "ums",
   await db.query(`update data_export set used_at = now() where id = $1`, [e.id]);
   let data, what, after, capacity;
   if (e.kind === "school") {
-    data = await schoolExport(db, e.group_id);
+    const only = await onlySchool(db, e.group_id, e.school_id);
+    data = await schoolExport(db, e.group_id, only);
     what = "an export of the whole school";
     after = { kind: "school", school_id: e.school_id, people: data.people.length, classes: data.classes.length };
     capacity = `school_admin:school:${e.school_id}`;
@@ -280,6 +313,7 @@ export async function useExport(db, { token, accountId, parts = [], via = "ums",
   }
   if (parts.length) {
     data.note = workNote(parts);
+    if (data.only_school) data.note += " This school is in a group of schools, so the apps' part has the work of the pupils in this school's classes only.";
     after.apps = parts.filter((p) => p.ok).map((p) => p.code);
     after.apps_missing = parts.filter((p) => !p.ok).map((p) => p.code);
   }

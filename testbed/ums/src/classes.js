@@ -11,8 +11,9 @@
 // no personal data outside schools), so pupils only ever join a school.
 import express from "express";
 import { randomInt } from "node:crypto";
-import { query, tx } from "./db.js";
+import { asViewer, query, tx } from "./db.js";
 import { capacityForClass } from "./caps.js";
+import { waitingThroughRules } from "./access.js";
 import { audit, ensurePerson } from "./people.js";
 import { config } from "./config.js";
 import { requirePupilData, requireWritable } from "./agreements.js";
@@ -187,11 +188,12 @@ export function classRoutes({ keycloakAuth, contextAuth }) {
     const cls = (await query(`select * from class where id = $1`, [req.params.id])).rows[0];
     if (!cls || cls.group_id !== req.ctx.grp) throw Object.assign(new Error("No such class"), { status: 404, code: "not_found" });
     if (!capacityForClass(req.ctx.caps ?? [], cls)) throw Object.assign(new Error("Only the class's teachers or a school admin can see this"), { status: 403, code: "forbidden" });
-    const rows = (await query(
+    // As the person asking (row level security), then through the school's access rules (rule 3).
+    const r = await asViewer(req.ctx.sub, async (db) => waitingThroughRules(db, { ctx: req.ctx, cls, rows: (await db.query(
       `select p.id as person_id, p.given_name, p.family_name, cm.joined_at as asked_at
          from class_member cm join person p on p.id = cm.person_id
-        where cm.class_id = $1 and cm.role = 'pupil' and cm.status = 'pending' order by cm.joined_at`, [cls.id])).rows;
-    res.json({ requests: rows });
+        where cm.class_id = $1 and cm.role = 'pupil' and cm.status = 'pending' order by cm.joined_at`, [cls.id])).rows }));
+    res.set("Cache-Control", "no-store").json({ access_rules: r.mode, requests: r.rows });
   });
 
   for (const [verb, approve] of [["approve", true], ["reject", false]]) {

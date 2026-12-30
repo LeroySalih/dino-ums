@@ -1,0 +1,1 @@
+In a group of schools, a school export now holds only the school of the admin who asked for it. Pupils waiting to join a class are shown to apps by the school's pupil data rules.
