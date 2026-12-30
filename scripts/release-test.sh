@@ -110,6 +110,7 @@ PREVIEW_MCP_SECRET=x
 PREVIEW_SIGNUP_SECRET=x
 EOF
 docker compose -p ums-preview-check --env-file "$work/.env.preview" -f deploy/preview.compose.yml config -q && ok "deploy/preview.compose.yml"
+CADDY_IMAGE="$CADDY_IMAGE" bash scripts/release-test/access-log.sh || fail "scripts/release-test/access-log.sh"
 # The preview must never be given a live address or live data.
 if grep -Eq '(ums|auth)\.mr-salih\.org' deploy/preview.compose.yml deploy/preview/Caddyfile; then fail "the preview names a live address"; fi
 if grep -Eq 'image: dino-ums/[a-z-]+:local' deploy/preview.compose.yml; then fail "the preview uses the live image tags (:local)"; fi

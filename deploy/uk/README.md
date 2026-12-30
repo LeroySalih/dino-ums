@@ -136,6 +136,10 @@ sudo /opt/dino-ums/deploy/uk/limit-logs.sh
 sudo /opt/dino-ums/deploy/uk/limit-logs.sh check     # any time: how old each log is
 ```
 
+With `CADDY_ACCESS_LOG=log`, Caddy writes one line per visit to UMS, Keycloak, the dashboard and every app, with the
+visitor's IP address, for the daily security scan. It leaves out codes in addresses, everything after a `?`, ids,
+cookies and other headers (`deploy/Caddyfile`). It is a container's log, so the clean-up covers it.
+
 If a run fails, `systemctl --failed` lists `dino-trim-logs`. No backup holds any of these logs. Docker has
 no age limit of its own, so the script shortens its files in place: a line written in the same instant
 could be lost. Records in the databases (UMS's audit log, Keycloak's sign-in events) have their own limits.

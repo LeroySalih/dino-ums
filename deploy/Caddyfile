@@ -2,9 +2,28 @@
 {
 	email {$ACME_EMAIL}
 	{$CADDY_GLOBAL_OPTIONS}
+
+	# Everything Caddy logs, errors too, without what could open or point to a person's page: whatever
+	# comes after a "?", single-use codes and class codes in the address, ids, cookies, sign-in tokens
+	# and other headers. Every new address with a code in its path goes in the first part (testbed/ums/test/access-log.test.js).
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "(?i)(/(?:export|confirm|pupil-notice|school-check|invite|invitations|join|pins|install|sessions)/).*|\?.*|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" "$1"
+				request>headers delete
+				request>tls delete
+				resp_headers delete
+				user_id delete
+			}
+		}
+	}
 }
 
 (common) {
+	# "log" writes one line per visit, with the visitor's IP address, for the daily security scan (design rule
+	# 15). Off unless set, and only for a server that deletes its logs within 30 days (deploy/uk/limit-logs.sh).
+	{$CADDY_ACCESS_LOG}
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
