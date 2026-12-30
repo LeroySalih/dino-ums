@@ -243,18 +243,57 @@ test("moved to the other box, the same address keeps its link", async () => {
   assert.ok((await stored(t.sara)).father.verified_at);
 });
 
-test("no email: a pupil with no first name, an address changed since the check, too soon, or after three", async () => {
+const earlier = (what) => pool.query(`update parent_contact_mail set sent_at = sent_at - $1::interval, queued_at = queued_at - $1::interval`, [what]);
+
+test("sent again: a row's button at any time, the class button when the teacher includes them, and every link works", async () => {
+  const { t, tom, mail, page, again } = await asked();
+  const send = `${HOME}/${t.dt.id}/send`, look = async (q = "") => (await get(send + q, tom)).text();
+  assert.equal((await again()).status, 409, "a double press is one email");
+  assert.match(await look(`?pupil=${t.sara.id}`), /less than a minute ago/);
+
+  await earlier("5 minutes");
+  const row = await look(`?pupil=${t.sara.id}`);
+  assert.match(row, /name="send" value="[^"]*mum@home\.test" checked/);
+  assert.match(row, /Email sent \d\d-\d\d-\d{4} at \d\d:\d\d/);
+  await save(t.dt, tom, { [M(t.omar)]: ["omars@home.test"] });
+  const cls = await look();
+  assert.equal(cls.match(/name="send"/g).length, 1, "the class button leaves out who got one today");
+  assert.match(cls, /1 address got an email in the last 24 hours[\s\S]*href="[^"]*\/send\?again=1"/);
+  const both = await look("?again=1");
+  assert.equal(both.match(/name="send"/g).length, 2);
+  assert.doesNotMatch(both, /isn't in this list/);
+  assert.match(both, /action="[^"]*\/send\?again=1"/);
+  assert.match((await post(send, tom, [pick(t.omar, "mother", "omars@home.test")])).headers.get("location"), /[?&]recent=1/);
+  await deliver();
+
+  // A wrong answer at the first link counts for the second too, and the first link still works.
+  assert.equal((await press(link(mail, "verified"), [["typed", "wrong"]])).status, 400);
+  assert.equal((await again()).status, 303);
+  await deliver();
+  const second = mails[0];
+  assert.match(await page(), /2 emails sent, the last on /);
+  for (let i = 2; i < pv.ADDRESS_TRIES; i++) assert.equal((await press(link(second, "verified"), [["typed", "wrong"]])).status, 400);
+  assert.equal((await press(link(mail, "verified"), right(t))).status, 200, "the older email");
+  assert.match((await open(link(second, "verified"))).text, /that&#39;s confirmed|that's confirmed/);
+  await earlier("5 minutes");
+  assert.equal((await again()).status, 409, "verified: nothing more");
+});
+
+test("no email: a pupil with no first name, an address changed since the check, or too many in a day", async () => {
   const { t, tom, page, again } = await asked();
-  assert.equal((await again()).status, 409, "not twice in a day");
-  for (let i = 2; i <= pv.MAX_EMAILS; i++) {
-    await pool.query(`update parent_contact_mail set sent_at = sent_at - interval '2 days', queued_at = queued_at - interval '2 days'`);
+  for (let i = 2; i <= pv.DAY_LIMIT; i++) {
+    await earlier("5 minutes");
     assert.equal((await again()).status, 303);
     await deliver();
     assert.equal(mails.length, 1);
   }
-  await pool.query(`update parent_contact_mail set sent_at = sent_at - interval '2 days', queued_at = queued_at - interval '2 days'`);
-  assert.equal((await again()).status, 409, "three without an answer is enough");
+  await earlier("5 minutes");
+  assert.equal((await again()).status, 409, "enough for one day");
+  assert.match(await (await get(`${HOME}/${t.dt.id}/send?pupil=${t.sara.id}`, tom)).text(), /the most one address can get/);
   assert.match(await page(), />Not verified</);
+  await earlier("1 day");
+  assert.equal((await again()).status, 303, "and again the next day");
+  await deliver();
 
   await save(t.dt, tom, { [M(t.omar)]: ["omars@home.test"] });
   assert.equal((await post(`${HOME}/${t.dt.id}/send`, tom, [pick(t.omar, "mother", "older@home.test")])).status, 409);

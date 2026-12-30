@@ -75,7 +75,10 @@ Suggested by mr-salih ltd on data protection grounds; **not Leroy's decision yet
   email. Works without verifying. Only the parent can take it back, with a button on the same page. Typing the
   address again doesn't. Kept as a keyed fingerprint: the child's mark goes with the pupil, "all" goes when nothing
   else at the school has that fingerprint.
-- At most three emails without an answer, a day apart. An address nobody confirms is deleted after 30 days
+- **Sending again** (Leroy, Dec 30 2026): the button on a row always sends again. The class button leaves out addresses
+  that got an email in the last 24 hours, says how many, and has a link to include them. The page shows when the last
+  one went. At most ten emails to one address in 24 hours; two presses within a minute count as one. Earlier links
+  keep working for their own 14 days, and a new email doesn't give new tries at the username or code. An address nobody confirms is deleted after 30 days
   (only while the emails are switched on).
 
 ### What the parent types (waiting for Leroy)

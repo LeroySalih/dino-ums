@@ -9,7 +9,7 @@
 import express from "express";
 import { asViewer, pool } from "./db.js";
 import { BOXES, RELATIONS, classContacts, contactClass, contactClasses, saveContacts } from "./parentcontacts.js";
-import { ADDRESS_TRIES, KEEP_DAYS, LINK_DAYS, REASONS, SKIPPED, asking, cantSend, checkWith, codeFor, likelyMeant, queueVerify, sendSoon, sentOf } from "./parentverify.js";
+import { ADDRESS_TRIES, DAY_LIMIT, KEEP_DAYS, LINK_DAYS, REASONS, SKIPPED, asking, cantSend, checkWith, codeFor, likelyMeant, queueVerify, sendSoon, sentOf, sentToday } from "./parentverify.js";
 import { classLabel } from "./schoolpeople.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -18,6 +18,10 @@ const TITLE = "Parents' email addresses";
 const BOX = { mother: "Mother", father: "Father", guardian: "Guardian", other: "Other" };
 const MAIL = `<svg class="sa-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-10 6L2 7"/></svg>`;
 const day = (d) => new Date(d).toLocaleDateString("en-GB", { timeZone: "Europe/London" }).replace(/\//g, "-");
+/** "30-12-2026 at 20:15", in UK time. */
+const when = (d) => `${day(d)} at ${new Date(d).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" })}`;
+/** "Email sent …", with how many when there was more than one. */
+const sentWords = (at) => (at.emails > 1 ? `${at.emails} emails sent, the last on ${when(at.last_sent_at)}` : `Email sent ${when(at.last_sent_at)}`);
 const nameOf = (p) => p.name ?? p.username ?? p.pupil_code ?? "this pupil";
 
 /** What has happened with a saved address: [tone, words, small print]. */
@@ -26,7 +30,7 @@ function stateOf(at) {
   if (at.unsubscribed) return at.verified_at ? ["good", "Verified", "Doesn't want updates"] : ["bad", "Unsubscribed", "Not verified"];
   if (at.verified_at) return ["good", "Verified", ""];
   if (at.tries >= ADDRESS_TRIES) return ["bad", "Not verified", "Too many wrong answers. Check it with the parent. If it is right, clear it, save, and type it again"];
-  return ["bad", "Not verified", at.waiting ? "Sending the email" : at.last_sent_at ? `Email sent ${day(at.last_sent_at)}` : at.failed ? "The email could not be sent" : ""];
+  return ["bad", "Not verified", at.waiting ? "Sending the email" : at.last_sent_at ? sentWords(at) : at.failed ? "The email could not be sent" : ""];
 }
 
 /** The table's rows. `typed` and `boxes` are set when the form comes back with a problem. */
@@ -87,7 +91,7 @@ ${ends.length ? `<p class="kp-alert kp-alert-warning" role="alert">Not saved yet
 ${cls.parent_access === false ? `<p class="kp-alert kp-alert-warning">Your school has switched parent access off. You can clear addresses here, but not add them.</p>` : ""}
 <p>Type each parent's own email address. It belongs to the pupil, so their other classes show the same one. Leave a box empty for a parent the school should not contact.</p>
 <p class="lg-small">Addresses in red are not verified: the parent has not confirmed them yet. If you change or clear an address that a parent has confirmed, the access they got through it ends.${asking.on ? "" : " This page can't send the emails that ask parents to confirm yet."}</p>
-${sending ? `<p class="lg-small">"Send verify" asks each parent to confirm that the child is theirs. You see the addresses once more before anything goes. The parent then types the child's username, which the child knows. <strong>Where a pupil has a code, the parent types the code instead: give it to them on paper, by phone or in person, and never in an email to the address you are checking.</strong> An address nobody confirms is deleted after ${KEEP_DAYS} days.</p>` : ""}
+${sending ? `<p class="lg-small">"Send verify" asks each parent to confirm that the child is theirs. You see the addresses once more before anything goes. Send again whenever a parent needs it, up to ${DAY_LIMIT} emails to one address in 24 hours. The links in the earlier emails keep working. The parent then types the child's username, which the child knows. <strong>Where a pupil has a code, the parent types the code instead: give it to them on paper, by phone or in person, and never in an email to the address you are checking.</strong> An address nobody confirms is deleted after ${KEEP_DAYS} days.</p>` : ""}
 ${pupils.length ? `<form method="post" action="${HOME}/${cls.id}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}"><button type="submit" hidden></button>
 ${sending ? `<p class="pe-all"><button class="kp-btn kp-secondary lg-inline-btn" type="submit" name="then" value="all">Send verify to the whole class</button></p>` : ""}
 <div class="lg-tablewrap pe-wrap"><table class="pe-table"><thead><tr><th scope="col">Pupil</th><th scope="col">Mother's email</th><th scope="col">Father's email</th>${sending ? `<th scope="col">Send verify</th>` : ""}</tr></thead><tbody>
@@ -119,20 +123,23 @@ ${ends.map((k) => `<input type="hidden" name="end" value="${esc(k)}">`).join("")
 
   // A wrong address tells a stranger a child's first name and school, so the teacher reads each one again.
   async function sendPage(req, res, cls, { error = null } = {}) {
-    const only = String(req.query.pupil ?? "");
+    const only = String(req.query.pupil ?? ""), again = Boolean(only) || req.query.again === "1";
     const pupils = (await asViewer(cls.personId, (db) => classContacts(db, cls))).filter((p) => !only || p.id === only);
     const all = pupils.flatMap((p) => BOXES.filter((b) => p[b]).map((b) => ({ p, b, at: p[b], no: cantSend(p, p[b]), meant: likelyMeant(p[b].email) })));
-    const ready = all.filter((x) => !x.no), not = all.filter((x) => x.no && !x.at.verified_at), done = all.length - ready.length - not.length;
+    // For the class, who got one in the last day waits until the teacher asks for them too. A row's button always sends again.
+    const can = all.filter((x) => !x.no), later = again ? [] : can.filter((x) => sentToday(x.at)), ready = can.filter((x) => !later.includes(x)), not = all.filter((x) => x.no && !x.at.verified_at), done = all.length - can.length - not.length;
+    const more = later.length ? `<p>${later.length === 1 ? "1 address got an email in the last 24 hours and isn't in this list" : `${later.length} addresses got an email in the last 24 hours and aren't in this list`}. <a href="${HOME}/${cls.id}/send?again=1">Send to ${later.length === 1 ? "it" : "them"} again too</a></p>` : "";
+    const query = only ? `?pupil=${esc(only)}` : again ? "?again=1" : "";
     const back = `<a href="${HOME}/${cls.id}">Go back</a>`;
     page(res, { title: `Check the addresses: ${classLabel(cls)}`, status: error?.status ?? 200, body: `<article class="lg-doc pe-page">
 <p class="lg-small"><a href="${HOME}/${cls.id}">${esc(classLabel(cls))}</a></p>
 <h1 class="lg-h1">Check the addresses</h1>
 ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error.message)}</p>` : ""}
-${cls.parent_access === false ? `<p class="kp-alert kp-alert-warning">Your school has switched parent access off, so no emails go to parents.</p>` : ready.length ? `<p>Each email names the child by first name, and the school. <strong>A wrong address tells a stranger</strong>, so read each one, and untick any you are not sure of. Nothing has been sent yet.</p>
-<form method="post" action="${HOME}/${cls.id}/send${only ? `?pupil=${esc(only)}` : ""}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
-<ul class="pe-check">${ready.map(({ p, b, at, meant }) => `<li><label><input type="checkbox" name="send" value="${p.id}:${b}:${esc(at.email)}"${meant ? "" : " checked"}> <span><strong>${esc(nameOf(p))}</strong>, ${at.relation}<br><span class="pe-address">${esc(at.email)}</span>${meant ? `<br><span class="kp-error">Is this right? Did you mean ${esc(meant)}? Tick it only if it is right as it is.</span>` : ""}</span></label></li>`).join("\n")}</ul>
+${cls.parent_access === false ? `<p class="kp-alert kp-alert-warning">Your school has switched parent access off, so no emails go to parents.</p>` : ready.length ? `<p>Each email names the child by first name, and the school. <strong>A wrong address tells a stranger</strong>, so read each one, and untick any you are not sure of. Nothing has been sent from this page yet.</p>
+${more}<form method="post" action="${HOME}/${cls.id}/send${query}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
+<ul class="pe-check">${ready.map(({ p, b, at, meant }) => `<li><label><input type="checkbox" name="send" value="${p.id}:${b}:${esc(at.email)}"${meant ? "" : " checked"}> <span><strong>${esc(nameOf(p))}</strong>, ${at.relation}<br><span class="pe-address">${esc(at.email)}</span>${at.last_sent_at ? `<br><span class="lg-small">${sentWords(at)}</span>` : ""}${meant ? `<br><span class="kp-error">Is this right? Did you mean ${esc(meant)}? Tick it only if it is right as it is.</span>` : ""}</span></label></li>`).join("\n")}</ul>
 <p class="lg-small">One email goes to each address, never one email to several people. The parent has ${LINK_DAYS} days to confirm.</p>
-<button class="kp-btn kp-primary lg-inline-btn" type="submit">Send to the ticked addresses</button> ${back}</form>` : `<p>There is nothing to send${done ? `: ${done === 1 ? "the address here is" : `all ${done} other addresses here are`} verified` : all.length ? "" : ": no address has been typed"}.</p><p>${back}</p>`}
+<button class="kp-btn kp-primary lg-inline-btn" type="submit">Send to the ticked addresses</button> ${back}</form>` : `${more}<p>There is nothing ${later.length ? "else " : ""}to send${done ? `: ${done === 1 ? "the address here is" : `all ${done} other addresses here are`} verified` : all.length ? "" : ": no address has been typed"}.</p><p>${back}</p>`}
 ${not.length ? `<h2>Not sent to</h2><ul class="pe-not">${not.map(({ p, b, at, no }) => `<li><strong>${esc(nameOf(p))}</strong>, ${at.relation}, <span class="pe-address">${esc(at.email)}</span>: ${esc(no)}.</li>`).join("\n")}</ul>` : ""}</article>` });
   }
 

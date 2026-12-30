@@ -45,9 +45,14 @@ export const asking = { on: mayAsk() };
 
 /** How long the "verified" link works. The other two work for as long as the school keeps the address. */
 export const LINK_DAYS = 14;
-/** An address that never answers gets this many emails, at least this far apart. */
-export const MAX_EMAILS = 3;
-export const HOURS_BETWEEN = 24;
+/**
+ * A teacher may send again whenever it is needed (Leroy, Dec 30 2026), up to this many emails to one address in
+ * 24 hours. The class button leaves out who got one in that time unless the teacher includes them (sentToday).
+ * Every email's own link works for its LINK_DAYS, so it doesn't matter which one the parent opens.
+ */
+export const DAY_LIMIT = 10;
+/** Two presses this close together are one. */
+export const SECONDS_BETWEEN = 60;
 /** Wrong answers for one address in all, over every email and link it got. Then staff must check it and type it again. */
 export const ADDRESS_TRIES = 5;
 /** An address nobody confirms is deleted this long after it was typed, or last written to. */
@@ -64,8 +69,9 @@ export const SKIPPED = {
   no_name: ["This pupil has no first name in UMS, so the parent couldn't tell who the email is about. Ask a school admin to add it", "no first name in UMS for the pupil"],
   waiting: ["An email is on its way", "an email already on its way"],
   tries: ["Too many wrong tries at the username or code. Check the address with the parent. If it is right, clear it, save, and type it again", "too many wrong answers"],
-  limit: [`${MAX_EMAILS} emails have had no answer. Check the address with the parent`, `no answer to ${MAX_EMAILS} emails`],
-  recent: ["Sent less than a day ago", "sent less than a day ago"],
+  limit: [`${DAY_LIMIT} emails in 24 hours, which is the most one address can get. Try again tomorrow, and check the address with the parent`, `already ${DAY_LIMIT} emails in 24 hours`],
+  just: ["An email went less than a minute ago. Wait a minute, then try again", "sent less than a minute ago"],
+  recent: ["Sent in the last 24 hours", "sent in the last 24 hours"],
   unticked: ["Not ticked", "not ticked"],
   locked: ["Locked by a school admin", "box locked by a school admin"],
 };
@@ -79,10 +85,12 @@ export function whyNot(pupil, at, now = new Date()) {
   if (!pupil.given_name) return "no_name";
   if (at.waiting) return "waiting";
   if (at.tries >= ADDRESS_TRIES) return "tries";
-  if (at.emails >= MAX_EMAILS) return "limit";
-  if (at.last_sent_at && now - new Date(at.last_sent_at) < HOURS_BETWEEN * 3600_000) return "recent";
+  if (at.last_sent_at && now - new Date(at.last_sent_at) < SECONDS_BETWEEN * 1000) return "just";
+  if (at.emails_today >= DAY_LIMIT) return "limit";
   return null;
 }
+/** It got an email in the last 24 hours: may get another, but the class button asks first. */
+export const sentToday = (at) => at.emails_today > 0;
 /** The same in words, or null. */
 export const cantSend = (...x) => SKIPPED[whyNot(...x)]?.[0] ?? null;
 
@@ -160,7 +168,7 @@ export async function queueVerify(db, { cls, picks, actor, only = null }) {
   for (const p of pupils.values()) {
     if (only && p.id !== only) continue;
     for (const box of BOXES) {
-      if (p[box]) { if (!contacts.includes(p[box].id)) skip(whyNot(p, p[box]) ?? "unticked"); } else if (p.locked.includes(box)) skip("locked");
+      if (p[box]) { if (!contacts.includes(p[box].id)) skip(whyNot(p, p[box]) ?? (sentToday(p[box]) ? "recent" : "unticked")); } else if (p.locked.includes(box)) skip("locked");
     }
   }
   return { queued: added.length, mails: added.map((m) => m.id), skipped };

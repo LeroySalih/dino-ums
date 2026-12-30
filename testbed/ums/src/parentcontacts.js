@@ -74,7 +74,7 @@ const PUPILS = `class_member cm join person p on p.id = cm.person_id and p.statu
 /**
  * { pupilId: { mother: { id, email, verified_at, linked, … }, father: … } } for these pupils. `linked`: a
  * parent has access through it. `reported` (why) and `unsubscribed`: what the person there asked.
- * `emails` sent, `last_sent_at`, `waiting` to go, `failed`: the emails that ask them to confirm it.
+ * `emails` sent, `emails_today` in the last 24 hours, `last_sent_at`, `waiting` to go, `failed`: the emails that ask them to confirm it.
  */
 async function contactsOf(db, pupilIds) {
   const rows = (await db.query(`select c.id, c.pupil_person_id, c.box, c.relation, c.entered_at, c.email_sealed, c.verified_at, c.guardianship_id, parent_contact_linked(c.id) as linked, m.*,
@@ -82,13 +82,13 @@ async function contactsOf(db, pupilIds) {
             exists (select 1 from parent_email_stop x where x.pupil_person_id = c.pupil_person_id and x.email_fingerprint = c.email_fingerprint and x.what = 'unsubscribe')
               or exists (select 1 from parent_email_stop_all x where x.email_fingerprint = c.email_fingerprint and x.school_id = c.school_id) as unsubscribed
        from parent_contact c cross join lateral (
-         select count(sent_at)::int as emails, coalesce(sum(wrong_tries), 0)::int as tries, max(sent_at) as last_sent_at, coalesce(bool_or(sent_at is null and attempts < 5), false) as waiting,
+         select count(sent_at)::int as emails, (count(*) filter (where sent_at > now() - interval '1 day'))::int as emails_today, coalesce(sum(wrong_tries), 0)::int as tries, max(sent_at) as last_sent_at, coalesce(bool_or(sent_at is null and attempts < 5), false) as waiting,
                 coalesce(bool_or(sent_at is null and attempts >= 5), false) as failed from parent_contact_mail where contact_id = c.id) m
       where c.pupil_person_id = any($1::uuid[])`, [pupilIds])).rows;
   const out = new Map(pupilIds.map((id) => [id, {}]));
   for (const r of rows) out.get(r.pupil_person_id)[r.box] =
     { id: r.id, relation: r.relation, entered_at: r.entered_at, tries: r.tries, email: addressOf(r), verified_at: r.verified_at, guardianship_id: r.guardianship_id, linked: r.linked,
-      reported: r.reported, unsubscribed: r.unsubscribed, emails: r.emails, last_sent_at: r.last_sent_at, waiting: r.waiting, failed: r.failed };
+      reported: r.reported, unsubscribed: r.unsubscribed, emails: r.emails, emails_today: r.emails_today, last_sent_at: r.last_sent_at, waiting: r.waiting, failed: r.failed };
   // An address reported as the wrong person's is deleted. The empty box says so until a new one is typed.
   const gone = (await db.query(`select pupil_person_id, box, max(at) as at from parent_email_stop where pupil_person_id = any($1::uuid[]) and reason = 'wrong_person' group by 1, 2`, [pupilIds])).rows;
   for (const g of gone) { const p = out.get(g.pupil_person_id); if (!p[g.box]) (p.gone ??= {})[g.box] = g.at; }
