@@ -27,7 +27,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { pool } from "./db.js";
-import { appsNotSyncing, heartbeatStatus, ntfyStatus } from "./alerts.js";
+import { appsNotSyncing, heartbeatStatus, alertChannels } from "./alerts.js";
 import { config } from "./config.js";
 import { FUNCTION_FLOWS, functionWorks, openFlows } from "./functions.js";
 import { SIGN_IN_FLOWS, describe, flowFits, flowWorks, installation, loadInstallation, localToday } from "./installation.js";
@@ -1598,12 +1598,21 @@ siteAdmin.post("/admin/functions", handle(async (req, res) => {
   res.redirect(303, "/admin/functions?done=saved");
 }));
 
+/** Where alerts go, or that they have nowhere to go. */
+function alertsLine({ on, problems, waiting }) {
+  const n = waiting === 1 ? "1 alert is" : `${waiting} alerts are`;
+  const wrong = problems.length ? ` ${problems.map((p) => `${esc(p[0].toUpperCase() + p.slice(1))}.`).join(" ")}` : "";
+  return on.length ? `<p>Alerts go to: <strong>${on.join(", ")}</strong>.${waiting ? ` ${n} waiting to be sent; UMS tries every ${config.alerts.sendSeconds} seconds.` : ""}${wrong}</p>`
+    : `<p class="kp-alert kp-alert-warning" role="status"><strong>Alerts have nowhere to go.</strong> Nobody is told when something is wrong. Set up ntfy (<code>UMS_NTFY_URL</code>, <code>UMS_NTFY_TOPIC</code>, <code>UMS_NTFY_TOKEN</code>) or <code>UMS_ALERT_EMAIL</code> on the server. ${waiting ? `${n} waiting and will be sent then.` : "None are waiting."}${wrong}</p>`;
+}
+
 // --- installation ---------------------------------------------------------------
 
 // What this installation is (src/installation.js). The switches that protect
 // the data itself are shown, but set only in the server's deploy/.env.
 siteAdmin.get("/admin/installation", handle(async (req, res) => {
   const inst = installation();
+  const alerts = await alertChannels(pool);
   const canaries = await listCanaries(pool), used = await canaryUses(pool);
   const report = inst.schoolPickList ? await pickReport(pool) : null;
   page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
@@ -1623,9 +1632,11 @@ ${report.schools.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.town ?? "")}
 <h2 id="admin-login">Site admin sign-in</h2>
 ${facts([["One-time code needed", config.admin.twoStep ? "On" : "Off (UMS_ADMIN_TWO_STEP)"], ["Separate admin login needed", config.admin.separateLogin ? "On" : "Off (UMS_ADMIN_SEPARATE_LOGIN)"],
   ["This sign-in", esc(req.web?.twoStep ? "With a one-time code" : "Password only")]])}
+<h2 id="alerts">Alerts</h2>
+${alertsLine(alerts)}
 <h2 id="canaries">Canaries</h2>
 <p>Made-up keys and logins planted where a thief would look. Nothing legitimate uses them, so any use is refused and raises an alert
-(audit log action <code>canary.tripped</code>${config.alertEmail ? ", and an email" : ""}). Plant them with <code>scripts/plant-canaries.js</code>.</p>
+(audit log action <code>canary.tripped</code>). Plant them with <code>scripts/plant-canaries.js</code>.</p>
 ${canaries.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Kind</th><th scope="col">Label</th><th scope="col">Planted</th><th scope="col">Used</th></tr></thead><tbody>
 ${canaries.map((c) => `<tr><td>${esc(c.kind)}</td><td>${esc(c.label)}</td><td>${when(c.created_at)}</td><td>${c.seen_count ? `<strong>${c.seen_count} times, last ${when(c.last_seen_at)}</strong>` : "Never"}</td></tr>`).join("")}
 </tbody></table></div>` : `<p><strong>None planted yet.</strong></p>`}
@@ -1655,16 +1666,16 @@ siteAdmin.get("/admin/audit", handle(async (req, res) => {
   const { entries } = await op(req, "admin.read.audit", { query: { action, outcome, flag, limit: 100 } });
   const hb = await heartbeatStatus(pool);
   const stale = await appsNotSyncing(pool);
-  const FLAG = { warn: "Warning", high: "High: alerted" };
-  const ntfy = ntfyStatus();
-  const channels = [ntfy.on && "ntfy", config.alerts.email && "email", config.alerts.webhook && "webhook"].filter(Boolean);
+  const flagWord = (e) => (e.flag === "warn" ? "Warning" : e.alerted_at ? "High: alerted" : "High: not sent yet");
+  const alerts = await alertChannels(pool);
   page(res, { title: "Audit log", body: `<h1 class="lg-h1">Audit log</h1>
 <p>The latest 100 changes (page views and app sign-ins are logged too, but not listed here unless flagged; for sign-ins, filter by keycloak.). Details stay in UMS.</p>
 <p class="kp-alert ${hb.ok ? "kp-alert-success" : "kp-alert-warning"}" role="status">${hb.ok
     ? `The log is writing: newest entry ${when(hb.last_event_at)}. UMS adds a heartbeat entry every 15 minutes.`
     : `There has been no heartbeat${hb.last_heartbeat_at ? ` since ${when(hb.last_heartbeat_at)}` : " yet"}. A gap of 30 minutes is a high alert.`}</p>
 ${stale.length ? `<p class="kp-alert kp-alert-warning" role="status">Apps that have not read the archived accounts for 24 hours: <strong>${stale.map((a) => esc(a.name)).join(", ")}</strong>.</p>
-` : ""}<p>Warning signs are flagged as they are written: bulk exports (high from the second one from a school in 24 hours), people read across schools, refused site admin sign-ins, sign-ins from a new address, many failed sign-ins from one address, locked accounts, apps that stop reading the archived accounts, changes made straight in Keycloak, mass changes and deletions. High ones, and new schools signing up, are sent at once. ${channels.length ? `Alerts go to: <strong>${channels.join(", ")}</strong>.` : "<strong>No alert channel is set up</strong>, so they only go to the server log."}${ntfy.problem ? ` ntfy is off: ${esc(ntfy.problem)}.` : ""}</p>
+` : ""}<p>Warning signs are flagged as they are written: bulk exports (high from the second one from a school in 24 hours), people read across schools, refused site admin sign-ins, sign-ins from a new address, many failed sign-ins from one address, locked accounts, apps that stop reading the archived accounts, changes made straight in Keycloak, mass changes and deletions. High ones, and new schools signing up, are sent at once.</p>
+${alertsLine(alerts)}
 <form class="sa-filter" method="get" action="/admin/audit">
 <label class="kp-label" for="action">Action starts with</label><input class="kp-input" id="action" name="action" value="${esc(action)}" maxlength="60" placeholder="admin.school">
 <label class="kp-label" for="outcome">Outcome</label><select class="kp-input" id="outcome" name="outcome">
@@ -1673,7 +1684,7 @@ ${["", "ok", "refused", "error"].map((v) => `<option value="${v}"${v === outcome
 ${[["", "All entries"], ["any", "Warning signs only"], ["high", "High only"]].map(([v, l]) => `<option value="${v}"${v === flag ? " selected" : ""}>${l}</option>`).join("")}</select>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Show</button></form>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Outcome</th><th scope="col">Warning sign</th><th scope="col">By (account)</th><th scope="col">How</th><th scope="col">Target</th></tr></thead><tbody>
-${entries.map((e) => `<tr><td>${when(e.occurred_at)}</td><td>${esc(e.action)}</td><td>${esc(e.outcome)}</td><td>${e.flag ? `<strong>${esc(FLAG[e.flag])}</strong>: ${esc(e.flag_reason ?? "")}` : ""}</td><td><code>${esc(String(e.actor_account_id ?? "").slice(0, 8))}</code></td>
+${entries.map((e) => `<tr><td>${when(e.occurred_at)}</td><td>${esc(e.action)}</td><td>${esc(e.outcome)}</td><td>${e.flag ? `<strong>${flagWord(e)}</strong>: ${esc(e.flag_reason ?? "")}` : ""}</td><td><code>${esc(String(e.actor_account_id ?? "").slice(0, 8))}</code></td>
 <td>${esc(e.via_app ?? "")}${e.capacity ? `, ${esc(e.capacity)}` : ""}</td><td>${esc(e.target_type ?? "")} ${e.target_type === "person" ? `<a href="/admin/people/${e.target_id}"><code>${esc(String(e.target_id).slice(0, 8))}</code></a>`
   : e.target_type === "school" ? `<a href="/admin/schools/${e.target_id}"><code>${esc(String(e.target_id).slice(0, 8))}</code></a>` : `<code>${esc(String(e.target_id ?? "").slice(0, 8))}</code>`}</td></tr>`).join("")}
 </tbody></table></div>` });

@@ -32,8 +32,8 @@ Pupil PINs are a separate credential and are not checked.
 
 A trip is refused, counted on the row, written to the audit log (`canary.tripped`, outcome
 refused, with the label, what was asked for and the address it came from), logged as
-`[ALERT] canary ...`, and sent to ntfy and `UMS_ALERT_EMAIL` (at most once an hour per canary
-when an email is set). Alerts hold no address (rule 26): Site admin > Installation lists the
+`[ALERT] canary ...`, and sent by the alert sender to every channel set up (at most one alert an hour per
+canary, tried again until one channel has taken it). Alerts hold no address (rule 26): Site admin > Installation lists the
 canaries and their latest uses with it.
 The breach dashboard (GDPR day 4) will watch `canary.tripped`.
 

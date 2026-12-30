@@ -110,26 +110,44 @@ test("signing in as the bait login is refused and raises the alert", async () =>
   await canary.checkLogin(randomUUID(), "someone else"); // no throw
 });
 
-test("a canary that emails also pushes to ntfy, once an hour, both without the address it came from; the audit log keeps it each time", async () => {
+test("a used canary is one alert an hour, tried again until a channel takes it, without the address it came from", async () => {
+  const { sendAlerts } = await import("../src/alerts.js");
+  const mails = [], pushes = [];
+  let up = false;
+  const take = (list) => async (m) => { if (!up) throw new Error("down"); list.push(m); return true; };
+  const how = { to: "alerts@example.test", url: "", ntfyOn: true, ntfy: take(pushes), sendMail: take(mails) };
+  up = true; while (await sendAlerts(pool, how)); up = false; mails.length = pushes.length = 0; // what earlier tests left
+  const use = () => canary.trip({ kind: "key", label: "ntfy test", where: "GET /v1/ping", ip: "203.0.113.9" });
+  for (let i = 0; i < 3; i++) await use();
+  assert.equal(await sendAlerts(pool, how), 0, "both channels fail: not counted as sent");
+  up = true;
+  assert.equal(await sendAlerts(pool, { ...how, ntfy: async () => { throw new Error("down"); } }), 1, "tried again; one channel is enough");
+  assert.equal(await sendAlerts(pool, how), 0, "and not sent again when the other is back");
+  await use();
+  assert.equal(await sendAlerts(pool, how), 0, "quiet for an hour after that");
+  assert.deepEqual([mails.length, pushes.length], [1, 0]);
+
+  await canary.trip({ kind: "key", label: "another", where: "GET /v1/ping", ip: "203.0.113.9" });
+  assert.equal(await sendAlerts(pool, how), 1, "another canary is its own alert");
+  assert.equal(pushes[0].priority, 5);
+  assert.match(pushes[0].message, /canary\.tripped \(refused\): .*\(another\)/);
+  for (const m of [...pushes, ...mails]) assert.doesNotMatch(JSON.stringify(m), /203\.0\.113\.9|v1\/ping/);
+  assert.match(mails[0].text, /\/admin\/installation#canaries/);
+  const kept = (await pool.query(`select after->>'ip' as ip from audit_log where action = 'canary.tripped' and after->>'label' = 'ntfy test'`)).rows;
+  assert.deepEqual(kept.map((r) => r.ip), Array(4).fill("203.0.113.9"), "the audit log keeps it each time");
+});
+
+test("site admin's Installation page says when alerts have nowhere to go, and where they go", async () => {
   const { config } = await import("../src/config.js");
-  const mailer = await import("../src/mailer.js");
-  const was = config.alertEmail, mails = [], pushes = [];
-  config.alertEmail = "alerts@example.test";
-  mailer._setSender(async (m) => { mails.push(m); return true; });
+  const page = async () => (await fetch(`${base}/admin/installation`, { headers: { cookie: await session(await siteAdminAccount()) } })).text();
+  assert.match(await page(), /Alerts have nowhere to go/);
+  const was = config.alerts.ntfy;
+  config.alerts.ntfy = { url: "https://ntfy.example.test", topic: "ums", token: "tk_x" };
   try {
-    const how = { ntfyOn: true, ntfy: async (m) => { pushes.push(m); return true; } };
-    for (let i = 0; i < 2; i++) await canary.trip({ kind: "key", label: "ntfy test", where: "GET /v1/ping", ip: "203.0.113.9" }, pool, how);
-    assert.equal(mails.length, 1);
-    assert.equal(pushes.length, 1);
-    assert.match(pushes[0].message, /canary\.tripped \(refused\): ntfy test/);
-    for (const m of [pushes[0], mails[0]]) assert.doesNotMatch(JSON.stringify(m), /203\.0\.113\.9|v1\/ping/);
-    assert.match(mails[0].text, /\/admin\/installation#canaries/);
-    const kept = (await pool.query(`select after->>'ip' as ip from audit_log where action = 'canary.tripped' and after->>'label' = 'ntfy test'`)).rows;
-    assert.deepEqual(kept.map((r) => r.ip), ["203.0.113.9", "203.0.113.9"]);
-  } finally {
-    config.alertEmail = was;
-    mailer._setSender(null);
-  }
+    const html = await page();
+    assert.match(html, /Alerts go to: <strong>ntfy<\/strong>/);
+    assert.doesNotMatch(html, /nowhere to go/);
+  } finally { config.alerts.ntfy = was; }
 });
 
 test("site admin's Installation page lists the canaries and whether they were used", async () => {

@@ -17,19 +17,16 @@
 // The lists have plain names (revoked keys, blocked logins) so that a copy of
 // the database doesn't say which rows are bait.
 //
-// An alert: an audit_log row (action canary.tripped, outcome refused), an
-// "[ALERT] canary" line in the log, and an email to UMS_ALERT_EMAIL when UMS
-// can send email (at most one per canary per hour), with a push through ntfy
-// beside it. With no email set, the alert sender (src/alerts.js) sends it to
-// ntfy and the webhook. Ids and labels only, in every one (rule 26): the
+// An alert: an audit_log row (action canary.tripped, outcome refused) and an
+// "[ALERT] canary" line in the log. The row is flagged high, so the alert
+// sender (src/alerts.js) sends it to every channel that is set up and tries
+// again until one has taken it. At most one alert per canary per hour: the
+// uses in between are in the audit log only. Ids and labels only in the alert (rule 26): the
 // address it came from is in the audit_log row, shown at Site admin >
 // Installation (uses(), below), and in the log line, for when the row can't be written.
 import { createHash, randomBytes } from "node:crypto";
 import { pool } from "./db.js";
-import { config } from "./config.js";
 import { audit } from "./people.js";
-import * as mailer from "./mailer.js";
-import { ntfyStatus, postNtfy } from "./alerts.js";
 import { why } from "./why.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -54,30 +51,16 @@ async function fresh() {
   if (Date.now() - loadedAt > RELOAD_MS) await reload().catch((e) => console.error("[canary] reload:", why(e)));
 }
 
-const lastMail = new Map();
-
-/** Records a trip and raises the alert. Never throws. */
-export async function trip({ kind, label, where, ip = null }, db = pool, { ntfy = postNtfy, ntfyOn = ntfyStatus().on } = {}) {
+/** Records a trip, for the alert sender to send. Never throws. */
+export async function trip({ kind, label, where, ip = null }, db = pool) {
   try {
     console.error(`[ALERT] canary ${kind} "${label}" used (${where})${ip ? ` from ${ip}` : ""}`);
-    const to = config.alertEmail;
-    // Flagged high in the audit log (src/alerts.js); marked as already alerted
-    // when this sends its own email, so the alert sender doesn't send it again.
-    await audit(db, { action: "canary.tripped", outcome: "refused", via: "ums", targetType: kind, after: { label, where, ip },
-      alerted: Boolean(to && mailer.mailConfigured()) });
-    const k = `${kind}:${label}`;
-    if (to && mailer.mailConfigured() && Date.now() - (lastMail.get(k) ?? 0) > 3600_000) {
-      lastMail.set(k, Date.now());
-      // No address, and not what was asked for, in the push or the email: ids and event types only (rule 26).
-      if (ntfyOn) await ntfy({ title: `UMS alert: a canary ${kind} was used`, priority: 5, tags: ["rotating_light"], click: `${config.publicUrl}/admin/audit?flag=high`,
-        message: `From ${new URL(config.publicUrl).host}\ncanary.tripped (refused): ${label}\nThe database or a server file may have been copied. See the breach plan.` })
-        .catch((e) => console.error("[canary] ntfy:", why(e)));
-      await mailer.send({ to, subject: `UMS alert: a canary ${kind} was used`,
-        text: `A canary ${kind} ("${label}") was just used on ${config.publicUrl}.\n\n`
-          + `Nothing legitimate uses it, so the database or a server file may have been copied. UMS refused it.\n`
-          + `When it was used, what was asked for and the address it came from: ${config.publicUrl}/admin/installation#canaries\n`
-          + `Then follow the breach plan.` });
-    }
+    // One in the last hour has been sent, or is waiting and will be: this one stays quiet.
+    const quiet = (await db.query(
+      `select 1 from audit_log where action = 'canary.tripped' and occurred_at > now() - interval '1 hour'
+          and target_type = $1 and after->>'label' = $2 and not after ? 'quiet' limit 1`, [kind, label])).rowCount > 0;
+    await audit(db, { action: "canary.tripped", outcome: "refused", via: "ums", targetType: kind,
+      after: { label, where, ip, ...(quiet ? { quiet } : {}) }, alerted: quiet });
   } catch (e) {
     console.error("[canary] alert failed:", why(e));
   }

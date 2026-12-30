@@ -79,7 +79,7 @@ export const config = {
   // Warning signs in the audit log (src/alerts.js, GDPR day 4). High-risk
   // events go at once to our own ntfy server (rule 26: server, topic and access
   // token, all three needed), to this email address and/or are POSTed as JSON to
-  // this URL (ids only, no names). With none set, they go to the server log.
+  // this URL (ids only, no names). With none set, they wait, and are in the server log.
   alerts: {
     email: env("UMS_ALERT_EMAIL", ""),
     webhook: env("UMS_ALERT_WEBHOOK", ""),
@@ -119,9 +119,6 @@ export const config = {
   },
   // Where people send privacy requests and concerns (GDPR rule 21; /concern).
   privacyEmail: env("UMS_PRIVACY_EMAIL", "privacy@mr-salih.org"),
-  // Who gets security alerts by email (a canary was used, src/canary.js).
-  // Empty = the alert is only in the log and the audit log.
-  alertEmail: env("UMS_ALERT_EMAIL", ""),
   // Home accounts 90 days after a paid plan lapses (src/homeaccounts.js):
   // "preview" (default) only reports, "on" emails the parent and deletes, "off" stops it.
   homeLapseJobs: ["off", "preview", "on"].includes(env("UMS_HOME_LAPSE_JOBS", "preview")) ? env("UMS_HOME_LAPSE_JOBS", "preview") : "preview",

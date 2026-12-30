@@ -255,7 +255,9 @@ test("audit log page: warning signs filter, flags shown, heartbeat status (GDPR 
   await pool.query(`insert into audit_log (action, outcome) values ('class.create','ok')`);
   await beat(pool);
   const html = await (await get("/admin/audit?flag=high", me)).text();
-  assert.match(html, /High: alerted<\/strong>: bulk export downloaded: test/);
+  assert.match(html, /High: not sent yet<\/strong>: bulk export downloaded: test/);
+  await pool.query(`update audit_log set alerted_at = now() where flag_reason = 'bulk export downloaded: test' and alerted_at is null`);
+  assert.match(await (await get("/admin/audit?flag=high", me)).text(), /High: alerted<\/strong>: bulk export downloaded: test/);
   assert.doesNotMatch(html, /<td>class\.create<\/td>/, "only flagged rows");
   assert.match(html, /UMS adds a heartbeat entry every 15 minutes/);
   await pool.query(`insert into app (code, name, keycloak_client_id, approved, changes_read_at) values ('late-app','Late app','late-app',true, now() - interval '2 days') on conflict do nothing`);

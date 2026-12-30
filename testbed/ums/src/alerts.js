@@ -39,7 +39,7 @@
 // back. While UMS is down only something outside it can tell: GET /health
 // shows the newest heartbeat for the dashboard app to watch.
 import { config } from "./config.js";
-import { send } from "./mailer.js";
+import { mailConfigured, send } from "./mailer.js";
 import { why } from "./why.js";
 
 export const BULK_EXPORTS = ["export.request", "export.school_request", "export.download"];
@@ -204,8 +204,10 @@ async function rowFlag(db, e) {
 const NEW_SCHOOL = "a new school signed up and waits for your check";
 const reasonOf = (r) => r.flag_reason ?? NEW_SCHOOL;
 
-/** One line per event, ids only. */
-const line = (r) => `#${r.id} ${new Date(r.occurred_at).toISOString()} ${r.action} (${r.outcome}): ${reasonOf(r)}`
+const CANARY = "canary.tripped";
+
+/** One line per event, ids only. A canary's label is ours, from when it was planted. */
+const line = (r) => `#${r.id} ${new Date(r.occurred_at).toISOString()} ${r.action} (${r.outcome}): ${reasonOf(r)}${r.label ? ` (${r.label})` : ""}`
   + `${r.group_id ? `; group ${r.group_id}` : ""}${r.actor_account_id ? `; by account ${r.actor_account_id}` : ""}`
   + `${r.target_type ? `; ${r.target_type} ${r.target_id ?? ""}` : ""}`;
 
@@ -244,59 +246,87 @@ export async function postNtfy(msg, { url, topic, token } = config.alerts.ntfy) 
 // ntfy turns a message over 4,096 bytes into an attachment, so only the first few events are listed.
 const NTFY_EVENTS = 8;
 
+/** The names of the channels that are set up. An email address is no use without a mail server. */
+function channelsOn({ sendMail = send, to = config.alerts.email, url = config.alerts.webhook, ntfyOn = ntfyStatus().on } = {}) {
+  return [ntfyOn && "ntfy", to && (sendMail !== send || mailConfigured()) && "email", url && "webhook"].filter(Boolean);
+}
+
+/** For site admin: { on, problems, waiting }: where alerts go, what is wrong with a setting, and how many wait to be sent. */
+export async function alertChannels(db) {
+  const problems = [];
+  const { problem } = ntfyStatus();
+  if (problem) problems.push(`ntfy is off: ${problem}`);
+  if (config.alerts.email && !mailConfigured()) problems.push("email is off: UMS_ALERT_EMAIL is set, but no mail server is (UMS_SMTP_HOST)");
+  return { on: channelsOn(), problems, waiting: await count(db, `select count(*)::int n from audit_log where ${UNSENT}`, []) };
+}
+
 /**
  * Sends one alert to every channel that is set up. Returns { ok, tried }:
  * whether one of them took it, and whether any is set up.
  */
-async function deliver({ subject, text, push, body }, { sendMail = send, webhook = postWebhook, ntfy = postNtfy, to = config.alerts.email,
-  url = config.alerts.webhook, ntfyOn = ntfyStatus().on } = {}) {
-  const channels = {
-    ntfy: ntfyOn && (() => ntfy({ title: subject, ...push })),
-    email: to && (() => sendMail({ to, subject, text })),
-    webhook: url && (() => webhook(url, { source: "ums", url: config.publicUrl, ...body })),
+async function deliver({ subject, text, push, body }, channels = {}) {
+  const { sendMail = send, webhook = postWebhook, ntfy = postNtfy, to = config.alerts.email, url = config.alerts.webhook } = channels;
+  const ways = {
+    ntfy: () => ntfy({ title: subject, ...push }),
+    email: () => sendMail({ to, subject, text }),
+    webhook: () => webhook(url, { source: "ums", url: config.publicUrl, ...body }),
   };
   let ok = false, tried = false;
-  for (const [name, go] of Object.entries(channels)) {
-    if (!go) continue;
+  for (const name of channelsOn(channels)) {
+    const go = ways[name];
     tried = true;
     try { ok = (await go()) || ok; } catch (e) { console.error(`[alerts] ${name}:`, why(e)); }
   }
   return { ok, tried };
 }
 
+const UNSENT = "alerted_at is null and (flag = 'high' or action = 'signup.school')";
+const COLUMNS = `id, occurred_at, action, outcome, flag, flag_reason, group_id, actor_account_id, target_type, target_id,
+  case when action = '${CANARY}' then after->>'label' end as label`;
+
+/** No channel is set up: each waiting alert goes to the server log once (after a restart, the last day's again). */
+let loggedTo = null;
+async function logUnsent(db, max) {
+  const rows = (await db.query(`select ${COLUMNS} from audit_log where ${UNSENT}
+      and case when $1::bigint is null then occurred_at > now() - interval '1 day' else id > $1 end order by id limit $2`, [loggedTo, max])).rows;
+  for (const r of rows) { console.error(`[alerts] not sent, nowhere to send it: ${line(r)}`); loggedTo = r.id; }
+}
+
 /**
  * Sends every high flag and new school not yet sent, as one message to each channel that is
- * set up (ntfy, email, webhook), and marks them sent. With none set up, they
- * are written to the server log and marked, so they are not sent again. If
- * every channel that is set up fails, they stay unsent and the next run tries
- * again. Returns the number sent.
+ * set up (ntfy, email, webhook). They count as sent once one channel has taken
+ * them, and are not sent again on any. If every channel fails, or none is set
+ * up, they stay unsent and the next run tries again. Returns the number sent.
  */
 export async function sendAlerts(db, { max = 50, ...channels } = {}) {
+  if (!channelsOn(channels).length) { await logUnsent(db, max); return 0; }
   const c = await db.connect?.() ?? db;
   try {
     await c.query("begin");
     const rows = (await c.query(
-      `select id, occurred_at, action, outcome, flag, flag_reason, group_id, actor_account_id, target_type, target_id
-         from audit_log where alerted_at is null and (flag = 'high' or action = 'signup.school') order by id limit $1 for update skip locked`, [max])).rows;
+      `select ${COLUMNS} from audit_log where ${UNSENT} order by id limit $1 for update skip locked`, [max])).rows;
     if (!rows.length) { await c.query("commit"); return 0; }
-    // High ones first; a message with only new schools says so, at normal priority.
-    rows.sort((a, b) => (b.flag === "high") - (a.flag === "high"));
+    // Canaries first, then the other high ones; a message with only new schools says so, at normal priority.
+    const weight = (r) => (r.action === CANARY ? 2 : r.flag === "high" ? 1 : 0);
+    rows.sort((a, b) => weight(b) - weight(a));
+    const canary = rows[0].action === CANARY;
     const high = rows.filter((r) => r.flag === "high").length;
     const subject = `UMS${high ? " alert" : ""}: ${reasonOf(rows[0])}${rows.length > 1 ? ` (+${rows.length - 1} more)` : ""}`;
-    const link = high ? `${config.publicUrl}/admin/audit?flag=high`
+    const link = canary ? `${config.publicUrl}/admin/installation#canaries` : high ? `${config.publicUrl}/admin/audit?flag=high`
       : rows.length === 1 ? `${config.publicUrl}/admin/schools/${rows[0].target_id}` : `${config.publicUrl}/admin?verification=unverified`;
     const what = [high && `${high} high-risk event${high === 1 ? "" : "s"}`, rows.length > high && `${rows.length - high} new school${rows.length - high === 1 ? "" : "s"}`].filter(Boolean).join(" and ");
     const text = `UMS (${config.publicUrl}) has ${what} to tell you about:\n\n${rows.map(line).join("\n")}\n\n`
-      + `See them in site admin: ${link}`;
-    const { ok, tried } = await deliver({ subject, text,
-      push: { priority: high ? 4 : 3, tags: [high ? "rotating_light" : "school"], click: link,
+      + (canary ? "Nothing legitimate uses a canary, so the database or a server file may have been copied. UMS refused it. See when it was used, "
+        + `what was asked for and the address it came from, then follow the breach plan: ${link}` : `See them in site admin: ${link}`);
+    const { ok } = await deliver({ subject, text,
+      push: { priority: canary ? 5 : high ? 4 : 3, tags: [high ? "rotating_light" : "school"], click: link,
         message: [`From ${new URL(config.publicUrl).host}`, ...rows.slice(0, NTFY_EVENTS).map(line),
-          ...(rows.length > NTFY_EVENTS ? [`...and ${rows.length - NTFY_EVENTS} more`] : [])].join("\n") },
+          ...(rows.length > NTFY_EVENTS ? [`...and ${rows.length - NTFY_EVENTS} more`] : []),
+          ...(canary ? ["The database or a server file may have been copied. See the breach plan."] : [])].join("\n") },
       body: { events: rows.map((r) => ({ ...r, reason: reasonOf(r) })) } }, channels);
-    if (!tried) for (const r of rows) console.error(`[alerts] ${line(r)}`);
-    if (ok || !tried) await c.query(`update audit_log set alerted_at = now() where id = any($1)`, [rows.map((r) => r.id)]);
+    if (ok) await c.query(`update audit_log set alerted_at = now() where id = any($1)`, [rows.map((r) => r.id)]);
     await c.query("commit");
-    return ok || !tried ? rows.length : 0;
+    return ok ? rows.length : 0;
   } catch (e) {
     await c.query("rollback").catch(() => {});
     throw e;
