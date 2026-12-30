@@ -372,12 +372,20 @@ set +e # so that the first thing to fail in ( ) stops it: "( ) || ..." would car
   [[ "$(sql "select count(*) from account where id = '$gone'")" == 0 ]] || { echo "the deleted person's login is back"; exit 1; }
   [[ "$(sql "select max(id) > 1000000 from account_change where person_id = '$gone' and change = 'removed'")" == t ]] || { echo "apps would not be told about the deletion again"; exit 1; }
   [[ "$(sql "select after->>'deleted' from audit_log where action = 'restore.deleted_again'")" == 1 ]] || { echo "the audit log does not say it"; exit 1; }
+  # Another login on this Postgres can't open UMS's or Keycloak's database, also after a restore.
+  sql "create role restore_test_other login"
+  for db in ums keycloak; do
+    [[ "$(sql "select has_database_privilege('restore_test_other', '$db', 'connect')")" == f ]] || { echo "after the restore any login can open the $db database"; exit 1; }
+  done
+  [[ "$(sql "select has_database_privilege('ums', 'ums', 'connect') and has_database_privilege('keycloak', 'keycloak', 'connect')")" == t ]] || { echo "UMS or Keycloak can't open its own database"; exit 1; }
+  sql "drop role restore_test_other"
   docker compose run --rm -T --no-deps --entrypoint sh backup -c 'find /backups -mindepth 1 -delete' </dev/null
 ) >"$work/restore.log" 2>&1
 rc=$?; set -e
 [[ $rc -eq 0 ]] || { cat "$work/restore.log"; fail "the restore"; }
 grep -q "Deleted again: 1" "$work/restore.log" || { cat "$work/restore.log"; fail "the restore does not say who it deleted again"; }
 ok "someone deleted after the backup is deleted again, and nobody else"
+ok "after a restore only UMS and Keycloak can open their own databases"
 
 # ---------------------------------------------------------------- 5. our ntfy server
 step "ntfy (deploy/ntfy/install.sh), twice, behind a throwaway Caddy"

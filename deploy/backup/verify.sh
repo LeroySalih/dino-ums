@@ -30,7 +30,7 @@ if [ -n "$identity" ]; then
 fi
 
 for db in keycloak ums; do
-  psql -q -v ON_ERROR_STOP=1 -d postgres -c "drop database if exists verify_$db with (force)" -c "create database verify_$db"
+  psql -q -v ON_ERROR_STOP=1 -d postgres -c "drop database if exists verify_$db with (force)" -c "create database verify_$db" -c "revoke all on database verify_$db from public"
   open_file "$dir" "$db.dump" "$identity" | pg_restore --exit-on-error --no-owner --no-privileges --dbname="verify_$db"
   tables=$(psql -tA -d "verify_$db" -c "select count(*) from information_schema.tables where table_schema not in ('pg_catalog','information_schema')")
   echo "verify: $db restored, $tables tables"

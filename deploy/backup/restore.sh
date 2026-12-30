@@ -27,6 +27,8 @@ fi
 for db in keycloak ums; do
   echo "restore: $db"
   psql -v ON_ERROR_STOP=1 -d postgres -c "drop database if exists $db with (force)" -c "create database $db owner $db"
+  # As deploy/postgres/init.sh did: only its own login may open it. A new database lets every login in.
+  psql -v ON_ERROR_STOP=1 -d postgres -c "revoke all on database $db from public"
   open_file "$dir" "$db.dump" "$identity" | pg_restore --exit-on-error --no-owner --role="$db" --dbname="$db"
 done
 echo "restore: UMS signing key"
