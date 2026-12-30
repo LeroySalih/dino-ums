@@ -40,6 +40,7 @@
 // shows the newest heartbeat for the dashboard app to watch.
 import { config } from "./config.js";
 import { send } from "./mailer.js";
+import { why } from "./why.js";
 
 export const BULK_EXPORTS = ["export.request", "export.school_request", "export.download"];
 export const LIMITS = Object.freeze({
@@ -258,7 +259,7 @@ async function deliver({ subject, text, push, body }, { sendMail = send, webhook
   for (const [name, go] of Object.entries(channels)) {
     if (!go) continue;
     tried = true;
-    try { ok = (await go()) || ok; } catch (e) { console.error(`[alerts] ${name}:`, e.message); }
+    try { ok = (await go()) || ok; } catch (e) { console.error(`[alerts] ${name}:`, why(e)); }
   }
   return { ok, tried };
 }
@@ -413,7 +414,7 @@ export function heart(db, { now = Date.now, timeoutMs = BEAT_TIMEOUT_MS, ...chan
       told = false;
       return LIMITS.heartbeatMinutes * 60_000;
     } catch (e) {
-      console.error("[alerts] heartbeat:", e.message);
+      console.error("[alerts] heartbeat:", why(e));
       const minutes = Math.floor((now() - lastOk) / 60_000);
       if (!told && minutes >= LIMITS.silentMinutes) {
         const host = new URL(config.publicUrl).host, reason = `no heartbeat for ${minutes} minutes`;
@@ -441,7 +442,7 @@ export function startAlerts(pool) {
   const beatOnce = heart(pool);
   const go = async () => { setTimeout(go, await beatOnce()).unref(); };
   go();
-  setInterval(() => sendAlerts(pool).catch((e) => console.error("[alerts] send:", e.message)), config.alerts.sendSeconds * 1000).unref();
-  setInterval(() => flagAppsNotSyncing(pool).catch((e) => console.error("[alerts] apps:", e.message)), 3600_000).unref();
-  setInterval(() => sweepCounts(pool).catch((e) => console.error("[alerts] sweep:", e.message)), 3600_000).unref();
+  setInterval(() => sendAlerts(pool).catch((e) => console.error("[alerts] send:", why(e))), config.alerts.sendSeconds * 1000).unref();
+  setInterval(() => flagAppsNotSyncing(pool).catch((e) => console.error("[alerts] apps:", why(e))), 3600_000).unref();
+  setInterval(() => sweepCounts(pool).catch((e) => console.error("[alerts] sweep:", why(e))), 3600_000).unref();
 }

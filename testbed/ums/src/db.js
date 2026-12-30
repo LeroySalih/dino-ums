@@ -1,10 +1,11 @@
 import pg from "pg";
 import { config } from "./config.js";
+import { why } from "./why.js";
 
 export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
 // Postgres restarting closes the connections waiting here. Without this, that error stops UMS; with it, the
 // pool drops them and opens new ones for the next request.
-pool.on("error", (e) => console.error("[db] a waiting connection was closed:", e.message));
+pool.on("error", (e) => console.error("[db] a waiting connection was closed:", why(e)));
 // The same for a connection in use, which the pool doesn't listen to: whoever is using it gets the error, and
 // the pool doesn't take it back.
 pool.on("connect", (client) => client.on("error", () => {}));

@@ -26,6 +26,7 @@ import { audit } from "./people.js";
 import { onDomain, publicAgreement } from "./agreements.js";
 import { send } from "./mailer.js";
 import { productEmails } from "./noschool.js";
+import { why } from "./why.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const hash = (t) => createHash("sha256").update(t).digest("hex");
@@ -253,7 +254,7 @@ export async function notifySchoolAdmins(db, { e, what, flag = null, sendMail = 
   let sent = 0;
   for (const to of admins) {
     try { if (await sendMail({ to, subject: `${school?.name ?? "School"}: a data export was downloaded`, text })) sent++; }
-    catch (err) { console.error("[exports] admin notice:", err.message); }
+    catch (err) { console.error("[exports] admin notice:", why(err)); }
   }
   return sent;
 }

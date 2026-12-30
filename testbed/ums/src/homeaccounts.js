@@ -32,6 +32,7 @@ import { send } from "./mailer.js";
 import { grantAppAccess, loginFree } from "./signup.js";
 import { passwordProblem, usernameProblem } from "./selfsignup.js";
 import { paddleApi } from "./paddle.js";
+import { why } from "./why.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -155,7 +156,7 @@ export async function createHomeChild({ parent, login, password, relationship, r
     throw e;
   }
   const emailed = await Promise.resolve(sendMail({ to: parent.email, subject: "An account for your child was made", text: childMadeText(made.group_id) }))
-    .catch((e) => { console.error("[home] email to parent:", e.message); return false; });
+    .catch((e) => { console.error("[home] email to parent:", why(e)); return false; });
   return { ...made, emailed: emailed !== false };
 }
 
@@ -188,7 +189,7 @@ export async function closeHomeAccountPages({ db = pool, kc = kcClient } = {}) {
       where keycloak_sub is not null and (self_signed_up_at is not null or home_parent_account_id is not null) order by id`)).rows;
   let failed = 0;
   for (const a of logins) {
-    try { await kc.withoutAccountPages(a.keycloak_sub); } catch (e) { failed++; console.error(`[home-pages] account ${a.id}:`, e.message); }
+    try { await kc.withoutAccountPages(a.keycloak_sub); } catch (e) { failed++; console.error(`[home-pages] account ${a.id}:`, why(e)); }
   }
   return { checked: logins.length, failed };
 }
@@ -196,7 +197,7 @@ export async function closeHomeAccountPages({ db = pool, kc = kcClient } = {}) {
 /** Runs closeHomeAccountPages after UMS starts, and again every 10 minutes until every login is done. */
 function startHomePagesCheck() {
   const run = async () => {
-    const r = await closeHomeAccountPages().catch((e) => { console.error("[home-pages]", e.message); return { failed: 1 }; });
+    const r = await closeHomeAccountPages().catch((e) => { console.error("[home-pages]", why(e)); return { failed: 1 }; });
     if (r.failed) setTimeout(run, 600_000).unref();
     else if (r.checked) console.log(`[home-pages] ${r.checked} home accounts can't open Keycloak's account pages`);
   };
@@ -271,7 +272,7 @@ export async function endHomeChild({ parentAccountId, groupId, ip = null, now = 
   });
   let plan = r.paid.length ? "cancelled" : "none";
   for (const id of r.paid) {
-    try { await cancelPlan(id); } catch (e) { plan = "not_cancelled"; console.error(`[home] cancel plan for group ${r.group_id}:`, e.message); }
+    try { await cancelPlan(id); } catch (e) { plan = "not_cancelled"; console.error(`[home] cancel plan for group ${r.group_id}:`, why(e)); }
   }
   await Promise.resolve(sendMail({ to: r.parent_email, subject: "You ended your permission for your child's account",
     text: `You ended your permission for a home account you set up for your child on mr-salih.org. Your child can't sign in to it any more.\n\n`
@@ -279,7 +280,7 @@ export async function endHomeChild({ parentAccountId, groupId, ip = null, now = 
         : `We delete the account and its data on ${r.deleteAfter.toISOString().slice(0, 10)}.`)
       + ` Until then you can download the data: ${config.publicUrl}/account\n\n`
       + `If you did not do this, tell us at privacy@mr-salih.org.\n\nThis is a service email about your account.\n` }))
-    .catch((e) => console.error("[home] email to parent:", e.message));
+    .catch((e) => console.error("[home] email to parent:", why(e)));
   return { group_id: r.group_id, account_id: r.account_id, delete_after: r.deleteAfter, plan };
 }
 
@@ -308,7 +309,7 @@ export async function runEndedHomes({ now = new Date(), deleteLogin = null, log 
       return s;
     });
     if (!subs) continue;
-    if (deleteLogin) for (const sub of subs) await deleteLogin(sub).catch((e) => console.error("[home] delete login:", e.message));
+    if (deleteLogin) for (const sub of subs) await deleteLogin(sub).catch((e) => console.error("[home] delete login:", why(e)));
     deleted.push(g.id);
     log(`home group ${g.id}: deleted ${HOME_END_DAYS} days after the parent ended their permission`);
   }
@@ -456,13 +457,13 @@ export async function runHomeLapses({ tx: run = tx, mode = config.homeLapseJobs 
 /** Runs runEndedHomes and runHomeLapses with the retention sweep's timing, and closeHomeAccountPages once. */
 export function startHomeLapseSweep({ deleteLogin }) {
   startHomePagesCheck();
-  const ended = () => runEndedHomes({ deleteLogin, log: (m) => console.log(`[home-end] ${m}`) }).catch((e) => console.error("[home-end] sweep failed:", e.message));
+  const ended = () => runEndedHomes({ deleteLogin, log: (m) => console.log(`[home-end] ${m}`) }).catch((e) => console.error("[home-end] sweep failed:", why(e)));
   setTimeout(ended, 40_000).unref();
   setInterval(ended, config.retention.sweepHours * 3600_000).unref();
   if ((config.homeLapseJobs ?? "preview") === "off") return;
   const go = () => runHomeLapses({ deleteLogin, log: (m) => console.log(`[home-lapse] ${m}`) })
     .then((r) => { if (r.mode === "preview" && (r.reminded.length || r.deleted.length)) console.log(`[home-lapse] preview: ${r.reminded.length} reminders and ${r.deleted.length} deletions are due (UMS_HOME_LAPSE_JOBS=on to do them)`); })
-    .catch((e) => console.error("[home-lapse] sweep failed:", e.message));
+    .catch((e) => console.error("[home-lapse] sweep failed:", why(e)));
   setTimeout(go, 45_000).unref();
   setInterval(go, config.retention.sweepHours * 3600_000).unref();
 }

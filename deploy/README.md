@@ -522,8 +522,11 @@ connects to `ums-postgres:5432`.
 ### Postgres's log
 
 It holds no statements, no parameters and only the first line of an error (`command` in `docker-compose.yml`), so
-"Key (email)=(...) already exists" and the failing row stay out. An app's logins log no errors there at all: look in the
-app's own log. To look for a fault in UMS's or Keycloak's queries, use their logs too.
+"Key (email)=(...) already exists" and the failing row stay out. The first line can hold a value too, so failed queries
+of UMS, Keycloak and the apps aren't there at all: look in their own logs. UMS's says the error's code, table, constraint and
+place in the code (`src/why.js`), Keycloak's has no values either. Still in Postgres's log: refused sign-ins, crashes,
+damaged tables, and errors of Postgres's own login. The logins get this from `postgres/init.sh` on a new server, and from the backup
+container each time it starts on an older one. To see it: `docker compose exec postgres psql -U postgres -c '\drds'`.
 
 ## 5. Restore
 

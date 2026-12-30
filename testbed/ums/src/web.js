@@ -61,6 +61,7 @@ import { PEOPLE_DONE, PEOPLE_DONE_SECTION, classListSection, schoolPeoplePages, 
 import { mayRunClasses } from "./noschool.js";
 import { closeAccount, closeCheck } from "./closeaccount.js";
 import { addSchoolRole, isRoleKey, previewLines, renameSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles } from "./schoolroles.js";
+import { why } from "./why.js";
 
 export { sweepWebSessions };
 
@@ -132,7 +133,7 @@ web.get("/account/sign-out", async (req, res) => {
   // Without this, "Sign in" would let the person straight back in, on a shared
   // school computer too (Leroy, Dec 5 2026). It also signs them out of the
   // apps that share the same sign-in.
-  if (sid) await endKeycloakSession(sid).catch((e) => { ended = false; console.error("[web] sign-out:", e.message); });
+  if (sid) await endKeycloakSession(sid).catch((e) => { ended = false; console.error("[web] sign-out:", why(e)); });
   shell(res, { title: "Signed out", noStore: true, body: `<article class="lg-doc"><h1 class="lg-h1">Signed out</h1>
 ${ended ? `<p>You're signed out of your mr-salih.org account, here and in the apps on this browser. You'll need your password to sign in again.</p>`
   : `<p class="kp-alert kp-alert-warning" role="alert">You're signed out of this page, but we couldn't end your sign-in everywhere. Close the browser, especially on a shared computer.</p>`}
@@ -1295,7 +1296,7 @@ web.post("/export/:token", signedIn, async (req, res) => {
   try {
     await pipeline(Readable.from(exportJson(out.data, parts)), res);
   } catch (e) {
-    console.error("[exports] download broke off:", e.message);   // the browser shows it as failed
+    console.error("[exports] download broke off:", why(e));   // the browser shows it as failed
   } finally {
     await closeParts(parts);
   }

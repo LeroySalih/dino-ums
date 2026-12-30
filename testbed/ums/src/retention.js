@@ -16,6 +16,7 @@ import { agreementState } from "./agreements.js";
 import { deleteGroupsAndAccounts } from "./cleanup.js";
 import { purgeOldRecords } from "./records.js";
 import { audit } from "./people.js";
+import { why } from "./why.js";
 
 /** Groups past their read-only time, with what would go. Reads only. */
 export async function planRetention(db, now = new Date()) {
@@ -78,7 +79,7 @@ export async function runRetention({ tx, now = new Date(), deleteLogin = null, l
 export function startRetentionSweep({ tx, deleteLogin }) {
   if (!config.retention.autoDelete) return console.log("[retention] automatic deletion is off (UMS_RETENTION_AUTO_DELETE=false)");
   const run = () => runRetention({ tx, deleteLogin, log: (m) => console.log(`[retention] ${m}`) })
-    .catch((e) => console.error("[retention] sweep failed:", e.message));
+    .catch((e) => console.error("[retention] sweep failed:", why(e)));
   setTimeout(run, 30_000).unref();
   setInterval(run, config.retention.sweepHours * 3600_000).unref();
 }

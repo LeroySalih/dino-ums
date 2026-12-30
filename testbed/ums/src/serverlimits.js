@@ -3,6 +3,7 @@
 // hour; a warning sign (high) goes to the alert channels (src/alerts.js), at most once a day for each one.
 // Only names and sizes of databases: nothing that is in them.
 import { statfs } from "node:fs/promises";
+import { why } from "./why.js";
 
 const GB = 1024 ** 3;
 export const ROOM = Object.freeze({
@@ -50,7 +51,7 @@ export async function flagRoom(db, { againHours = ROOM.againHours, ...options } 
 
 /** Checks a minute after the start, then every hour. */
 export function startRoomCheck(pool) {
-  const go = () => flagRoom(pool).catch((e) => console.error("[room]", e.message));
+  const go = () => flagRoom(pool).catch((e) => console.error("[room]", why(e)));
   setTimeout(go, 60_000).unref();
   setInterval(go, 3600_000).unref();
 }

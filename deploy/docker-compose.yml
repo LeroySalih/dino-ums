@@ -38,8 +38,8 @@ services:
     restart: unless-stopped
     # Its log holds no values from the databases: no statements, no parameters, and of an error only its first line (without
     # "Key (email)=(...) already exists" or the failing row). No login but Postgres's own can change these, except
-    # log_parameter_max_length_on_error, whose values terse leaves out anyway. An app's logins log no errors at
-    # all (postgres/app-database.sh). Test: scripts/release-test/app-database.sh.
+    # log_parameter_max_length_on_error, whose values terse leaves out anyway. An app's logins, UMS's and
+    # Keycloak's log no errors at all (postgres/app-database.sh, postgres/init.sh, backup/entrypoint.sh). Test: scripts/release-test/app-database.sh.
     command: [postgres, -c, log_statement=none, -c, log_min_duration_statement=-1, -c, log_parameter_max_length=0,
       -c, log_parameter_max_length_on_error=0, -c, log_error_verbosity=terse, -c, log_min_error_statement=panic]
     environment:

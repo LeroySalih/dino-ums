@@ -40,6 +40,7 @@ import { currentAgreementVersion } from "./agreements.js";
 import { isPupilAccount } from "./parents.js";
 import { askParentForPassword } from "./pupilemail.js";
 import { continueParentWizard } from "./wizard.js";
+import { why } from "./why.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -316,7 +317,7 @@ export async function dropNewLogin(sub, since, k = keycloak) {
     if (user) await k.deleteUser(sub);
     return true;
   } catch (e) {
-    console.error("[signup] login of a refused sign-up:", e.message);
+    console.error("[signup] login of a refused sign-up:", why(e));
     return false;
   }
 }
@@ -665,7 +666,7 @@ signup.post("/child-password", async (req, res) => {
   if (!(await homeChildrenHere())) return res.redirect(303, "/signup/child-password");
   if (!tooMany(`child-password ${req.ip}`, 30)) {
     // Not awaited, so the answer takes the same time whether or not the username exists.
-    tx((db) => askParentForPassword(db, { username: req.body?.login, ip: req.ip })).catch((e) => console.error("[signup] child password:", e.message));
+    tx((db) => askParentForPassword(db, { username: req.body?.login, ip: req.ip })).catch((e) => console.error("[signup] child password:", why(e)));
   }
   messagePage(res, { title: "Ask your parent to check their email", text: "If a parent or carer made that account, we have sent them an email. It tells them how to choose a new password for you." });
 });

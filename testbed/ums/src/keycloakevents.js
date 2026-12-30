@@ -15,6 +15,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { LIMITS } from "./alerts.js";
 import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
+import { why } from "./why.js";
 
 const EVERY_MS = 60_000;
 const OVERLAP_MS = 10 * 60_000; // events are looked at again for this long, in case one was saved late
@@ -158,9 +159,9 @@ export function startEventCopy({ tx }) {
   let told = "";
   const run = async () => {
     try { await copyRun({ tx }); told = ""; } catch (e) {
-      if (told !== e.message) console.error("[keycloak-events] copy failed:", e.message);
-      told = e.message;
-      await flagStuckCopy({ tx }).catch((x) => console.error("[keycloak-events]", x.message));
+      if (told !== why(e)) console.error("[keycloak-events] copy failed:", why(e));
+      told = why(e);
+      await flagStuckCopy({ tx }).catch((x) => console.error("[keycloak-events]", why(x)));
     }
     setTimeout(run, EVERY_MS).unref();
   };

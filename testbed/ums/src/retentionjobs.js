@@ -31,6 +31,7 @@ import { HOME_END_DAYS, endedHomes, planHomeLapses } from "./homeaccounts.js";
 import { closedHomeAccounts } from "./closeaccount.js";
 import { CLOSE_DAYS, UNUSED_DAYS, closedAccounts, unusedClasses } from "./noschool.js";
 import { send as sendMail } from "./mailer.js";
+import { why } from "./why.js";
 
 const R = () => config.retention;
 const ago = (now, unit, n) => {
@@ -157,7 +158,7 @@ export async function runJobs({ tx, now = new Date(), mode = R().jobs, deleteLog
         if (!p.can_remove) return p.blockers;
         await removePerson(db, id, { deleteLogin, pupilLogins: true, reason });
         return null;
-      }).catch((e) => [e.message]);
+      }).catch((e) => [why(e)]);
       if (blocked) { out.blocked++; (out.blockers ??= []).push({ person_id: id, blockers: blocked }); }
       else out.deleted++;
     }
@@ -288,7 +289,7 @@ export function startRetentionJobs({ tx, deleteLogin }) {
   console.log(`[retention] jobs mode: ${R().jobs}${R().jobs === "preview" ? " (nothing is deleted; UMS_RETENTION_JOBS=delete turns it on)" : ""}`);
   const run = () => runJobs({ tx, deleteLogin, log: (m) => console.log(`[retention] ${m}`) })
     .then((r) => { if (r.mode === "preview") console.log(`[retention] preview: ${r.plan.jobs.filter((j) => j.due).map((j) => `${j.key} ${j.due}`).join(", ") || "nothing due"}`); })
-    .catch((e) => console.error("[retention] jobs failed:", e.message));
+    .catch((e) => console.error("[retention] jobs failed:", why(e)));
   setTimeout(run, 60_000).unref();
   setInterval(run, R().sweepHours * 3600_000).unref();
 }

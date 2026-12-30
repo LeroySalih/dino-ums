@@ -53,6 +53,9 @@ import { runBootstrap } from "./platformadmin.js";
 import { aloneGroup, homeGroups } from "./selfsignup.js";
 import { NO_SCHOOL, deleteOn, manageUrl, noSchoolAppAllowed, noSchoolGroups, refuseNoSchoolWrites, startClassSweep, touchClasses, usedByPupil } from "./noschool.js";
 import { sweepWizards, wizard } from "./wizard.js";
+import { fromDatabase, stopOnUncaught, why } from "./why.js";
+
+stopOnUncaught();
 
 // A bad UMS_FIELD_KEYS stops UMS at start rather than at the first sensitive field.
 parseKeys(config.fieldKeys);
@@ -86,7 +89,7 @@ app.post("/v1/billing/paddle/webhook", express.raw({ type: "*/*", limit: "1mb" }
     res.json({ ok: true, ...r });
   } catch (e) {
     // 5xx makes Paddle retry later.
-    console.error(`[billing] ${evt.event_type} ${evt.event_id}:`, e.message);
+    console.error(`[billing] ${evt.event_type} ${evt.event_id}:`, why(e));
     res.status(500).json({ error: "internal" });
   }
 });
@@ -314,7 +317,7 @@ app.get("/v1/me/groups", keycloakAuth, async (req, res) => {
 async function contextRefused(req, err) {
   if (!err?.status || err.status >= 500 || err.status === 401) return;
   await auditContextRefusal(pool, { err, accountId: req.account?.id ?? req.account_id, appCode: req.app_code, clientId: req.kc_client,
-    person: err.person, groupId: err.groupId }).catch((e) => console.error("[context] audit:", e.message));
+    person: err.person, groupId: err.groupId }).catch((e) => console.error("[context] audit:", why(e)));
 }
 
 app.post("/v1/context", (req, res, next) => keycloakAuth(req, res, (err) => {
@@ -664,12 +667,12 @@ app.use("/v1/admin", admin);
 
 app.use(async (err, req, res, _next) => {
   const status = err.status ?? 500;
-  if (status >= 500) console.error(err);
+  if (status >= 500) console.error(`[request] ${req.method} failed:`, why(err));
   if (req.ctx && (status === 403 || status === 404)) {
     await noteCrossSchool(pool, { accountId: req.ctx.acct, personId: req.ctx.sub, via: req.ctx.aud, target: targetOf(req.path), code: err.code })
-      .catch((e) => console.error("[audit] refused request:", e.message));
+      .catch((e) => console.error("[audit] refused request:", why(e)));
   }
-  res.status(status).json({ error: err.code ?? "internal", message: err.message, ...(err.details ? { details: err.details } : {}) });
+  res.status(status).json({ error: err.code ?? "internal", message: fromDatabase(err) ? "Something went wrong" : err.message, ...(err.details ? { details: err.details } : {}) });
 });
 
 // GDPR rule 9: an installation with region checks on won't start unless its
@@ -687,15 +690,15 @@ for (const p of await checkAppsConfig(pool)) console.warn(`[apps] ${p}`);
 await reloadCanaries();
 await signingKey();
 startSweep(pool);
-setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup] sweep:", e.message)), 3600_000).unref();
+setInterval(() => sweepSignupSessions(pool).catch((e) => console.error("[signup] sweep:", why(e))), 3600_000).unref();
 startRetentionSweep({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startRetentionJobs({ tx, deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startHomeLapseSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startClassSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
 startClosedAccountSweep({ deleteLogin: (sub) => keycloakAdmin.deleteUser(sub) });
-setInterval(() => sweepWizards(pool).catch((e) => console.error("[wizard] sweep:", e.message)), 600_000).unref();
-setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", e.message)), 3600_000).unref();
-setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", e.message)), 3600_000).unref();
+setInterval(() => sweepWizards(pool).catch((e) => console.error("[wizard] sweep:", why(e))), 600_000).unref();
+setInterval(() => sweepWebSessions(pool).catch((e) => console.error("[web] sweep:", why(e))), 3600_000).unref();
+setInterval(() => sweepExports(pool).catch((e) => console.error("[exports] sweep:", why(e))), 3600_000).unref();
 startParentEmails();
 startAlerts(pool);
 startRoomCheck(pool);

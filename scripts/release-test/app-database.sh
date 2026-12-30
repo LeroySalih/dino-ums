@@ -136,8 +136,27 @@ done
 as maths_ranger_owner "$n1" maths_ranger "alter role maths_ranger_owner reset log_min_messages" >/dev/null || true
 as maths_ranger_owner "$n1" maths_ranger "alter role maths_ranger_owner reset all" >/dev/null || true
 is log "nor take away what is set for it" as maths_ranger_owner "$n1" maths_ranger "show log_min_messages"
-is "duplicate key*" "UMS's and Keycloak's errors are still logged, without values" bash -c "$(declare -f dc); work='$work'; dc logs postgres 2>&1 | grep -oE 'duplicate key value violates.*' | tail -1"
+is "duplicate key*" "Postgres's own login's errors are still logged, without values" bash -c "$(declare -f dc); work='$work'; dc logs postgres 2>&1 | grep -oE 'duplicate key value violates.*' | tail -1"
+if [[ $mode == live ]]; then   # the preview's UMS and Keycloak use Postgres's own login
+  quiet() { local l; for l in ums keycloak; do dc exec -T postgres psql -X -U "$l" -d "$l" -qtAc "show log_min_messages" </dev/null; done | xargs; }
+  is "log log" "a new server keeps UMS's and Keycloak's failed queries out of the log" quiet
+  # A server from before: its Postgres was set up without that, so the backup container does it as it starts.
+  admin "alter role ums reset all; alter role keycloak reset all"
+  is "warning warning" "the test itself: as on a server from before" quiet
+  mkdir "$work/bin"; for f in prune.sh backup.sh crond; do printf '#!/bin/sh\n' >"$work/bin/$f"; done; echo 'write_recipients() { return 1; }' >"$work/bin/common.sh"
+  cp deploy/backup/entrypoint.sh "$work/bin/"; chmod -R a+rx "$work" "$work/bin"
+  for run in 1 2; do
+    docker run --rm --network "$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$(dc ps -q postgres)" | grep _default)" \
+      -e PGHOST=postgres -e PGUSER=postgres -e PGPASSWORD=made-up -e BACKUP_SCHEDULE='30 2 * * *' -e BACKUP_KEEP_DAYS=14 -e BACKUP_RSYNC_TARGET= \
+      -v "$work/bin:/usr/local/sbin:ro" -v "$work/bin/common.sh:/usr/local/bin/common.sh:ro" -v "$work/bin/prune.sh:/usr/local/bin/prune.sh:ro" -v "$work/bin/backup.sh:/usr/local/bin/backup.sh:ro" \
+      --entrypoint sh postgres:16-alpine /usr/local/sbin/entrypoint.sh >"$work/entrypoint" 2>&1 </dev/null || { cat "$work/entrypoint"; fail "the backup container's start"; }
+    ! grep WARNING "$work/entrypoint" || fail "the backup container could not set it"
+    is "log log" "and it gets it when the backup container starts (run $run)" quiet
+  done
+  is "*duplicate key*" "the test itself: UMS is told of its duplicate key" bash -c "$(declare -f dc); mode=live work='$work'; printf '%s\n' 'create table leak2 (e text unique);' \"insert into leak2 values ('VALUE-ums');\" \"insert into leak2 values ('VALUE-ums');\" \"select 'VALUE-ums'::int;\" | dc exec -T postgres psql -X -U ums -d ums -qtA 2>&1"
+fi
 logs="$(dc logs postgres 2>&1)"
+if grep -E 'leak2|VALUE-ums' <<<"$logs"; then fail "UMS's failed query is in Postgres's log"; fi
 if grep -F VALUE- <<<"$logs"; then fail "a value is in Postgres's log"; fi
 echo "   ok  no value from a failed statement is in Postgres's log"
 for p in "$owner" "$app" "$jobs" "$o2" "$a2" "$n1" "$n2" "$n3" SCRAM-SHA; do

@@ -3,6 +3,7 @@
 //   npm run migrate -- --reset drop everything first (testbed only)
 import { readdir, readFile } from "node:fs/promises";
 import { pool } from "./db.js";
+import { why } from "./why.js";
 
 const dir = new URL("../migrations/", import.meta.url);
 
@@ -29,7 +30,7 @@ export async function migrate({ reset = false, log = console.log } = {}) {
         log(`applied ${f}`);
       } catch (e) {
         await client.query("rollback");
-        throw new Error(`migration ${f} failed: ${e.message}`);
+        throw new Error(`migration ${f} failed: ${why(e)}`);
       }
     }
   } finally {
@@ -40,5 +41,5 @@ export async function migrate({ reset = false, log = console.log } = {}) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   migrate({ reset: process.argv.includes("--reset") })
     .then(() => pool.end())
-    .catch((e) => { console.error(e.message); process.exit(1); });
+    .catch((e) => { console.error(why(e)); process.exit(1); });
 }

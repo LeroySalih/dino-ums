@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { SignJWT } from "jose";
 import { config } from "./config.js";
 import { signingKey } from "./keys.js";
+import { why } from "./why.js";
 
 export const EXPORT_TYP = "app-export+jwt";
 const TOKEN_SECONDS = 120;
@@ -96,7 +97,7 @@ async function askOne(app, ask) {
     return { code: app.code, name: app.name, ok: true, size, file };
   } catch (err) {
     await file?.close().catch(() => {});
-    console.error(`[exports] no work from ${app.code}: ${err.name === "TimeoutError" ? "took too long" : err.message}`);
+    console.error(`[exports] no work from ${app.code}: ${err.name === "TimeoutError" ? "took too long" : why(err)}`);
     return { code: app.code, name: app.name, ok: false };
   }
 }

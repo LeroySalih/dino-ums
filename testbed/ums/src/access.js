@@ -22,6 +22,7 @@ import { audit, renamePerson } from "./people.js";
 import { open, seal } from "./fieldcrypt.js";
 import { capacityForClass } from "./caps.js";
 import { requireWritable } from "./agreements.js";
+import { why } from "./why.js";
 
 export const ACTIONS = ["create", "read", "update", "delete"];
 export const REACHES = ["own_classes", "year_group", "school"];
@@ -428,7 +429,7 @@ export async function waitingThroughRules(db, { ctx, cls, rows, log = console.lo
     return { mode, rows };
   } catch (e) {
     if (mode === "shadow") {
-      log(`[access shadow] school=${schoolId} app=${ctx.aud} check failed: ${e.code ?? e.message}`);
+      log(`[access shadow] school=${schoolId} app=${ctx.aud} check failed: ${why(e)}`);
       return { mode, rows };
     }
     throw fail(503, "access_check_failed", "UMS could not check the access rules, so it returns no pupil data");
@@ -459,7 +460,7 @@ export async function rosterThroughRules(db, { ctx, schoolId, members, log = con
     return { mode, members };
   } catch (e) {
     if (mode === "shadow") {
-      log(`[access shadow] school=${schoolId} app=${ctx.aud} check failed: ${e.code ?? e.message}`);
+      log(`[access shadow] school=${schoolId} app=${ctx.aud} check failed: ${why(e)}`);
       return { mode, members };
     }
     throw fail(503, "access_check_failed", "UMS could not check the access rules, so it returns no pupil data");

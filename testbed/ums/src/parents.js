@@ -21,6 +21,7 @@ import { send } from "./mailer.js";
 import { audit, ensurePerson } from "./people.js";
 import { requirePupilData, requireWritable } from "./agreements.js";
 import { currentVersions, recordAcceptance } from "./legal.js";
+import { why } from "./why.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const hash = (code) => createHash("sha256").update(`parent-code:${code}`).digest("hex");
@@ -218,7 +219,7 @@ export async function tellSchoolsOfLinks({ tx: run = tx, sendMail = send, public
         text: `${n === 1 ? "A parent or carer has used a code" : `Parents or carers have used ${n} codes`} from ${s.name} to link to ${n === 1 ? "a pupil" : "pupils"}. A linked parent can see their child's progress.\n\n`
           + `Check who is linked, and remove any link that is wrong: ${publicUrl}/school/${s.id}?section=parents\n\n`
           + `This is a service email to the school's admins on mr-salih.org.\n` })
-        .catch((e) => { console.error("[parents] email:", e.message); return false; })) || sent;
+        .catch((e) => { console.error("[parents] email:", why(e)); return false; })) || sent;
     }
     if (!sent) continue;
     await run((db) => db.query(`update guardianship set school_told_at = now() where id = any($1)`, [s.links]));
@@ -229,7 +230,7 @@ export async function tellSchoolsOfLinks({ tx: run = tx, sendMail = send, public
 
 /** Tells schools about new parent links every 10 minutes, so many links at once make one email. */
 export function startParentLinkEmails() {
-  setInterval(() => tellSchoolsOfLinks().catch((e) => console.error("[parents] telling schools:", e.message)), 600_000).unref();
+  setInterval(() => tellSchoolsOfLinks().catch((e) => console.error("[parents] telling schools:", why(e))), 600_000).unref();
 }
 
 /** The parents linked to the school's pupils, and the open codes. Names as first name + initial. */

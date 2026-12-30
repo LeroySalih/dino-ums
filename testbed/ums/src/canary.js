@@ -28,6 +28,7 @@ import { config } from "./config.js";
 import { audit } from "./people.js";
 import * as mailer from "./mailer.js";
 import { ntfyStatus, postNtfy } from "./alerts.js";
+import { why } from "./why.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 export const hashKey = (key) => createHash("sha256").update(String(key)).digest("hex");
@@ -48,7 +49,7 @@ export async function reload(db = pool) {
   loadedAt = Date.now();
 }
 async function fresh() {
-  if (Date.now() - loadedAt > RELOAD_MS) await reload().catch((e) => console.error("[canary] reload:", e.message));
+  if (Date.now() - loadedAt > RELOAD_MS) await reload().catch((e) => console.error("[canary] reload:", why(e)));
 }
 
 const lastMail = new Map();
@@ -68,14 +69,14 @@ export async function trip({ kind, label, where, ip = null }, db = pool, { ntfy 
       // No address in the push: ids and event types only (rule 26).
       if (ntfyOn) await ntfy({ title: `UMS alert: a canary ${kind} was used`, priority: 5, tags: ["rotating_light"], click: `${config.publicUrl}/admin/audit?flag=high`,
         message: `From ${new URL(config.publicUrl).host}\ncanary.tripped (refused): ${label}\nThe database or a server file may have been copied. See the breach plan.` })
-        .catch((e) => console.error("[canary] ntfy:", e.message));
+        .catch((e) => console.error("[canary] ntfy:", why(e)));
       await mailer.send({ to, subject: `UMS alert: a canary ${kind} was used`,
         text: `A canary ${kind} ("${label}") was just used at ${where}${ip ? ` from ${ip}` : ""} on ${config.publicUrl}.\n\n`
           + `Nothing legitimate uses it, so the database or a server file may have been copied. UMS refused it.\n`
           + `See Site admin > Audit log, action canary.tripped, and the breach plan.` });
     }
   } catch (e) {
-    console.error("[canary] alert failed:", e.message);
+    console.error("[canary] alert failed:", why(e));
   }
 }
 

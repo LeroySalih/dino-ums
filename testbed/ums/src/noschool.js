@@ -34,6 +34,7 @@ import { isPupilAccount } from "./parents.js";
 import { madeUpNames, nameKey } from "./madeupnames.js";
 import { notice } from "./pupilnotice.js";
 import { seal, unseal } from "./wizard.js";
+import { why } from "./why.js";
 
 const fail = (status, code, message, details) => Object.assign(new Error(message), { status, code }, details ? { details } : {});
 const sha = (s) => createHash("sha256").update(s).digest("hex");
@@ -242,7 +243,7 @@ async function each(items, fn) {
   if (failed) throw failed.reason;
 }
 
-const dropLogins = (subs, kc) => each(subs, (sub) => kc.deleteUser(sub).catch((e) => console.error("[noschool] delete login:", e.message)));
+const dropLogins = (subs, kc) => each(subs, (sub) => kc.deleteUser(sub).catch((e) => console.error("[noschool] delete login:", why(e))));
 
 /**
  * Makes the Keycloak logins first, then runs work(logins) in one transaction.
@@ -564,7 +565,7 @@ export async function closeOwnAccount({ account, ip = null, via = "ums", now = n
         await kc.endUserSessions(p.keycloak_sub);
       });
     } catch (e) {
-      await each(off, (sub) => kc.setEnabled(sub, true).catch((x) => console.error("[noschool] switch a login back on:", x.message)));
+      await each(off, (sub) => kc.setEnabled(sub, true).catch((x) => console.error("[noschool] switch a login back on:", why(x))));
       throw e;
     }
   });
@@ -574,7 +575,7 @@ export async function closeOwnAccount({ account, ip = null, via = "ums", now = n
         + `We delete the account on ${deleteAfter.toISOString().slice(0, 10)}. Each class, with its pupils' work, is deleted ${UNUSED_DAYS} days after it was last used, so it may go sooner.\n\n`
         + `If you change your mind, or you did not do this, tell us before then at ${config.privacyEmail}. We can't bring back a class that is already deleted.\n\n`
         + `This is a service email about your account.\n` }))
-      .catch((e) => console.error("[noschool] email:", e.message));
+      .catch((e) => console.error("[noschool] email:", why(e)));
   }
   return { delete_after: deleteAfter };
 }
@@ -618,7 +619,7 @@ export async function runClosedAccounts({ now = new Date(), deleteLogin = (sub) 
       deleted.push(id);
       log(`account ${id}: deleted ${CLOSE_DAYS} days after its teacher closed it`);
     } catch (e) {
-      console.error(`[noschool] delete account ${id}:`, e.message);   // tried again at the next sweep
+      console.error(`[noschool] delete account ${id}:`, why(e));   // tried again at the next sweep
     }
   }
   return { deleted };
@@ -655,8 +656,8 @@ export async function runUnusedClasses({ now = new Date(), deleteLogin = (sub) =
 /** Runs runUnusedClasses, then runClosedAccounts, with the retention sweep's timing, and drops old PIN sheets every 10 minutes. */
 export function startClassSweep({ deleteLogin }) {
   const how = { deleteLogin, log: (m) => console.log(`[noschool] ${m}`) };
-  const go = () => runUnusedClasses(how).then(() => runClosedAccounts(how)).catch((e) => console.error("[noschool] sweep failed:", e.message));
+  const go = () => runUnusedClasses(how).then(() => runClosedAccounts(how)).catch((e) => console.error("[noschool] sweep failed:", why(e)));
   setTimeout(go, 50_000).unref();
   setInterval(go, config.retention.sweepHours * 3600_000).unref();
-  setInterval(() => sweepSheets(pool).catch((e) => console.error("[noschool] sheets:", e.message)), 600_000).unref();
+  setInterval(() => sweepSheets(pool).catch((e) => console.error("[noschool] sheets:", why(e))), 600_000).unref();
 }

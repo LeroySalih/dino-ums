@@ -12,6 +12,7 @@ import { config } from "./config.js";
 import { isPupilAccount } from "./parents.js";
 import { audit } from "./people.js";
 import { paddleApi, paddleConfigured } from "./paddle.js";
+import { why } from "./why.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -149,7 +150,7 @@ export function startSweep(pool, seconds = config.billing.sweepSeconds) {
       if (n) console.log(`[billing] ended ${n} due subscription(s)`);
     } catch (e) {
       await client.query("rollback").catch(() => {});
-      console.error("[billing] sweep failed:", e.message);
+      console.error("[billing] sweep failed:", why(e));
     } finally {
       client.release();
     }

@@ -35,6 +35,7 @@ import { PERMISSION, WHAT_WE_KEEP, checkChildForm, createHomeChild, verifiedPare
 import { markPupilNoticeSeen, pupilNoticeStatus } from "./pupilnotice.js";
 import { send } from "./mailer.js";
 import { endWebSession } from "./websession.js";
+import { why } from "./why.js";
 
 const COOKIE = "ums_wizard";    // the key to this sign-up, for this browser only
 const NOT_YET = "ums_self_no";  // this browser answered under the age: no retry for a day (holds only "1")
@@ -152,7 +153,7 @@ async function sendCheck(w, email, req) {
         + `The link works for ${HOURS} hours.\n\nIf it is not you, ignore this email.\n` });
     if (sent !== false) return null;
   } catch (e) {
-    console.error("[wizard] email:", e.message);
+    console.error("[wizard] email:", why(e));
   }
   return "We couldn't send the email just now. Try \"Send it again\" in a minute.";
 }
@@ -429,7 +430,7 @@ ${form(goTo(w, "data"), tick("agree", versionsValue(), `I have read this, and I 
         await save(w, { password: null });
         // They have just read the short notice and ticked it, with the full one a click away.
         const st = await pupilNoticeStatus(pool, made.account_id);
-        await tx((db) => markPupilNoticeSeen(db, made.account_id, st)).catch((e) => console.error("[wizard] notice:", e.message));
+        await tx((db) => markPupilNoticeSeen(db, made.account_id, st)).catch((e) => console.error("[wizard] notice:", why(e)));
         await save(w, { note: await sendCheck(w, email, req) });
         return undefined;
       });
@@ -725,7 +726,7 @@ wizard.post(["/pupil/go", "/parent/go"], async (req, res, go) => {
   if (openStep(w) !== "done") return res.redirect(303, goTo(w, openStep(w)));
   if (w.flow === "parent") {
     const sids = new Set([await endWebSession(pool, req, res), w.data.kcSid].filter(Boolean));
-    for (const sid of sids) await kcClient.deleteSession(sid).catch((e) => console.error("[wizard] sign-out:", e.message));
+    for (const sid of sids) await kcClient.deleteSession(sid).catch((e) => console.error("[wizard] sign-out:", why(e)));
   }
   await finish(res, w);
   await startKeycloak(res, { kind: "web", nextPath: `/account/welcome${qs(w.app, w.returnTo)}`, loginHint: w.data.login });

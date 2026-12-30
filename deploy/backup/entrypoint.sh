@@ -14,6 +14,12 @@ elif [ -z "${BACKUP_AGE_RECIPIENTS:-}" ] && [ "${BACKUP_ALLOW_UNENCRYPTED:-}" = 
 else
   enc="NOT RUNNING: BACKUP_AGE_RECIPIENTS is missing or wrong"
 fi
+# On a server set up before December 2026, the same as postgres/init.sh does on a new one: no failed query of Keycloak or
+# UMS in Postgres's log, which could hold a value. Here because this container is Postgres's own login and starts with every
+# release, before Keycloak and UMS connect. Safe every time; if it fails, backups go on.
+for _ in $(seq 30); do pg_isready -q && break; sleep 2; done
+psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "alter role keycloak set log_min_messages = 'log'" -c "alter role ums set log_min_messages = 'log'" \
+  || echo "backup: WARNING: Postgres's log may still hold values from failed queries" >&2
 echo "${BACKUP_SCHEDULE} /usr/local/bin/backup.sh > /proc/1/fd/1 2>&1" > /etc/crontabs/root
 echo "7 * * * * /usr/local/bin/prune.sh > /proc/1/fd/1 2>&1" >> /etc/crontabs/root
 /usr/local/bin/prune.sh || echo "backup: WARNING: old backups were not removed" >&2   # this container may have been off for days
