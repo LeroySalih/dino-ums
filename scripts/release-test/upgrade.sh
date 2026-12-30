@@ -19,6 +19,8 @@ export BACKUP_DIR="$work/backups" BACKUP_ALLOW_UNENCRYPTED=yes OPEN_SERVICES=ums
 fail() { echo "FAILED  $*"; docker compose logs --tail 40 postgres ums 2>/dev/null || true; exit 1; }
 finish() {
   local code=$? p
+  # The backups belong to the container's root: let whoever started the release test clear them.
+  COMPOSE_FILE="$new_files" docker compose run --rm -T --no-deps --entrypoint chmod backup -R a+rwX /backups </dev/null >/dev/null 2>&1 || true
   for p in "$first" "$second"; do COMPOSE_FILE="$new_files" APPS_DB_NETWORK="$p-apps-db" docker compose -p "$p" down -v >/dev/null 2>&1 || true; done
   exit $code
 }
