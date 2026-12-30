@@ -192,9 +192,15 @@ Keep the last answer in memory only, and count the 10 minutes from when it arriv
 
 ### Open: a function that goes off in the middle of a test
 
-Whether your server may still save a test that a pupil is part-way through when its function goes off is **not decided yet**.
-Leroy is being asked (30 December 2026). Until this section says otherwise, follow rule 38 as written: the server refuses it. Keep
-that check in one place in your code, so that either answer is a small change.
+Whether your server may still save a test that a person is part-way through when its function goes off is **not decided yet**.
+Leroy is being asked (30 December 2026). There are two cases:
+
+1. A site admin switches the function off by hand.
+2. UMS doesn't answer for more than 10 minutes, so your server switches every function off. For a guest this meets rule 37, which
+   lets a guest finish a test they have started when UMS doesn't answer.
+
+Until this section says otherwise, your server refuses in both cases, as rule 38 is written. Keep the check in one place in your
+code, so that each answer is a small change.
 
 ## 4. Refuse on the server
 

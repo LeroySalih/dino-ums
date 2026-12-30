@@ -31,6 +31,7 @@ import { startEventCopy } from "./keycloakevents.js";
 import { sweepExports } from "./exports.js";
 import { startRetentionJobs } from "./retentionjobs.js";
 import { changesRoutes } from "./changes.js";
+import { appFunctions, functionRoutes } from "./functions.js";
 import { HOME_PRIVACY, OLDER_PUPIL_FROM_YEAR, isOlderPupil, startHomeLapseSweep } from "./homeaccounts.js";
 import { startClosedAccountSweep } from "./closeaccount.js";
 import { startParentEmails } from "./parentemails.js";
@@ -185,13 +186,14 @@ app.get("/health", async (_req, res) => {
 
 // This installation's switches (src/installation.js), so an app can tell
 // whether pupils may sign up on their own here, and from what age.
-// ?app=<app code>: the final answer for that app (all apps and the app itself).
+// ?app=<app code>: the final answer for that app (all apps and the app itself),
+// for the sign-in flows and for each of its functions.
 app.get("/v1/installation", async (req, res) => {
   res.set("Cache-Control", "no-store");
   if (req.query.app === undefined) return res.json(publicView(installation()));
   const code = String(req.query.app), flows = await appFlows(pool, code);
   if (!flows) throw fail(404, "unknown_app", "There is no app with that code");
-  res.json(appView(installation(), code, flows));
+  res.json(appView(installation(), code, flows, await appFunctions(pool, code)));
 });
 
 app.get("/.well-known/jwks.json", async (_req, res) => {
@@ -318,9 +320,9 @@ app.post("/v1/context", (req, res, next) => keycloakAuth(req, res, (err) => {
   if (!err) return next();
   contextRefused(req, err).finally(() => next(err));
 }), async (req, res) => {
-  let person, groupId, dataState;
+  let person, groupId, dataState, flow;
   try {
-    ({ person, groupId, dataState } = await contextFor(pool, { account: req.account, appCode: req.app_code, groupId: req.body?.group_id }));
+    ({ person, groupId, dataState, flow } = await contextFor(pool, { account: req.account, appCode: req.app_code, groupId: req.body?.group_id }));
   } catch (e) {
     await contextRefused(req, e);
     throw e;
@@ -338,7 +340,7 @@ app.post("/v1/context", (req, res, next) => keycloakAuth(req, res, (err) => {
   const caps = await capsFor(pool, person.id);
   const ent = await entVersion(pool, person.id);
   const key = await signingKey();
-  const token = await new SignJWT({ acct: req.account.id, grp: groupId, caps, ent: new Date(ent).toISOString(), sid: req.kc.sid, data: dataState.state })
+  const token = await new SignJWT({ acct: req.account.id, grp: groupId, caps, ent: new Date(ent).toISOString(), sid: req.kc.sid, data: dataState.state, flow })
     .setProtectedHeader({ alg: "RS256", typ: "at+jwt", kid: key.kid })
     .setIssuer(config.publicUrl)
     .setAudience(req.app_code)
@@ -639,7 +641,10 @@ if (!new URLSearchParams(location.search).get("_ptxn")) document.getElementById(
 // --- classes made by teachers in apps, and pupils joining with a code ---------
 
 // The archived and removed feed apps poll with their own client-credentials token (src/changes.js).
-app.use(changesRoutes({ db: pool, verify: async (t) => (await jwtVerify(t, kcJwks, { issuer: kcIssuer })).payload }));
+const verifyAppToken = async (t) => (await jwtVerify(t, kcJwks, { issuer: kcIssuer })).payload;
+app.use(changesRoutes({ db: pool, verify: verifyAppToken }));
+// Each release of an app sends its list of functions (src/functions.js, rule 38).
+app.use(functionRoutes({ db: pool, tx, verify: verifyAppToken }));
 app.use(classRoutes({ keycloakAuth, contextAuth, fail }));
 app.use(invitationRoutes({ keycloakAuth, contextAuth }));
 app.use(parentRoutes({ keycloakAuth, contextAuth, schoolAccess }));

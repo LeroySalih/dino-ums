@@ -29,6 +29,7 @@ const NAV_ICONS = {
   signout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
   retention: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   flows: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/>',
+  functions: '<rect width="20" height="12" x="2" y="6" rx="6"/><circle cx="16" cy="12" r="2"/>',
   installation: '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
   whatsnew: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-10 6L2 7"/>',
@@ -67,6 +68,7 @@ export function activeItem(path) {
   if (p.startsWith("/admin/parent-emails")) return "admin:parentemails";
   if (p.startsWith("/admin/audit")) return "admin:audit";
   if (p.startsWith("/admin/sign-in-flows")) return "admin:flows";
+  if (p.startsWith("/admin/functions")) return "admin:functions";
   if (p.startsWith("/admin/installation")) return "admin:installation";
   if (p.startsWith("/admin/retention")) return "admin:retention";
   if (p.startsWith("/admin/whats-new")) return "admin:whatsnew";
@@ -93,6 +95,7 @@ export function sideMenu(menu, { path, sub = null, subLabel = "Sections", subTit
   if (menu?.isSiteAdmin) {
     groups.push(["Site admin", [item("admin:schools", "/admin", "schools", "Schools"), item("admin:apps", "/admin/apps", "apps", "Apps"),
       item("admin:flows", "/admin/sign-in-flows", "flows", "Sign In Flows"),
+      item("admin:functions", "/admin/functions", "functions", "Functions"),
       item("admin:people", "/admin/people", "people", "People"),
       item("admin:parentemails", "/admin/parent-emails", "mail", "Emails to parents"), item("admin:audit", "/admin/audit", "audit", "Audit log"),
       item("admin:retention", "/admin/retention", "retention", "Retention"),

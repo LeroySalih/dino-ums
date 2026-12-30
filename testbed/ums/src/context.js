@@ -24,7 +24,8 @@ export const schoolGroup = () => `g.kind in ('school','organisation') and exists
   and ${schoolOpen("vs")} and not vs.is_personal and vs.status = 'active')`;
 
 /**
- * The person, group and data state an account signs in to `appCode` as;
+ * The person, group, data state and flow an account signs in to `appCode` as
+ * (the flow picks the function switches, src/functions.js);
  * throws a refusal otherwise. `account` is the UMS account row.
  */
 export async function contextFor(db, { account, appCode, groupId }) {
@@ -60,7 +61,8 @@ export async function contextFor(db, { account, appCode, groupId }) {
   // A self-signed-up pupil (GDPR day 7, src/selfsignup.js): no school, so no
   // school agreement; only apps that take pupils who signed up alone.
   const home = person.group_kind === "home";
-  if (home && !(await homeAppAllowed(db, appCode, await homeFlow(db, groupId)))) throw refuse(fail(403, "app_not_for_self_signup", "This app doesn't take accounts made at home"));
+  const flow = home ? await homeFlow(db, groupId) : person.group_kind === NO_SCHOOL ? "teacher_no_school" : "school";
+  if (home && !(await homeAppAllowed(db, appCode, flow))) throw refuse(fail(403, "app_not_for_self_signup", "This app doesn't take accounts made at home"));
   // Classes without a school (src/noschool.js): the teacher accepted the class agreement instead.
   const noSchool = person.group_kind === NO_SCHOOL;
   if (noSchool && !takesNoSchool) throw refuse(fail(403, "app_not_for_no_school", "This app doesn't take classes without a school"));
@@ -83,7 +85,7 @@ export async function contextFor(db, { account, appCode, groupId }) {
   if (!home && !noSchool && !(await appEnabledFor(db, person.id, appCode))) {
     throw refuse(fail(403, "app_not_enabled", `Your school has not switched this app (${appCode}) on`, { app: appCode }));
   }
-  return { person, groupId, dataState };
+  return { person, groupId, dataState, flow };
 }
 
 /**

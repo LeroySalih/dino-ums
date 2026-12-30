@@ -40,6 +40,7 @@ import { newJoinCode, settleJoin } from "./classes.js";
 import { checkPupilForm, loginFree, normaliseLogin } from "./signup.js";
 import { addSchoolRole, isRoleKey, renameSchoolRole, requireSchoolRole, schoolRoleList, schoolRoles, schoolRolesPreview, setSchoolRoles, SCHOOL_ROLES } from "./schoolroles.js";
 import { approveAppScopes, removeFieldGroup, schoolAccess, setAccessMode, setAccessRules, setAppScopes, setFieldGroup } from "./access.js";
+import { functionsOverview, saveSwitches } from "./functions.js";
 import { SIGN_IN_FLOWS, installation, requireFlow, saveAppFlows, savedSettings, saveSettings } from "./installation.js";
 import { checkLogin } from "./canary.js";
 import { adminLoginProblem, usedTwoStep } from "./adminlogin.js";
@@ -1509,6 +1510,18 @@ webOnly("admin.installation.update", async (db, req, a) => {
   Object.assign(a, { targetType: "installation", before: { ...pick(installation()), apps: only(now) }, after: { ...want, apps: only(apps) } });
   await saveSettings(db, want, req.adminAccountId);
   await saveAppFlows(db, only(apps));
+  return { saved: true };
+});
+
+// The Functions page (rule 38; src/functions.js). Web only, like the sign-in flows.
+webOnly("admin.read.functions", async (db, _req, a) => {
+  a.targetType = "installation";
+  return functionsOverview(db);
+});
+
+webOnly("admin.functions.update", async (db, req, a) => {
+  const { before, after } = await saveSwitches(db, req.body);
+  Object.assign(a, { targetType: "installation", before, after });
   return { saved: true };
 });
 

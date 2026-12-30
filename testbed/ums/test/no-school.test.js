@@ -334,6 +334,7 @@ test("the teacher in an app: group, token, classes, members, settings; the app c
   assert.equal(c.status, 200, JSON.stringify(c.body));
   const claims = decodeJwt(c.token);
   assert.equal(claims.data, "no_school");
+  assert.equal(claims.flow, "teacher_no_school", "the flow the app's function switches go by");
   assert.equal(claims.sub, place.id);
   assert.deepEqual(claims.caps, [{ r: "teacher", school: null, classes: [cls.id] }]);
 

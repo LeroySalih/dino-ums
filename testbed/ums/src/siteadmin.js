@@ -29,6 +29,7 @@ import express from "express";
 import { pool } from "./db.js";
 import { appsNotSyncing, heartbeatStatus, ntfyStatus } from "./alerts.js";
 import { config } from "./config.js";
+import { FUNCTION_FLOWS, functionWorks, openFlows } from "./functions.js";
 import { SIGN_IN_FLOWS, describe, flowFits, flowWorks, installation, loadInstallation, localToday } from "./installation.js";
 import { list as listCanaries } from "./canary.js";
 import { adminLoginProblem } from "./adminlogin.js";
@@ -189,7 +190,7 @@ const handle = (fn) => async (req, res, next) => {
         : m ? (/^users\/[0-9a-f-]{36}\//i.test(m[2] ?? "") ? `/admin/schools/${m[1]}/${m[2].split("/").slice(0, 2).join("/")}`
           : /^classes\/[0-9a-f-]{36}/i.test(m[2] ?? "") ? `/admin/schools/${m[1]}/${m[2].split("/").slice(0, 2).join("/")}`
           : `/admin/schools/${m[1]}?tab=${tabForPath(m[2])}`)
-        : /^\/admin\/(apps|installation|sign-in-flows)/.exec(req.originalUrl)?.[0] ?? "/admin";
+        : /^\/admin\/(apps|installation|sign-in-flows|functions)/.exec(req.originalUrl)?.[0] ?? "/admin";
       return problem(res, { status: e.status, text: e.message, back });
     }
     next(e);
@@ -1486,6 +1487,7 @@ ${[13, 14, 15, 16, 17, 18].map((n) => `<option value="${n}"${n === inst.minSignu
 <ul><li>An app opens only the flows it has built, whatever is ticked here.</li>
 <li>UMS refuses sign-ins itself. Guests never reach UMS, so each app has to follow the Guest tick.</li>
 <li>Every flow except Guest also needs the app to be approved at <a href="/admin/apps">Apps</a>. For School, each school also switches the app on.</li>
+<li>What people can do once they are in is set at <a href="/admin/functions">Functions</a>.</li>
 <li>Site admins can always sign in to UMS.</li></ul>` });
 }));
 
@@ -1519,6 +1521,81 @@ siteAdmin.post("/admin/sign-in-flows", handle(async (req, res) => {
   await op(req, "admin.installation.update", { body: want });
   await loadInstallation(pool);
   res.redirect(303, "/admin/sign-in-flows?done=saved");
+}));
+
+// --- functions --------------------------------------------------------------------
+
+// What people can do once they are in an app (company design rule 38; src/functions.js):
+// each app's own list, from its latest release, with a switch for each flow.
+const FN_FLOWS = FUNCTION_FLOWS.map((api) => ({ api, name: FLOW_TEXT[api][0] }));
+const fnField = (fn, flow) => `fn:${fn}:${flow}`;
+
+siteAdmin.get("/admin/functions", handle(async (req, res) => {
+  const { apps, shared, all_off: allOff } = await op(req, "admin.read.functions");
+  const box = (name, on, label) => `<label class="sf-cell"><input type="checkbox" name="${esc(name)}" value="yes"${on ? " checked" : ""} aria-label="${esc(label)}"></label>`;
+  const never = `<span title="This way in can never have it">–</span>`;
+  const table = (first, open, rows) => `<p class="sf-swipe">Swipe the table sideways to see every way in.</p>
+<div class="lg-tablewrap"><table class="sf-matrix fn-matrix"><thead><tr><th scope="col">${first}</th>${FN_FLOWS.map((f) =>
+    `<th scope="col">${esc(f.name)}${open && !open.includes(f.api) ? `<br><span class="adm-badge">Closed</span>` : ""}</th>`).join("")}</tr></thead><tbody>${rows.join("\n")}</tbody></table></div>`;
+  // A form for each app: a tick changed in one app's table can't be lost or saved with another's.
+  const form = (app, name, body) => `<form method="post" action="/admin/functions">${csrfField(req)}${hidden("app", app)}
+${body}<button class="kp-btn kp-primary lg-inline-btn" type="submit" aria-label="Save ${esc(name)}">Save</button></form>`;
+  const nameOf = (code) => apps.find((a) => a.code === code)?.name ?? code;
+  const section = (a) => {
+    const listed = a.functions.filter((f) => f.listed), old = a.functions.filter((f) => !f.listed);
+    return `<h2 id="app-${esc(a.code)}">${esc(a.name)}</h2>
+${a.functions_sent_at ? `<p class="lg-small">List from version <code>${esc(a.functions_release)}</code>, sent ${when(a.functions_sent_at)}.</p>` : `<p>This app has not sent its list of functions yet. It does that by itself with its next release.</p>`}
+${listed.length ? form(a.code, a.name, table("Function", openFlows(a), listed.map((f) => `<tr><th scope="row">${esc(f.name)}<span class="sf-hint">${esc(f.description)}</span>${hidden(`has:${f.code}`, "yes")}</th>${FN_FLOWS.map((fl) =>
+      `<td>${f.flows.includes(fl.api) ? box(fnField(f.code, fl.api), f.on_flows.includes(fl.api), `${f.name} in ${a.name}: ${fl.name}`)
+        + ((allOff[f.code] ?? []).includes(fl.api) ? `<span class="fn-off">Off in all apps</span>` : "") : never}</td>`).join("")}</tr>`))) : ""}
+${old.length ? `<p class="lg-small">No longer in the app, so off: ${esc(old.map((f) => f.name).join(", "))}. The switches are kept in case the app goes back to an earlier version.</p>` : ""}`;
+  };
+  page(res, { title: "Functions", body: `<h1 class="lg-h1">Functions</h1>
+${notice(req.query.done === "saved" ? "Saved. The apps follow within 30 seconds." : "")}
+<p>Choose what people can do once they are in an app, for each way in. Every function starts off, and each app sends its own list.</p>
+<p><strong>Closed</strong> means that nobody can come into the app that way now. Its ticks here do nothing until you open it at <a href="/admin/sign-in-flows">Sign In Flows</a>.</p>
+${shared.length ? `<h2 id="all-apps">All apps</h2>
+<p>These functions are in more than one app. Untick one here to switch it off in all of them. A tick here only allows it: each app's own tick below decides.</p>
+${form("", "All apps", table("Function", null, shared.map((s) => `<tr><th scope="row">${esc(s.name)}<span class="sf-hint">${esc(nameList(s.apps.map(nameOf)))}</span>${hidden(`has:${s.code}`, "yes")}</th>${FN_FLOWS.map((fl) =>
+    `<td>${s.flows.includes(fl.api) ? box(fnField(s.code, fl.api), !s.off_flows.includes(fl.api), `${s.name} in all apps: ${fl.name}`) : never}</td>`).join("")}</tr>`)))}` : ""}
+${apps.map(section).join("\n")}
+<h2>Good to know</h2>
+<ul><li>A dash means that this way in can never have the function, because a design rule or the app itself rules it out.</li>
+<li>Pupils who join a school's class with a link, code or card then use the app with School. So do the parents of school pupils.</li>
+<li>Where a school has its own setting, such as leaderboards, the school must switch it on too.</li>
+<li>If UMS stops answering, an app keeps its last switches for up to 10 minutes, and then everything is off. To stop a function at once while UMS is down, stop that app's own server.</li>
+<li>Protections have no switch: the Childline notice, Report a concern, the sign that a parent can see progress, and the links to the privacy notices.</li></ul>` });
+}));
+
+siteAdmin.post("/admin/functions", handle(async (req, res) => {
+  const b = req.body;
+  const { apps, shared, all_off: allOff } = await op(req, "admin.read.functions");
+  // Only what the page showed: a function that a release added since then isn't unticked.
+  const want = { apps: {}, all_off: {} };
+  const app = String(b.app ?? ""); // "" = the All apps table
+  for (const s of shared) if (!app && b[`has:${s.code}`] === "yes") {
+    want.all_off[s.code] = FUNCTION_FLOWS.filter((fl) => (s.flows.includes(fl) ? b[fnField(s.code, fl)] !== "yes" : s.off_flows.includes(fl)));
+  }
+  const lines = [];
+  for (const a of apps) for (const f of a.functions.filter((x) => x.listed)) {
+    const shown = app === a.code && b[`has:${f.code}`] === "yes";
+    const next = shown ? FUNCTION_FLOWS.filter((fl) => (f.flows.includes(fl) ? b[fnField(f.code, fl)] === "yes" : f.on_flows.includes(fl))) : f.on_flows;
+    if (shown) (want.apps[a.code] ??= {})[f.code] = next;
+    const open = openFlows(a), offNow = allOff[f.code] ?? [], offNext = want.all_off[f.code] ?? offNow;
+    const goes = { on: [], off: [], waits: [], blocked: [] };
+    for (const fl of FN_FLOWS) {
+      const was = functionWorks(f, fl.api, open, offNow), will = functionWorks({ ...f, on_flows: next }, fl.api, open, offNext);
+      if (was !== will) goes[will ? "on" : "off"].push(fl.name);
+      else if (!will && next.includes(fl.api) && !f.on_flows.includes(fl.api)) goes[offNext.includes(fl.api) ? "blocked" : "waits"].push(fl.name);
+    }
+    if (goes.on.length) lines.push(`${f.name} goes on in ${a.name} for ${nameList(goes.on)}.`);
+    if (goes.off.length) lines.push(`${f.name} goes off in ${a.name} for ${nameList(goes.off)}, also for people using it now.`);
+    if (goes.waits.length) lines.push(`${f.name} is ticked in ${a.name} for ${nameList(goes.waits)}, but does nothing until that way in is open.`);
+    if (goes.blocked.length) lines.push(`${f.name} is ticked in ${a.name} for ${nameList(goes.blocked)}, but stays off while it is off in all apps.`);
+  }
+  if (lines.length && confirmFirst(req, res, { title: "Change the functions?", lines: [...lines, "The apps follow within 30 seconds."], back: "/admin/functions", button: "Yes, change it" })) return;
+  await op(req, "admin.functions.update", { body: want });
+  res.redirect(303, "/admin/functions?done=saved");
 }));
 
 // --- installation ---------------------------------------------------------------

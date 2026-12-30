@@ -1,0 +1,1 @@
+Site admin > Functions: switch parts of an app, such as setting tests, on and off for each way of signing in. Every switch starts off, and an app's list appears when its next release sends it.

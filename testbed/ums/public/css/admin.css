@@ -186,3 +186,6 @@ a.adm-card:hover { border-color: var(--green); }
   .adm-body .sf-hint { display: none; }
   .adm-body .lg-doc .sf-swipe { display: block; }
 }
+
+/* Functions (/admin/functions): the first way in is a switch too, not an "all" column. */
+.adm-body .fn-off { display: block; font-size: 12px; color: var(--muted); }

@@ -363,6 +363,7 @@ const GUIDE_FILES = [
   ["05-errors.md", "Errors", "Every error code, what it means and what to tell the person."],
   ["06-rules.md", "Rules", "Do and don't: data, sign-up, guests, names, logs and hosting."],
   ["07-testing.md", "Testing", "The fake UMS for your tests, the test list and the testbed."],
+  ["08-functions.md", "Function switches", "How your app sends its list of functions, and reads which are switched on in UMS."],
 ];
 
 function integrationPage(res) {

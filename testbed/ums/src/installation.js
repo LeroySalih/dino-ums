@@ -147,10 +147,10 @@ export async function appFlows(db, appCode) {
   return app ? Object.fromEntries(SIGN_IN_FLOWS.map((f) => [f.api, flowWorks(app, f)])) : null;
 }
 
-/** publicView() for one app: the same answers, with what is off in the app off. */
-export function appView(inst, appCode, flows) {
+/** publicView() for one app: the same answers, with what is off in the app off, and its function switches (src/functions.js). */
+export function appView(inst, appCode, flows, functions = {}) {
   const v = publicView(inst);
-  return { ...v, app: appCode, flows, self_signup: { ...v.self_signup, enabled: flows.pupil }, parent_home_accounts: flows.pupil_parent,
+  return { ...v, app: appCode, flows, functions, self_signup: { ...v.self_signup, enabled: flows.pupil }, parent_home_accounts: flows.pupil_parent,
     school_pick_list: v.school_pick_list && flows.pupil, teacher_no_school: { ...v.teacher_no_school, enabled: flows.teacher_no_school } };
 }
 
