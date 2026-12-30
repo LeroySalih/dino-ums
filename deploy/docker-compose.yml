@@ -43,6 +43,11 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    # apps-db: only for the servers of apps with their own database here (scripts/app-database.sh). They reach
+    # this at ums-postgres:5432. No port on the host.
+    networks:
+      default:
+      apps-db: { aliases: [ums-postgres] }
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres"]
       interval: 10s
@@ -66,6 +71,7 @@ services:
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
       KC_DB_USERNAME: keycloak
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_DB_POOL_MAX_SIZE: "20"   # its default is 100, all that Postgres allows; the apps' databases need some
       KC_HOSTNAME: https://${AUTH_DOMAIN}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"   # UMS reaches Keycloak at http://keycloak:8080
       KC_HTTP_ENABLED: "true"                   # TLS ends at Caddy; this port is not published
@@ -217,6 +223,12 @@ services:
       interval: 10m
       start_period: 10m
     logging: *logging
+
+# Made by this project, so it is there before any app. internal: no way out to the internet.
+networks:
+  apps-db:
+    name: ${APPS_DB_NETWORK:-apps-db}   # another name only in tests
+    internal: true
 
 volumes:
   pgdata:

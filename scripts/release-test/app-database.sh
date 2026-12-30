@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# deploy/preview/app-database.sh on a throwaway Postgres (deploy/preview.compose.yml, its postgres only):
-# run twice, wiped and put back, and every login tried from a container on apps-db, as an app's server would
-# be. Run by scripts/release-test.sh; needs only Docker. Its own compose project, and its network is its own.
+# An app's own database on a throwaway Postgres, as on the preview (deploy/preview/app-database.sh) and as on a live server
+# (deploy/scripts/app-database.sh), each with its own compose file, its postgres only: run twice, wiped and
+# put back, and every login tried from a container on apps-db, as an app's server would be. Run by
+# scripts/release-test.sh; needs only Docker. Its own compose project, and its network is its own.
+#   scripts/release-test/app-database.sh [preview|live]    without a word: both
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+if [[ $# -eq 0 ]]; then for m in preview live; do bash scripts/release-test/app-database.sh $m || exit 1; done; exit 0; fi
+mode="$1"; echo "   -- $mode"
 work="$(mktemp -d)"; export PREVIEW_PROJECT=ums-appdb-test PREVIEW_ENV_FILE="$work/env" APP_DATABASES_DIR="$work/saved" APPS_CONF="$work/apps.conf"
 net=ums-appdb-test-net
 # The network's name is fixed on a real preview; here it gets another, so it can't meet a real one.
@@ -11,21 +15,29 @@ cat >"$work/net.yml" <<EOF
 networks: { apps-db: { name: $net } }
 EOF
 export COMPOSE_PROJECT_NAME="$PREVIEW_PROJECT"
-dc() { docker compose -p "$PREVIEW_PROJECT" --env-file "$work/env" -f deploy/preview.compose.yml -f "$work/net.yml" "$@"; }
+if [[ $mode == live ]]; then
+  dc() { docker compose -p "$PREVIEW_PROJECT" --env-file "$work/env" -f deploy/docker-compose.yml "$@"; }
+else dc() { docker compose -p "$PREVIEW_PROJECT" --env-file "$work/env" -f deploy/preview.compose.yml -f "$work/net.yml" "$@"; }; fi
 cleanup() { local c=$?; docker rm -f ums-appdb-test-client >/dev/null 2>&1 || true; dc down -v >/dev/null 2>&1 || true; docker network rm "$net" >/dev/null 2>&1 || true; exit $c; }
 trap cleanup EXIT
 fail() { echo "FAILED  $*"; exit 1; }
 rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40 || true; }
 for v in URL DB_PASSWORD KC_ADMIN_PASSWORD UMS_BACKEND_SECRET DINO_SECRET MCP_SECRET SIGNUP_SECRET; do echo "PREVIEW_$v=$(rnd)"; done >"$work/env"
 printf 'maths-ranger mr_pupil mr_teacher mr_parent jobs:mr_jobs\nother-app oa_pupil\n' >"$APPS_CONF"
-docker network inspect "$net" >/dev/null 2>&1 || docker network create --internal "$net" >/dev/null
+if [[ $mode == live ]]; then   # UMS's own compose file makes the network
+  sed -nE 's/.*\$\{([A-Z_]+):\?.*/\1/p' deploy/docker-compose.yml | sort -u | sed 's/$/=made-up/' >>"$work/env"
+  echo "APPS_DB_NETWORK=$net" >>"$work/env"; export COMPOSE_ENV_FILES="$work/env"
+else docker network inspect "$net" >/dev/null 2>&1 || docker network create --internal "$net" >/dev/null; fi
 docker network inspect dino-app >/dev/null 2>&1 || docker network create dino-app >/dev/null
 docker rm -f ums-appdb-test-client >/dev/null 2>&1 || true
-docker run -d --name ums-appdb-test-client --network "$net" --entrypoint sleep postgres:16-alpine 900 >/dev/null
 dc up -d --wait postgres >/dev/null 2>&1 || { dc logs postgres; fail "Postgres did not start"; }
+client() { docker rm -f ums-appdb-test-client >/dev/null 2>&1 || true; docker run -d --name ums-appdb-test-client --network "$net" --entrypoint sleep postgres:16-alpine 900 >/dev/null; }
+client
+[[ "$(docker network inspect -f '{{.Internal}}' "$net")" == true ]] || fail "apps-db has a way out to the internet"
+[[ -z "$(docker port "$(dc ps -q postgres)")" ]] || fail "Postgres has a port on the host"
 
 owner="$(rnd)" app="$(rnd)" jobs="$(rnd)" o2="$(rnd)" a2="$(rnd)"
-script=deploy/preview/app-database.sh
+script=deploy/preview/app-database.sh; [[ $mode == preview ]] || script=deploy/scripts/app-database.sh
 for run in 1 2; do
   printf 'owner=%s\napp=%s\njobs=%s\n' "$owner" "$app" "$jobs" | $script maths-ranger >>"$work/log" 2>&1 || { cat "$work/log"; fail "run $run"; }
 done
@@ -75,18 +87,27 @@ checks() {
 }
 checks
 # As after scripts/preview.sh --reset: the database's volume is gone, and the same passwords work again.
-dc down -v >/dev/null 2>&1; dc up -d --wait postgres >/dev/null 2>&1
+# On a live server: a rebuilt one, with the passwords from the app's own .env again.
+docker rm -f ums-appdb-test-client >/dev/null; dc down -v >/dev/null 2>&1; dc up -d --wait postgres >/dev/null 2>&1; client
 is "*authentication failed*" "after a reset the logins are gone" as maths_ranger_app "$app" maths_ranger "select 1"
-$script --again >>"$work/log" 2>&1 || { cat "$work/log"; fail "--again"; }
-$script --again >>"$work/log" 2>&1 || fail "--again, a second time"
+if [[ $mode == preview ]]; then
+  $script --again >>"$work/log" 2>&1 || { cat "$work/log"; fail "--again"; }
+  $script --again >>"$work/log" 2>&1 || fail "--again, a second time"
+  [[ "$($script --after-reset | tail -n +2 | xargs)" == "maths-ranger other-app" ]] || fail "a reset does not name the apps to redeploy"
+else
+  printf 'owner=%s\napp=%s\njobs=%s\n' "$owner" "$app" "$jobs" | $script maths-ranger >>"$work/log" 2>&1 || { cat "$work/log"; fail "after a rebuild"; }
+  printf 'owner=%s\napp=%s\n' "$o2" "$a2" | $script other-app >>"$work/log" 2>&1 || fail "the second app after a rebuild"
+fi
 checks >/dev/null; as other_app_app "$a2" other_app "select 1" >/dev/null || fail "the second app's login is not back"
 echo "   ok  all of it again after a reset, with the same passwords"
 logs="$(dc logs postgres 2>&1)"
 for p in "$owner" "$app" "$jobs" "$o2" "$a2" SCRAM-SHA; do
   if grep -qF -- "$p" "$work/log" || grep -qF -- "$p" <<<"$logs"; then fail "a password is in a log"; fi
-  [[ "$p" == SCRAM* ]] || ! grep -rqF -- "$p" "$work/saved" || fail "a password is saved as it is"
+  [[ "$p" == SCRAM* ]] || ! grep -rqsF -- "$p" "$work/saved" || fail "a password is saved as it is"
 done
-[[ "$(stat -c %a "$work/saved/maths-ranger")" == 600 ]] || fail "the saved logins can be read by others"
+if [[ $mode == live ]]; then [[ ! -e "$work/saved" ]] || fail "live keeps something about the passwords"
+else [[ "$(stat -c %a "$work/saved/maths-ranger")" == 600 ]] || fail "the saved logins can be read by others"; fi
 printf 'a x_r\nb x_r\n' >"$APPS_CONF"
-if $script --again >>"$work/log" 2>&1; then fail "two apps may share a role"; fi
-echo "OK  an app's own database, logins and roles"
+if printf 'owner=%s\napp=%s\n' "$o2" "$a2" | $script a >>"$work/log" 2>&1; then fail "two apps may share a role"; fi
+grep -q "names the same role twice" "$work/log" || fail "two apps may not share a role, but it doesn't say so"
+echo "OK  $mode: an app's own database, logins and roles"

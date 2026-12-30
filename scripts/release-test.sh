@@ -72,6 +72,7 @@ UMS_SIGNUP_CLIENT_SECRET=$(rnd)
 UMS_BOOTSTRAP_ADMIN_EMAIL=first-admin@release-test.invalid
 UMS_BOOTSTRAP_ADMIN_PASSWORD=$(rnd)
 BACKUP_DIR=$work/backups
+APPS_DB_NETWORK=$project-apps-db
 ${KEYCLOAK_IMAGE:+KEYCLOAK_IMAGE=$KEYCLOAK_IMAGE}
 EOF
 
@@ -390,7 +391,7 @@ ok "someone deleted after the backup is deleted again, and nobody else"
 ok "after a restore only UMS and Keycloak can open their own databases"
 
 # ---------------------------------------------------------------- 5b. an app's own database
-step "An app's own database on UMS's Postgres (deploy/preview/app-database.sh), on a throwaway one"
+step "An app's own database on UMS's Postgres, on the preview and live, each on a throwaway one"
 bash scripts/release-test/app-database.sh || fail "scripts/release-test/app-database.sh"
 
 # ---------------------------------------------------------------- 5. our ntfy server

@@ -504,14 +504,20 @@ Take a backup by hand at any time: `scripts/backup-now.sh`.
 Every hour UMS checks the server's disk (80% full), Postgres's connections (80% in use) and the size of each
 database (5 GB), and sends an alert, at most once a day for each (`testbed/ums/src/serverlimits.js`).
 
-### Apps' own databases (preview only so far)
+### Apps' own databases
 
-An app can have a database of its own on UMS's Postgres. `deploy/preview/app-database.sh <app>` makes it on the
-preview, with its logins, from the passwords the server dashboard gives it; `deploy/postgres/apps.conf` lists
-the apps and their roles, and the top of `deploy/postgres/app-database.sh` says what each login is for. The app's server
-joins the Docker network `apps-db` and connects to `ums-postgres:5432`. `scripts/preview.sh --reset` empties
-these databases too: the logins come back by themselves, and the app makes its tables again. The app's data is
-backed up by the server dashboard, not by the job above, as `<database>_backup`, from inside the Postgres container.
+An app can have a database of its own on UMS's Postgres. The server dashboard makes it, with the passwords, by
+running `deploy/preview/app-database.sh <app>` on the preview and `deploy/scripts/app-database.sh <app>` on a live
+server. `deploy/postgres/apps.conf` lists the apps and their roles, and the top of `deploy/postgres/app-database.sh`
+says what each login is for. The app's server joins the Docker network `apps-db` (made by UMS's compose file) and
+connects to `ums-postgres:5432`.
+
+- **Backups:** the dashboard makes them, not the job above, as `<database>_backup`, from inside the Postgres container.
+- **A UMS restore or update** leaves these databases, logins and connection rules alone. The apps can't reach
+  Postgres for the seconds it restarts, which it does only when its settings or image change.
+- **Once an app uses its database, don't go back** to a UMS version without the network `apps-db`: the app would stop.
+- **Preview:** `scripts/preview.sh --reset` empties them. The logins come back by themselves; press **Redeploy now**
+  for each app it names, so the app makes its tables again.
 
 ## 5. Restore
 

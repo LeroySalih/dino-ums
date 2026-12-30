@@ -118,4 +118,5 @@ check /dino/ 'DINO-lite'
 
 # Old preview images pile up with every push: drop the ones no container uses (never volumes).
 docker image prune -f >/dev/null 2>&1 || true
+[[ "${1:-}" != "--reset" ]] || bash deploy/preview/app-database.sh --after-reset
 echo "OK: preview is up at commit $(git rev-parse --short HEAD) ($(get /health))"
