@@ -53,6 +53,18 @@ open_file() {
   fi
 }
 
+# sealed_fields <database>: every field UMS keeps encrypted (testbed/ums/src/fieldcrypt.js), as "person id, field,
+# encrypted value" with tabs between. Nothing from a backup made before UMS had them. A new kind of encrypted field
+# goes in here too (test/check-field-key.test.js in testbed/ums fails until it does).
+sealed_fields() {
+  if [ "$(psql -v ON_ERROR_STOP=1 -d "$1" -tAc "select to_regclass('public.pupil_detail') is not null")" = t ]; then
+    psql -v ON_ERROR_STOP=1 -d "$1" -c "copy (select d.person_id, d.field_key, d.value from pupil_detail d join pupil_field f on f.key = d.field_key where f.encrypted) to stdout" || return 1
+  fi
+  if [ "$(psql -v ON_ERROR_STOP=1 -d "$1" -tAc "select to_regclass('public.parent_contact') is not null")" = t ]; then
+    psql -v ON_ERROR_STOP=1 -d "$1" -c "copy (select pupil_person_id, 'parent_email:' || box, email_sealed from parent_contact) to stdout" || return 1
+  fi
+}
+
 # save_deleted: adds everyone UMS has deleted to /backups/deleted-people.csv
 # (person id, when, why; ids only), and drops lines older than any backup kept.
 # After a restore they are deleted again (GDPR rule 31, deploy/scripts/delete-again.sh).

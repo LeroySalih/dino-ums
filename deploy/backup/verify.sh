@@ -2,12 +2,16 @@
 # Test-restores one backup into scratch databases (verify_keycloak,
 # verify_ums), counts what came back, then drops them. The live databases are
 # not touched and nothing needs to stop.
-#   verify.sh /backups/<timestamp>    (encrypted backups: private key on stdin)
+#   verify.sh /backups/<timestamp> [--sealed]    (encrypted backups: private key on stdin)
+# --sealed: its messages go to stderr, and stdout is only the fields UMS keeps encrypted, still
+# encrypted, for scripts/verify-backup.sh to try UMS's key on (this container doesn't have that key).
 set -eu
 set -o pipefail
 . /usr/local/bin/common.sh
 export PGOPTIONS="-c client_min_messages=warning"
-dir="${1:?usage: verify.sh /backups/<timestamp>}"
+dir="${1:?usage: verify.sh /backups/<timestamp> [--sealed]}"
+exec 3>&1
+[ "${2:-}" != --sealed ] || exec 1>&2
 in_use   # not deleted for its age half way
 [ -f "$dir/SHA256SUMS" ] || { echo "verify: $dir has no SHA256SUMS"; exit 1; }
 (cd "$dir" && sha256sum -c SHA256SUMS)
@@ -40,4 +44,5 @@ users=$(psql -tA -d verify_keycloak -c "select count(*) from user_entity" 2>/dev
 echo "verify: keycloak has $users user records"
 files=$(open_file "$dir" ums-data.tgz "$identity" | tar -tzf - | grep -vc '/$' || true)
 echo "verify: ums-data.tgz has $files file(s) (signing key)"
+if [ "${2:-}" = --sealed ]; then sealed_fields verify_ums >&3; fi
 echo "verify: OK, $dir can be restored"

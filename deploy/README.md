@@ -478,7 +478,16 @@ It asks you to paste the private key (the `AGE-SECRET-KEY-...` line), checks
 the checksums, decrypts the backup into two scratch databases, counts tables
 and Keycloak users, and drops them. Live data is not touched and nothing stops.
 The key is held in memory only, never written to the server's disk. Do this
-once a month and after changing keys.
+once a month and after changing keys, `UMS_FIELD_KEYS` too.
+
+It then tries this server's `UMS_FIELD_KEYS` on every encrypted field in the
+backup (pupils' additional fields, parents' email addresses) and says how many
+opened, never what is in them. If one can't be opened it ends with `NOT OK` and
+says which key is missing or wrong: put the right one back in `.env` from your
+copy (after a change of key keep the old one too, after a comma, until every
+backup made with it is gone), run `docker compose up -d ums`, and check again.
+A backup without encrypted fields passes, and it says that no key could be
+checked.
 
 ### Keeping and copying
 

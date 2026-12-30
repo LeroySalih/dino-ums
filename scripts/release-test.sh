@@ -69,6 +69,7 @@ UMS_BACKEND_CLIENT_SECRET=$(rnd)
 DINO_CLIENT_SECRET=$(rnd)
 CLAUDE_MCP_CLIENT_SECRET=$(rnd)
 UMS_SIGNUP_CLIENT_SECRET=$(rnd)
+UMS_FIELD_KEYS=k1:$(head -c 32 /dev/urandom | base64)
 UMS_BOOTSTRAP_ADMIN_EMAIL=first-admin@release-test.invalid
 UMS_BOOTSTRAP_ADMIN_PASSWORD=$(rnd)
 BACKUP_DIR=$work/backups
@@ -369,6 +370,8 @@ set +e # so that the first thing to fail in ( ) stops it: "( ) || ..." would car
   gone=5eed0000-0000-4000-8000-000000000001 stays=5eed0000-0000-4000-8000-000000000002 family=5eed0000-0000-4000-8000-000000000003
   sql "insert into \"group\" (id, kind, name, country_code) values ('$family', 'school', 'Restore test', 'GB')"
   for p in "$gone" "$stays"; do sql "insert into account (id, keycloak_sub, username) values ('$p', '$p', 'restore-$p'); insert into person (id, account_id, group_id) values ('$p', '$p', '$family')"; done
+  sealed="$(docker compose exec -T -e P="$stays" ums node --input-type=module -e 'const { seal } = await import("/app/src/fieldcrypt.js"); console.log(seal("true", { personId: process.env.P, field: "learning_support_plan" }))' </dev/null)"
+  sql "insert into pupil_detail (person_id, field_key, value) values ('$stays', 'learning_support_plan', '$sealed')"
   docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/backup.sh backup </dev/null
   sql "delete from person where id = '$gone'; delete from account where id = '$gone'"
   ts="$(ls "$work/backups" | grep -E '^20.*Z$' | tail -1)"
@@ -378,6 +381,15 @@ set +e # so that the first thing to fail in ( ) stops it: "( ) || ..." would car
   [[ "$(sql "select count(*) from account where id = '$gone'")" == 0 ]] || { echo "the deleted person's login is back"; exit 1; }
   [[ "$(sql "select max(id) > 1000000 from account_change where person_id = '$gone' and change = 'removed'")" == t ]] || { echo "apps would not be told about the deletion again"; exit 1; }
   [[ "$(sql "select after->>'deleted' from audit_log where action = 'restore.deleted_again'")" == 1 ]] || { echo "the audit log does not say it"; exit 1; }
+  # The test restore opens the encrypted field with the server's key, and fails with a wrong key or none.
+  docker compose up -d --no-deps backup
+  deploy/scripts/verify-backup.sh "$ts" </dev/null | tee "$work/verify.log"
+  grep -q "UMS_FIELD_KEYS opens all 1" "$work/verify.log" || { echo "the test restore did not try the key"; exit 1; }
+  for keys in "k1:$(head -c 32 /dev/urandom | base64)" ""; do
+    if UMS_FIELD_KEYS="$keys" deploy/scripts/verify-backup.sh "$ts" </dev/null >"$work/verify.log" 2>&1; then echo "the test restore passes with a wrong or missing key"; exit 1; fi
+    grep -q "^NOT OK" "$work/verify.log" || { cat "$work/verify.log"; echo "the test restore failed for another reason"; exit 1; }
+  done
+  docker compose rm -sf backup
   # Another login on this Postgres can't open UMS's or Keycloak's database, also after a restore.
   sql "create role restore_test_other login"
   for db in ums keycloak; do
@@ -391,6 +403,7 @@ rc=$?; set -e
 [[ $rc -eq 0 ]] || { cat "$work/restore.log"; fail "the restore"; }
 grep -q "Deleted again: 1" "$work/restore.log" || { cat "$work/restore.log"; fail "the restore does not say who it deleted again"; }
 ok "someone deleted after the backup is deleted again, and nobody else"
+ok "the test restore says whether the server's key opens the encrypted fields"
 ok "after a restore only UMS and Keycloak can open their own databases"
 
 # ---------------------------------------------------------------- 5c. the upgrade of the live server
