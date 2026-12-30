@@ -386,7 +386,10 @@ It stops at the first error. It pulls first, then takes a backup before rebuildi
 skips it), and only after `https://UMS_DOMAIN/health` answers does it remove
 Docker's build cache and dangling images (`--no-prune` skips that). It never
 prunes volumes, so the databases, the signing key and the certificates are
-safe. If the health check fails it prints how to roll back.
+safe. If UMS or Keycloak is not healthy in time it starts Caddy anyway, so
+the other sites on the server open, and tries again for about 5 minutes. If that
+does not help, or the health check fails, it prints the exact commands to look,
+start again or go back.
 
 The same steps by hand:
 
@@ -410,9 +413,10 @@ Migration 040 (pupils' additional fields) saves every additional value encrypted
 `deploy/.env` first (see `.env.example`) and keep a copy outside the server. Without it everything else works,
 but saving an additional field answers `503 field_key_missing`.
 
-To go back after a bad upgrade: `git checkout <previous commit>`,
-`docker compose build && docker compose up -d`, and if the database was
-changed, restore the backup taken before the upgrade.
+To go back after a bad upgrade (on the UK server put `sudo -u deploy` before each `git` and `docker`):
+`git checkout <previous commit>`, then `docker compose up -d --build`. Restore the backup taken before the
+upgrade only if that version can't work with the changed database: everything saved since is lost.
+Before the next release, return the server to main (`git checkout main`), or `scripts/deploy.sh` stops.
 
 ## 4. Backups
 

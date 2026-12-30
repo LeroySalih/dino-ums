@@ -1,0 +1,1 @@
+If UMS starts slowly after an update, the server now tries again by itself and opens the other sites meanwhile. If it still fails, it prints the exact commands to run. Nothing to switch on.

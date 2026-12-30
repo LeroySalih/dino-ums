@@ -85,6 +85,9 @@ ok "$(ls deploy/uk/*.sh | wc -l) scripts"
 step "The off-server copy's 14 days, and the practice restore's block (deploy/uk/restore-test.sh)"
 bash deploy/uk/restore-test.sh || fail "deploy/uk/restore-test.sh"
 
+step "A deploy that starts slowly, fails or goes back (scripts/deploy.sh)"
+bash scripts/release-test/deploy-script.sh || fail "scripts/release-test/deploy-script.sh"
+
 step "UMS tests (testbed/ums) on a throwaway PostgreSQL"
 docker rm -f "$project-pg" >/dev/null 2>&1 || true
 docker network create "$net" >/dev/null 2>&1 || true
