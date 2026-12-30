@@ -666,8 +666,8 @@ web.get("/school/:id", signedIn, async (req, res) => {
     signed: "Thank you. The data agreement is signed.", ended: "The data agreement has ended.", apps: "Saved.", role_added: "Role added.", role_renamed: "Role renamed.", role_archived: "Role archived.", role_restored: "Role restored.", classes: "Saved. The app picks up the change within a few minutes.",
     access_mode: "Saved. Apps follow the new setting from their next call.", access_app: "Saved. The app gets only what you approved from its next call.",
     access_rules: "Rules saved. Apps follow them from their next call.", access_groups: "Field groups saved.", field_saved: "Field saved.", field_matrix: "Saved. Apps follow it from their next call.", field_removed: "Field removed, with every pupil's value of it.", year_leader: "Year leaders saved.",
-    settings: "Saved. Apps follow the new settings from their next call.", breach: "Saved.",
-    link_removed: "Link removed. That parent no longer sees the child.", code_cancelled: "Code cancelled. It no longer works.", email: "Saved. The pupil's email address is up to date.",
+    settings: "Saved. The change can take up to 15 minutes to reach the apps.", breach: "Saved.",
+    link_removed: "Link removed. The parent may still see the child's work in the apps for up to 15 minutes.", code_cancelled: "Code cancelled. It no longer works.", email: "Saved. The pupil's email address is up to date.",
     }[req.query.done];
   const status = schoolStatus({ ...school, data: await agreementState(pool, school.group_id) });
   const on = apps.filter((a) => a.enabled);
@@ -793,10 +793,11 @@ function breachSummary(b) {
 export function settingsSection(school, v, csrf, parentDetails = []) {
   const parts = ["pupils", "parents", "join", "data_use"];
   return `<h2 id="settings">Privacy and parents</h2>
-<p>How the apps treat ${esc(school.name)}'s pupils and parents, and how mr-salih.org may use the school's data. Apps follow these from their next call.</p>
+<p>How the apps treat ${esc(school.name)}'s pupils and parents, and how mr-salih.org may use the school's data. A change can take up to 15 minutes to reach the apps.</p>
 <form class="kp-form" method="post" action="/school/${school.id}/settings">${csrf}
 ${parts.map((p) => `<fieldset class="kp-field" data-settings-part="${p}"><legend class="kp-label">${esc(PART_TITLE[p][0])}</legend>
 <p class="lg-small">${esc(PART_TITLE[p][1])}</p>
+${p === "parents" ? `<p><strong>If you switch something off here, parents may still see it in the apps for up to 15 minutes.</strong></p>` : ""}
 ${SETTINGS.filter((x) => x.part === p).map((x) => `<label class="kp-check"><input class="kp-checkbox" type="checkbox" name="on" value="${x.key}"${v[x.key] ? " checked" : ""}>
 <span><strong>${esc(x.label)}</strong>${x.default ? " (on to start with)" : ""}. ${esc(x.help)}</span></label>`).join("\n")}
 ${p === "parents" ? `<p class="lg-small">Details the school keeps itself: ${parentDetails.length ? `parents can also see ${esc(parentDetails.join(", "))}` : "parents see none of them"}. <a href="${schoolHref(school, "pupil-fields")}">Choose at Additional fields</a></p>` : ""}</fieldset>`).join("\n")}
@@ -1320,7 +1321,8 @@ ${p.found.map((x) => `<tr><td>${esc(x.name)}${x.pupil_code ? ` <span class="lg-s
 <button class="kp-btn kp-primary sa-icon-btn" type="submit" aria-label="Make a parent code for ${esc(x.name)}" title="Make a parent code">${ICON.key}</button></form></td></tr>`).join("")}
 </tbody></table></div>` : `<p>No pupil at ${esc(school.name)} matches that.</p>`) : ""}`}
 <h3>Linked parents</h3>
-${p.links.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Parent</th><th scope="col">Relationship</th><th scope="col">Linked</th><th scope="col"><span class="sa-sr">Remove</span></th></tr></thead><tbody>
+${p.links.length ? `<p><strong>After you remove a link, the parent may still see the child's work in the apps for up to 15 minutes.</strong></p>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Parent</th><th scope="col">Relationship</th><th scope="col">Linked</th><th scope="col"><span class="sa-sr">Remove</span></th></tr></thead><tbody>
 ${p.links.map((l) => `<tr><td>${esc(l.pupil_name)}</td><td>${esc(l.parent_name ?? "")}</td><td>${esc(REL_TEXT[l.relationship] ?? l.relationship)}</td>
 <td>${day(l.linked_at)}${l.confirmed_via === "school_code" ? "" : ` <span class="lg-small">(${l.confirmed_via ? esc(l.confirmed_via.replace(/_/g, " ")) : "before codes"})</span>`}${l.status === "pending" ? " <span class=\"lg-small\">(pending)</span>" : ""}</td>
 <td><form method="post" action="/school/${school.id}/parent-links/${l.id}/remove">${csrf}

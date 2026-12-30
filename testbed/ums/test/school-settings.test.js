@@ -227,3 +227,34 @@ test("a school chooses item by item what parents see; parent access off takes ev
   await tx((db) => ss.setSchoolSettings(db, { schoolId: t.school.id, values: { parent_access: true }, actor }));
   assert.equal((await sees()).scores, true, "back to what the school chose");
 });
+
+test("the pages say how long apps can go on showing a parent what the school took away, before and after", async () => {
+  // Apps renew their token, and what they hold from UMS, within this time (docs/integration/02-sign-in.md 7).
+  const { config } = await import("../src/config.js");
+  assert.equal(config.contextTokenSeconds, 15 * 60, "the pages say 15 minutes");
+  const t = await school(), who = await session(t.admin.account);
+  const page = async (path) => (await (await get(path, who)).text());
+  const settings = `/school/${t.school.id}?section=settings`, parents = `/school/${t.school.id}?section=parents`;
+
+  let html = await page(settings);
+  const line = html.indexOf("If you switch something off here, parents may still see it in the apps for up to 15 minutes.");
+  assert.ok(line > 0 && line < html.indexOf('value="parent_access"'), "above the switches");
+  assert.doesNotMatch(html, /next call/);
+  const saved = await post(`/school/${t.school.id}/settings`, who, [["on", "parent_access"]]);
+  html = await page(saved.headers.get("location"));
+  assert.match(html, /Saved\. The change can take up to 15 minutes to reach the apps\./);
+  assert.match(html, /parents may still see it in the apps for up to 15 minutes/);
+
+  const LINE = /After you remove a link, the parent may still see the child's work in the apps for up to 15 minutes\./;
+  assert.doesNotMatch(await page(parents), LINE, "nobody is linked yet");
+  const pupil = await t.mk("pupil", "Pia"), links = [];
+  for (const name of ["Gail", "Gus"]) {
+    const g = { personId: (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,'Example') returning id`, [(await account()).id, t.groupId, name])).id };
+    links.push((await one(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status) values ($1,$2,'mother','active') returning id`, [g.personId, pupil.personId])).id);
+  }
+  assert.match(await page(parents), LINE);
+  const gone = await post(`/school/${t.school.id}/parent-links/${links[0]}/remove`, who, []);
+  html = await page(gone.headers.get("location"));
+  assert.match(html, /Link removed\. The parent may still see the child's work in the apps for up to 15 minutes\./);
+  assert.match(html, LINE);
+});
