@@ -1,0 +1,1 @@
+Parents now confirm that a child is 7 years old or over before adding a home account. It used to say Year 3 or above.

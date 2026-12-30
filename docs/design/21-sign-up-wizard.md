@@ -37,7 +37,7 @@ link), My class and My school show greyed out (Leroy, Dec 27). My class opens
 - A parent who has an account signs in (`/signup/parent/signin`) and does only the
   child's steps, 5 in all. My account's "Set up an account for my child at home"
   opens the same steps.
-- Home accounts start at Year 3 (Leroy, Dec 28 2026): the page for the child's username
+- Home accounts start at 7 years old (Leroy, Dec 29 2026; before that, Year 3): the page for the child's username
   says so and has a box to confirm it, empty to start, for each child. The answer is not
   kept: UMS holds no ages or school years.
 - The last step says what we keep, why and for how long, and links to the notice for
