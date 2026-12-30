@@ -20,6 +20,7 @@ are not trusted with more than that.
   and no app takes the classes there are (Leroy, Dec 29 2026). Their PINs can still be changed.
 - The same flow ticked for each app on that page (`app.no_school_classes`), also
   off to start. Any other app doesn't see these groups and answers `403 app_not_for_no_school`.
+  A teacher who comes from such an app can't make an account, a class or pupils there (Leroy, Dec 30 2026).
 
 ## The teacher
 

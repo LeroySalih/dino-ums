@@ -24,7 +24,7 @@ import { config } from "./config.js";
 import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
 import { audit, ensurePerson } from "./people.js";
-import { installation } from "./installation.js";
+import { installation, requireAppFlow } from "./installation.js";
 import { currentVersions, recordAcceptance } from "./legal.js";
 import { RELATIONSHIPS, isPupilAccount } from "./parents.js";
 import { deleteGroupsAndAccounts } from "./cleanup.js";
@@ -105,6 +105,7 @@ function childMadeText(groupId) {
 export async function createHomeChild({ parent, login, password, relationship, responsibility, versions, ip = null, appCode = null, kc = kcClient, sendMail = send }) {
   const inst = installation();
   if (!inst.parentHomeAccounts) throw fail(404, "parent_home_accounts_off", "Parents can't set up home accounts here");
+  await requireAppFlow(pool, "parentHomeAccounts", appCode);
   const v = await verifiedParent(pool, parent);
   if (!v.ok) throw fail(403, v.reason, v.reason === "email_not_verified"
     ? "Only a parent account with a verified email address can set up a child's account"
@@ -119,6 +120,7 @@ export async function createHomeChild({ parent, login, password, relationship, r
   try {
     await kc.withoutAccountPages(kcId); // no page may let them add a name
     made = await tx(async (db) => {
+      await requireAppFlow(db, "parentHomeAccounts", appCode); // switched off since
       const child = (await db.query(
         `insert into account (keycloak_sub, username, country_code, home_parent_account_id) values ($1,$2,$3,$4) returning *`,
         [kcId, login, inst.dataRegion, parent.id])).rows[0];

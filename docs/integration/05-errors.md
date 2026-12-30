@@ -49,7 +49,7 @@ At **renewal**, any 403 ends the session: show the matching message, not just "s
 | 403 | `school_read_only` | Agreement ended: no writes | Show the read-only banner ([03-context-token.md](03-context-token.md)). |
 | 403 | `school_agreement_required` | Pupil features before the agreement | "Your school needs to sign its data agreement in UMS first." |
 | 403 | `teacher_flow_off` | Joining a class by code, or making PIN-card pupils, while Teacher is switched off, for all apps or for yours | "New pupils can't join classes at the moment." |
-| 403 | `school_flow_off` | Inviting staff, or accepting an invitation, while School is switched off on this installation | "New staff can't be added at the moment." |
+| 403 | `school_flow_off` | Inviting staff, or accepting an invitation, while School is switched off, for all apps or for yours | "New staff can't be added at the moment." |
 | 403 | `school_not_verified` | Making a class in a school that isn't verified | "Your school isn't verified yet." |
 | 403 | `adult_account_required` | A pupil's account tried to pay, start a trial or link as a parent | Hide the action for pupils. "Ask a parent or your school." |
 | 403 | `parent_access_off` | The school switched parent access off | "Your school doesn't use parent accounts." |
