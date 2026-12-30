@@ -20,9 +20,6 @@ fi
 for _ in $(seq 30); do pg_isready -q && break; sleep 2; done
 psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "alter role keycloak set log_min_messages = 'log'" -c "alter role ums set log_min_messages = 'log'" \
   || echo "backup: WARNING: Postgres's log may still hold values from failed queries" >&2
-# Also as init.sh does: without it UMS can't apply migration 066 and doesn't start. It tries again until this is done.
-psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "grant set on parameter ums.viewer to ums" \
-  || echo "backup: WARNING: UMS's login may not set ums.viewer, so migration 066 fails" >&2
 echo "${BACKUP_SCHEDULE} /usr/local/bin/backup.sh > /proc/1/fd/1 2>&1" > /etc/crontabs/root
 echo "7 * * * * /usr/local/bin/prune.sh > /proc/1/fd/1 2>&1" >> /etc/crontabs/root
 /usr/local/bin/prune.sh || echo "backup: WARNING: old backups were not removed" >&2   # this container may have been off for days

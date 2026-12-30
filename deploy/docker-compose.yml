@@ -54,8 +54,16 @@ services:
     networks:
       default:
       apps-db: { aliases: [ums-postgres] }
+    # Healthy also means that UMS's login may make functions that run with ums.viewer set (testbed/ums/migrations/066), which
+    # Postgres lets only its own login do otherwise. Here because UMS waits for this on every server, new, older or
+    # restored, so it never starts without. Test: scripts/release-test/upgrade.sh.
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres"]
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -qU postgres &&
+          { [ "$$(psql -XqtAU postgres -c "select has_parameter_privilege('ums', 'ums.viewer', 'set')")" = t ] ||
+          psql -XqU postgres -c "grant set on parameter ums.viewer to ums"; }
       interval: 10s
       timeout: 5s
       retries: 10

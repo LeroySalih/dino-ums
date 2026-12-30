@@ -142,22 +142,21 @@ test("migrations/fingerprints.txt lists every file as it is", async () => {
 });
 
 test("every migration also runs as on live: an ordinary login, with what the Postgres set-up gives it and no more", async () => {
-  const setup = await readFile(new URL("../../../deploy/postgres/init.sh", import.meta.url), "utf8");
-  const older = await readFile(new URL("../../../deploy/backup/entrypoint.sh", import.meta.url), "utf8");
-  const grants = setup.split("\n").filter((l) => /^grant .* to ums;$/.test(l));
-  assert.ok(grants.length);
-  for (const g of grants) assert.ok(older.includes(`-c "${g.slice(0, -1)}"`), "a server set up earlier gets it too");
+  // What the live Postgres does before it counts as healthy, which UMS waits for.
+  const compose = await readFile(new URL("../../../deploy/docker-compose.yml", import.meta.url), "utf8");
+  const grants = [...compose.matchAll(/-c "(grant [^"]* to ums)"/g)].map((m) => m[1]);
+  assert.equal(grants.length, 1);
   const name = `ums_ordinary_${process.pid}_test`, url = new URL(process.env.UMS_DATABASE_URL);
   await pool.query(`create role ${name} login password 'x'`);
   try {
     await pool.query(`create database ${name} owner ${name}`);
-    for (const g of grants) await pool.query(g.replace(/ to ums;$/, ` to ${name}`));
+    for (const g of grants) await pool.query(g.replace(/ to ums$/, ` to ${name}`));
     Object.assign(url, { username: name, password: "x", pathname: `/${name}` });
     const r = spawnSync(process.execPath, [fileURLToPath(new URL("../src/migrate.js", import.meta.url))], { env: { ...process.env, UMS_DATABASE_URL: url.href }, encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
   } finally {
     await pool.query(`drop database if exists ${name} with (force)`);
-    for (const g of grants) await pool.query(g.replace(/^grant /, "revoke ").replace(/ to ums;$/, ` from ${name}`));
+    for (const g of grants) await pool.query(g.replace(/^grant /, "revoke ").replace(/ to ums$/, ` from ${name}`));
     await pool.query(`drop role ${name}`);
   }
 });

@@ -11,7 +11,7 @@
 #    the admin connector, the first site admin from .env, the lock after 5 wrong tries).
 # 4. The UK set-up steps (deploy/uk/lib-setup.sh) run twice on that stack and checked.
 #    Then deploy/uk/add-app.sh, twice, for two made-up apps.
-#    Then a backup and a restore, and an app's own database with its logins (deploy/preview/app-database.sh).
+#    Then a backup and a restore, version 1.0's server upgraded to this commit, and an app's own database with its logins (deploy/preview/app-database.sh).
 # 5. Our ntfy server (deploy/ntfy/install.sh) set up twice behind a throwaway Caddy and checked.
 # 6. The Caddy and ntfy update script for prod-uk (deploy/uk/update-images.sh): a good update, and bad ones undone.
 # 7. The 30-day limit on prod-uk's logs (deploy/uk/limit-logs.sh), on a real container's log and made-up system logs.
@@ -392,6 +392,10 @@ rc=$?; set -e
 grep -q "Deleted again: 1" "$work/restore.log" || { cat "$work/restore.log"; fail "the restore does not say who it deleted again"; }
 ok "someone deleted after the backup is deleted again, and nobody else"
 ok "after a restore only UMS and Keycloak can open their own databases"
+
+# ---------------------------------------------------------------- 5c. the upgrade of the live server
+step "Version 1.0's server upgraded to this commit, then restored on a new server"
+bash scripts/release-test/upgrade.sh "$work/upgrade" || fail "scripts/release-test/upgrade.sh"
 
 # ---------------------------------------------------------------- 5b. an app's own database
 step "An app's own database on UMS's Postgres, on the preview and live, each on a throwaway one"
