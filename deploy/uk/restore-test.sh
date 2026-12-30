@@ -98,6 +98,15 @@ for wrong in "$key$key" "$key $key" "" "not a key" "age1public"; do
 done
 echo "   the apps' backups get the private key on standard input only, and only one key is taken"
 
+# The timer that deletes old backups starts again after a real rebuild, where there is one, and never in a practice.
+{ echo 'set -euo pipefail; ok() { :; }; warn() { :; }; practice="$1"'; awk '/^expire=/{on=1} on; /^if .*expire/{exit}' restore-server.sh | sed "s|/etc/systemd/system|$t/units|"; } > "$t/expire.sh"
+printf '#!/usr/bin/env bash\necho "$*" >> "$OUT/systemctl"\n' > "$t/bin/systemctl"; chmod +x "$t/bin/systemctl"; mkdir "$t/units"
+timer() { rm -f "$t/systemctl"; OUT="$t" PATH="$t/bin:$PATH" bash "$t/expire.sh" "$1"; cat "$t/systemctl" 2>/dev/null || true; }
+[[ -z "$(timer "")" ]] || fail "starts a timer that is not there"
+touch "$t/units/dino-backup-expire.timer"
+[[ "$(timer "")" == "enable --now dino-backup-expire.timer" && -z "$(timer 1)" ]] || fail "the timer that deletes old backups"
+echo "   the timer that deletes old backups starts again, but not in a practice"
+
 # --- 2. The practice block, exactly as restore-server.sh writes it
 awk '/dino-practice-block <<.EOF.$/{on=1; next} on && /^EOF$/{exit} on' restore-server.sh > "$t/block"
 grep -q DOCKER-USER "$t/block" || fail "the block was not found in restore-server.sh"

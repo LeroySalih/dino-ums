@@ -298,6 +298,9 @@ if [[ -n "$node" && -x "$node" ]]; then
   if [[ -n "$practice" ]]; then rm -f "$unit"; ok "practice: the agent is not started, so the live dashboard only talks to the live server"
   elif [[ -z "${SKIP_SYSTEMD:-}" ]]; then systemctl daemon-reload; systemctl enable --now dino-webhook-agent >/dev/null 2>&1 && ok "the agent is running" || warn "the agent did not start: journalctl -u dino-webhook-agent"; fi
 else warn "the agent expects Node.js at ${node:-an unknown place}: make a new install command on the dashboard (Agents) and run it here"; fi
+# Deletes the apps' backups before 14 days also while the agent or the dashboard is off (made by the agent's installer).
+expire=dino-backup-expire.timer
+if [[ -z "$practice${SKIP_SYSTEMD:-}" && -f "/etc/systemd/system/$expire" ]]; then systemctl enable --now "$expire" >/dev/null 2>&1 && ok "old backups are deleted on time" || warn "old backups may stay too long: systemctl status $expire"; fi
 
 # Before the apps start: one with its own database there makes its tables as it starts, and its data comes after that.
 no_database=" "
