@@ -16,7 +16,7 @@
 import express from "express";
 import { createHash, randomInt } from "node:crypto";
 import { config } from "./config.js";
-import { query, tx } from "./db.js";
+import { asViewer, query, tx } from "./db.js";
 import { send } from "./mailer.js";
 import { audit, ensurePerson } from "./people.js";
 import { requirePupilData, requireWritable } from "./agreements.js";
@@ -306,7 +306,7 @@ export function parentRoutes({ keycloakAuth, contextAuth, schoolAccess }) {
   // Staff make a code for one pupil (context token: school admin, or the pupil's teacher).
   r.post("/v1/persons/:id/parent-code", contextAuth, async (req, res) => {
     if (!UUID.test(req.params.id)) throw fail(404, "not_found", "No such pupil");
-    const out = await tx((db) => createParentCode(db, { ctx: req.ctx, pupilPersonId: req.params.id, via: req.ctx.aud }));
+    const out = await asViewer(req.ctx.sub, (db) => createParentCode(db, { ctx: req.ctx, pupilPersonId: req.params.id, via: req.ctx.aud }));
     res.status(201).json(out);
   });
 
@@ -329,7 +329,7 @@ export function parentRoutes({ keycloakAuth, contextAuth, schoolAccess }) {
     const { school, role, capacity } = await schoolAccess({ query }, req.ctx, req.params.id);
     if (role !== "admin") throw fail(403, "forbidden", "Only a school admin can cancel parent codes");
     if (!UUID.test(req.params.cid)) throw fail(404, "not_found", "No such open code");
-    res.json(await tx((db) => cancelParentCode(db, { schoolId: school.id, codeId: req.params.cid,
+    res.json(await asViewer(req.ctx.sub, (db) => cancelParentCode(db, { schoolId: school.id, codeId: req.params.cid,
       actor: { accountId: req.ctx.acct, personId: req.ctx.sub, capacity, via: req.ctx.aud } })));
   });
 

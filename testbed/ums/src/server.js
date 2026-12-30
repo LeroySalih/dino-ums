@@ -415,7 +415,7 @@ app.get("/v1/me/school-settings", contextAuth, async (req, res) => {
   // A home account (no school) has no leaderboards, rankings or sharing, always
   // (GDPR rule 5, src/homeaccounts.js).
   const kind = (await query(`select kind from "group" where id = $1`, [req.ctx.grp])).rows[0]?.kind;
-  res.set("Cache-Control", "no-store").json({ schools: kind === "home" || kind === NO_SCHOOL ? [] : await settingsForPerson(pool, { personId: req.ctx.sub, groupId: req.ctx.grp }),
+  res.set("Cache-Control", "no-store").json({ schools: kind === "home" || kind === NO_SCHOOL ? [] : await asViewer(req.ctx.sub, (db) => settingsForPerson(db, { personId: req.ctx.sub, groupId: req.ctx.grp })),
     home: kind === "home" ? { pupils: HOME_PRIVACY } : null,
     // Nor has a class without a school, its teacher can't write to pupils, and its data goes in no totals (rule 25).
     no_school: kind === NO_SCHOOL ? { pupils: HOME_PRIVACY, teacher_messages: false, data_use: { anonymised: false, identifiable: false } } : null,

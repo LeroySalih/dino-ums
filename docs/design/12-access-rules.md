@@ -76,7 +76,15 @@ There was none before this change: the limits between schools were only in each 
 itself shows only: that person, their linked children (while parent access is allowed), and people at
 a school where they are active staff. It covers `person` and `pupil_detail`, for rosters, children and
 pupil fields, and is forced, so it holds for the live `ums` user, who owns the tables. No setting widens it.
-Memberships, classes, activity and UMS's own web pages are not covered yet (dashboard item 6.6).
+
+Migration 063 (Version 1.1) adds `guardianship` (parent links) and `parent_link_code` (single-use codes).
+Running as a person, only the parent and the pupil in a link can read it and nobody can change one; only
+the school's staff can read, make or cancel its codes. The children in a parent's token (`src/caps.js`),
+`GET /v1/me/children`, `GET /v1/me/school-settings`, and making and cancelling a code run this way. Using a code does not:
+the parent isn't linked yet. Nor do the school's own list of parents and removing a link.
+It can't tell whether the school gave a code to the right parent.
+
+Memberships, classes, activity and the rest of UMS's own web pages are not covered yet (dashboard item 6.6).
 
 ### Writes
 

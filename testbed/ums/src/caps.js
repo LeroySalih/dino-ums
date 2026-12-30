@@ -1,6 +1,7 @@
 // A person's capacities in their group, as they go into the context token.
 // One entry per capacity, never merged (docs/design/02-auth-and-tokens.md).
 import { config } from "./config.js";
+import { asViewer } from "./db.js";
 
 export async function capsFor(db, personId) {
   const caps = [];
@@ -52,9 +53,12 @@ export async function capsFor(db, personId) {
     }
   }
 
-  const pupils = (await db.query(
+  // Apps show a parent the children in their token, so the database checks this list too: it is
+  // read as the person themselves (row level security, migrations 040 and 063), on a connection
+  // of its own. Call capsFor outside a transaction that has just changed their links.
+  const pupils = (await asViewer(personId, (own) => own.query(
     `select g.pupil_person_id from guardianship g join person p on p.id = g.pupil_person_id
-      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and child_visible(p.id)`, [personId])).rows.map((r) => r.pupil_person_id);
+      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and child_visible(p.id)`, [personId]))).rows.map((r) => r.pupil_person_id);
   if (pupils.length) caps.push({ r: "guardian", pupils });
 
   const groupRoles = (await db.query(`select role from group_role where person_id = $1`, [personId])).rows;

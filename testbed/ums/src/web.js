@@ -22,7 +22,7 @@
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import express from "express";
-import { pool, tx } from "./db.js";
+import { asViewer, pool, tx } from "./db.js";
 import { capsFor } from "./caps.js";
 import { shell } from "./legal.js";
 import { config } from "./config.js";
@@ -1343,7 +1343,7 @@ web.post("/school/:id/parent-codes", signedIn, async (req, res) => {
   if (!UUID.test(pupil)) return message(res, { status: 404, title: "Not found", text: "No such pupil.", link: back(acc.school) });
   let made;
   try {
-    made = await tx((db) => createParentCode(db, { ctx: acc.ctx, pupilPersonId: pupil, via: "ums" }));
+    made = await asViewer(acc.ctx.sub, (db) => createParentCode(db, { ctx: acc.ctx, pupilPersonId: pupil, via: "ums" }));
   } catch (e) {
     if (e.status && e.status < 500) return message(res, { status: e.status, title: "No code made", text: e.message, link: back(acc.school) });
     throw e;
@@ -1376,7 +1376,7 @@ web.post("/school/:id/parent-codes/:cid/cancel", signedIn, async (req, res) => {
   if (!acc) return;
   if (!UUID.test(req.params.cid)) return message(res, { status: 404, title: "Not found", text: "No such code.", link: back(acc.school) });
   try {
-    await tx((db) => cancelParentCode(db, { schoolId: acc.school.id, codeId: req.params.cid,
+    await asViewer(acc.ctx.sub, (db) => cancelParentCode(db, { schoolId: acc.school.id, codeId: req.params.cid,
       actor: { accountId: req.web.account.id, personId: acc.ctx.sub, capacity: acc.capacity, via: "ums" } }));
   } catch (e) {
     if (e.status && e.status < 500) return message(res, { status: e.status, title: "Not cancelled", text: e.message, link: back(acc.school) });
