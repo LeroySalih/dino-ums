@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import { config } from "../src/config.js";
 import { readFileSync } from "node:fs";
-import { requirePreviewMailbox, send } from "../src/mailer.js";
+import { goesOut, requirePreviewMailbox, resend, send, sendRealCopy } from "../src/mailer.js";
 
 let server, was;
 const sockets = new Set();
@@ -127,6 +127,43 @@ test("the preview's mailbox passes nothing on, and no live server can ask parent
   assert.match(preview, /UMS_SMTP_HOST: mailpit\n/);
   assert.doesNotMatch(preview, /MP_SMTP_(RELAY|FORWARD)|MP_WEBHOOK/, "Mailpit passes emails on only when one of these is set");
   assert.deepEqual([...live.matchAll(/NODE_ENV: (\w+)/g)].map((m) => m[1]).filter((x) => x !== "production"), []);
-  assert.doesNotMatch(live, /UMS_PARENT_EMAILS/);
+  assert.doesNotMatch(live, /UMS_PARENT_EMAILS|UMS_PREVIEW_REAL/);
+  for (const k of ["TO", "KEY", "FROM"]) assert.ok(preview.includes(`UMS_PREVIEW_REAL_${k}: \${PREVIEW_REAL_EMAIL_${k}:-}\n`), "only from the server's own file, empty without it");
 });
 function readable(p) { try { return readFileSync(new URL(p, import.meta.url), "utf8"); } catch { return ""; } }
+
+test("a preview's real copy: exactly the one allowed address, only on a preview, only with a key", async () => {
+  const env = { NODE_ENV: "preview", UMS_PREVIEW_REAL_TO: "me@home.test", UMS_PREVIEW_REAL_KEY: "re_made_up", UMS_PREVIEW_REAL_FROM: "no-reply@school.test" };
+  assert.equal(goesOut("me@home.test", env), true);
+  for (const to of ["Me@home.test", "me+1@home.test", "me@home.test ", "m.e@home.test", "you@home.test", ["me@home.test"], ""]) assert.equal(goesOut(to, env), false, String(to));
+  for (const less of [{ NODE_ENV: "production" }, { NODE_ENV: undefined }, { UMS_PREVIEW_REAL_KEY: "" }, { UMS_PREVIEW_REAL_FROM: "" }, { UMS_PREVIEW_REAL_TO: "" }]) assert.equal(goesOut("me@home.test", { ...env, ...less }), false, JSON.stringify(less));
+  await assert.rejects(sendRealCopy({ to: "you@home.test", subject: "s", text: "t" }, env), /one allowed address/);
+  await assert.rejects(sendRealCopy({ to: "me@home.test", subject: "s", text: "t" }, { ...env, NODE_ENV: "production" }), /one allowed address/);
+
+  // Through send(), as on the preview: the mailbox gets every email, and the way out only the one.
+  const { host, port } = config.smtp, kept = { ...resend }, old = { ...process.env }, out = [], errors = [], log = console.error;
+  const { port: here } = server.address();
+  const way = net.createServer((x) => { x.write("220 out ESMTP\r\n"); x.setEncoding("utf8"); let data = false;
+    x.on("data", (d) => { if (data) { out.push(d); if (d.endsWith("\r\n.\r\n")) { data = false; x.write("250 ok\r\n"); } return; }
+      if (/^EHLO/i.test(d)) x.write("250-out\r\n250 AUTH PLAIN\r\n"); else if (/^AUTH/i.test(d)) x.write("235 ok\r\n"); else if (/^DATA/i.test(d)) { data = true; x.write("354 go\r\n"); } else { if (/^RCPT/i.test(d)) out.push(d.trim()); x.write("250 ok\r\n"); } }); });
+  await new Promise((r) => way.listen(0, "127.0.0.1", r));
+  const { default: nodemailer } = await import("nodemailer"), make = nodemailer.createTransport;
+  try {
+    Object.assign(process.env, env);
+    config.smtp.host = "mailpit";
+    Object.assign(resend, { host: "127.0.0.1", port: way.address().port, secure: false });
+    nodemailer.createTransport = (o) => make.call(nodemailer, o.host === "mailpit" ? { ...o, host: "127.0.0.1", port: here } : o);
+    const { send: fresh } = await import("../src/mailer.js?preview");
+    const { resend: r2 } = await import("../src/mailer.js?preview");
+    Object.assign(r2, resend);
+    const before = messages.length;
+    for (const to of ["me@home.test", "Me@home.test", "you@home.test"]) await fresh({ to, subject: "Hello", text: "t" });
+    assert.equal(messages.length, before + 3, "the mailbox has all three");
+    assert.deepEqual(out.filter((x) => x.startsWith("RCPT")), ["RCPT TO:<me@home.test>"], "one left, to the one address");
+    way.close(); r2.port = 1; console.error = (...x) => errors.push(x.join(" "));
+    assert.equal(await fresh({ to: "me@home.test", subject: "Hello", text: "t" }), true, "a refused real copy doesn't stop anything");
+    assert.equal(errors.length, 1);
+    assert.doesNotMatch(errors[0], /home\.test|re_made_up/);
+  } finally { console.error = log; nodemailer.createTransport = make; Object.assign(config.smtp, { host, port }); Object.assign(resend, kept); way.close();
+    for (const k of Object.keys(env)) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; }
+});

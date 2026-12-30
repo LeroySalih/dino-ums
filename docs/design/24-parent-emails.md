@@ -15,7 +15,12 @@ parent must type the child's username before an address counts as verified. **Wh
 typed before then need a fresh 30 days first**, or the old ones are deleted at once.
 
 No email leaves the preview: UMS there refuses any mail server but the preview's own mailbox (`src/mailer.js`), which has
-no relay set. Read them at `/mail`; "Delete all" there clears them. Codes (16-parents-and-records.md) work as before.
+no relay set. Read them at `/mail`; "Delete all" there clears them.
+
+One way out exists, for trying a real email: `deploy/preview/real-email.sh`, run on the preview server, keeps one address
+and a sending-only Resend key in `.env.preview`. UMS's emails to exactly that address then also go out. Keycloak's emails and
+every other address stay in the mailbox. Live servers ignore it. While the key is there, code on the preview could read it, so
+`--off` takes it away and the key is deleted at Resend. Codes (16-parents-and-records.md) work as before.
 
 ## The class table
 

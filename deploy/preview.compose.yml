@@ -6,7 +6,8 @@
 # - its own PostgreSQL, filled by scripts/preview.sh with the testbed's made-up schools and logins
 #   (the fake DINO database in testbed/dino-lite/db, then seed:extra);
 # - random preview-only secrets in .env.preview (made by scripts/preview.sh, never committed);
-# - no Paddle keys, and every email lands in Mailpit (/mail) instead of going out.
+# - no Paddle keys, and every email lands in Mailpit (/mail). None goes out, unless Leroy sets one address
+#   and a key on the server itself (deploy/preview/real-email.sh).
 # One hostname: Caddy (container ums-preview, the only one on the dino-app network the tunnel
 # reaches) sends /auth to Keycloak, /mail to Mailpit, /mcp to the admin connector and the rest to
 # UMS. No host ports.
@@ -140,6 +141,11 @@ services:
       PADDLE_ENV: sandbox        # no Paddle keys: billing is off on the preview
       UMS_FIELD_KEYS: ${PREVIEW_FIELD_KEYS:-}   # preview-only key for encrypted pupil fields (scripts/preview.sh)
       UMS_ALERT_EMAIL: alerts@mr-salih.test       # high-risk alerts land in Mailpit (/mail)
+      # Optional: real copies of the emails to one address (deploy/preview/real-email.sh puts these in .env.preview on
+      # the server; src/mailer.js). Empty, as they start: nothing leaves the preview.
+      UMS_PREVIEW_REAL_TO: ${PREVIEW_REAL_EMAIL_TO:-}
+      UMS_PREVIEW_REAL_KEY: ${PREVIEW_REAL_EMAIL_KEY:-}
+      UMS_PREVIEW_REAL_FROM: ${PREVIEW_REAL_EMAIL_FROM:-}
       # Optional, added by hand to .env.preview: the preview's own ntfy topic and token, never live's.
       UMS_NTFY_URL: ${PREVIEW_NTFY_URL:-}
       UMS_NTFY_TOPIC: ${PREVIEW_NTFY_TOPIC:-}

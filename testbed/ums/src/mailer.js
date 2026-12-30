@@ -22,6 +22,23 @@ export function requirePreviewMailbox(host = config.smtp.host, env = process.env
   if (isPreview(env) && host !== PREVIEW_MAILBOX) throw new Error("A preview sends email only to its own mailbox, so nothing was sent");
 }
 
+/**
+ * The one way out of a preview, for trying a real email (Leroy, Dec 30 2026): a second copy of what UMS sends to
+ * exactly one address, through Resend. The address and a sending-only key are typed on the preview server
+ * (deploy/preview/real-email.sh) and are nowhere in the code, so without them nothing leaves. A server that isn't
+ * a preview ignores them. Every other address, also this one spelled another way, stays in the mailbox.
+ */
+export const resend = { host: "smtp.resend.com", port: 465, secure: true };
+export function goesOut(to, env = process.env) {
+  const { UMS_PREVIEW_REAL_TO: only, UMS_PREVIEW_REAL_KEY: key, UMS_PREVIEW_REAL_FROM: from } = env;
+  return Boolean(isPreview(env) && key && from && only && ONE_ADDRESS.test(only) && to === only);
+}
+export async function sendRealCopy(mail, env = process.env) {
+  if (!goesOut(mail.to, env)) throw new Error("A preview sends real email to its one allowed address only");
+  await nodemailer.createTransport({ ...resend, auth: { user: "resend", pass: env.UMS_PREVIEW_REAL_KEY } })
+    .sendMail({ from: `mr-salih.org (preview) <${env.UMS_PREVIEW_REAL_FROM}>`, to: mail.to, subject: mail.subject, text: mail.text, html: mail.html });
+}
+
 // One address and nothing else: no list, no "Name <address>", nothing a mail program could read as two.
 const ONE_ADDRESS = /^[^\s@,;:<>()[\]"\\]+@[^\s@,;:<>()[\]"\\]+$/;
 
@@ -41,5 +58,7 @@ export async function send({ to, subject, text, html, ...more }) {
     auth: config.smtp.user ? { user: config.smtp.user, pass: config.smtp.password } : undefined,
   });
   await transport.sendMail({ from: config.smtp.from, to, subject, text, html });
+  // The mailbox has it, so a refused real copy is only logged, by its code: the message could hold the address.
+  if (goesOut(to)) await sendRealCopy({ to, subject, text, html }).catch((e) => console.error(`[mail] the preview's real copy was not sent (${e.responseCode ?? e.code ?? "error"})`));
   return true;
 }
