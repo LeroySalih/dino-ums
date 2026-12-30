@@ -178,7 +178,7 @@ async function emailLink(db, { who, kind, classIds, subject, intro, sendMail }) 
   const url = `${config.publicUrl}/export/${token}`;
   const sent = await sendMail({ to: who.email, subject,
     text: `${intro}\n\nOpen this link, sign in with this account and your authenticator app code, and press Download:\n${url}\n\n`
-      + `The link works once, for ${LINK_HOURS} hours. The school's admins are told when an export is downloaded. `
+      + `The link works once, for ${LINK_HOURS} hours. The school's admins get an email when an export is downloaded, with your name in it. `
       + `If you didn't ask for this, you can ignore it; nobody can use it without signing in as you.` });
   if (!sent) throw fail(503, "email_not_configured", "UMS can't send email yet, so it can't send the export link");
   return row;

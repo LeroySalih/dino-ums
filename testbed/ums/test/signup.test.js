@@ -174,7 +174,7 @@ test("a signed-in pupil joins a second class by code: waits, then the teacher sa
   const first = await tx((db) => cl.createClass(db, { ctx: asAdmin(t1), name: "First class" }));
   const p = await su.createJoiningPupil({ code: first.join_code, login: `kid${++n}`, password: "pupil-pass-1", given: "Kid", family: "K", kc: fakeKeycloak() });
   const account = (await pool.query(`select * from account where id = $1`, [p.account_id])).rows[0];
-  const t2 = await teacherCtx();
+  const t2 = t1; // the same school: another school group needs a separate account (Leroy, Dec 30 2026)
   const c = await tx((db) => cl.createClass(db, { ctx: asAdmin(t2), name: "Second class", joinPolicy: "open" }));
   const j = await tx((db) => cl.joinClass(db, { account, joinCode: c.join_code, via: "material-shop" }));
   assert.equal(j.status, "pending");                // even an 'open' class waits (Leroy, Dec 4)
@@ -184,7 +184,7 @@ test("a signed-in pupil joins a second class by code: waits, then the teacher sa
   assert.ok((await capsFor(pool, j.person_id)).find((x) => x.r === "pupil").classes.includes(c.id));
   await assert.rejects(tx((db) => cl.joinClass(db, { account, joinCode: "NOPE99", via: "material-shop" })), { code: "no_such_class" });
   // "Sign in and join" from a join page does the same through sign-up's callback.
-  const t3 = await teacherCtx();
+  const t3 = t1;
   const third = await tx((db) => cl.createClass(db, { ctx: asAdmin(t3), name: "Third class" }));
   const r = await tx((db) => su.completeSignup(db, { session: session("existing", { join_code: third.join_code }), user: { sub: account.keycloak_sub } }));
   assert.equal(r.classJoin.status, "pending");

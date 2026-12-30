@@ -1,0 +1,1 @@
+An email address a school records for a pupil is for contact only. The pupil signs in with their username, not that address. They can still use it to choose a new password.

@@ -67,7 +67,7 @@ test("recorded interim agreement (placeholder text) turns pupil features on", as
 
   const cls = await tx(async (db) => cl.createClass(db, { ctx: asAdmin(await t.ctx(t.teacher)), name: "8B" }));
   const pupil = await account();
-  const joined = await tx((db) => cl.joinClass(db, { account: pupil, joinCode: cls.join_code, via: "dino" }));
+  const joined = await tx((db) => cl.joinClass(db, { account: pupil, joinCode: cls.join_code, via: "dino", isNew: true }));
   assert.equal(joined.status, "pending");
   const ok = await tx(async (db) => cl.decideJoin(db, { ctx: await t.ctx(t.teacher), classId: cls.id, personId: joined.person_id, approve: true }));
   assert.equal(ok.status, "active");

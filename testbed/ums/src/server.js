@@ -50,6 +50,7 @@ import { yearCapacity, yearClasses } from "./yearleaders.js";
 import { parseKeys } from "./fieldcrypt.js";
 import { resealContacts } from "./parentcontacts.js";
 import { startVerifyEmails } from "./parentverify.js";
+import { startContactEmails } from "./pupilemail.js";
 import { appFlows, appView, describe, installation, loadInstallation, publicView, regionProblems } from "./installation.js";
 import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
 import { runBootstrap } from "./platformadmin.js";
@@ -709,6 +710,7 @@ startAlerts(pool);
 startRoomCheck(pool);
 startParentLinkEmails();
 startVerifyEmails();
+startContactEmails(pool);
 if (config.fieldKeys) resealContacts({ tx }).catch((e) => console.error("[parent emails] new key:", why(e)));
 startEventCopy({ tx });
 runBootstrap(pool, config.admin.bootstrap); // not awaited: it waits for Keycloak and never stops UMS

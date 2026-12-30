@@ -44,13 +44,29 @@ whoever reads the mailbox can choose the password. Pupils are not asked to
 confirm the address, so a lesson never stops on it; UMS doesn't count it as
 verified.
 
+The address is for contact only, never a way to sign in (Leroy, Dec 30 2026). The pupil
+signs in with their username or school ID. The sign-in page answers the address as one nobody
+has, with the right password too: UMS marks the Keycloak user after it puts the address there
+(`setContactEmailOnly`), and Keycloak's form checks the mark (`SuspendedAccountSignIn`).
+Addresses recorded before then are marked when UMS starts (`markContactEmails`). Two kinds of
+account are not affected: a login that is itself an email address (no username, such as
+imported pupils and the test pupil p01), and a pupil who signed up alone.
+
+### One account for school, another for home (Leroy, Dec 30 2026)
+
+Only an account that is, or was, a pupil in the same school group can join a class with "Sign in and
+join" or `POST /v1/classes/join` (`mayJoinAsPupil` in `src/classes.js`). Any other account is refused
+(`409 separate_account_needed`) and the page offers a new account instead: a pupil who signed up alone,
+a child whose parent made the account, a pupil of another school group, and every adult. Accounts that
+joined before stay as they are, and a teacher can still let in one who was already waiting.
+
 ### Forgotten passwords (Leroy, Dec 23 2026)
 
 Any account whose email address we hold can get a link to choose a new password.
 
 | Account | "Forgot your password?" |
 |---|---|
-| Staff, parents, pupils 13+ who signed up alone, school pupils with an email (as the login or beside it) | Keycloak emails them a link; they can type the username or the email |
+| Staff, parents, pupils 13+ who signed up alone, school pupils with an email (as the login or beside it) | Keycloak emails them a link; they can type the username or the email. An address the school recorded still works here, though it doesn't sign in |
 | Child under 13 set up by a parent | "Did a parent make your account?" (`/signup/child-password`) emails the parent, who signs in and chooses the new password on the child's page. The page never says whether a username exists; one email in 15 minutes |
 | School pupil with no email | Their teacher or school sets a new one |
 

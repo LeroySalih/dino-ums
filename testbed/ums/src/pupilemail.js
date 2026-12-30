@@ -5,7 +5,9 @@
 // A school pupil needs no email and is never asked for one. Where the school records
 // them (setting pupil_emails, off by default), a school admin can add, change or
 // remove one here. It is
-// only for the pupil's account: "Forgot your password?" sends its link there.
+// only for the pupil's account: "Forgot your password?" sends its link there. It
+// is for contact, never a way to sign in (Leroy, Dec 30 2026): the pupil signs in
+// with their username, and the sign-in page doesn't take the address.
 //
 // Every address lives in two places, the account row and the Keycloak user:
 // Keycloak sends the link, so an address only UMS holds is no use for it.
@@ -13,6 +15,7 @@ import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
 import { config } from "./config.js";
 import { send } from "./mailer.js";
+import { why } from "./why.js";
 import { EMAIL, loginFree, normaliseLogin } from "./signup.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -64,7 +67,34 @@ export async function setPupilEmail(db, { schoolId, personId, email, actor, kc =
     groupId: p.group_id, action: "person.email", targetType: "person", targetId: p.id, before: { email: Boolean(p.email) }, after: { email: Boolean(to) } });
   // Last, so a Keycloak failure undoes the row.
   await kc.setEmail(p.keycloak_sub, to);
+  try { await kc.setContactEmailOnly(p.keycloak_sub, Boolean(to)); } catch (e) {
+    // Never leave an address there that signs in.
+    await kc.setEmail(p.keycloak_sub, null).catch(() => {});
+    throw e;
+  }
   return { person_id: p.id, changed: true };
+}
+
+/**
+ * Addresses schools recorded before Dec 30 2026 could also sign in. Marks them as contact only; safe to run
+ * again. A pupil whose only login is their email address (no username) keeps signing in with it.
+ */
+export async function markContactEmails(db, { kc = kcClient } = {}) {
+  const rows = (await db.query(
+    `select distinct a.id, a.keycloak_sub from account a join person p on p.account_id = a.id
+      where a.username is not null and a.email is not null and a.status <> 'deleted' and a.self_signed_up_at is null
+        and (select l.after->>'email' from audit_log l where l.action = 'person.email' and l.target_id = p.id order by l.id desc limit 1) = 'true'`)).rows;
+  for (const a of rows) if (await kc.getUser(a.keycloak_sub)) await kc.setContactEmailOnly(a.keycloak_sub, true);
+  return rows.length;
+}
+
+/** At the start, then every ten minutes until it has worked once (Keycloak may start later). */
+export function startContactEmails(db) {
+  const run = async () => {
+    try { await markContactEmails(db); clearInterval(timer); } catch (e) { console.error("[pupil emails] contact only:", why(e)); }
+  };
+  const timer = setInterval(run, 600_000).unref();
+  run();
 }
 
 // --- a child's home account: the parent's email is the one we hold ----------------

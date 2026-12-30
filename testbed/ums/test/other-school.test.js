@@ -408,7 +408,7 @@ test("the sign on a pupil's pages says what a parent can see, and goes when they
   await pool.query(`update school set parent_working_out = true, parent_practice = false where id = $1`, [mine.school]);
   assert.deepEqual(JSON.parse((await call(pupil, "GET", "/v1/me", {}, "kc")).text).pupil_notice.parent_sees, { scores: true, practice: false, topics: true, working_out: true, averages: false });
   const told = JSON.parse((await call(pupil, "GET", "/v1/me", {}, "kc")).text).pupil_notice;
-  assert.match(told.parent_text, /They can also see your working out in Maths Ranger, in tests you have handed in\.$/);
+  assert.match(told.parent_text, /They can also see your working out in Maths Ranger, in tests and extra practice you have handed in\.$/);
   assert.match(told.version, /\+working-out$/, "so the notice is shown again");
   assert.equal(told.needs_showing, true);
   await pool.query(`update school set parent_scores = false, parent_topics = false, parent_working_out = false where id = $1`, [mine.school]);

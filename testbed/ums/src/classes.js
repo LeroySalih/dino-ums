@@ -81,11 +81,25 @@ export async function createClass(db, { ctx, schoolId, name, subject, yearGroup,
 }
 
 /**
- * A signed-in account joins a class by its join code. Makes (or reuses) a
+ * May this account join classes in this school group as a pupil? Only one that is, or was, a pupil there
+ * (Leroy, Dec 30 2026): a pupil who signed up alone or whose parent made their account gets a separate account
+ * for school, and an adult's account can't be a pupil's. Someone who only asked and isn't in may ask again,
+ * unless the account came from home or has an email address (an adult's).
+ */
+export async function mayJoinAsPupil(db, accountId, groupId) {
+  return (await db.query(
+    `select 1 from account a join person p on p.account_id = a.id and p.group_id = $2 join membership m on m.person_id = p.id and m.role = 'pupil'
+      where a.id = $1 and (m.status in ('active','suspended','left') or m.started_at is not null
+        or (a.email is null and a.self_signed_up_at is null and a.parent_signed_up_at is null and a.home_parent_account_id is null)) limit 1`, [accountId, groupId])).rowCount > 0;
+}
+export const SEPARATE_ACCOUNT = "This account can't join a class at this school. If you are a pupil, make a separate account for school: open the class link again and choose a new username and password. Your other account stays as it is. Adults can't join a class as a pupil.";
+
+/**
+ * A signed-in account joins a class by its join code. isNew: made just now on the class's own page. Makes (or reuses) a
  * person in the class's group, a pupil membership at the school and a place
  * in the class: active for an open class, pending for one that needs a yes.
  */
-export async function joinClass(db, { account, joinCode, via }) {
+export async function joinClass(db, { account, joinCode, via, isNew = false }) {
   await requireAppFlow(db, "teacher", via);
   const code = String(joinCode ?? "").trim().toUpperCase();
   if (!/^[A-Z0-9]{4,12}$/.test(code)) throw Object.assign(new Error("Type the code your teacher gave you"), { status: 400, code: "bad_join_code" });
@@ -105,6 +119,7 @@ export async function joinClass(db, { account, joinCode, via }) {
     `select 1 from person p join membership m on m.person_id = p.id
       where p.account_id = $1 and p.group_id = $2 and m.role <> 'pupil' and m.status in ('active','pending')`, [account.id, c.group_id])).rowCount;
   if (staff) throw Object.assign(new Error("Staff are added to classes by the school, not with a join code"), { status: 409, code: "staff_cannot_join" });
+  if (!isNew && !(await mayJoinAsPupil(db, account.id, c.group_id))) throw Object.assign(new Error(SEPARATE_ACCOUNT), { status: 409, code: "separate_account_needed" });
 
   // Names: from the account's own default name (the pupil's personal group).
   const own = (await db.query(

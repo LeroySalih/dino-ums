@@ -191,6 +191,16 @@ export async function setSuspendedUnderThirteen(userId, suspended) {
   if (res.status !== 204) throw unexpected("suspended account message", res.status);
 }
 
+/**
+ * Says that this pupil's email address is for contact only (the school recorded it), so typing it on the
+ * sign-in page doesn't sign in (the extension's SuspendedAccountSignIn), or (false) takes that back. Call it
+ * after setEmail, which can drop the mark.
+ */
+export async function setContactEmailOnly(userId, only) {
+  const res = await call("contact email only", only ? "PUT" : "DELETE", `${base}/pupil-pin/users/${userId}/contact-email`);
+  if (res.status !== 204) throw unexpected("contact email only", res.status);
+}
+
 /** One Keycloak user by id, or null. */
 export async function getUser(userId) {
   const res = await call("read user", "GET", `${admin}/users/${userId}`);

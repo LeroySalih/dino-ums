@@ -103,6 +103,40 @@ test("not signed in: the join page points people with an account to 'Sign in and
   assert.ok(html.indexOf("Sign in and join") < html.indexOf("Create account and join"));
 });
 
+test("an account from outside the school group can't join: no 'Join as', a separate account instead (Leroy, Dec 30 2026)", async () => {
+  const t = await school(), elsewhere = await school();
+  const code = t.first.join_code;
+  const alone = await account("Al One");
+  await pool.query(`update account set username = $2, self_signed_up_at = now(), age_check_method = 'self_declared', age_check_min_age = 13, age_check_at = now() where id = $1`, [alone.id, `al-${randomUUID().slice(0, 8)}`]);
+  const parent = await account("Pat Parent");
+  await pool.query(`update account set parent_signed_up_at = now() where id = $1`, [parent.id]);
+  for (const [who, acc] of [["signed up alone", alone], ["a parent", parent], ["an adult", await account("Ann Adult")], ["a teacher elsewhere", elsewhere.tAcc], ["a pupil elsewhere", elsewhere.pAcc]]) {
+    const me = await session(acc);
+    const html = await (await get(`/signup/join/${code}`, me)).text();
+    assert.doesNotMatch(html, /Join as/, who);
+    assert.match(html, /make a separate account for school here/, who);
+    const r = await post(`/signup/join/${code}/me`, me);
+    assert.equal(r.status, 409, who);
+    assert.match(await r.text(), /make a separate account for school/, who);
+    assert.equal((await one(`select count(*)::int as n from person where account_id = $1 and group_id = $2`, [acc.id, t.groupId])).n, 0, `${who}: nothing is kept`);
+  }
+});
+
+test("a pupil who left the school may join again with the same account; one who only asked may ask again", async () => {
+  const t = await school();
+  const pia = await session(t.pAcc);
+  await pool.query(`update membership set status = 'left', ended_at = now() where person_id = $1`, [t.pupil]);
+  await pool.query(`update class_member set status = 'left', left_at = now() where person_id = $1`, [t.pupil]);
+  assert.match(await (await get(`/signup/join/${t.second.join_code}`, pia)).text(), /Join as Pia P\./);
+  assert.equal((await post(`/signup/join/${t.second.join_code}/me`, pia)).status, 200);
+  assert.equal((await place(t.second.id, t.pupil)).status, "pending");
+
+  const kid = await one(`insert into account (keycloak_sub, username, display_name) values ($1,$2,'Kit') returning *`, [randomUUID(), `kit-${randomUUID().slice(0, 8)}`]);
+  const kp = (await one(`insert into person (account_id, group_id, given_name) values ($1,$2,'Kit') returning id`, [kid.id, t.groupId])).id;
+  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'pupil','rejected')`, [kp, t.school.id]);
+  assert.equal((await post(`/signup/join/${t.first.join_code}/me`, await session(kid))).status, 200);
+});
+
 test("staff opening a class link while signed in: can't join, with Sign out", async () => {
   const t = await school();
   const tess = await session(t.tAcc);

@@ -1277,7 +1277,7 @@ web.get("/export/:token", signedIn, async (req, res) => {
   const apps = await appsForExport(pool, f.export);
   page(res, { title: "Download your export", body: `<article class="lg-doc"><h1 class="lg-h1">Download your ${school ? "school" : "class"} export</h1>
 <p>${school ? "Everything UMS keeps about the school." : `${f.export.class_ids.length} class${f.export.class_ids.length === 1 ? "" : "es"}.`} ${apps.length ? `The work kept in ${esc(apps.map((a) => a.name).join(", "))} is in it too. Work kept in any other app is exported from that app.` : "Work kept in each app is exported from that app."}</p>
-<p>${apps.length ? "It can take a few minutes to start. " : ""}The link works once: keep the file safe, it has pupils' details. The school's admins are told when it is downloaded.</p>
+<p>${apps.length ? "It can take a few minutes to start. " : ""}The link works once: keep the file safe, it has pupils' details. The school's admins get an email when it is downloaded, with your name in it.</p>
 <form method="post" action="/export/${esc(req.params.token)}"><input type="hidden" name="csrf" value="${esc(req.web.csrf)}">
 <button class="kp-btn kp-primary lg-inline-btn" type="submit">Download</button></form></article>` });
 });
@@ -1360,7 +1360,7 @@ ${p.codes.map((c) => `<tr><td>${esc(c.pupil_name)}</td><td>${day(c.created_at)}<
 /** The school page's "Pupil emails" section: only where the school records them. */
 export function emailsSection(school, p, csrf) {
   return `<h2>Pupil emails</h2>
-<p>You can record an email address for a pupil. It is optional, and used only for their account: with one, a pupil who forgets their password can get a link to choose a new one. Whoever reads that mailbox can choose the pupil's password, so check the address.</p>
+<p>You can record an email address for a pupil. It is optional, and used only for their account. Pupils sign in with their username, never with this address. With one, a pupil who forgets their password can get a link to choose a new one. Whoever reads that mailbox can choose the pupil's password, so check the address.</p>
 <form class="sa-filter" method="get" action="/school/${school.id}"><input type="hidden" name="section" value="emails">
 <label class="kp-label" for="eq">Find a pupil</label><input class="kp-input" id="eq" name="q" value="${esc(p.q)}" placeholder="Name, pupil ID or username" maxlength="60">
 <button class="kp-btn kp-secondary" type="submit">Find</button></form>

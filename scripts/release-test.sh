@@ -213,6 +213,11 @@ compose exec -T ums sh -c 'cat >/tmp/suspended-account.mjs && node /tmp/suspende
   || fail "a suspended under-13 account doesn't sign in, or doesn't answer, as it should"
 ok "a suspended under-13 account shows why after the right password, and to nobody else"
 
+# An email address the school recorded for a pupil is for contact, not for signing in.
+compose exec -T ums sh -c 'cat >/tmp/contact-email.mjs && node /tmp/contact-email.mjs "$1" http://keycloak:8080' _ "$login" <scripts/release-test/contact-email.mjs \
+  || fail "a pupil's recorded email address doesn't behave as contact only"
+ok "a pupil's recorded email address doesn't sign in; the username, and a login that is an address, do"
+
 # ---------------------------------------------------------------- 4. the UK set-up scripts
 # deploy/uk/2-install.sh's Keycloak and UMS steps (deploy/uk/lib-setup.sh), run twice on this
 # stack as on a new server: the dashboard's client, the admins, email, the app. Checks the

@@ -45,7 +45,7 @@ pupils in them, is decided app by app and recorded in that app's GDPR supplement
 ### What parents see, item by item
 
 Leroy, Dec 30 2026: schools control which items parents see. The five rows above from tests and scores to averages each have a tick
-under Privacy and parents, and count only while parent access is on. Working out starts off, because settings start at the most private level (Leroy: "follow the gdpr docs"); scores, practice and topics start on, because the
+under Privacy and parents, and count only while parent access is on. Working out is one tick for tests and for extra practice a teacher set. It starts off, because settings start at the most private level (Leroy: "follow the gdpr docs"); scores, practice and topics start on, because the
 school agreement (14.1) and rule 11 give parents their child's progress by default. The columns (migration 064) are null until a school
 changes one, so the starting value is in one place, `SETTINGS` in the code.
 

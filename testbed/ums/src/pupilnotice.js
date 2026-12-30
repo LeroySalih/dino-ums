@@ -129,8 +129,9 @@ const PARENT_TEXT = {
     no: "No parent or carer can see your progress now. If your school links one, we will tell you here first." },
 };
 
-// Only Maths Ranger keeps working out, and parents never see it from practice. Leroy agreed these exact words, Dec 30 2026.
-const WORKING_OUT_TEXT = " They can also see your working out in Maths Ranger, in tests you have handed in.";
+// Only Maths Ranger keeps working out, and parents never see it from practice a pupil chose. Leroy agreed these words, Dec 30
+// 2026, without "and extra practice", added when Leroy said that the school's one switch covers both: those need Leroy's yes before live.
+const WORKING_OUT_TEXT = " They can also see your working out in Maths Ranger, in tests and extra practice you have handed in.";
 
 // A pupil in a class without a school (src/noschool.js) has a notice of their own,
 // whatever the class's year group: nobody knows their age (rule 25).

@@ -219,7 +219,7 @@ test("School off in one app: no invitations sent or taken up through it, no scho
 test("Teacher off in one app: no joining by code or new pupil cards through it, but UMS's own join page works", async () => {
   const { cls, code } = await school();
   on("teacher", "school");
-  const join = async (via) => tx(async (db) => joinClass(db, { account: await account(), joinCode: cls.join_code, via }));
+  const join = async (via) => tx(async (db) => joinClass(db, { account: await account(), joinCode: cls.join_code, via, isNew: true }));
   await assert.rejects(join(code), { status: 403, code: "teacher_flow_off" });
   await assert.rejects(requireAddPupils(pool, { ctx: { aud: code }, cls, capacity: "teacher:class:x" }), { status: 403, code: "teacher_flow_off" });
   // Refused before anything is typed, and again when the form is sent (Leroy, Dec 30 2026).
