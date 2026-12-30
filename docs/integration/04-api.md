@@ -148,7 +148,7 @@ people of the second (since Dec 30 2026):
   `/v1/me/children`. A child at both stays, with only the first school in `school_ids` and only its `classes`.
 - New context tokens have no `caps` for that school, and no `pupils` who are only there. A token you already have can be up to 15
   minutes old; the calls here follow the switch at once.
-- The roster, join requests, making a class or pupils, password and PIN resets, and pupil fields answer `403 app_not_enabled` to its
+- The roster, join requests, making a class or pupils, password and PIN resets, pupil fields, and parent links and codes answer `403 app_not_enabled` to its
   own staff. A teacher who shares a pupil with a school that has your app on can still reset that pupil's PIN or password.
 - `GET /v1/me/school-settings` still lists the school, with `app_on` `false`.
 - **Off is not deleted.** Nothing goes on `GET /v1/apps/changes`, so delete nothing. When the school switches you on again, the same
@@ -388,7 +388,8 @@ For debugging and for hiding buttons; UMS checks again on every call.
 ### `POST /v1/classes/{id}/pupils` (PIN-card pupils)
 
 Body: one object or a list (1 to 60): `{ "given_name": "Ali", "family_name": "Example", "pupil_id": "AE12" }`. All three
-are optional: `{}` makes a pupil with no name and an id UMS picks. Ask for a name only if the school needs it.
+are optional: `{}` makes a pupil with no name and an id UMS picks. Where your page lets a school type its own ids, tell it that ids in order
+are easier to guess (added Dec 30 2026). Ask for a name only if the school needs it.
 `201 { "pupils": [ { "person_id": "…", "school_code": "westfield", "pupil_id": "AE12", "username": "westfield.ae12", "pin": "123456" } ], "note": "PINs are shown once. Print the cards now." }`.
 Show the PINs once for printing. Never store or log them. At a school whose access rules are on, the person needs
 `create` on `given_name` (and on `family_name` or `family_initial`, if you send a family name) through your app;

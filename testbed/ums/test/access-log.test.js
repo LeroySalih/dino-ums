@@ -43,6 +43,8 @@ test("nor from the apps and the dashboard on the same server", () => {
   assert.equal(logged(`/teacher/classes/${ID}/games/kqxwzh`), "/teacher/classes//games/");
   assert.equal(logged("/api/sessions/kqxwzh/board"), "/api/sessions/");
   assert.equal(logged("/agent/install/qzkw"), "/agent/install/");
+  assert.equal(logged("/parent-email/abcdefghijklmnopqrstuvwxyzabcdef/verified"), "/parent-email/");
+  assert.equal(logged("/account/parent-emails"), "/account/parent-emails");
   assert.equal(logged("/someone@example.test/export%2Fabc%3Fcode=x"), "//");
 });
 

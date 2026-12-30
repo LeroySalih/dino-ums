@@ -78,3 +78,34 @@ test("a crafted address can't send the email to another domain", async () => {
   }).catch(() => {}); // refusing the address is fine too
   assert.deepEqual(recipients().filter((r) => /@elsewhere\.test>?$/.test(r)), []);
 });
+
+// Leroy, Dec 30 2026: "Emails are never sent as groups, always individuals to avoid sharing
+// parent emails with other parents". One place enforces it for every email UMS sends.
+test("an email to more than one person is refused, however it is asked for, and nothing leaves UMS", async () => {
+  const mail = { subject: "Hello", text: "Plain words" };
+  for (const to of [["a@home.test", "b@home.test"], ["a@home.test"], "a@home.test, b@home.test", "a@home.test;b@home.test", "a@home.test b@home.test",
+    "a,b@home.test", "All: a@home.test;", "Ann <a@home.test>", { address: "a@home.test" }, "", null, undefined]) {
+    await assert.rejects(send({ ...mail, to }), (e) => e.code === "bad_email" && !e.message.includes("home.test"), JSON.stringify(to));
+  }
+  for (const more of [{ cc: "b@home.test" }, { bcc: ["b@home.test"] }, { envelope: { to: ["b@home.test"] } }]) {
+    await assert.rejects(send({ ...mail, to: "a@home.test", ...more }), /only, not/);
+  }
+  assert.deepEqual(recipients(), []);
+});
+
+test("the alert address may hold several people: each gets their own email", async () => {
+  const { sendTest } = await import("../src/alerts.js");
+  const off = { ntfySettings: { url: "", topic: "", token: "" }, url: "" };
+  assert.deepEqual(await sendTest({ ...off, to: "one@alerts.test, two@alerts.test" }), [{ channel: "email", ok: true, error: null }]);
+  assert.deepEqual(recipients(), ["RCPT TO:<one@alerts.test>", "RCPT TO:<two@alerts.test>"]);
+  assert.equal(messages.length, 2);
+  assert.ok(!messages[0].includes("two@alerts.test") && !messages[1].includes("one@alerts.test"));
+});
+
+test("only src/mailer.js talks to the mail server, so nothing goes round the check", async () => {
+  const { readdir, readFile } = await import("node:fs/promises");
+  const src = new URL("../src/", import.meta.url);
+  for (const f of (await readdir(src)).filter((x) => x.endsWith(".js") && x !== "mailer.js")) {
+    assert.ok(!/nodemailer|createTransport/.test(await readFile(new URL(f, src), "utf8")), f);
+  }
+});

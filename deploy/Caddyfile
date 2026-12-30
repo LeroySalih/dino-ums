@@ -12,7 +12,7 @@
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "(?i:(/(?:export|confirm|pupil-notice|school-check|invite|invitations|join|pins|install|sessions|games)/).*)|(/v[0-9]\b)|\?.*|[^/?]*[0-9A-Z@%][^/?]*" "$1$2"
+				request>uri regexp "(?i:(/(?:export|confirm|pupil-notice|parent-email|school-check|invite|invitations|join|pins|install|sessions|games)/).*)|(/v[0-9]\b)|\?.*|[^/?]*[0-9A-Z@%][^/?]*" "$1$2"
 				request>headers delete
 				request>tls delete
 				request>remote_ip delete

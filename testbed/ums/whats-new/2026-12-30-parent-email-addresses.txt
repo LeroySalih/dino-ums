@@ -1,0 +1,1 @@
+Teachers and school admins can type a mother's and a father's email address for each pupil in a class. Addresses are kept encrypted. Emails to parents to confirm them come later.

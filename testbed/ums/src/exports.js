@@ -19,6 +19,7 @@
 // when a bulk export's link is used, from every app with an export address
 // (src/appexports.js). Work in other apps is exported from that app.
 import { exportDetails, ownDetails } from "./access.js";
+import { exportContacts } from "./parentcontacts.js";
 import { appsForExport, classesWithPupils, schoolClasses } from "./appexports.js";
 import { createHash, randomBytes } from "node:crypto";
 import { config } from "./config.js";
@@ -92,6 +93,7 @@ export async function schoolExport(db, groupId, schoolId = null) {
     year_leaders: await rows(db, `select y.school_id, y.person_id, y.year_group from staff_year y join school s on s.id = y.school_id
                                    where s.group_id = $1 and ($2::uuid is null or s.id = $2) order by y.year_group`, p),
     pupil_details: await exportDetails(db, groupId, schoolId && `p.id in (${placed}) and (f.school_id = $2 or (f.school_id is null and not ${movedOn("p.id")}))`, schoolId),
+    parent_emails: await exportContacts(db, `pc.pupil_person_id in (${placed}) and ($2::uuid is null or not ${movedOn("pc.pupil_person_id")})`, p),
     group_roles: await rows(db, `select person_id, role from group_role where person_id in (${placed})`, p),
     classes: await rows(db, `select id, school_id, name, code, subject, year_group, academic_year, status from class where group_id = $1 and ($2::uuid is null or school_id = $2) order by code, name`, p),
     class_members: await rows(db, `select cm.class_id, cm.person_id, cm.role, cm.status, cm.joined_at, cm.left_at
@@ -139,6 +141,7 @@ export async function selfExport(db, accountId) {
     // Details their school keeps and lets pupils see. The rest comes from the school (rule 21).
     pupil_details: await ownDetails(db, accountId),
     pupil_details_note: "Only the details your school lets pupils see are here. Your school may keep others. Ask your school for a full copy.",
+    parent_emails_note: "If your school typed an email address for your parents, it is not here, because it is theirs. Ask your school.",
     legal_acceptances: await rows(db, `select document, version, accepted_at from legal_acceptance where account_id = $1 order by accepted_at`, [accountId]),
     emails_about_changes: await rows(db, `select e.subject, t.sent_at from parent_change_email_to t join parent_change_email e on e.id = t.email_id where t.account_id = $1 and t.sent_at is not null order by t.sent_at`, [accountId]),
     class_agreements: await rows(db, `select signer_name, version, accepted_at from class_agreement where account_id = $1 order by accepted_at`, [accountId]),

@@ -49,7 +49,7 @@ async function school() {
   await pool.query(`insert into class_member (class_id, person_id, role) values ($1,$2,'teacher'), ($1,$3,'pupil'), ($4,$5,'pupil')`,
     [a7, teacher.personId, pupil.personId, b7, other.personId]);
   await tx((db) => ag.recordAgreement(db, { groupId: g, signerPersonId: admin.personId, role: "Principal" }));
-  const ctx = async (who) => ({ sub: who.personId, acct: who.account.id, grp: g, aud: "dino", caps: await capsFor(pool, who.personId) });
+  const ctx = async (who) => ({ sub: who.personId, acct: who.account.id, grp: g, aud: "ums", caps: await capsFor(pool, who.personId) });
   return { groupId: g, school: s, admin, teacher, pupil, other, ctx };
 }
 

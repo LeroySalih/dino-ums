@@ -77,6 +77,8 @@ itself shows only: that person, their linked children (while parent access is al
 a school where they are active staff. It covers `person` and `pupil_detail`, for rosters, children and
 pupil fields, and is forced, so it holds for the live `ums` user, who owns the tables. No setting widens it.
 
+Migration 066 adds parents' email addresses (`parent_contact`, `parent_contact_mail`, `parent_email_stop`): the pupil's teachers and school admins only.
+
 Migration 063 (Version 1.1) adds `guardianship` (parent links) and `parent_link_code` (single-use codes).
 Running as a person, only the parent and the pupil in a link can read it and nobody can change one; only
 the school's staff can read, make or cancel its codes. The children in a parent's token (`src/caps.js`),

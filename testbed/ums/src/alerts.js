@@ -260,6 +260,16 @@ export async function alertChannels(db) {
   return { on: channelsOn(), problems, waiting: await count(db, `select count(*)::int n from audit_log where ${UNSENT}`, []) };
 }
 
+/** The alert email, one to each address: UMS_ALERT_EMAIL may hold several, and an email goes to one person. */
+async function emailEach(sendMail, to, mail) {
+  let ok = false, failed = null;
+  for (const one of String(to).split(/[\s,;]+/).filter(Boolean)) {
+    try { ok = (await sendMail({ to: one, ...mail })) || ok; } catch (e) { failed = e; }
+  }
+  if (!ok && failed) throw failed;
+  return ok;
+}
+
 /**
  * Sends one alert to every channel that is set up. Returns { ok, tried }:
  * whether one of them took it, and whether any is set up.
@@ -268,7 +278,7 @@ async function deliver({ subject, text, push, body }, channels = {}) {
   const { sendMail = send, webhook = postWebhook, ntfy = postNtfy, to = config.alerts.email, url = config.alerts.webhook } = channels;
   const ways = {
     ntfy: () => ntfy({ title: subject, ...push }),
-    email: () => sendMail({ to, subject, text }),
+    email: () => emailEach(sendMail, to, { subject, text }),
     webhook: () => webhook(url, { source: "ums", url: config.publicUrl, ...body }),
   };
   let ok = false, tried = false;
@@ -351,7 +361,7 @@ export async function sendTest({ sendMail = send, webhook = postWebhook, ntfy = 
   const n = ntfyStatus(ntfySettings);
   if (n.on) await attempt("ntfy", () => ntfy({ title, message, priority: 4, tags: ["white_check_mark"], click: `${config.publicUrl}/admin/audit` }, ntfySettings));
   else if (n.problem) out.push({ channel: "ntfy", ok: false, error: n.problem });
-  if (to) await attempt("email", () => sendMail({ to, subject: title, text: message }));
+  if (to) await attempt("email", () => emailEach(sendMail, to, { subject: title, text: message }));
   if (url) await attempt("webhook", () => webhook(url, { source: "ums", url: config.publicUrl, test: true, events: [] }));
   return out;
 }

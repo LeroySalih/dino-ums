@@ -35,7 +35,7 @@ async function trust() {
     x.link = (await one(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status) values ($1,$2,'mother','active') returning id`, [x.parent.id, x.pupil.id])).id;
     return x;
   };
-  const ctx = async (who) => ({ sub: who.id, acct: who.acc.id, grp: g, aud: "dino", caps: await capsFor(pool, who.id) });
+  const ctx = async (who) => ({ sub: who.id, acct: who.acc.id, grp: g, aud: "ums", caps: await capsFor(pool, who.id) });
   return { g, add, ctx, a: await mk(), b: await mk() };
 }
 const links = (who) => asViewer(who.id, async (db) => (await db.query(`select id from guardianship`)).rows.map((r) => r.id));

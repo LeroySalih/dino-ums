@@ -72,7 +72,7 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | Keycloak's events not copied for 24 hours | high |
 
 - **Alerts.** Every 30 seconds the server sends any high flags not yet sent to every channel that
-  is set up: ntfy (rule 26, below), one email to `UMS_ALERT_EMAIL` and/or one JSON POST to
+  is set up: ntfy (rule 26, below), an email to `UMS_ALERT_EMAIL` (several addresses get one each) and/or one JSON POST to
   `UMS_ALERT_WEBHOOK`: ids, times, actions and reasons only, never names or emails. With none set
   they wait unsent, are written to the server log once, and Site admin > Installation says so. If every channel that is set fails, they are kept and tried again;
   if one works, the others' failures are only logged.

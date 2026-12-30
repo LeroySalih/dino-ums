@@ -12,7 +12,17 @@ export const mailConfigured = () => Boolean(testSender || config.smtp.host);
 /** Tests only: catch every email UMS sends (null puts the real sender back). */
 export function _setSender(fn) { testSender = fn; }
 
-export async function send({ to, subject, text, html }) {
+// One address and nothing else: no list, no "Name <address>", nothing a mail program could read as two.
+const ONE_ADDRESS = /^[^\s@,;:<>()[\]"\\]+@[^\s@,;:<>()[\]"\\]+$/;
+
+/**
+ * Sends one email to one person. Every email from UMS goes through here, and it refuses a list of
+ * people, Cc and Bcc, so nobody ever sees someone else's address (Leroy, Dec 30 2026: "Emails are
+ * never sent as groups, always individuals"). To write to several people, call it once for each.
+ */
+export async function send({ to, subject, text, html, ...more }) {
+  if (Object.keys(more).length) throw new Error(`An email takes to, subject, text and html only, not ${Object.keys(more).join(", ")}`);
+  if (typeof to !== "string" || !ONE_ADDRESS.test(to)) throw Object.assign(new Error("That email address does not look right. An email goes to one address at a time"), { status: 400, code: "bad_email" });
   if (testSender) return testSender({ to, subject, text, html });
   if (!mailConfigured()) return false;
   transport ??= nodemailer.createTransport({

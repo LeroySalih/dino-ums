@@ -48,6 +48,8 @@ import * as keycloakAdmin from "./keycloak.js";
 import { myAccess, onePupil, requireAddPupils, requireReset, rosterThroughRules, setPupilField } from "./access.js";
 import { yearCapacity, yearClasses } from "./yearleaders.js";
 import { parseKeys } from "./fieldcrypt.js";
+import { resealContacts } from "./parentcontacts.js";
+import { startVerifyEmails } from "./parentverify.js";
 import { appFlows, appView, describe, installation, loadInstallation, publicView, regionProblems } from "./installation.js";
 import { checkKeys, checkLogin, reload as reloadCanaries } from "./canary.js";
 import { runBootstrap } from "./platformadmin.js";
@@ -706,6 +708,8 @@ startParentEmails();
 startAlerts(pool);
 startRoomCheck(pool);
 startParentLinkEmails();
+startVerifyEmails();
+if (config.fieldKeys) resealContacts({ tx }).catch((e) => console.error("[parent emails] new key:", why(e)));
 startEventCopy({ tx });
 runBootstrap(pool, config.admin.bootstrap); // not awaited: it waits for Keycloak and never stops UMS
 app.listen(config.port, () => console.log(`UMS listening on ${config.port} (public ${config.publicUrl})`));

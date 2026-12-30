@@ -12,14 +12,16 @@
 //   /school/:id/staff/...        school admin: invite, change and archive staff (src/schoolpeoplepages.js)
 //   /school/:id/class-list/...   school admin: make, change and archive classes (same file)
 //   /account/classes             a teacher without a school: their own classes (src/noschoolpages.js)
+//   /account/parent-emails       teachers and school admins: parents' addresses, class by class (src/parentcontactpages.js)
 //   /account/link-child          a parent types the school's single-use code for their child
 //   /school-check/:token         a school's contact confirms their address (public)
+//   /parent-email/:token/...     a parent confirms or reports the address a school typed (public, src/parentverify.js)
 //   /export/:token               an emailed export link (school admin or teacher; sign-in as the
 //                                same account with an authenticator app code, GDPR day 4)
 //   /account/confirm?next=/...   sign in again with password + authenticator app code
 //
 // Signed-in pages use the admin frame with the left menu (src/adminshell.js).
-// Sign-in is required for everything but /school-check. Forms carry the
+// Sign-in is required for everything but /school-check and /parent-email. Forms carry the
 // session's csrf value; cookies are SameSite=Lax as well.
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -47,12 +49,14 @@ import { ACTIONS, ADDITIONAL, addFieldGroup, approveAppScopes, changeAccessRules
 import { ACTION_WORD, REACH_TEXT, fieldsSection, groupsSection, rulesSection, yearLeadersSection } from "./accesspages.js";
 import { addPupilField, additionalFields, changePupilField, fieldRoles, removePreview, removePupilField, schoolSubjects, setFieldMatrix } from "./pupilfields.js";
 import { setYearLeader, yearLeaderChoices, yearLeaders } from "./yearleaders.js";
+import { parentContactPages } from "./parentcontactpages.js";
+import { parentVerifyPages } from "./parentverify.js";
 import { findPupilEmails, setChildPassword, setPupilEmail } from "./pupilemail.js";
 import { isSelfSignedUp, myPick, pickSchool, removePick, searchDirectory } from "./selfsignup.js";
 import { installation } from "./installation.js";
 import { isPilotRunning } from "./pilot.js";
 import { noteCrossSchool } from "./crossschool.js";
-import { RELATIONSHIPS, cancelParentCode, CODE_DAYS, createParentCode, findPupils, isPupilAccount, myChildren, redeemWithLimit, removeParentLink, schoolParentLinks } from "./parents.js";
+import { RELATIONSHIPS, cancelParentCode, CODE_DAYS, createParentCode, findPupils, isPupilAccount, myChildren, redeemWithLimit, removeParentLink, schoolParentLinks, blockParents, lockParentBox } from "./parents.js";
 import { acceptanceStatus, agreeBox, currentVersions, homeTermsDue, parseAgree, recordAcceptance } from "./legal.js";
 import { HOME_END_DAYS, HOME_LAPSE_DAYS, endHomeChild, endedHomeChildren, homeChildren, verifiedParent } from "./homeaccounts.js";
 import { startChild, wizardPage } from "./wizard.js";
@@ -71,7 +75,7 @@ const longDay = (d) => (d ? new Date(`${day(d)}T12:00:00Z`).toLocaleDateString("
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const web = express.Router();
-web.use(["/account", "/school", "/school-check", "/export", "/pupil-notice"], express.urlencoded({ extended: false, limit: "64kb" }));
+web.use(["/account", "/school", "/school-check", "/export", "/pupil-notice", "/parent-email"], express.urlencoded({ extended: false, limit: "64kb" }));
 
 // Icon buttons (~32px, Leroy Dec 11 2026), the same line icons as site admin.
 const icon = (d) => `<svg class="sa-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${d}</svg>`;
@@ -83,6 +87,7 @@ const ICON = {
   archive: icon('<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>'),
   edit: icon('<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>'),
   cross: icon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+  block: icon('<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>'),
   copy: icon('<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>'),
   unarchive: icon('<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/>'),
 };
@@ -483,6 +488,10 @@ async function joinRequestsFor(account) {
   return out;
 }
 
+// Parents' email addresses, class by class (teachers and school admins).
+web.use("/account/parent-emails", parentContactPages({ signedIn, page, message }));
+web.use(parentVerifyPages());
+
 web.get("/account/join-requests", signedIn, async (req, res) => {
   const rows = await joinRequestsFor(req.web.account);
   const csrf = `<input type="hidden" name="csrf" value="${esc(req.web.csrf)}">`;
@@ -635,7 +644,7 @@ const STATE_TEXT = {
 // works without scripts, and each change comes back to its section.
 const SCHOOL_SECTIONS = [["overview", "Overview"], ["staff", "Teachers and staff"], ["class-list", "Classes"], ["agreement", "Data agreement"], ["apps", "Apps"], ["pupil-data", "Pupil data"], ["pupil-rules", "Rules for each role"], ["pupil-groups", "Field groups"], ["pupil-fields", "Additional fields"], ["year-leaders", "Year leaders"], ["settings", "Privacy and parents"], ["parents", "Parents"], ["emails", "Pupil emails"], ["breach", "Breach contact"], ["classes", "Classes each app covers"], ["roles", "Roles"], ["export", "Export"]];
 /** Which section a "done" message belongs to, for links that name only the message. */
-const DONE_SECTION = { ...PEOPLE_DONE_SECTION, export_sent: "export", signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data", access_rules: "pupil-rules", access_groups: "pupil-groups", field_saved: "pupil-fields", field_matrix: "pupil-fields", field_removed: "pupil-fields", year_leader: "year-leaders", settings: "settings", breach: "breach", link_removed: "parents", code_cancelled: "parents", email: "emails" };
+const DONE_SECTION = { ...PEOPLE_DONE_SECTION, export_sent: "export", signed: "agreement", ended: "agreement", apps: "apps", classes: "classes", role_added: "roles", role_renamed: "roles", role_archived: "roles", role_restored: "roles", access_mode: "pupil-data", access_app: "pupil-data", access_rules: "pupil-rules", access_groups: "pupil-groups", field_saved: "pupil-fields", field_matrix: "pupil-fields", field_removed: "pupil-fields", year_leader: "year-leaders", settings: "settings", breach: "breach", link_removed: "parents", code_cancelled: "parents", parents_blocked: "parents", parents_unblocked: "parents", email: "emails" };
 /** The sections this school has: one that needs an app or a setting is left out without it. */
 const sectionsFor = ({ limited, settings }) => SCHOOL_SECTIONS.filter(([k]) => (k !== "classes" || limited.length) && (k !== "emails" || settings.values.pupil_emails));
 const sectionLinks = (school, sections, open) => sections.map(([k, label]) => ({ href: schoolHref(school, k), label, current: k === open }));
@@ -668,7 +677,7 @@ web.get("/school/:id", signedIn, async (req, res) => {
     access_mode: "Saved. The change can take up to 15 minutes to reach the apps.", access_app: "Saved. The app gets only what you approved. This can take up to 15 minutes.",
     access_rules: "Rules saved. The change can take up to 15 minutes to reach the apps.", access_groups: "Field groups saved.", field_saved: "Field saved.", field_matrix: "Saved. The change can take up to 15 minutes to reach the apps.", field_removed: "Field removed, with every pupil's value of it.", year_leader: "Year leaders saved.",
     settings: "Saved. The change can take up to 15 minutes to reach the apps.", breach: "Saved.",
-    link_removed: "Link removed. The parent may still see the child's work in the apps for up to 15 minutes.", code_cancelled: "Code cancelled. It no longer works.", email: "Saved. The pupil's email address is up to date.",
+    link_removed: "Link removed. The parent may still see the child's work in the apps for up to 15 minutes.", parents_blocked: "Saved. Parents may still see the child's work in the apps for up to 15 minutes.", parents_unblocked: "Saved.", code_cancelled: "Code cancelled. It no longer works.", email: "Saved. The pupil's email address is up to date.",
     }[req.query.done];
   const status = schoolStatus({ ...school, data: await agreementState(pool, school.group_id) });
   const on = apps.filter((a) => a.enabled);
@@ -1306,21 +1315,32 @@ web.post("/export/:token", signedIn, async (req, res) => {
 
 const REL_TEXT = { mother: "Mother", father: "Father", guardian: "Guardian", other: "Other" };
 
+const BLOCK_TEXT = { all: ["Block all parents", "Let parents back"], mother: ["Lock the mother's email box", "Unlock the mother's email box"], father: ["Lock the father's email box", "Unlock the father's email box"] };
+/** The buttons that keep parents away from one pupil: all of them, or one box. `on`: block, else lift. */
+const blockForm = (school, x, csrf, what, on) => `<form method="post" action="/school/${school.id}/parent-block">${csrf}<input type="hidden" name="pupil" value="${x.id}"><input type="hidden" name="blocked" value="${on ? "yes" : "no"}">
+<button class="kp-btn kp-secondary ${what === "all" ? "sa-icon-btn" : "lg-inline-btn"}" type="submit" name="what" value="${what}" aria-label="${BLOCK_TEXT[what][on ? 0 : 1]} for ${esc(x.name ?? "this pupil")}" title="${BLOCK_TEXT[what][on ? 0 : 1]}">${what === "all" ? (on ? ICON.block : ICON.check) : esc(BLOCK_TEXT[what][on ? 0 : 1])}</button></form>`;
+
 /** The school page's "Parents" section: find a pupil and make a code; the links and open codes. */
 export function parentsSection(school, p, csrf) {
   const off = school.parent_access === false;
   return `<h2>Parents</h2>
-<p>A parent links to their child with a code that works once. Make the code here and give it to the parent through the school's own channels (a letter, or the school's own messages). mr-salih.org never asks for parents' email addresses. You can remove any link.</p>
+<p>A parent links to their child with a code that works once. Make the code here and give it to the parent through the school's own channels (a letter, or the school's own messages). You can remove any link.</p>
+<p><a href="/account/parent-emails">Type parents' email addresses, class by class</a></p>
 ${off ? `<p class="kp-alert kp-alert-warning" role="status">Parent access is switched off for ${esc(school.name)}, so you can't make codes and parents can't link.</p>` : `
 <h3>Make a code</h3>
 <form class="sa-filter" method="get" action="/school/${school.id}"><input type="hidden" name="section" value="parents">
 <label class="kp-label" for="pq">Find a pupil</label><input class="kp-input" id="pq" name="q" value="${esc(p.q)}" placeholder="Name or pupil ID" maxlength="60">
 <button class="kp-btn kp-secondary" type="submit">Find</button></form>
-${p.q ? (p.found.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Classes</th><th scope="col"><span class="sa-sr">Make a code</span></th></tr></thead><tbody>
+${p.q ? (p.found.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Classes</th><th scope="col"><span class="sa-sr">Make a code, or block parents</span></th></tr></thead><tbody>
 ${p.found.map((x) => `<tr><td>${esc(x.name)}${x.pupil_code ? ` <span class="lg-small">${esc(x.pupil_code)}</span>` : ""}</td><td>${esc(x.classes ?? "")}</td>
-<td><form method="post" action="/school/${school.id}/parent-codes">${csrf}<input type="hidden" name="pupil" value="${x.id}">
-<button class="kp-btn kp-primary sa-icon-btn" type="submit" aria-label="Make a parent code for ${esc(x.name)}" title="Make a parent code">${ICON.key}</button></form></td></tr>`).join("")}
+<td>${x.parents_blocked_at ? "Parents blocked" : `<span class="sa-actions"><form method="post" action="/school/${school.id}/parent-codes">${csrf}<input type="hidden" name="pupil" value="${x.id}">
+<button class="kp-btn kp-primary sa-icon-btn" type="submit" aria-label="Make a parent code for ${esc(x.name)}" title="Make a parent code">${ICON.key}</button></form>${blockForm(school, x, csrf, "all", true)}${["mother", "father"].filter((b) => !x.locked.includes(b)).map((b) => blockForm(school, x, csrf, b, true)).join("")}</span>`}</td></tr>`).join("")}
 </tbody></table></div>` : `<p>No pupil at ${esc(school.name)} matches that.</p>`) : ""}`}
+${p.blocked?.length ? `<h3>Parents blocked</h3>
+<p>Blocked: no parent sees the pupil's work or gets emails about them. Links are kept, and work again when you lift the block. Locked box: no address can be typed there. A parent who linked with a code is not stopped by a locked box: remove their link below.</p>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">What</th><th scope="col"><span class="sa-sr">Lift</span></th></tr></thead><tbody>
+${p.blocked.map((x) => `<tr><td>${esc(x.name ?? x.pupil_code ?? "Pupil")}</td><td>${[x.parents_blocked_at && `All parents, since ${day(x.parents_blocked_at)}`, ...x.locked.map((b) => `The ${b}'s email box`)].filter(Boolean).join("<br>")}</td><td><span class="sa-actions">${x.parents_blocked_at ? blockForm(school, x, csrf, "all", false) : ""}${x.locked.map((b) => blockForm(school, x, csrf, b, false)).join("")}</span></td></tr>`).join("")}
+</tbody></table></div>` : ""}
 <h3>Linked parents</h3>
 ${p.links.length ? `<p><strong>After you remove a link, the parent may still see the child's work in the apps for up to 15 minutes.</strong></p>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Pupil</th><th scope="col">Parent</th><th scope="col">Relationship</th><th scope="col">Linked</th><th scope="col"><span class="sa-sr">Remove</span></th></tr></thead><tbody>
@@ -1359,6 +1379,14 @@ web.post("/school/:id/pupil-email", signedIn, (req, res) => schoolChange(req, re
 }, "email"));
 
 const back = (school) => ({ href: schoolHref(school, "parents"), label: "Back" });
+
+web.post("/school/:id/parent-block", signedIn, (req, res) => {
+  const on = req.body?.blocked === "yes", what = String(req.body?.what ?? ""), pupil = String(req.body?.pupil ?? "");
+  return schoolChange(req, res, "parents", (db, school, actor) => {
+    if (!UUID.test(pupil)) throw Object.assign(new Error("No such pupil"), { status: 404 });
+    return what === "all" ? blockParents(db, { schoolId: school.id, pupilPersonId: pupil, blocked: on, actor }) : lockParentBox(db, { schoolId: school.id, pupilPersonId: pupil, box: what, locked: on, actor });
+  }, on ? "parents_blocked" : "parents_unblocked");
+});
 
 web.post("/school/:id/parent-codes", signedIn, async (req, res) => {
   const acc = await schoolPageAccess(req, res);

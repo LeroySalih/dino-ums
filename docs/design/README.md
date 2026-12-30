@@ -31,6 +31,7 @@ Plans for the future: [../ROADMAP.md](../ROADMAP.md).
 | [21-sign-up-wizard.md](21-sign-up-wizard.md) | The sign-up wizard for Pupil and Pupil + Parent: steps, what is kept while it runs, and a parent ending their permission |
 | [22-teacher-without-a-school.md](22-teacher-without-a-school.md) | A teacher's own class of made-up names and PINs, with no school: agreement, sign-in, PDF, deletion after 90 days |
 | [23-staff-and-classes.md](23-staff-and-classes.md) | A school admin's pages: invite, edit and archive teachers and staff; make, edit and archive classes |
+| [24-parent-emails.md](24-parent-emails.md) | Mother's and father's addresses typed by class: encrypted, red until confirmed; what ends when one changes; the verify email (switched off); one person per email |
 | [19-security-basics.md](19-security-basics.md) | Pwned Passwords check, canary keys and logins, site admin sign-in with a one-time code on a separate admin login, Dependabot |
 
 ## Vocabulary

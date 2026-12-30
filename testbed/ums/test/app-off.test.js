@@ -142,7 +142,7 @@ test("the app is off at one school of a trust: its people are in no list and eve
       const people = await count("person");
       for (const [method, path, body] of [["GET", `/v1/classes/${B.cls}/members`], ["POST", `/v1/classes/${B.cls}/pupils`, {}], ["GET", `/v1/classes/${B.cls}/join-requests`],
         ["POST", `/v1/classes/${B.cls}/join-requests/${who.onlyB.id}/approve`], ["POST", `/v1/persons/${who.onlyB.id}/pin`], ["POST", `/v1/persons/${who.onlyB.id}/password`],
-        ["GET", `/v1/persons/${who.onlyB.id}/fields`], ["PUT", `/v1/persons/${who.onlyB.id}/fields/given_name`, { value: "X" }]]) {
+        ["GET", `/v1/persons/${who.onlyB.id}/fields`], ["PUT", `/v1/persons/${who.onlyB.id}/fields/given_name`, { value: "X" }], ["POST", `/v1/persons/${who.onlyB.id}/parent-code`]]) {
         const r = await call(token, method, path, body);
         assert.deepEqual([r.status, r.body.error, r.body.details], [403, "app_not_enabled", { app: APP }], `${method} ${path}, ${name} token, rules ${mode}: ${JSON.stringify(r.body)}`);
       }
@@ -167,6 +167,28 @@ test("the app is off at one school of a trust: its people are in no list and eve
   assert.deepEqual(await reads(newToken), before, "the same ids when it is on again");
   await pool.query(`update school set access_rules = 'off' where id = $1`, [B.id]);
   assert.equal((await call(await newToken(who.teacherB), "GET", `/v1/classes/${B.cls}/members`)).status, 200);
+});
+
+test("parents' links and codes at a school that has the app off: refused for its admin and teachers, with a token from before too", async () => {
+  const admin = await person("adminB", [[B, "school_admin"]]);
+  const token = await oldToken(admin), teacher = await oldToken(who.teacher);
+  const made = await call(token, "POST", `/v1/persons/${who.onlyB.id}/parent-code`);
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.equal((await call(token, "GET", `/v1/schools/${B.id}/parent-links`)).status, 200);
+  const link = await one(`select id from guardianship where pupil_person_id = $1`, [who.onlyB.id]), code = await one(`select id from parent_link_code where pupil_person_id = $1`, [who.onlyB.id]);
+
+  await turn(B, false);
+  for (const [t, method, path] of [[token, "POST", `/v1/persons/${who.onlyB.id}/parent-code`], [teacher, "POST", `/v1/persons/${who.onlyB.id}/parent-code`], [token, "GET", `/v1/schools/${B.id}/parent-links`],
+    [token, "DELETE", `/v1/schools/${B.id}/parent-links/${link.id}`], [token, "DELETE", `/v1/schools/${B.id}/parent-codes/${code.id}`]]) {
+    const r = await call(t, method, path);
+    assert.deepEqual([r.status, r.body.error], [403, "app_not_enabled"], `${method} ${path}`);
+  }
+  assert.equal((await one(`select status from guardianship where id = $1`, [link.id])).status, "active");
+  assert.equal((await one(`select revoked_at from parent_link_code where id = $1`, [code.id])).revoked_at, null);
+  assert.equal((await call(await oldToken(who.outsider), "GET", `/v1/schools/${B.id}/parent-links`)).body.error, "forbidden", "someone from another school hears nothing about the switch");
+  assert.equal((await call(teacher, "POST", `/v1/persons/${who.both.id}/parent-code`)).status, 201, "a child at both, through the school that has it on");
+  await turn(B, true);
+  assert.equal((await call(token, "DELETE", `/v1/schools/${B.id}/parent-codes/${code.id}`)).status, 200);
 });
 
 test("the token names only schools, classes and children where the app is on; its data state doesn't change", async () => {

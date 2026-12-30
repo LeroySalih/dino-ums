@@ -203,3 +203,25 @@ a.adm-card:hover { border-color: var(--green); }
   .adm-body .sp-acts tr > :last-child { position: sticky; right: 0; z-index: 1; background: var(--card); border-left: 1px solid var(--border); }
   .adm-body .sp-acts thead tr > :last-child { z-index: 2; background: var(--alt); }
 }
+
+/* Parents' email addresses (/account/parent-emails): red for an address its parent has not confirmed. */
+.adm-body .pe-table td { min-width: 250px; vertical-align: top; }
+.adm-body .pe-table .kp-input { width: 100%; }
+.adm-body .pe-table .adm-badge, .adm-body .pe-table .kp-error { margin-top: 6px; }
+.adm-body .pe-table .kp-error { display: block; font-size: 13px; }
+.adm-body .pe-table .is-unverified { color: #7a1712; border-color: var(--danger); background: var(--danger-soft); }
+.adm-body .pe-table .pe-send { min-width: 0; width: 56px; }
+.adm-body .pe-check { list-style: none; margin: 0 0 14px; padding: 0; }
+.adm-body .pe-check li { border-bottom: 1px solid var(--border); padding: 10px 0; }
+.adm-body .pe-check label { display: flex; gap: 12px; align-items: flex-start; }
+.adm-body .pe-check input { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+.adm-body .pe-address { font-size: 17px; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .adm-body .pe-table, .adm-body .pe-table tbody, .adm-body .pe-table tr, .adm-body .pe-table th, .adm-body .pe-table td { display: block; min-width: 0; width: auto; }
+  .adm-body .pe-table thead { display: none; }
+  .adm-body .pe-table td, .adm-body .pe-table tbody th { border: 0; padding: 6px 12px; }
+  .adm-body .pe-table tr { border-bottom: 1px solid var(--border); padding: 8px 0; }
+  .adm-body .pe-table td[data-head]::before { content: attr(data-head); display: block; font-size: 13px; margin-bottom: 4px; }
+}
+.adm-body .pe-relation { margin-top: 6px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: inherit; font: inherit; font-size: 13px; }
+.adm-body .pe-code { font-family: ui-monospace, monospace; white-space: nowrap; }

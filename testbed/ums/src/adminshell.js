@@ -4,7 +4,8 @@
 //   Site admin    Schools, Apps, People, Emails to parents, Audit log, Retention,
 //                 Installation, What's new   (site admins only)
 //   My schools    each school the person is a school admin of
-//   Me            My account, My classes (a teacher without a school), Pupils waiting to join (staff)
+//   Me            My account, My classes (a teacher without a school), Pupils waiting to join and
+//                 Parents' email addresses (staff)
 //
 // The page that is open is marked aria-current="page". A page with parts of its
 // own (a school's sections) passes them as `sub`; they show under its menu item.
@@ -79,6 +80,7 @@ export function activeItem(path) {
   const school = /^\/school\/([0-9a-f-]{36})/i.exec(p);
   if (school) return `school:${school[1].toLowerCase()}`;
   if (p.startsWith("/account/join-requests")) return "me:join";
+  if (p.startsWith("/account/parent-emails")) return "me:parents";
   if (p.startsWith("/account/classes")) return "me:classes";
   if (p.startsWith("/account")) return "me:account";
   return "";
@@ -109,7 +111,7 @@ export function sideMenu(menu, { path, sub = null, subLabel = "Sections", subTit
   if (menu?.adminOf?.length) {
     groups.push(["My schools", menu.adminOf.map((s) => item(`school:${String(s.id).toLowerCase()}`, `/school/${s.id}`, "school", s.name))]);
   }
-  groups.push(["Me", [item("me:account", "/account", "account", "My account"), ...(menu?.ownClasses ? [item("me:classes", "/account/classes", "people", "My classes")] : []), ...(menu?.staff ? [item("me:join", "/account/join-requests", "join", "Pupils waiting to join")] : [])]]);
+  groups.push(["Me", [item("me:account", "/account", "account", "My account"), ...(menu?.ownClasses ? [item("me:classes", "/account/classes", "people", "My classes")] : []), ...(menu?.staff ? [item("me:join", "/account/join-requests", "join", "Pupils waiting to join"), item("me:parents", "/account/parent-emails", "mail", "Parents' email addresses")] : [])]]);
   return `<nav class="adm-nav" aria-label="Main">${groups.map(([h, items]) => `<p class="adm-nav-h">${esc(h)}</p><ul class="adm-list">${items.join("")}</ul>`).join("")}</nav>`;
 }
 

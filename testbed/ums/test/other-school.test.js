@@ -30,7 +30,7 @@ const { appsForExport } = await import("../src/appexports.js");
 
 // --- the routes, from the source ------------------------------------------------------------
 
-const MOUNT = { "noschoolpages.js": "/account/classes", "signup.js": "/signup", "wizard.js": "/signup", "admin.js": "/v1/admin", "schoolpeoplepages.js": "/school/:id" };
+const MOUNT = { "noschoolpages.js": "/account/classes", "signup.js": "/signup", "wizard.js": "/signup", "admin.js": "/v1/admin", "schoolpeoplepages.js": "/school/:id", "parentcontactpages.js": "/account/parent-emails" };
 const ROUTES = readdirSync(new URL("../src/", import.meta.url)).filter((f) => f.endsWith(".js")).flatMap((f) =>
   [...readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8").matchAll(/\b\w+\.(get|post|put|patch|delete)\(\s*(["`])(\/[^"`]*)\2/g)]
     .map((m) => ({ file: f, method: m[1].toUpperCase(), path: ((MOUNT[f] ?? "") + m[3]).replace(/(.)\/$/, "$1") })))
@@ -40,14 +40,14 @@ const ROUTES = readdirSync(new URL("../src/", import.meta.url)).filter((f) => f.
 const PUBLIC = [/^GET \/(join(\/:code)?|health|v1\/installation|\.well-known\/jwks\.json|billing\/checkout|sign-up-flows|docs.*|legal.*|concern|v1\/legal)?$/,
   /^\w+ \/signup(\/|$)/, /^POST \/v1\/billing\/paddle\/webhook$/, /^GET \/v1\/apps\/changes$/, /^PUT \/v1\/apps\/functions$/, /^GET \/account\/(sign-in|sign-out|confirm)$/];
 /** Opened by a secret in the address, not an id. What they check besides is in the tests named here. */
-const SECRET = { "GET /pupil-notice/:token": "pupil-notice", "POST /pupil-notice/:token": "pupil-notice", "GET /school-check/:token": "agreements", "POST /school-check/:token": "agreements",
+const SECRET = { "GET /pupil-notice/:token": "pupil-notice", "POST /pupil-notice/:token": "pupil-notice", "GET /parent-email/:token/:what": "parent-verify", "POST /parent-email/:token/:what": "parent-verify", "GET /school-check/:token": "agreements", "POST /school-check/:token": "agreements",
   "GET /export/:token": "exports", "POST /export/:token": "exports", "POST /v1/invitations/:token/accept": "all-flows-off" };
 /** Site admins only, whatever the ids are. */
 const siteAdminOnly = (r) => r.file === "siteadmin.js" || r.file === "admin.js";
 /** About the signed-in person only: takes no id of a school, class or person. */
 const OWN = ["GET /account", "GET /account/pupil-notice", "POST /account/pupil-notice", "GET /account/welcome", "GET /account/terms", "POST /account/terms", "GET /account/close", "POST /account/close",
   "GET /account/school", "POST /account/school", "POST /account/school/remove", "GET /account/join-requests", "GET /account/my-data.json", "GET /account/children/new", "GET /account/link-child", "POST /account/link-child",
-  "GET /account/classes", "POST /account/classes", "GET /account/classes/agree", "POST /account/classes/agree", "GET /account/classes/agreement", "POST /account/classes/product-emails", "POST /account/classes/close-account",
+  "GET /account/classes", "GET /account/parent-emails", "POST /account/classes", "GET /account/classes/agree", "POST /account/classes/agree", "GET /account/classes/agreement", "POST /account/classes/product-emails", "POST /account/classes/close-account",
   "GET /v1/me", "POST /v1/me/pupil-notice/seen", "POST /v1/me/legal/accept", "GET /v1/me/export", "GET /v1/me/apps", "GET /v1/me/groups", "GET /v1/me/person", "GET /v1/me/classes",
   "GET /v1/me/year-classes", "GET /v1/me/licensed-classes", "GET /v1/me/access", "GET /v1/me/school-settings", "GET /v1/me/children", "GET /v1/me/notices", "GET /v1/me/entitlements", "POST /v1/me/parent-links", "GET /v1/me/parent-links",
   "POST /v1/classes/join"];
@@ -57,7 +57,7 @@ const BODY = ["POST /v1/context", "POST /v1/classes", "POST /v1/me/exports", "PO
 const FILL = [
   [/^\/v1\/schools\/:id/, (v) => ({ id: v.school })], [/^\/v1\/classes\/:id/, (v) => ({ id: v.cls })], [/^\/v1\/persons\/:id/, (v) => ({ id: v.pupil })],
   [/^\/v1\/groups\/:id/, (v) => ({ id: v.group })], [/^\/v1\/invitations\/:id$/, (v) => ({ id: v.invitation })], [/^\/school\/:id/, (v) => ({ id: v.school })],
-  [/^\/account\/join-requests\//, (v) => ({ classId: v.cls, personId: v.waiting })], [/^\/account\/children\/:gid/, (v) => ({ gid: v.homeGroup })], [/^\/account\/classes\/:id/, (v) => ({ id: v.noSchoolClass })],
+  [/^\/account\/join-requests\//, (v) => ({ classId: v.cls, personId: v.waiting })], [/^\/account\/children\/:gid/, (v) => ({ gid: v.homeGroup })], [/^\/account\/parent-emails\/:class/, () => ({})], [/^\/account\/classes\/:id/, (v) => ({ id: v.noSchoolClass })],
 ];
 const PARTS = (v) => ({ gid: v.link, cid: v.code, person_id: v.waiting, verb: "approve", app: v.app, code: v.app, field: "given_name", key: v.field, role: "teacher", token: "x".repeat(32),
   inv: v.invitation, person: v.people.teacher.id, class: v.cls });

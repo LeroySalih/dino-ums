@@ -99,7 +99,7 @@ test("BISAK (Test) has its own school admin, also on a preview that had only the
   assert.deepEqual(await who(), [{ id: byHand, role: "school_admin" }]);
 
   // The school's pages open for them, and a parent code can be made for the pupil.
-  const ctx = { sub: byHand, acct: (await pool.query(`select id from account where email = $1`, [admin.email])).rows[0].id, grp: TEST_SCHOOL.group, caps: await capsFor(pool, byHand) };
+  const ctx = { aud: "ums", sub: byHand, acct: (await pool.query(`select id from account where email = $1`, [admin.email])).rows[0].id, grp: TEST_SCHOOL.group, caps: await capsFor(pool, byHand) };
   assert.equal((await schoolAccess(pool, ctx, schoolId)).role, "admin");
   assert.deepEqual((await findPupils(pool, schoolId, "p01")).map((p) => p.id), [pupil.id]);
   await pool.query(`insert into school_agreement (group_id, version, is_interim, method, signer_name, signer_role) values ($1,'testbed',true,'recorded','Testbed','Testbed')`, [TEST_SCHOOL.group]);

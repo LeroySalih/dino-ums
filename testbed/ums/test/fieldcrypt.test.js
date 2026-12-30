@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { seal, open, parseKeys, needsReseal, newKey, _setFieldKeys } = await import("../src/fieldcrypt.js");
+const { seal, open, parseKeys, needsReseal, newKey, fingerprints, _setFieldKeys } = await import("../src/fieldcrypt.js");
 const at = { personId: "11111111-1111-1111-1111-111111111111", field: "medical_note" };
 
 test("a sealed value opens again, and never contains the plain text", () => {
@@ -44,6 +44,23 @@ test("rotation: new values use the newest key, old ones still open, and are flag
   // Drop the old key: its values no longer open.
   _setFieldKeys(newKey("k2"));
   assert.throws(() => open(s1, at), (e) => e.code === "field_key_missing");
+});
+
+test("fingerprints: the same for the same value, different for another value, purpose or key, and none without a key", () => {
+  const k1 = newKey("k1"), k2 = newKey("k2");
+  _setFieldKeys(k1);
+  const [f] = fingerprints("ann@home.test", "parent-email");
+  assert.match(f, /^k1:[\w-]{43}$/);
+  assert.deepEqual(fingerprints("ann@home.test", "parent-email"), [f]);
+  assert.notEqual(fingerprints("bob@home.test", "parent-email")[0], f);
+  assert.notEqual(fingerprints("ann@home.test", "other")[0], f);
+  _setFieldKeys(`${k2},${k1}`);
+  const both = fingerprints("ann@home.test", "parent-email");
+  assert.equal(both.length, 2);
+  assert.match(both[0], /^k2:/);
+  assert.equal(both[1], f, "one made with the older key is still found");
+  _setFieldKeys("");
+  assert.throws(() => fingerprints("x", "parent-email"), (e) => e.code === "field_key_missing");
 });
 
 test("bad key settings are refused at start", () => {

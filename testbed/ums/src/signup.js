@@ -249,7 +249,7 @@ export const qs = (app, returnTo, extra = {}) => {
 /** Parents link to a child at school or set one up at home, so a new parent account needs one of those ways in. */
 // Parents of a school's pupils come under School, with no switch of their own (rule 37, Leroy, Dec 30 2026).
 const PARENT_FLOWS = ["school", "parentHomeAccounts"];
-const parentsWelcome = () => PARENT_FLOWS.some((f) => installation()[f]);
+export const parentsWelcome = () => PARENT_FLOWS.some((f) => installation()[f]);
 
 /**
  * The page for a sign-up that came from an app where its flow is off: UMS makes no
