@@ -20,22 +20,37 @@ as which questions to set, are not switches and stay in your app.
 
 ```json
 [
-  { "code": "set-tests", "name": "Set tests", "description": "A teacher sets a test for a class and sees the results." },
-  { "code": "practice", "name": "Practice", "description": "Pupils practise on their own." },
-  { "code": "ai-marking", "name": "AI marking", "description": "A computer marks written answers.", "flows": ["school"] }
+  { "code": "practice", "name": "Practice", "description": "Practise questions on your own." },
+  { "code": "timed_tests", "name": "Timed tests", "description": "Answer a test against the clock." },
+  { "code": "printing", "name": "Printing", "description": "Print questions on paper." },
+  { "code": "progress", "name": "Progress", "description": "A pupil sees their own progress.",
+    "flows": ["pupil", "pupil_parent", "school", "teacher_no_school"] },
+  { "code": "set_tests", "name": "Set tests", "description": "A teacher sets a test for a class.", "flows": ["school", "teacher_no_school"] },
+  { "code": "class_results", "name": "Class results", "description": "A teacher sees how a class did.", "flows": ["school", "teacher_no_school"] },
+  { "code": "interventions", "name": "Interventions", "description": "A teacher gives extra work to some pupils.", "flows": ["school", "teacher_no_school"] },
+  { "code": "presentation", "name": "Presentation", "description": "A teacher shows questions on the board.", "flows": ["school", "teacher_no_school"] },
+  { "code": "school_averages", "name": "School averages", "description": "Averages for groups of 10 or more pupils.", "flows": ["school"] },
+  { "code": "parent_view", "name": "Parent view", "description": "A linked parent sees their child's progress.", "flows": ["school", "pupil_parent"] }
 ]
 ```
 
+This example is Maths Ranger's own draft of 30 December 2026, not a decision by Leroy. No switch, in the same draft: front page,
+sign-in, always-on notices, privacy and help pages, Site admin, school export, and a pupil's download of their own work.
+
 | Field | Rule |
 |---|---|
-| `code` | 2 to 40 lower-case letters, digits or `-`, starting with a letter. **Never change or reuse one**: UMS keeps the switches under it |
+| `code` | 2 to 40 lower-case letters, digits or `_`, starting with a letter. **Never change or reuse one**: UMS keeps the switches under it |
 | `name` | 1 to 60 characters. The site admin sees it |
 | `description` | 1 to 200 characters, plain words: what people can do with it |
 | `flows` | Optional. The flows that may ever have this function. Leave a flow out when a design rule forbids it, or the function makes no sense there: nobody can then switch it on. Left out altogether = every flow UMS allows |
 
-The flows here are `guest`, `pupil`, `pupil_parent`, `school` and `teacher_no_school`. There is no `teacher`: it is only
-the act of joining a school's class, and those pupils then use your app under `school`. Parents of school pupils are
-`school` too.
+**The flow keys are `guest`, `pupil`, `pupil_parent`, `school` and `teacher_no_school`**: five, not rule 37's six. There is no
+`teacher`, because that flow is only the act of joining a school's class, and those pupils then use your app under `school`.
+
+**A parent of a school pupil has the key `school`**, and a parent of a home pupil `pupil_parent`. Parents have no key of their
+own (rule 37). A switch is for a flow, not for a role: to show something only to parents, make it a function of its own, such as
+`parent_view`, and let your server also check that the person is a `guardian` of that pupil. The school's parent access setting
+still applies.
 
 **Codes with a fixed meaning.** If your app has one of these functions, use this code. UMS never allows the flows a
 design rule forbids:
@@ -43,9 +58,9 @@ design rule forbids:
 | Code | What | Only these flows |
 |---|---|---|
 | `leaderboards` | Leaderboards, rankings, or showing results or work to other pupils (rules 5 and 8) | `school` |
-| `pupil-messages` | Messages or written comments to pupils (rule 25) | any but `teacher_no_school` and `guest` |
-| `device-jobs` | Sending jobs to connected devices (rule 27) | any but `guest` |
-| `ai-marking` | Marking with AI (rules 6 and 34) | any; leave out `guest` if your app keeps guests' work away from AI |
+| `pupil_messages` | Messages or written comments to pupils (rule 25) | any but `teacher_no_school` and `guest` |
+| `device_jobs` | Sending jobs to connected devices (rule 27) | any but `guest` |
+| `ai_marking` | Marking with AI (rules 6 and 34) | any; leave out `guest` if your app keeps guests' work away from AI |
 
 Two apps that use the same code have the same function, so use one only for what it says.
 
@@ -62,7 +77,7 @@ PUT <UMS>/v1/apps/functions
 Authorization: Bearer <your app's client-credentials token, as for the changes feed (04-api.md)>
 Content-Type: application/json
 
-{ "release": "dba8222", "functions": [ …the whole list… ] }
+{ "release": "ff418a6", "functions": [ …the whole list… ] }
 ```
 
 `release` is the short commit id (up to 40 letters, digits, `.`, `_` or `-`). Send the **whole** list each time, 1 to 40 functions.
@@ -70,9 +85,9 @@ Content-Type: application/json
 `200`:
 
 ```json
-{ "app": "maths-ranger", "release": "dba8222",
-  "listed": ["set-tests", "practice", "ai-marking"],
-  "added": ["ai-marking"],
+{ "app": "maths-ranger", "release": "ff418a6",
+  "listed": ["practice", "timed_tests", "printing", "progress", "set_tests", "…"],
+  "added": ["printing"],
   "no_longer_listed": [] }
 ```
 
@@ -92,8 +107,25 @@ Content-Type: application/json
 **Anything but `200` stops the release.** Try up to 3 times when UMS can't be reached or answers 5xx, then stop, with the
 version from before still running.
 
-- Send the list from the **new** version's code, before that version takes over from the old one.
-- If the release fails afterwards and the old version comes back, send the **old** version's list again.
+**The credential** is your app's own Keycloak client: the client id and secret your server already has, used with
+`grant_type=client_credentials` (**Service accounts** on, checklist A1). It is the token you read the changes feed with. There is
+no separate key for releases, and the secret stays on your server.
+
+**Send it at start-up, or from the deploy script.** Both are allowed. Start-up is simpler, because your server already has the
+secret. A release must still stop when the list can't be sent, so at start-up:
+
+1. Before your server opens its port or says it is healthy, it compares its list with the last list UMS accepted. Your app keeps
+   that one in its own database (a hash is enough).
+2. The same: start. Nothing changed, so a plain restart works while UMS is down.
+3. Different, or none yet: send it. On `200`, save it and start. On anything else, after the 3 tries, exit with an error and
+   never become healthy. Your deploy script's health check then fails and brings the version from before back.
+4. The version from before finds that the last accepted list isn't its own, if the new one got that far, and sends its own again.
+
+From the deploy script instead: run the **new** version's code to send the list before it takes over from the old one, stop on
+anything but `200`, and send the **old** version's list again if you roll back.
+
+Either way:
+
 - Each country has its own UMS, and the preview has its own. Send the list to the one that copy signs in with.
 
 ## 3. Your server reads the switches
@@ -108,9 +140,9 @@ GET <UMS>/v1/installation?app=<app code>
 { "app": "maths-ranger",
   "flows": { "guest": true, "pupil": false, "pupil_parent": false, "teacher": true, "school": true, "teacher_no_school": false },
   "functions": {
-    "set-tests":  { "guest": false, "pupil": false, "pupil_parent": false, "school": true, "teacher_no_school": false },
+    "set_tests":  { "guest": false, "pupil": false, "pupil_parent": false, "school": true, "teacher_no_school": false },
     "practice":   { "guest": true,  "pupil": false, "pupil_parent": false, "school": true, "teacher_no_school": false },
-    "ai-marking": { "guest": false, "pupil": false, "pupil_parent": false, "school": false, "teacher_no_school": false }
+    "ai_marking": { "guest": false, "pupil": false, "pupil_parent": false, "school": false, "teacher_no_school": false }
   } }
 ```
 
@@ -158,12 +190,18 @@ Keep the last answer in memory only, and count the 10 minutes from when it arriv
 | People already signed in | Stay signed in | Can use what was on for up to 10 minutes, then nothing until UMS answers |
 | UMS answers that it is off | That flow's people are signed out | The function is refused for that flow |
 
+### Open: a function that goes off in the middle of a test
+
+Whether your server may still save a test that a pupil is part-way through when its function goes off is **not decided yet**.
+Leroy is being asked (30 December 2026). Until this section says otherwise, follow rule 38 as written: the server refuses it. Keep
+that check in one place in your code, so that either answer is a small change.
+
 ## 4. Refuse on the server
 
 - Every page and every action of your server names its function from the list, or is marked as needing no switch.
 - **A test goes through all of them and fails if one does neither**, or names a function that isn't in the list. Reviewers check every
   "needs no switch" mark.
-- Your server refuses a function that is off, whatever the page showed: `403` `{ "error": "function_off", "details": { "function": "set-tests" } }`.
+- Your server refuses a function that is off, whatever the page showed: `403` `{ "error": "function_off", "details": { "function": "set_tests" } }`.
 - Hide or grey out what is off, and tell the person in plain words: "This part of <app> isn't open yet." If it goes off while
   someone is using it, say so, and keep work already handed in.
 - A switch only takes away. The school's own settings ([06-rules.md](06-rules.md) section 6a), the access rules, the `data` claim and
@@ -192,7 +230,11 @@ no longer in the app's list can't be switched on. UMS records who changed what.
 
 ## 7. Order of release
 
-UMS first. Then your app's release sends its list, and the site admin switches the functions on. Until then everything your app
-lists is off, **also what people use today**. So on live, send the list before the version that obeys the switches takes over,
-switch on what is in use, and only then let that version go live. Your app's own release steps need to allow that pause
-the first time.
+UMS first, then your app. Everything your app lists starts off, **also what people use today**, so the first time on live
+takes two releases of your app:
+
+1. A release that sends the list, but doesn't obey the switches yet.
+2. The site admin switches on what is in use, at Site admin > Functions.
+3. A release that obeys them.
+
+On a preview one release is enough: switch the functions on after the push.
