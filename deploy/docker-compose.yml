@@ -27,10 +27,9 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data            # certificates and ACME account
       - caddy-config:/config
-    depends_on:
-      keycloak: { condition: service_healthy }
-      ums: { condition: service_healthy }
-      ums-mcp: { condition: service_healthy }
+    # No depends_on: Caddy carries every site on this server. Compose replaces it first whenever its settings change,
+    # and with a wait here all of them would be down until UMS is ready, or for good if UMS doesn't start. Until
+    # then a request for UMS or sign-in gets an error (502, or Keycloak's own 503). Test: scripts/release-test/upgrade.sh.
     logging: *logging
 
   postgres:
