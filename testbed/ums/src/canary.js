@@ -21,7 +21,9 @@
 // "[ALERT] canary" line in the log, and an email to UMS_ALERT_EMAIL when UMS
 // can send email (at most one per canary per hour), with a push through ntfy
 // beside it. With no email set, the alert sender (src/alerts.js) sends it to
-// ntfy and the webhook. Ids and labels only.
+// ntfy and the webhook. Ids and labels only, in every one (rule 26): the
+// address it came from is in the audit_log row, shown at Site admin >
+// Installation (uses(), below), and in the log line, for when the row can't be written.
 import { createHash, randomBytes } from "node:crypto";
 import { pool } from "./db.js";
 import { config } from "./config.js";
@@ -66,14 +68,15 @@ export async function trip({ kind, label, where, ip = null }, db = pool, { ntfy 
     const k = `${kind}:${label}`;
     if (to && mailer.mailConfigured() && Date.now() - (lastMail.get(k) ?? 0) > 3600_000) {
       lastMail.set(k, Date.now());
-      // No address in the push: ids and event types only (rule 26).
+      // No address, and not what was asked for, in the push or the email: ids and event types only (rule 26).
       if (ntfyOn) await ntfy({ title: `UMS alert: a canary ${kind} was used`, priority: 5, tags: ["rotating_light"], click: `${config.publicUrl}/admin/audit?flag=high`,
         message: `From ${new URL(config.publicUrl).host}\ncanary.tripped (refused): ${label}\nThe database or a server file may have been copied. See the breach plan.` })
         .catch((e) => console.error("[canary] ntfy:", why(e)));
       await mailer.send({ to, subject: `UMS alert: a canary ${kind} was used`,
-        text: `A canary ${kind} ("${label}") was just used at ${where}${ip ? ` from ${ip}` : ""} on ${config.publicUrl}.\n\n`
+        text: `A canary ${kind} ("${label}") was just used on ${config.publicUrl}.\n\n`
           + `Nothing legitimate uses it, so the database or a server file may have been copied. UMS refused it.\n`
-          + `See Site admin > Audit log, action canary.tripped, and the breach plan.` });
+          + `When it was used, what was asked for and the address it came from: ${config.publicUrl}/admin/installation#canaries\n`
+          + `Then follow the breach plan.` });
     }
   } catch (e) {
     console.error("[canary] alert failed:", why(e));
@@ -145,6 +148,13 @@ export async function addKey(db, label) {
   await db.query(`insert into revoked_key (key_hash, label) values ($1,$2)`, [hashKey(key), String(label).slice(0, 80)]);
   await reload(db);
   return key;
+}
+
+/** For site admin only: the latest uses, with the address each came from. */
+export async function uses(db, max = 20) {
+  return (await db.query(
+    `select occurred_at, target_type as kind, after->>'label' as label, after->>'where' as "where", after->>'ip' as ip
+       from audit_log where action = 'canary.tripped' order by id desc limit $1`, [max])).rows;
 }
 
 /** For site admin: what is planted and whether it was ever used. Labels only. */

@@ -84,6 +84,7 @@ test("using the bait key on any API is refused and raises the alert; other keys 
   assert.equal(a.outcome, "refused");
   assert.equal(a.target_type, "key");
   assert.equal(a.after.where, "GET /v1/ping");
+  assert.match(a.after.ip, /127\.0\.0\.1$|^::1$/, "the address is kept for a key too");
   assert.equal((await one(`select seen_count from revoked_key where label like 'api_key:%'`)).seen_count, 1);
   // As an x-api-key header too.
   r = await fetch(`${base}/v1/ping`, { headers: { "x-api-key": key } });
@@ -109,7 +110,7 @@ test("signing in as the bait login is refused and raises the alert", async () =>
   await canary.checkLogin(randomUUID(), "someone else"); // no throw
 });
 
-test("a canary that emails also pushes to ntfy, once an hour, without the address it came from", async () => {
+test("a canary that emails also pushes to ntfy, once an hour, both without the address it came from; the audit log keeps it each time", async () => {
   const { config } = await import("../src/config.js");
   const mailer = await import("../src/mailer.js");
   const was = config.alertEmail, mails = [], pushes = [];
@@ -121,7 +122,10 @@ test("a canary that emails also pushes to ntfy, once an hour, without the addres
     assert.equal(mails.length, 1);
     assert.equal(pushes.length, 1);
     assert.match(pushes[0].message, /canary\.tripped \(refused\): ntfy test/);
-    assert.doesNotMatch(JSON.stringify(pushes[0]), /203\.0\.113\.9/);
+    for (const m of [pushes[0], mails[0]]) assert.doesNotMatch(JSON.stringify(m), /203\.0\.113\.9|v1\/ping/);
+    assert.match(mails[0].text, /\/admin\/installation#canaries/);
+    const kept = (await pool.query(`select after->>'ip' as ip from audit_log where action = 'canary.tripped' and after->>'label' = 'ntfy test'`)).rows;
+    assert.deepEqual(kept.map((r) => r.ip), ["203.0.113.9", "203.0.113.9"]);
   } finally {
     config.alertEmail = was;
     mailer._setSender(null);
@@ -133,6 +137,7 @@ test("site admin's Installation page lists the canaries and whether they were us
   assert.match(html, /<h2 id="canaries">Canaries<\/h2>/);
   assert.match(html, /<td>api_key: Reporting export \(legacy\)<\/td><td>[^<]+<\/td><td><strong>2 times/);
   assert.doesNotMatch(html, /ums_sk_live_/);
+  assert.match(html, /<td>ntfy test<\/td><td>GET \/v1\/ping<\/td><td>203\.0\.113\.9<\/td>/, "the address is shown here, where the alerts point");
 });
 
 // --- platform admin sign-in ----------------------------------------------------------------

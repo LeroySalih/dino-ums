@@ -31,7 +31,7 @@ import { appsNotSyncing, heartbeatStatus, ntfyStatus } from "./alerts.js";
 import { config } from "./config.js";
 import { FUNCTION_FLOWS, functionWorks, openFlows } from "./functions.js";
 import { SIGN_IN_FLOWS, describe, flowFits, flowWorks, installation, loadInstallation, localToday } from "./installation.js";
-import { list as listCanaries } from "./canary.js";
+import { list as listCanaries, uses as canaryUses } from "./canary.js";
 import { adminLoginProblem } from "./adminlogin.js";
 import { pickReport } from "./selfsignup.js";
 import { HOME_END_DAYS } from "./homeaccounts.js";
@@ -1604,7 +1604,7 @@ siteAdmin.post("/admin/functions", handle(async (req, res) => {
 // the data itself are shown, but set only in the server's deploy/.env.
 siteAdmin.get("/admin/installation", handle(async (req, res) => {
   const inst = installation();
-  const canaries = await listCanaries(pool);
+  const canaries = await listCanaries(pool), used = await canaryUses(pool);
   const report = inst.schoolPickList ? await pickReport(pool) : null;
   page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
 <p>UMS runs once per country. These settings are for the whole installation, never for one school.</p>
@@ -1628,7 +1628,12 @@ ${facts([["One-time code needed", config.admin.twoStep ? "On" : "Off (UMS_ADMIN_
 (audit log action <code>canary.tripped</code>${config.alertEmail ? ", and an email" : ""}). Plant them with <code>scripts/plant-canaries.js</code>.</p>
 ${canaries.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Kind</th><th scope="col">Label</th><th scope="col">Planted</th><th scope="col">Used</th></tr></thead><tbody>
 ${canaries.map((c) => `<tr><td>${esc(c.kind)}</td><td>${esc(c.label)}</td><td>${when(c.created_at)}</td><td>${c.seen_count ? `<strong>${c.seen_count} times, last ${when(c.last_seen_at)}</strong>` : "Never"}</td></tr>`).join("")}
-</tbody></table></div>` : `<p><strong>None planted yet.</strong></p>`}` });
+</tbody></table></div>` : `<p><strong>None planted yet.</strong></p>`}
+${used.length ? `<h3 id="canary-uses">Latest uses</h3>
+<p>Alerts leave out the address, so it is only here. Follow the breach plan.</p>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">When</th><th scope="col">Kind</th><th scope="col">Label</th><th scope="col">Asked for</th><th scope="col">From address</th></tr></thead><tbody>
+${used.map((u) => `<tr><td>${when(u.occurred_at)}</td><td>${esc(u.kind ?? "")}</td><td>${esc(u.label ?? "")}</td><td>${esc(u.where ?? "")}</td><td>${esc(u.ip ?? "Not known")}</td></tr>`).join("")}
+</tbody></table></div>` : ""}` });
 }));
 
 // --- what's new -----------------------------------------------------------------

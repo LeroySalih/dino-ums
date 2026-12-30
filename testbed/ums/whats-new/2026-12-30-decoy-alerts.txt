@@ -1,0 +1,1 @@
+Emails about a used decoy key or login no longer show the visitor's internet address. Site admin > Installation now lists the latest uses with it. Nothing to switch on.

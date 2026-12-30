@@ -31,8 +31,10 @@ Pupil PINs are a separate credential and are not checked.
 | Bait login | an account with no Keycloak user and no school; its sub in `blocked_login` | any sign-in, token or admin call as it (it can only exist if someone made that Keycloak user or forged a token) |
 
 A trip is refused, counted on the row, written to the audit log (`canary.tripped`, outcome
-refused, label and where only), logged as `[ALERT] canary ...`, and emailed to
-`UMS_ALERT_EMAIL` (at most once an hour per canary). Site admin > Installation lists them.
+refused, with the label, what was asked for and the address it came from), logged as
+`[ALERT] canary ...`, and sent to ntfy and `UMS_ALERT_EMAIL` (at most once an hour per canary
+when an email is set). Alerts hold no address (rule 26): Site admin > Installation lists the
+canaries and their latest uses with it.
 The breach dashboard (GDPR day 4) will watch `canary.tripped`.
 
 This repository is public, so the table names are no secret: the canaries catch someone
