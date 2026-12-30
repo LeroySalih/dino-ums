@@ -9,7 +9,7 @@ if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Er
 
 const { pool, tx } = await import("../src/db.js");
 const { migrate } = await import("../src/migrate.js");
-const { setPreviewLogins, setPreviewTestSchool, TEST_SCHOOL, SITE_ADMIN, SCHOOL_ADMIN } = await import("../src/previewlogins.js");
+const { setPreviewLogins, setPreviewTestSchool, TEST_SCHOOL, MORE_SCHOOLS, A02, T02, SITE_ADMIN, SCHOOL_ADMIN } = await import("../src/previewlogins.js");
 const { findApp, safeReturnTo } = await import("../src/signup.js");
 
 // Stands in for Keycloak: an account row with a made-up subject.
@@ -104,6 +104,52 @@ test("BISAK (Test) has its own school admin, also on a preview that had only the
   assert.deepEqual((await findPupils(pool, schoolId, "p01")).map((p) => p.id), [pupil.id]);
   await pool.query(`insert into school_agreement (group_id, version, is_interim, method, signer_name, signer_role) values ($1,'testbed',true,'recorded','Testbed','Testbed')`, [TEST_SCHOOL.group]);
   assert.match((await tx((db) => createParentCode(db, { ctx, pupilPersonId: pupil.id }))).code, /^[A-Z2-9]{4}-/);
+});
+
+test("a second school in BISAK (Test)'s group and a teacher in two groups, added to a preview in use without touching what is there", async () => {
+  const { contextFor } = await import("../src/context.js");
+  const { capsFor } = await import("../src/caps.js");
+  const { setSchoolApp } = await import("../src/agreements.js");
+  const { connectUms, readPreviewApp } = await import("../src/previewapps.js");
+  const { north, oakfield } = MORE_SCHOOLS;
+  const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
+  const go = () => tx((db) => setPreviewTestSchool(db, { password: "x", ensureAccount }));
+  // As the preview was before: only the first school, with an address typed for the pupil.
+  const { schoolId } = await go();
+  const pupil = TEST_SCHOOL.people[1].id, teacher = TEST_SCHOOL.people[0].id;
+  for (const id of [north.id, oakfield.id]) {
+    for (const sql of [`delete from class_member where class_id in (select id from class where school_id = $1)`, `delete from class where school_id = $1`, `delete from membership where school_id = $1`,
+      `delete from school_sign_in_method where school_id = $1`, `delete from school where id = $1`]) await pool.query(sql, [id]);
+  }
+  await pool.query(`insert into parent_contact (pupil_person_id, box, relation, school_id, email_sealed, email_fingerprint) values ($1,'mother','mother',$2,'v1:x','k:x')`, [pupil, schoolId]);
+  const before = await one(`select to_jsonb(c) as c from parent_contact c`);
+  assert.equal((await go()).schoolId, schoolId);
+  assert.equal((await go()).schoolId, schoolId, "the first school is still the one");
+  assert.deepEqual(await one(`select to_jsonb(c) as c from parent_contact c`), before, "typed addresses stay");
+  assert.deepEqual((await pool.query(`select person_id, role from class_member where class_id = $1 order by role`, [TEST_SCHOOL.classId])).rows,
+    [{ person_id: pupil, role: "pupil" }, { person_id: teacher, role: "teacher" }], "26-6H has the same people");
+
+  const app = readPreviewApp(JSON.stringify({ client: "maths-ranger", name: "Maths Ranger", origin: "https://maths-ranger-preview.example.org", callback: "/auth/callback", secret: "s".repeat(43) }));
+  await tx((db) => connectUms(db, [app]));
+  for (const g of [TEST_SCHOOL.group, oakfield.group])
+    await pool.query(`insert into school_agreement (group_id, version, is_interim, method, signer_name, signer_role) values ($1,'testbed',true,'recorded','Testbed','Testbed')`, [g]);
+  const { _setInstallation, readInstallation } = await import("../src/installation.js");
+  _setInstallation({ ...readInstallation(), school: true });
+  const places = async (id) => (await capsFor(pool, id, { app: "maths-ranger" })).map((c) => c.school).sort();
+  for (const id of [teacher, pupil]) assert.deepEqual(await places(id), [schoolId, north.id].sort());
+
+  // a02 runs only the second school, and an app switched off there stays off after the next push.
+  const a02 = await one(`select p.id, array_agg(m.school_id || ' ' || m.role) as at from person p join account a on a.id = p.account_id join membership m on m.person_id = p.id where a.email = $1 group by p.id`, [A02.email]);
+  assert.deepEqual(a02, { id: A02.id, at: [`${north.id} school_admin`] });
+  await tx((db) => setSchoolApp(db, { schoolId: north.id, appCode: "maths-ranger", enabled: false, actor: { via: "test" } }));
+  await go();
+  await tx((db) => connectUms(db, [app]));
+  for (const id of [teacher, pupil]) assert.deepEqual(await places(id), [schoolId]);
+
+  // t02 has to choose a group, and both have the same ids after a reset.
+  const account = await one(`select * from account where email = $1`, [T02.email]);
+  await assert.rejects(contextFor(pool, { account, appCode: "maths-ranger" }), { code: "group_required" });
+  for (const [groupId, id] of Object.entries(T02.ids)) assert.equal((await contextFor(pool, { account, appCode: "maths-ranger", groupId })).person.id, id);
 });
 
 test("the preview's logins are refused on production", () => {

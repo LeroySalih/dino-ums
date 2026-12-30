@@ -27,7 +27,7 @@ that way (the release test checks it names no live address).
    started from a fresh `origin/main`, and push. **Every push to a `claude/*` branch shows on the
    preview, ums-preview.mr-salih.org, within a few minutes** (the most recently pushed `claude/*`
    branch; its own Keycloak under `/auth`, emails in Mailpit at `/mail`, the stand-in app DINO-lite at `/dino`; site admin `leroy@mr-salih-test.org`, school
-   admin of the made-up school BISAK `leroy@bisak-test.org`, school admin of BISAK (Test) `a01@bisak-test.org`, all password `Ums-test-1`
+   admin of the made-up school BISAK `leroy@bisak-test.org`, school admin of BISAK (Test) `a01@bisak-test.org` (of its second school `a02@bisak-test.org`; `t02@bisak-test.org` teaches in two groups), all password `Ums-test-1`
    (`testbed/ums/scripts/preview-logins.js`); the other test logins in `testbed/README.md`). Tell Leroy: "On the preview: `<branch>` at `<short sha>`".
    **Push first, test after** (Leroy, 29-12-2026): push a change as soon as it is written and say that its tests
    are still to run, then run them, and push again if one fails. They must pass before any merge.
