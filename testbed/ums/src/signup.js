@@ -461,7 +461,7 @@ function parentPage(res, { app, returnTo, error }) {
 ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
 <p class="kp-lead">A parent account is for a parent or carer. With it you can:</p>
 <ul class="kp-list"><li>link to your child with the code their school gives you (one code for each child)</li></ul>
-<p class="kp-hint">We check your email address before the account works. Your school never gives us your email: you give it to us here.</p>
+<p class="kp-hint">We check your email address before the account works.</p>
 <form class="kp-form" method="post" action="/signup">${hidden(app, returnTo)}
 ${agreeBox()}
 <button class="kp-btn kp-primary" type="submit" name="kind" value="parent">Create my parent account</button>
