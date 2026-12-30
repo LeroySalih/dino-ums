@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Tests, for scripts/release-test.sh, two promises of the off-server copy:
+# Tests, for scripts/release-test.sh, three promises of the off-server copy:
 #   1. amazon-setup.sh: a copy can't be deleted early, and is gone within 14 days
 #   2. restore-server.sh --practice: a practice server's containers can't reach the internet. This
 #      changes the machine's firewall for a moment, so it runs only on GitHub (or with BLOCK_TEST=1)
+#   3. restore-server.sh: the apps' backup tool gets the private key on standard input, and it goes nowhere else
 set -euo pipefail
 cd "$(dirname "$0")"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
@@ -31,6 +32,35 @@ gone=$(( (hide + 1) + (old + 1) ))
 (( gone > lock )) || fail "Amazon would try to delete a copy on day $gone, while it is locked ($lock days)"
 (( gone <= 13 )) || fail "a copy would be deleted on day $gone: that leaves no day to spare before 14"
 echo "   a copy is locked for $lock days and deleted from the start of day $gone"
+
+# --- 3. The backup key for the apps: restore-server.sh's own lines, with stand-ins for sudo and the backup tool
+mkdir "$t/agent" "$t/work"
+cat > "$t/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+shift 2; exec "$@"
+EOF
+cat > "$t/agent/dino-backup.mjs" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$OUT/args"; for p in /proc/[0-9]*; do tr '\0' ' ' < "$p/cmdline"; echo; tr '\0' '\n' < "$p/environ"; done > "$OUT/seen" 2>/dev/null
+cat > "$OUT/stdin"; echo "restoring" >&2
+EOF
+chmod +x "$t/bin/sudo" "$t/agent/dino-backup.mjs"
+key="AGE-SECRET-KEY-1$(printf 'MADEUP%.0s' {1..9})QQQQ"
+{ echo 'set -euo pipefail; die() { echo "$*" >&2; exit 1; }; ok() { echo "ok $*"; }; warn() { echo "warn $*"; }'
+  awk '/^ask_key\(\) \{$/,/^}$/' restore-server.sh; grep '^app_key() ' restore-server.sh; echo 'ask_key'
+  grep -A1 'dino-backup.mjs" restore "\$name"' restore-server.sh; } > "$t/key.sh"
+try() { OUT="$t" keyfile="$t/keyfile" node=bash AGENT="$t/agent" WORK="$t/work" name=made-up id=20261230T023000Z PATH="$t/bin:$PATH" bash "$t/key.sh" <<<"$1" > "$t/said" 2>&1; }
+try "$key" || { cat "$t/said"; fail "the apps' part of restore-server.sh"; }
+[[ "$(cat "$t/stdin")" == "{\"key\":\"$key\"}" ]] || fail "the backup tool does not get the key as it reads it"
+[[ "$(cat "$t/args")" == "restore made-up 20261230T023000Z" ]] || fail "the backup tool gets other arguments"
+grep -q "ok made-up" "$t/said" || fail "a good restore is not reported"
+if grep -rlF "$key" "$t/said" "$t/args" "$t/seen" "$t/work"; then fail "the key is in a log, an argument or the environment"; fi
+for wrong in "$key$key" "$key $key" "" "not a key" "age1public"; do
+  rm -f "$t/stdin"
+  if try "$wrong"; then fail "takes something that is not one private key"; fi
+  [[ ! -e "$t/stdin" ]] || fail "restores with something that is not one private key"
+done
+echo "   the apps' backups get the private key on standard input only, and only one key is taken"
 
 # --- 2. The practice block, exactly as restore-server.sh writes it
 awk '/dino-practice-block <<.EOF.$/{on=1; next} on && /^EOF$/{exit} on' restore-server.sh > "$t/block"

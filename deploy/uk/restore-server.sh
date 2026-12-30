@@ -53,10 +53,14 @@ trap 'rm -f "$keyfile"' EXIT
 ask_key() {
   local k
   read -r -s -p "Paste the backup's private key (AGE-SECRET-KEY-...) and press Enter: " k; echo
-  [[ "$k" == AGE-SECRET-KEY-1* ]] || die "that is not an age private key."
+  k="${k//[[:space:]]/}"
+  [[ "$k" =~ ^AGE-SECRET-KEY-1[A-Z0-9]+$ ]] || die "that is not one age private key."
   printf '%s\n' "$k" > "$keyfile"
 }
 open() { age --decrypt -i "$keyfile" "$copy/$1"; }                # an encrypted part, decrypted to stdout
+# The backup key as the dashboard's backup tool reads it on standard input. printf is part of the shell, so the
+# key is in no list of running programs, and nothing is written.
+app_key() { local k; k="$(<"$keyfile")"; printf '{"key":"%s"}\n' "$k"; }
 field() { node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const v=eval("(m)=>"+process.argv[2])(m); for (const x of [].concat(v)) console.log(x)' "$copy/manifest.json" "$1"; }
 
 # ===========================================================================  first run
@@ -284,7 +288,7 @@ while IFS=$'\t' read -r name id; do
   open "app-$name.tar.age" | tar -C "$backup_dir/$name" -xp
   chown -R deploy:deploy "$backup_dir/$name"
   [[ "$skipped" != *" $name "* ]] || continue
-  if sudo -u deploy "${node:-node}" "$AGENT/dino-backup.mjs" restore "$name" "$id" </dev/null >/dev/null 2>"$WORK/$name-data.log"; then ok "$name: its database from $id"
+  if sudo -u deploy "${node:-node}" "$AGENT/dino-backup.mjs" restore "$name" "$id" < <(app_key) >/dev/null 2>"$WORK/$name-data.log"; then ok "$name: its database from $id"
   else warn "$name: its database is NOT back yet: $(tail -n 1 "$WORK/$name-data.log"). Once the app runs, restore $id on the dashboard's Backups page"; fi
 done < <(field 'm.backups.filter(b=>b.kind!=="ums").map(b=>b.app+"\t"+b.backup)')
 if [[ -x /opt/ntfy/install.sh ]]; then /opt/ntfy/install.sh > "$WORK/ntfy.log" 2>&1 && ok "ntfy" || warn "ntfy did not start (log: $WORK/ntfy.log)"; fi
