@@ -36,7 +36,7 @@ const YEAR = (y) => (y === null || y === undefined ? "" : Number(y) === 0 ? "Rec
 /** What the pages say after a change. */
 export const PEOPLE_DONE = {
   invited: "Invitation sent.", invite_withdrawn: "Invitation withdrawn. Its link no longer works.", staff_saved: "Saved.",
-  staff_archived: "Archived. They can no longer use your school in any app.", staff_restored: "Restored. Give them their classes again below.",
+  staff_archived: "Archived. They may still be able to use your school in the apps for up to 15 minutes.", staff_restored: "Restored. Give them their classes again below.",
   class_made: "Class made.", class_saved: "Class saved.", class_archived: "Class archived.", class_restored: "Class restored.",
 };
 export const PEOPLE_DONE_SECTION = { invited: "staff", invite_withdrawn: "staff", staff_archived: "staff", class_archived: "class-list" };
@@ -237,7 +237,7 @@ ${teaches ? `<fieldset class="kp-field"><legend class="kp-label">Classes they te
 <button class="kp-btn kp-primary" type="submit">Save</button></form>
 <p class="lg-small">Their email address is their sign-in, so it can't be changed here. To give them another role, <a href="/school/${school.id}/staff/invite">send them an invitation</a>.</p>
 <h2>Archive</h2>
-${blocker ? `<p>${esc(blocker)}</p>` : `<p>For someone who has left. They lose your school in every app at once, and are deleted ${restoreDays()} days later. Until then you can restore them.</p>
+${blocker ? `<p>${esc(blocker)}</p>` : `<p>For someone who has left. They lose your school in every app, which can take up to 15 minutes, and are deleted ${restoreDays()} days later. Until then you can restore them.</p>
 <form method="post" action="/school/${school.id}/staff/${p.person_id}/archive">${csrfField(req)}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Archive ${esc(p.name)}</button></form>`}` });
   }
   r.get("/staff/:person", signedIn, route("staff", (req, res, x) => staffPage(req, res, x)));
@@ -254,7 +254,7 @@ ${blocker ? `<p>${esc(blocker)}</p>` : `<p>For someone who has left. They lose y
     const blocker = await archiveBlocker(pool, { schoolId: school.id, personId: p.person_id, actor });
     if (blocker) throw Object.assign(new Error(blocker), { status: 409 });
     if (req.body?.confirm !== "yes") return askFirst(req, res, { title: `Archive ${p.name}?`, action: `/school/${school.id}/staff/${p.person_id}/archive`, button: "Archive them", back: home(school, "staff"),
-      lines: [`${p.name} loses ${p.roles.length === 1 ? "their role" : "all their roles"} at ${school.name}${p.classes.length ? ` and ${plural(p.classes.length, "class", "classes")} (${p.classes.map(classLabel).join(", ")})` : ""}. They can no longer use your school in any app.`,
+      lines: [`${p.name} loses ${p.roles.length === 1 ? "their role" : "all their roles"} at ${school.name}${p.classes.length ? ` and ${plural(p.classes.length, "class", "classes")} (${p.classes.map(classLabel).join(", ")})` : ""}. They may still be able to use your school in the apps for up to 15 minutes.`,
         ...(p.classes.length ? ["The classes stay, with their pupils. Check each one still has a teacher."] : []),
         `You can restore them for ${restoreDays()} days. After that they are deleted.`] });
     await tx((db) => archiveStaff(db, { schoolId: school.id, personId: p.person_id, actor }));

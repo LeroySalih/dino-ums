@@ -258,3 +258,18 @@ test("the pages say how long apps can go on showing a parent what the school too
   assert.match(html, /Link removed\. The parent may still see the child(?:'|&#39;)s work in the apps for up to 15 minutes\./);
   assert.match(html, LINE);
 });
+
+test("no school page says that apps follow a change at once", async () => {
+  const t = await school(), who = await session(t.admin.account);
+  const page = async (path) => (await (await get(`/school/${t.school.id}${path}`, who)).text());
+  const LINE = /The change can take up to 15 minutes to reach the apps\./;
+  for (const done of ["apps", "classes", "access_mode", "access_rules", "field_matrix", "settings"]) assert.match(await page(`?done=${done}`), LINE, done);
+  assert.match(await page("?done=access_app"), /only what you approved\. This can take up to 15 minutes\./);
+
+  const STILL = /They may still be able to use your school in the apps for up to 15 minutes\./;
+  const staff = `/staff/${t.teacher.personId}`;
+  assert.match(await page(staff), /They lose your school in every app, which can take up to 15 minutes, and are deleted/);
+  assert.match(await (await post(`/school/${t.school.id}${staff}/archive`, who, [])).text(), STILL, "asked first");
+  const gone = await post(`/school/${t.school.id}${staff}/archive`, who, [["confirm", "yes"]]);
+  assert.match(await (await get(gone.headers.get("location"), who)).text(), STILL, "and afterwards");
+});
