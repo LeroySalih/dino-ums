@@ -48,7 +48,7 @@ test("Keycloak: a client is made once, then updated in place", async () => {
 test("the made-up school has the ids Maths Ranger's preview expects, once, however often it runs", async () => {
   for (let i = 0; i < 2; i++) await tx(async (db) => { await setPreviewLogins(db, { password: "x", ensureAccount }); await setPreviewTestSchool(db, { password: "x", ensureAccount }); });
   const rows = (await pool.query(`select cm.person_id, cm.role, c.group_id, s.is_test from class_member cm join class c on c.id = cm.class_id join school s on s.id = c.school_id where c.id = $1 order by cm.role desc`, [TEST_SCHOOL.classId])).rows;
-  assert.deepEqual(rows, TEST_SCHOOL.people.map((p) => ({ person_id: p.id, role: p.role, group_id: TEST_SCHOOL.group, is_test: true })));
+  assert.deepEqual(rows, TEST_SCHOOL.people.filter((p) => p.role !== "school_admin").map((p) => ({ person_id: p.id, role: p.role, group_id: TEST_SCHOOL.group, is_test: true })));
 });
 
 test("UMS: approved, with the preview's address, and on at the made-up schools; a school's later choice is kept", async () => {

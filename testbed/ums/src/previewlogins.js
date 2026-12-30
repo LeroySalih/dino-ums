@@ -14,12 +14,14 @@ const OLD_SCHOOL_ADMINS = ["leroysalih@bisak-test.org"];
 
 // The made-up school that Maths Ranger's preview keeps its starting tests and answers for, by these
 // ids (maths-ranger server/previewSeed.mjs, and the only group its preview lets in). Same ids here, so
-// that preview works with this UMS and still does after a reset. Teacher t01 and pupil p01.
+// that preview works with this UMS and still does after a reset. Teacher t01, pupil p01 and school admin
+// a01, who opens its school pages (Privacy and parents, Parents).
 export const TEST_SCHOOL = {
   group: "d036ae02-aa03-48df-98d4-6c56d9a5e2b8", classId: "3da7ae1c-0ad0-4817-867a-0e3877cdcdab",
   people: [
     { id: "b4795c55-d5fd-4ac6-9b5c-f70045abaaef", role: "teacher", email: "t01@bisak-test.org", given: "Tess", family: "Hawthorne" },
     { id: "c9b7c80e-a5db-4ecb-89a8-15b847278dfc", role: "pupil", email: "p01@bisak-test.org", given: "Piper", family: "Larkspur", pupilCode: "p01" },
+    { id: "d9046c6e-0e22-42b7-be44-6e12e9d3d7b9", role: "school_admin", email: "a01@bisak-test.org", given: "Ada", family: "Rowan" },
   ],
 };
 export async function setPreviewTestSchool(db, { password, ensureAccount = ensureEmailAccount }) {
@@ -37,9 +39,10 @@ export async function setPreviewTestSchool(db, { password, ensureAccount = ensur
   }
   for (const p of t.people) {
     const { account } = await ensureAccount(db, { email: p.email, firstName: p.given, lastName: p.family, password: { value: password } });
-    await ensurePerson(db, { id: p.id, accountId: account.id, groupId: t.group, given: p.given, family: p.family });
-    await ensureMembership(db, { personId: p.id, schoolId: school.id, role: p.role, pupilCode: p.pupilCode ?? null });
-    await ensureClassMember(db, { classId: t.classId, personId: p.id, role: p.role });
+    // Someone made by hand with this email keeps their own id.
+    const person = await ensurePerson(db, { id: p.id, accountId: account.id, groupId: t.group, given: p.given, family: p.family });
+    await ensureMembership(db, { personId: person.id, schoolId: school.id, role: p.role, pupilCode: p.pupilCode ?? null });
+    if (p.role !== "school_admin") await ensureClassMember(db, { classId: t.classId, personId: person.id, role: p.role });
   }
   return { schoolId: school.id };
 }
