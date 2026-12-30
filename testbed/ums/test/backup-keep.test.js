@@ -57,7 +57,7 @@ test("its age is when it was made, also after its folder was copied or changed",
 
 test("a backup being restored or tested is not deleted under way, but the next time", (t) => {
   const b = folder(t, { 0: null, 20: null });
-  b.run("in_use; (exec 8>&-; prune)");
+  b.run("in_use; (exec 8>&-; prune); :");   // ":" or Alpine's sh runs the last ( ) in the same process, which lets go of the lock
   assert.deepEqual(b.left(), [0, 20]);
   assert.deepEqual(b.clean(), [0]);
 });
