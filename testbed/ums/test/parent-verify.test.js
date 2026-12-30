@@ -21,6 +21,7 @@ const { currentVersions } = await import("../src/legal.js");
 const { removeParentLink, tellSchoolsOfLinks } = await import("../src/parents.js");
 const pv = await import("../src/parentverify.js");
 const { tx } = await import("../src/db.js");
+const { planJobs } = await import("../src/retentionjobs.js");
 
 const kcUsers = [];
 const kc = { findUserByUsername: async () => null, createUser: async (u) => { kcUsers.push(u); return randomUUID(); }, deleteUser: async () => {} };
@@ -523,4 +524,14 @@ test("asking parents is off until it is switched on: no button, no code, no emai
   for (const w of ["verified", "report", "unsubscribe", "account"]) assert.equal((await open(link(mail, "report").replace(/report$/, w))).status, 410);
   assert.equal((await post(`${HOME}/${t.dt.id}/send`, tom, [pick(t.sara, "mother", "off@home.test")])).status, 404);
   assert.equal(await pv.sendVerifyEmails({ sendMail: async () => assert.fail("sent") }).then((r) => r.sent), 0);
+  // Nobody could confirm it, so it isn't deleted for that, and the Retention page says so.
+  await pool.query(`update parent_contact set entered_at = now() - interval '40 days'`);
+  await pool.query(`update parent_contact_mail set sent_at = now() - interval '40 days' where sent_at is not null`);
+  const row = async () => { const p = await planJobs(pool); return (Array.isArray(p) ? p : Object.values(p).find(Array.isArray)).find((j) => j.key === "parent_emails"); };
+  assert.equal((await pv.deleteUnconfirmed()).addresses, 0);
+  assert.match((await row()).note, /^Off/);
+  assert.equal((await row()).due, 0);
+  pv.asking.on = true;
+  assert.match((await row()).note, /^Always on/);
+  assert.equal((await row()).due, 1);
 });

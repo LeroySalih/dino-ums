@@ -30,7 +30,7 @@ import { RECORD_TABLES, RECORD_YEARS } from "./records.js";
 import { HOME_END_DAYS, endedHomes, planHomeLapses } from "./homeaccounts.js";
 import { closedHomeAccounts } from "./closeaccount.js";
 import { CLOSE_DAYS, UNUSED_DAYS, closedAccounts, unusedClasses } from "./noschool.js";
-import { KEEP_DAYS } from "./parentverify.js";
+import { KEEP_DAYS, asking } from "./parentverify.js";
 import { send as sendMail } from "./mailer.js";
 import { why } from "./why.js";
 
@@ -113,8 +113,9 @@ export async function planJobs(db, now = new Date()) {
       { key: "home_ended", label: "Children's home accounts after a parent ended permission", rule: `${HOME_END_DAYS} days after permission ended`,
         due: (await endedHomes(db, now)).length, note: "Always on (src/homeaccounts.js)." },
       { key: "parent_emails", label: "Parents' email addresses nobody confirmed", rule: `${KEEP_DAYS} days after they were typed or last written to`,
-        due: await n(db, `select count(*)::int n from parent_contact c where verified_at is null and greatest(entered_at, (select max(m.sent_at) from parent_contact_mail m where m.contact_id = c.id)) < $1`, [ago(now, "days", KEEP_DAYS)]),
-        note: "Always on (src/parentverify.js)." },
+        due: !asking.on ? 0 : await n(db, `select count(*)::int n from parent_contact c where verified_at is null and greatest(entered_at, (select max(m.sent_at) from parent_contact_mail m where m.contact_id = c.id)) < $1`, [ago(now, "days", KEEP_DAYS)]),
+        // Nobody can confirm an address while the emails that ask are off, so none is deleted for it.
+        note: asking.on ? "Always on (src/parentverify.js)." : "Off: these addresses are kept until the emails that ask parents to confirm are switched on (src/parentverify.js)." },
       { key: "no_school_classes", label: "Classes without a school, with their pupils", rule: `${UNUSED_DAYS} days after the class was last used`,
         due: await unusedClasses(db, now), note: "Always on (src/noschool.js)." },
       { key: "no_school_teachers", label: "Closed accounts of teachers without a school", rule: `${CLOSE_DAYS} days after the teacher closed it`,
