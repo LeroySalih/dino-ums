@@ -269,6 +269,7 @@ ${backToApp(req)}</article>` });
     page(res, { title: "PINs to print", body: `<article class="lg-doc"><h1 class="lg-h1">${s.whole ? "Your class is ready to print" : "New PINs to print"}</h1>
 <p class="kp-alert kp-alert-warning" role="status"><strong>Download the PDF now.</strong> We show these PINs for ${SHEET_MINUTES} minutes only. After that you can only make new ones.</p>
 <p><a class="kp-btn kp-primary lg-inline-btn" href="${classUrl(c.id, `/pins/${esc(req.params.token)}.pdf`)}${esc(req.from.q)}">Download the PDF</a></p>
+${s.kept ? `<p class="kp-alert kp-alert-info">${plural(s.kept, "pupil")} kept their old PIN, because their login is also used outside this class. Ask for a new PIN on the class page for one of them, and it says how they can get one.</p>` : ""}
 <p>The PDF has a list for you, with a blank space to write each pupil's name by hand, and a slip to cut out for each pupil. Don't type pupils' names anywhere.</p>
 ${facts([["Class", esc(c.name)], ["Class code", `<strong>${esc(c.code)}</strong>`]])}
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">Made-up name</th><th scope="col">PIN</th></tr></thead><tbody>

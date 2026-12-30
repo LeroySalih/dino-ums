@@ -401,6 +401,11 @@ Pupils only (`409 not_a_pupil` for staff). At a school whose access rules are on
 `username` through your app; teachers have it by default for their own classes and a school can switch it off. Keycloak makes the pupil choose a new password
 at the next sign-in, and UMS gives the pupil a notice saying who reset it.
 
+`409 used_elsewhere` (since Dec 30 2026): the pupil's login also opens something outside this school group, such as a home
+account, a parent's link or another school, so nobody at one school can reset it. Show `message`: it says who can.
+`details.reset_by` is `own_email` ("Forgot your password?" on the sign-in page), `parent` (the parent who made their home account)
+or `mr_salih` (they write to us). A pupil in one or more schools of the same group is never refused for this.
+
 ### `POST /v1/persons/{id}/pin`
 
 No body. `{ "username": "westfield.ae12", "pin": "654321", "note": "Shown once. …" }`. Same rules as above.

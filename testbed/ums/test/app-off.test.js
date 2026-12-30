@@ -193,3 +193,58 @@ test("a child's home account has no school switch, and its parent still sees the
   assert.deepEqual(r.body.children.map((c) => [c.person_id, c.school_ids]), [[child.id, []]]);
   assert.ok((await capsFor(pool, parent.id, { app: APP })).some((c) => c.r === "guardian" && c.pupils.includes(child.id)));
 });
+
+// --- a login that also opens something outside the school group (src/usedelsewhere.js) ---
+
+const loginOf = async (sql, p) => one(`insert into account (keycloak_sub, username, email, self_signed_up_at, home_parent_account_id) values ${sql} returning *`, p);
+const pupilAt = async (account, s) => {
+  const id = (await one(`insert into person (account_id, group_id) values ($1,$2) returning id`, [account.id, s.group_id])).id;
+  await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'pupil','active')`, [id, s.id]);
+  await pool.query(`insert into class_member (class_id, person_id, role, status) values ($1,$2,'pupil','active')`, [s.cls, id]);
+  return id;
+};
+const homeOf = async (account) => {
+  const home = (await one(`insert into "group" (kind, name, country_code) values ('home','Home','GB') returning id`)).id;
+  await pool.query(`insert into person (account_id, group_id) values ($1,$2)`, [account.id, home]);
+  return home;
+};
+
+test("a teacher can't reset a login that opens more than the school's things, and is told who can", async () => {
+  const token = await newToken(who.teacher);
+  const reset = async (id, what) => call(token, "POST", `/v1/persons/${id}/${what}`);
+  const refused = async (id, by, says, name) => {
+    for (const what of ["password", "pin"]) {
+      const r = await reset(id, what);
+      assert.deepEqual([r.status, r.body.error, r.body.details], [409, "used_elsewhere", { reset_by: by }], `${name}, ${what}: ${JSON.stringify(r.body)}`);
+      assert.match(r.body.message, says, name);
+      assert.equal(r.body.temporary_password ?? r.body.pin, undefined);
+    }
+  };
+  const notices = await count("account_notice");
+
+  const alone = await loginOf(`($1,$2,$3,now(),null)`, [randomUUID(), `alone.${tag}`, `alone.${tag}@example.test`]);
+  await homeOf(alone);
+  await refused(await pupilAt(alone, A), "own_email", /Forgot your password\?.*email address/, "signed up alone");
+
+  const kid = await loginOf(`($1,$2,null,null,$3)`, [randomUUID(), `kid.${tag}`, who.parent.account.id]);
+  const home = await homeOf(kid), kidHere = await pupilAt(kid, A);
+  await refused(kidHere, "parent", /Their parent can do it/, "home account");
+  await pool.query(`update "group" set home_paused_at = now() where id = $1`, [home]);
+  await refused(kidHere, "mr_salih", /Write to privacy@mr-salih\.org/, "home account that is paused: the parent can't");
+  await pool.query(`update "group" set home_paused_at = null where id = $1`, [home]);
+
+  const mum = await loginOf(`($1,null,$2,null,null)`, [randomUUID(), `mum.${tag}@example.test`]);
+  const mumHere = await pupilAt(mum, A);
+  await pool.query(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status) values ($1,$2,'mother','active')`, [mumHere, who.both.id]);
+  await refused(mumHere, "own_email", /Forgot your password/, "a parent's link in the same school");
+
+  const g2 = (await one(`insert into "group" (kind, name, country_code) values ('school','Elsewhere','GB') returning id`)).id;
+  const two = await loginOf(`($1,$2,null,null,null)`, [randomUUID(), `two.${tag}`]);
+  await pool.query(`insert into person (account_id, group_id) values ($1,$2)`, [two.id, g2]);
+  await refused(await pupilAt(two, A), "mr_salih", /Write to/, "two school groups and no email address");
+  assert.equal(await count("account_notice"), notices, "nobody is told of a reset that didn't happen");
+
+  // Normal pupils: at one school, at two of the same group, with a parent, with an address the school recorded.
+  await pool.query(`update account set email = $2 where id = $1`, [who.onlyB.account.id, `rec.${tag}@example.test`]);
+  for (const id of [who.both.id, who.onlyB.id]) for (const what of ["password", "pin"]) assert.equal((await reset(id, what)).status, 200, what);
+});

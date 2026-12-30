@@ -20,6 +20,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { config } from "./config.js";
 import { pool, query } from "./db.js";
 import { audit, renamePerson, resetPin } from "./people.js";
+import { howToReset, usedElsewhere } from "./usedelsewhere.js";
 import { setLoginStatus } from "./closeaccount.js";
 import * as keycloak from "./keycloak.js";
 import { reopenAccount } from "./noschool.js";
@@ -939,8 +940,10 @@ webOnly("admin.person.update", async (db, req, a) => {
  *   email: Keycloak emails a "choose a new password" link (logins with an email),
  *   set:   the site admin types a new password (temporary unless told otherwise),
  *   pin:   a new pupil-card PIN, returned once for the site admin to pass on.
+ * A login also used outside one school group (src/usedelsewhere.js) gets set or pin only
+ * from UMS's own pages, with `checked`: the last way in for someone with no other.
  */
-async function passwordHelp(db, req, a, methods) {
+async function passwordHelp(db, req, a, methods, { mayCheck = false } = {}) {
   const id = uuid(req.params.id, "person id");
   const method = oneOf(req.body?.method, "method", methods, { required: true });
   const p = await loginOf(db, id);
@@ -954,10 +957,18 @@ async function passwordHelp(db, req, a, methods) {
     a.after = { method };
     return { ok: true, method };
   }
+  const elsewhere = await usedElsewhere(db, id);
+  if (elsewhere && !(mayCheck && req.body?.checked === true)) {
+    throw Object.assign(fail(409, "used_elsewhere", `This login is also used outside this school or class, so a new ${method === "pin" ? "PIN" : "password"} would open that too. `
+      + (elsewhere === "mr_salih" ? "They have no other way to reset it" : howToReset(elsewhere))
+      + (mayCheck ? `${elsewhere === "mr_salih" ? "." : ""} If that doesn't work for them, check who is asking and tick the box.`
+        : `${elsewhere === "mr_salih" ? ": check who is asking, then use" : " If that doesn't work for them, use"} the site admin pages.`)),
+    { details: { reset_by: elsewhere } });
+  }
   if (method === "pin") {
     if (!p.username) throw fail(409, "not_pin_pupil", "Only pupils who sign in with a pupil card have a PIN");
     const r = await resetPin(db, id, kcUsers);
-    a.after = { method };
+    a.after = { method, ...(elsewhere ? { checked: true } : {}) };
     return { ok: true, method, username: r.username, pin: r.pin };
   }
   const pw = String(req.body?.password ?? "");
@@ -966,10 +977,10 @@ async function passwordHelp(db, req, a, methods) {
   if (logins.some((l) => pw.toLowerCase() === l || pw.toLowerCase() === l.split("@")[0])) throw fail(400, "bad_request", "The password can't be the login.");
   const temporary = req.body?.temporary !== false;
   await kcUsers.setPassword(p.keycloak_sub, pw, { temporary });
-  a.after = { method, temporary };
+  a.after = { method, temporary, ...(elsewhere ? { checked: true } : {}) };
   return { ok: true, method, temporary };
 }
-webOnly("admin.person.password", (db, req, a) => passwordHelp(db, req, a, ["email", "set", "pin"]));
+webOnly("admin.person.password", (db, req, a) => passwordHelp(db, req, a, ["email", "set", "pin"], { mayCheck: true }));
 
 /**
  * The same password help for the Claude connector (Leroy, Dec 12 2026: reset
@@ -1039,6 +1050,7 @@ webOnly("admin.read.person_login", async (db, req, a) => {
   }
   const methods = signInMethods({ email: p.email, username: p.username, keycloak });
   const { keycloak_sub, group_id, staff, ...login } = p;
+  login.used_elsewhere = await usedElsewhere(db, id);
   if (!shown) {
     login.login_kind = p.username ? "username" : "email";
     login.has_email = Boolean(p.email);

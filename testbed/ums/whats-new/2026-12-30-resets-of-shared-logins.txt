@@ -1,0 +1,1 @@
+Schools and teachers can't reset the password or PIN of a login that is also used elsewhere, such as a home account. UMS tells them who can reset it.

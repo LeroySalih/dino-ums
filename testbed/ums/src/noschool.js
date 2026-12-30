@@ -27,6 +27,7 @@ import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
 import { removePerson } from "./removal.js";
 import { send } from "./mailer.js";
+import { requireOnlyHere, usedElsewhere } from "./usedelsewhere.js";
 import { audit, ensureClassMember, ensureMembership, ensurePerson, newPin } from "./people.js";
 import { NO_SCHOOL_LIMITS, appFlows, installation, requireAppFlow } from "./installation.js";
 import { parseFrontMatter, renderMarkdown } from "./legal.js";
@@ -339,13 +340,18 @@ export async function addPupils({ account, classId, pupils, ip = null, via = "um
 /**
  * New PINs, for one pupil (personId) or the whole class. The old PIN stops
  * working and the pupil is signed out; a pupil who has signed in before is told
- * at the next sign-in. Works while the switch is off.
+ * at the next sign-in. Works while the switch is off. A pupil whose login is also
+ * used elsewhere (src/usedelsewhere.js) keeps their PIN: `kept` on the sheet counts them.
  */
 export async function newPins({ account, classId, personId = null, ip = null, via = "ums", kc = kcClient }) {
   const cls = await ownClass(pool, account.id, classId);
   const all = await classPupils(pool, cls.id);
-  const who = personId ? all.filter((p) => p.person_id === personId) : all;
-  if (!who.length) throw fail(404, "not_found", "No such pupil");
+  const asked = personId ? all.filter((p) => p.person_id === personId) : all;
+  if (!asked.length) throw fail(404, "not_found", "No such pupil");
+  const who = [];
+  for (const p of asked) if (!(await usedElsewhere(pool, p.person_id))) who.push(p);
+  if (!who.length) await requireOnlyHere(pool, asked[0].person_id, "PIN");
+  const kept = asked.length - who.length;
   const logins = [];
   await each(who, async (p) => {
     const pin = newPin();
@@ -359,9 +365,9 @@ export async function newPins({ account, classId, personId = null, ip = null, vi
       await db.query(`insert into account_notice (account_id, person_id, kind, actor_person_id, actor_role) values ($1,$2,'pin_reset',$3,'teacher')`, [p.account_id, p.person_id, cls.teacher_person_id]);
     }
     await audit(db, { actorAccount: account.id, actorPerson: cls.teacher_person_id, capacity: `teacher:class:${cls.id}`, via, groupId: cls.group_id, ip,
-      action: "noschool.pins_reset", targetType: personId ? "person" : "class", targetId: personId ?? cls.id, after: { pupils: who.length } });
+      action: "noschool.pins_reset", targetType: personId ? "person" : "class", targetId: personId ?? cls.id, after: { pupils: who.length, ...(kept ? { kept } : {}) } });
   });
-  return { class_id: cls.id, sheet: await newSheet({ classId: cls.id, accountId: account.id, logins, whole: !personId }) };
+  return { class_id: cls.id, sheet: await newSheet({ classId: cls.id, accountId: account.id, logins, whole: !personId && !kept, kept }) };
 }
 
 // --- the class code ------------------------------------------------------------------------
@@ -393,11 +399,11 @@ export async function setCodeOpen({ account, classId, open, ip = null, via = "um
 // --- the PIN sheet -------------------------------------------------------------------------
 
 /** Keeps new PINs for an hour, readable only with the token returned (it is only in the page's address). */
-async function newSheet({ classId, accountId, logins, whole }) {
+async function newSheet({ classId, accountId, logins, whole, kept = 0 }) {
   const token = randomBytes(32).toString("base64url");
   const rows = logins.map(({ name, pin }) => ({ name, pin })).sort((a, b) => a.name.localeCompare(b.name));
   await pool.query(`insert into class_pin_sheet (id_hash, class_id, account_id, sealed, expires_at) values ($1,$2,$3,$4, now() + make_interval(mins => $5))`,
-    [sha(token), classId, accountId, seal(token, { rows, whole }), SHEET_MINUTES]);
+    [sha(token), classId, accountId, seal(token, { rows, whole, kept }), SHEET_MINUTES]);
   return token;
 }
 

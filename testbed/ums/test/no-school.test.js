@@ -876,3 +876,19 @@ test("switched off: no new teachers, classes or pupils; classes that exist stay,
     await setSwitch(true);
   }
 });
+
+test("new PINs leave out a pupil whose login is also used at a school, and say so", async () => {
+  const { t, cls, pupils } = await classOf(2);
+  const url = `/account/classes/${cls.id}`, [p, q] = pupils;
+  const g = (await one(`insert into "group" (kind, name, country_code) values ('school','Elsewhere','GB') returning id`)).id;
+  await pool.query(`insert into person (account_id, group_id) select account_id, $2 from person where id = $1`, [p.person_id, g]);
+  const old = [users.get(p.keycloak_sub).pin, users.get(q.keycloak_sub).pin];
+  const no = await post(`${url}/pupils/${p.person_id}/pin`, t, { sure: "yes" });
+  assert.equal(no.status, 409);
+  assert.match(await no.text(), /also used outside your school or class.*Write to privacy@mr-salih\.org/s);
+  const all = await post(`${url}/pins`, t, { sure: "yes" });
+  const html = await (await get(all.headers.get("location"), t)).text();
+  assert.match(html, /1 pupil kept their old PIN/);
+  assert.equal(users.get(p.keycloak_sub).pin, old[0]);
+  assert.notEqual(users.get(q.keycloak_sub).pin, old[1]);
+});

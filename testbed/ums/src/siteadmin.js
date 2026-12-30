@@ -24,6 +24,7 @@
 // Changes that are hard to undo, or that send email, ask to confirm first.
 // Making logins, changing names and passwords (Users tab) use actions that only
 // these pages have; the Claude connector can't (see webOnly in src/admin.js).
+import { howToReset } from "./usedelsewhere.js";
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { pool } from "./db.js";
@@ -790,6 +791,8 @@ siteAdmin.get("/admin/schools/:id/users/:pid", handle(async (req, res) => {
   const p = r.person;
   const { login } = await op(req, "admin.read.person_login", { params: { id: req.params.pid } });
   const help = passwordHelp(login);
+  const checked = (id) => (login.used_elsewhere ? `<label class="kp-check"><input class="kp-checkbox" type="checkbox" id="${id}" name="checked" value="yes" required><span>I have checked that this is the right person, and they can't reset it another way</span></label>
+` : "");
   const sid = req.params.id;
   const here = r.memberships.filter((m) => m.school_id === sid);
   const usedHere = (await op(req, "admin.read.school_roles", { params: { id: sid } })).roles.filter((x) => x.used);
@@ -817,16 +820,17 @@ ${!here.length ? `<p class="kp-alert kp-alert-warning">This person has no role a
 <button class="kp-btn kp-secondary" type="submit">Save the name</button></form>
 
 <h2>Password</h2>
+${login.used_elsewhere && !own ? `<p class="kp-alert kp-alert-warning">This login is also used outside this school or class: a home account, a parent's link or another school, say. A new password or PIN opens that too. ${login.used_elsewhere === "mr_salih" ? "They have no other way to reset it, so check who is asking first." : `${esc(howToReset(login.used_elsewhere))} Set one here only if that doesn't work for them.`}</p>` : ""}
 ${own ? `<p>This is your own login. Change your password from your account.</p>` : p.account_status !== "active" ? `<p>The login is ${esc(p.account_status)}. Switch it on first.</p>` : `
 ${help.email ? `<form method="post" action="${me}/password">${csrf}${hidden("method", "email")}
 <p>Email them a link to choose a new password (works for 24 hours).</p>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Email a password link</button></form>` : ""}${help.pin ? `<form method="post" action="${me}/password">${csrf}${hidden("method", "pin")}
 <p>Pupils who sign in with a pupil card: make a new PIN. It is shown to you once.</p>
-<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Make a new PIN</button></form>` : ""}
+${checked("c_pin")}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Make a new PIN</button></form>` : ""}
 <form class="kp-form" method="post" action="${me}/password" autocomplete="off">${csrf}${hidden("method", "set")}
 <div class="kp-field"><label class="kp-label" for="p_new">Or set a new password (at least 8 characters)</label><input class="kp-input" id="p_new" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="temporary" value="yes" checked><span>They choose their own password at their next sign-in</span></label>
-<button class="kp-btn kp-secondary" type="submit">Set the password</button></form>`}
+${checked("c_set")}<button class="kp-btn kp-secondary" type="submit">Set the password</button></form>`}
 
 <h2>Login</h2>
 ${own ? `<p>This is your own login.</p>` : ["active", "suspended"].includes(p.account_status) ? `<p>${p.account_status === "active" ? "Switching the login off stops them signing in to every app and every school." : "The login is switched off everywhere."}</p>
@@ -863,7 +867,7 @@ siteAdmin.post("/admin/schools/:id/users/:pid/password", handle(async (req, res)
   if (method === "pin" && confirmFirst(req, res, { title: "Make a new PIN?", back: userPage(req, ""), button: "Make it",
     lines: ["Their old PIN stops working straight away. The new one is shown to you once."] })) return;
   const r = await op(req, "admin.person.password", { params: { id: req.params.pid },
-    body: { method, password: req.body.password, temporary: req.body.temporary === "yes" } });
+    body: { method, password: req.body.password, temporary: req.body.temporary === "yes", checked: req.body.checked === "yes" } });
   if (method === "pin") {
     return page(res, { title: "New PIN", body: `<h1 class="lg-h1">New PIN</h1>
 <p class="kp-alert kp-alert-warning" role="status">Give this to the pupil. It is not shown again.</p>
