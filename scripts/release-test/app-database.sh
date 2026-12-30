@@ -100,8 +100,17 @@ else
 fi
 checks >/dev/null; as other_app_app "$a2" other_app "select 1" >/dev/null || fail "the second app's login is not back"
 echo "   ok  all of it again after a reset, with the same passwords"
+# The app's .env was lost: new passwords for the logins that are there already. The data stays, the old ones stop working.
+n1="$(rnd)" n2="$(rnd)" n3="$(rnd)"
+printf 'owner=%s\napp=%s\njobs=%s\n' "$n1" "$n2" "$n3" | $script maths-ranger >>"$work/log" 2>&1 || { cat "$work/log"; fail "new passwords"; }
+for l in "owner $owner $n1" "app $app $n2" "jobs $jobs $n3"; do set -- $l
+  is "*password authentication failed*" "new passwords: the old one of maths_ranger_$1 stops working" as "maths_ranger_$1" "$2" maths_ranger "select 1"
+  is 1 "and the new one works" as "maths_ranger_$1" "$3" maths_ranger "select 1"
+done
+is 100 "and every row is still there" as maths_ranger_jobs "$n3" maths_ranger "select count(*) from work"
+as other_app_app "$a2" other_app "select 1" >/dev/null || fail "another app's login changed too"
 logs="$(dc logs postgres 2>&1)"
-for p in "$owner" "$app" "$jobs" "$o2" "$a2" SCRAM-SHA; do
+for p in "$owner" "$app" "$jobs" "$o2" "$a2" "$n1" "$n2" "$n3" SCRAM-SHA; do
   if grep -qF -- "$p" "$work/log" || grep -qF -- "$p" <<<"$logs"; then fail "a password is in a log"; fi
   [[ "$p" == SCRAM* ]] || ! grep -rqsF -- "$p" "$work/saved" || fail "a password is saved as it is"
 done

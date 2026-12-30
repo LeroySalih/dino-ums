@@ -37,6 +37,15 @@ for k in S3_BUCKET S3_KEY_ID S3_SECRET; do
   [[ -n "$(getkey "$FILE" "$k")" ]] || die "fill in the three values from amazon-setup.sh, then run this again:
    sudoedit $FILE"
 done
+# How many days after a copy is sent it is surely gone from Amazon: the dashboard works out the oldest backup that could
+# still be restored from it. amazon-setup.sh deletes on day 13 and its first version did on day 16; Amazon can
+# run late, so two days to spare. restore-test.sh checks it against amazon-setup.sh.
+DELETED_AFTER=18
+if [[ "$(grep -E '^OFFSITE_DELETED_AFTER_DAYS=' "$FILE" || true)" != "OFFSITE_DELETED_AFTER_DAYS=$DELETED_AFTER" ]]; then
+  new="$(mktemp "$CONF/.offsite.XXXXXX")"; chmod 600 "$new"
+  { grep -v '^OFFSITE_DELETED_AFTER_DAYS=' "$FILE" || true; echo "OFFSITE_DELETED_AFTER_DAYS=$DELETED_AFTER"; } > "$new"
+  mv "$new" "$FILE"
+fi
 echo "== Sending the first copy"
 node "$TOOL" run | tail -n 1 | grep -q '"ok":true' || die "the copy was not sent; see above, or run: sudo node $TOOL run"
 echo

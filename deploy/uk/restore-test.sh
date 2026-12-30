@@ -3,7 +3,8 @@
 #   1. amazon-setup.sh: a copy can't be deleted early, and is gone within 14 days
 #   2. restore-server.sh --practice: a practice server's containers can't reach the internet. This
 #      changes the machine's firewall for a moment, so it runs only on GitHub (or with BLOCK_TEST=1)
-#   3. restore-server.sh: the apps' backup tool gets the private key on standard input, and it goes nowhere else
+#   3. restore-server.sh: the apps' backup tool gets the private key on standard input, and it goes nowhere else.
+#      A reason it gives is shown without the key or a password, and an app's database is made from its .env
 set -euo pipefail
 cd "$(dirname "$0")"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
@@ -32,6 +33,17 @@ gone=$(( (hide + 1) + (old + 1) ))
 (( gone > lock )) || fail "Amazon would try to delete a copy on day $gone, while it is locked ($lock days)"
 (( gone <= 13 )) || fail "a copy would be deleted on day $gone: that leaves no day to spare before 14"
 echo "   a copy is locked for $lock days and deleted from the start of day $gone"
+# 3-offsite.sh tells the dashboard when a copy is surely gone: late enough, written once, an older number corrected.
+off="$t/offsite.env"; { echo "CONF='$t' FILE='$off'"; awk '/^DELETED_AFTER=/,/^fi$/' 3-offsite.sh; } > "$t/days.sh"
+for before in "" "OFFSITE_DELETED_AFTER_DAYS=13" $'OFFSITE_DELETED_AFTER_DAYS=13\nOFFSITE_DELETED_AFTER_DAYS=99'; do
+  printf 'S3_BUCKET=made-up\n%s\nS3_SECRET=made-up-secret' "$before" > "$off"
+  bash -euo pipefail "$t/days.sh"; once="$(cat "$off")"; bash -euo pipefail "$t/days.sh"
+  [[ "$(cat "$off")" == "$once" && "$(grep -c OFFSITE_DELETED "$off")" == 1 && "$(stat -c %a "$off")" == 600 ]] || fail "3-offsite.sh does not keep one line, root only"
+  grep -qx "S3_BUCKET=made-up" "$off" && grep -qx "S3_SECRET=made-up-secret" "$off" || fail "3-offsite.sh loses a setting"
+done
+days="$(sed -n 's/^OFFSITE_DELETED_AFTER_DAYS=//p' "$off")"
+(( days >= gone + 2 && days >= 18 )) || fail "3-offsite.sh says copies are gone after $days days: too early (18 also covers copies sent under the first, 14-day set-up)"
+echo "   the dashboard is told that a copy is gone after $days days"
 
 # --- 3. The backup key for the apps: restore-server.sh's own lines, with stand-ins for sudo and the backup tool
 mkdir "$t/agent" "$t/work"
@@ -42,19 +54,43 @@ EOF
 cat > "$t/agent/dino-backup.mjs" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" > "$OUT/args"; for p in /proc/[0-9]*; do tr '\0' ' ' < "$p/cmdline"; echo; tr '\0' '\n' < "$p/environ"; done > "$OUT/seen" 2>/dev/null
-cat > "$OUT/stdin"; echo "restoring" >&2
+cat > "$OUT/stdin"; echo "restoring" >&2; echo progress
+if [[ -s "$OUT/answer" ]]; then cat "$OUT/answer"; exit 1; fi; echo '{"ok":true}'
 EOF
 chmod +x "$t/bin/sudo" "$t/agent/dino-backup.mjs"
 key="AGE-SECRET-KEY-1$(printf 'MADEUP%.0s' {1..9})QQQQ"
 { echo 'set -euo pipefail; die() { echo "$*" >&2; exit 1; }; ok() { echo "ok $*"; }; warn() { echo "warn $*"; }'
   awk '/^ask_key\(\) \{$/,/^}$/' restore-server.sh; grep '^app_key() ' restore-server.sh; echo 'ask_key'
-  grep -A1 'dino-backup.mjs" restore "\$name"' restore-server.sh; } > "$t/key.sh"
-try() { OUT="$t" keyfile="$t/keyfile" node=bash AGENT="$t/agent" WORK="$t/work" name=made-up id=20261230T023000Z PATH="$t/bin:$PATH" bash "$t/key.sh" <<<"$1" > "$t/said" 2>&1; }
+  awk '/^app_restore\(\) \{/,/^}$/' restore-server.sh; grep -A1 'reason="$(app_restore ' restore-server.sh; } > "$t/key.sh"
+try() { OUT="$t" keyfile="$t/keyfile" node=bash AGENT="$t/agent" WORK="$t/work" name=made-up id=20261230T023000Z dir="$t/app" PATH="$t/bin:$PATH" bash "$t/key.sh" <<<"$1" > "$t/said" 2>&1; }
 try "$key" || { cat "$t/said"; fail "the apps' part of restore-server.sh"; }
 [[ "$(cat "$t/stdin")" == "{\"key\":\"$key\"}" ]] || fail "the backup tool does not get the key as it reads it"
 [[ "$(cat "$t/args")" == "restore made-up 20261230T023000Z" ]] || fail "the backup tool gets other arguments"
 grep -q "ok made-up" "$t/said" || fail "a good restore is not reported"
 if grep -rlF "$key" "$t/said" "$t/args" "$t/seen" "$t/work"; then fail "the key is in a log, an argument or the environment"; fi
+# It fails: its own reason is shown, but never the key or a password from the app's .env.
+mkdir "$t/app"; pw() { printf "$1%.0s" {1..40}; }
+printf 'DB_OWNER_PASSWORD=%s\nDB_PASSWORD=%s\nDB_JOBS_PASSWORD=%s\nUMS_CLIENT_SECRET="quoted-secret"\n' "$(pw o)" "$(pw a)" "$(pw j)" > "$t/app/.env"
+printf '{"ok":false,"error":"NOT RESTORED: refused for %s, %s, %s, %s and quoted-secret\\nNothing was changed"}\n' "$key" "$(pw o)" "$(pw a)" "$(pw j)" > "$t/answer"
+try "$key" || { cat "$t/said"; fail "a failed restore stops the whole script"; }
+grep -q "made-up: its database is NOT back yet: NOT RESTORED: refused for (hidden), (hidden), (hidden), (hidden) and (hidden) Nothing was changed (log" "$t/said" || { cat "$t/said"; fail "a failed restore's reason is not shown, or holds a secret"; }
+echo "not JSON $key" > "$t/answer"; try "$key"; grep -q "NOT back yet: it gave no reason" "$t/said" || fail "an answer that is not JSON"
+if grep -qF "$key" "$t/said"; then fail "the key is shown"; fi
+rm "$t/answer"
+# An app's own database: its passwords go to app-database.sh on standard input. One missing stops only that app.
+mkdir -p "$t/ums/deploy/scripts"; made="$t/ums/deploy/scripts/app-database.sh"
+printf '#!/usr/bin/env bash\necho "$*" > "$OUT/args"; cat > "$OUT/stdin"; if [[ $1 == refused ]]; then echo "FAILED  no room"; exit 1; fi; echo "OK"\n' > "$made"; chmod +x "$made"
+{ echo 'set -euo pipefail'; awk '/^app_database\(\) \{/,/^}$/' restore-server.sh; echo 'app_database "$@"'; } > "$t/db.sh"
+db() { OUT="$t" UMS_DIR="$t/ums" WORK="$t/work" PATH="$t/bin:$PATH" bash "$t/db.sh" "$@" > "$t/said" 2>&1; }
+db maths-ranger "$t/app" || { cat "$t/said"; fail "an app's database"; }
+[[ "$(cat "$t/args") $(xargs < "$t/stdin")" == "maths-ranger owner=$(pw o) app=$(pw a) jobs=$(pw j)" && ! -s "$t/said" ]] || fail "the wrong passwords, or they are shown"
+sed -i '/JOBS/d' "$t/app/.env"; db maths-ranger "$t/app" && [[ "$(xargs < "$t/stdin")" == "owner=$(pw o) app=$(pw a)" ]] || fail "an app without a jobs login"
+if db refused "$t/app"; then fail "a refusal counts as done"; fi; [[ "$(cat "$t/said")" == "FAILED  no room" ]] || fail "the refusal is not shown"
+sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=short-one/' "$t/app/.env"; rm "$t/stdin"
+if db maths-ranger "$t/app" || [[ -e "$t/stdin" ]]; then fail "a wrong password is used"; fi; grep -q "DB_PASSWORD in " "$t/said" && ! grep -q short-one "$t/said" || fail "a wrong password: what it says"
+sed -i '/^DB_PASSWORD/d' "$t/app/.env"
+if db maths-ranger "$t/app" || [[ -e "$t/stdin" ]]; then fail "a missing password is not noticed"; fi; grep -qx "DB_PASSWORD is missing from $t/app/.env" "$t/said" || fail "a missing password: what it says"
+echo "   an app's database is made from its own .env, and a failure is explained without a secret"
 for wrong in "$key$key" "$key $key" "" "not a key" "age1public"; do
   rm -f "$t/stdin"
   if try "$wrong"; then fail "takes something that is not one private key"; fi

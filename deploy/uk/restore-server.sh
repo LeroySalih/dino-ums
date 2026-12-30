@@ -61,6 +61,30 @@ open() { age --decrypt -i "$keyfile" "$copy/$1"; }                # an encrypted
 # The backup key as the dashboard's backup tool reads it on standard input. printf is part of the shell, so the
 # key is in no list of running programs, and nothing is written.
 app_key() { local k; k="$(<"$keyfile")"; printf '{"key":"%s"}\n' "$k"; }
+# An app with its own database on UMS's Postgres: makes it, empty, with its logins, from the passwords in the app's
+# restored .env. Prints why if it can't, never a password. An empty jobs= line is as good as none.
+app_database() { # name dir
+  local k v lines="" script="$UMS_DIR/deploy/scripts/app-database.sh"
+  [[ -x "$script" ]] || { echo "the UMS version in this copy can't make apps' databases yet"; return 1; }
+  for k in owner=DB_OWNER_PASSWORD app=DB_PASSWORD jobs=DB_JOBS_PASSWORD; do
+    v="$(sed -n "s/^${k#*=}=//p" "$2/.env" 2>/dev/null | tail -n 1)"; v="${v%$'\r'}"
+    if [[ -z "$v" ]]; then [[ $k == jobs=* ]] && continue; echo "${k#*=} is missing from $2/.env"; return 1; fi
+    [[ "$v" =~ ^[A-Za-z0-9_-]{32,}$ ]] || { echo "${k#*=} in $2/.env is not a password the dashboard made"; return 1; }
+    lines+="${k%%=*}=$v"$'\n'
+  done
+  printf '%s' "$lines" | sudo -u deploy "$script" "$1" > "$WORK/$1-database.log" 2>&1 || { tail -n 1 "$WORK/$1-database.log"; return 1; }
+}
+# Puts an app's data back with the dashboard's backup tool. If that fails, prints the reason it gives, without
+# the backup key or any password from the app's .env.
+app_restore() { # name backup dir
+  sudo -u deploy "${node:-node}" "$AGENT/dino-backup.mjs" restore "$1" "$2" < <(app_key) > "$WORK/$1-data.json" 2>"$WORK/$1-data.log" && return 0
+  node -e 'const fs=require("fs"),read=(f)=>{try{return fs.readFileSync(f,"utf8")}catch{return ""}}; const [out,key,env]=process.argv.slice(1).map(read);
+    let t; try { t=JSON.parse(out.trim().split("\n").pop()).error } catch {}
+    t=String(t||"it gave no reason").replace(/AGE-SECRET-KEY-[A-Z0-9]*|SCRAM-SHA-256[\w$+\/=:]*/gi,"(hidden)");
+    for (const x of [key.trim(),...[...env.matchAll(/^\w*(?:PASSWORD|SECRET|TOKEN|KEY)\w*=(.+)$/gm)].map(m=>m[1].trim().replace(/^(["\x27])(.*)\1$/,"$2"))].filter(x=>x.length>5).sort((a,b)=>b.length-a.length)) t=t.split(x).join("(hidden)");
+    console.log(t.replace(/[\x00-\x1f\x7f]+/g," ").slice(0,900))' "$WORK/$1-data.json" "$keyfile" "$3/.env"
+  return 1
+}
 field() { node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const v=eval("(m)=>"+process.argv[2])(m); for (const x of [].concat(v)) console.log(x)' "$copy/manifest.json" "$1"; }
 
 # ===========================================================================  first run
@@ -275,22 +299,31 @@ if [[ -n "$node" && -x "$node" ]]; then
   elif [[ -z "${SKIP_SYSTEMD:-}" ]]; then systemctl daemon-reload; systemctl enable --now dino-webhook-agent >/dev/null 2>&1 && ok "the agent is running" || warn "the agent did not start: journalctl -u dino-webhook-agent"; fi
 else warn "the agent expects Node.js at ${node:-an unknown place}: make a new install command on the dashboard (Agents) and run it here"; fi
 
+# Before the apps start: one with its own database there makes its tables as it starts, and its data comes after that.
+no_database=" "
+while IFS=$'\t' read -r name dir kind; do
+  [[ "$skipped" != *" $name "* ]] || continue
+  [[ "$kind" == postgres ]] || node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).postgres?0:1)' "$dir/deploy/dino-app.json" 2>/dev/null || continue
+  if reason="$(app_database "$name" "$dir")"; then ok "$name: its own database and logins, still empty"
+  else no_database+="$name "; warn "$name was not started, because its database could not be made: $reason. Run the Database step for it on the dashboard, press Redeploy now, then restore its backup on the Backups page"; fi
+done < <(field 'Object.entries(m.apps).filter(([n])=>n!=="ums").map(([n,a])=>[n,a.dir,m.backups.find(b=>b.app===n)?.kind??"none"].join("\t"))')
+
 say "Apps"
 while IFS=$'\t' read -r name branch sha; do
-  [[ "$name" != ums && "$name" != dino-webhook && "$skipped" != *" $name "* ]] || continue
+  [[ "$name" != ums && "$name" != dino-webhook && "$skipped$no_database" != *" $name "* ]] || continue
   # The app's own deploy, held to the version that was running (never something newer and unapproved).
   if printf '%s\n' "$token" | sudo -u deploy "${node:-node}" "$AGENT/agent.mjs" --run "$name" DEPLOY_BRANCH="$branch" DEPLOY_SHA="$sha" ${token:+DEPLOY_GIT_STDIN=1} > "$WORK/$name.log" 2>&1; then ok "$name is running"
   else warn "$name did not start by itself (log: $WORK/$name.log): press Redeploy now for it on the dashboard"; fi
 done < <(field 'Object.entries(m.apps).map(([n,a])=>[n,a.branch,a.sha].join("\t"))')
-while IFS=$'\t' read -r name id; do
+while IFS=$'\t' read -r name id dir; do
   [[ -n "$name" ]] || continue
   install -d -m 700 -o deploy -g deploy "$backup_dir/$name"
   open "app-$name.tar.age" | tar -C "$backup_dir/$name" -xp
   chown -R deploy:deploy "$backup_dir/$name"
-  [[ "$skipped" != *" $name "* ]] || continue
-  if sudo -u deploy "${node:-node}" "$AGENT/dino-backup.mjs" restore "$name" "$id" < <(app_key) >/dev/null 2>"$WORK/$name-data.log"; then ok "$name: its database from $id"
-  else warn "$name: its database is NOT back yet: $(tail -n 1 "$WORK/$name-data.log"). Once the app runs, restore $id on the dashboard's Backups page"; fi
-done < <(field 'm.backups.filter(b=>b.kind!=="ums").map(b=>b.app+"\t"+b.backup)')
+  [[ "$skipped$no_database" != *" $name "* ]] || continue
+  if reason="$(app_restore "$name" "$id" "$dir")"; then ok "$name: its database from $id"
+  else warn "$name: its database is NOT back yet: $reason (log: $WORK/$name-data.log). Once the app runs, restore $id on the dashboard's Backups page"; fi
+done < <(field 'm.backups.filter(b=>b.kind!=="ums").map(b=>[b.app,b.backup,m.apps[b.app]?.dir??""].join("\t"))')
 if [[ -x /opt/ntfy/install.sh ]]; then /opt/ntfy/install.sh > "$WORK/ntfy.log" 2>&1 && ok "ntfy" || warn "ntfy did not start (log: $WORK/ntfy.log)"; fi
 # The version that was running may be older than this script.
 if [[ -z "${SKIP_SYSTEMD:-}" && -x "$UMS_DIR/deploy/uk/limit-logs.sh" ]]; then "$UMS_DIR/deploy/uk/limit-logs.sh" > "$WORK/logs.log" 2>&1 && ok "logs are kept for 30 days at most" || warn "the 30-day limit on logs is not set up (log: $WORK/logs.log)"; fi

@@ -168,7 +168,9 @@ Set it up once:
    sudoedit /etc/dino-server/offsite.env
    sudo /opt/dino-ums/deploy/uk/3-offsite.sh
    ```
-   It sends the first copy. From then on look at the dashboard's Backups page.
+   It sends the first copy. From then on look at the dashboard's Backups page. It also writes
+   `OFFSITE_DELETED_AFTER_DAYS=18`: after that many days a copy is surely gone from Amazon, which apps need to know
+   before they forget who was deleted. On a server set up earlier, run the script once more to add it.
 
 ## Restoring a lost server
 
@@ -197,6 +199,8 @@ Ranger) is on the server, also make a fine-grained GitHub token that can only re
    sudo /var/lib/dino-restore/restore-server.sh
    ```
    (That is a copy of the script: the code goes back to the version that was running.)
+   An app with its own database on UMS's Postgres gets it back here too: empty, with the passwords from its own
+   `.env`, before the app starts, and then its data. If a password is missing, only that app is left stopped.
 5. Do what it lists at the end. If the old server may have been broken into, also change every
    secret in `/etc/dino-server/secrets.env` and choose a copy from before the break-in in step 3.
 
