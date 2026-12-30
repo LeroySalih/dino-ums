@@ -22,6 +22,7 @@ own data on the UMS ids in that token. Your app stores no copies of UMS data.
 | 5 | [05-errors.md](05-errors.md) | Every error code, what it means, and what to tell the person |
 | 6 | [06-rules.md](06-rules.md) | Do and don't: data, sign-up, guests, names, logs, hosting |
 | 7 | [07-testing.md](07-testing.md) | The fake UMS your tests need, the test list, and the testbed |
+| 8 | [08-functions.md](08-functions.md) | Function switches: how your app sends its list of functions, and reads which are on |
 
 ## Fixed values
 
