@@ -198,6 +198,17 @@ The GitHub webhooks, deploy keys and the agent's token all come back. The dashbo
 connection does not (its key is left out of the copy): connect it again under Add repo.
 Practise this once before real schools rely on it (below).
 
+### If it can't be restored within a week
+
+Amazon goes on deleting while no new copies arrive: a copy disappears from the list after about 10 days and is
+gone for good on day 13, so with the server lost, the last one is gone about 12 days after it was sent. If
+prod-uk is lost and can't be restored within a week, pause that:
+
+1. AWS console, signed in as the account's admin, region **Europe (London)**: **S3**, the bucket `prod-uk-copies-...`.
+2. **Management**, lifecycle rule **remove-old-copies**, **Actions**, **Disable**.
+3. After the restore, once a new copy has arrived, **Enable** the same rule. Don't leave it off: the copies hold
+   people who have been deleted since, and must be gone within 14 days.
+
 ### Practising it
 
 On a separate, temporary UK server, never on prod-uk. Everything comes back there, but it can't act as

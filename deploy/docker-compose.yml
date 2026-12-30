@@ -200,6 +200,10 @@ services:
       # Public key(s) backups are encrypted to. Without one, backups refuse to run.
       BACKUP_AGE_RECIPIENTS: ${BACKUP_AGE_RECIPIENTS:-}
       BACKUP_ALLOW_UNENCRYPTED: ${BACKUP_ALLOW_UNENCRYPTED:-no}
+      # A failed backup is an urgent phone alert, every time (backup/common.sh).
+      UMS_NTFY_URL: ${UMS_NTFY_URL:-}
+      UMS_NTFY_TOPIC: ${UMS_NTFY_TOPIC:-}
+      UMS_NTFY_TOKEN: ${UMS_NTFY_TOKEN:-}
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups
       - ums-data:/ums-data

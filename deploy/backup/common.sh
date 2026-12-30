@@ -56,10 +56,13 @@ open_file() {
 # save_deleted: adds everyone UMS has deleted to /backups/deleted-people.csv
 # (person id, when, why; ids only), and drops lines older than any backup kept.
 # After a restore they are deleted again (GDPR rule 31, deploy/scripts/delete-again.sh).
+# While backups fail, the last good one gets older than usual: the list then goes back as far as it does.
 save_deleted() {
   list="${DELETED_LIST:-/backups/deleted-people.csv}"   # DELETED_LIST: tests only
   days=$(( ${BACKUP_KEEP_DAYS:-14} + 2 ))
   since=$(psql -v ON_ERROR_STOP=1 -d ums -tAc "select to_char(now() at time zone 'UTC' - interval '$days days', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')") || return 1
+  oldest=$(backups | tail -1 | sed 's/^\(....\)\(..\)\(..\)T\(..\)\(..\)\(..\)Z$/\1-\2-\3T\4:\5:\6/')
+  if [ -n "$oldest" ] && expr "$oldest" '<' "$since" >/dev/null; then since="$oldest"; fi
   has=$(psql -v ON_ERROR_STOP=1 -d ums -tAc "select to_regclass('public.account_change') is not null") || return 1
   [ "$has" = t ] || return 0
   psql -v ON_ERROR_STOP=1 -d ums -c "copy (select person_id, to_char(occurred_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), reason
@@ -67,4 +70,45 @@ save_deleted() {
   if [ -f "$list" ]; then cat "$list" >> "$list.new" || return 1; fi
   sort -u "$list.new" | awk -F, -v since="$since" '$2 >= since' > "$list.tmp" || return 1
   mv "$list.tmp" "$list" && rm -f "$list.new"
+}
+
+# The finished backups here, newest first (one being made is called .partial-...).
+backups() { ls -1 "${BACKUPS:-/backups}" 2>/dev/null | grep -E '^20[0-9]{6}T[0-9]{6}Z$' | sort -r || true; }   # BACKUPS: tests only
+
+# whole <folder>: whether a backup is all there: its three files, none empty, exactly as they were written.
+whole() {
+  [ -s "$1/SHA256SUMS" ] || return 1
+  for f in keycloak.dump ums.dump ums-data.tgz; do
+    if [ -s "$1/$f.age" ]; then n="$f.age"; elif [ -s "$1/$f" ]; then n="$f"; else return 1; fi
+    grep -qE "^[0-9a-f]{64} [ *]$n\$" "$1/SHA256SUMS" || return 1
+  done
+  (cd "$1" && sha256sum -c SHA256SUMS >/dev/null 2>&1)
+}
+
+# Prints the newest whole backup's name, or nothing.
+newest_whole() { for b in $(backups); do if whole "${BACKUPS:-/backups}/$b"; then echo "$b"; return 0; fi; done; }
+
+# prune: no backup gets older than BACKUP_KEEP_DAYS, because deleted data must have left every backup by then
+# (GDPR rules 9 and 13). The run that finds one half a day short of the limit deletes it: the next run would be
+# too late. (-mtime +14 would keep it until it is 15 days old.) Runs after a failed backup too. The newest whole
+# one always stays, however old, until there is a new good one (Leroy, 30 December 2026); with no
+# whole one at all nothing is deleted.
+prune() {
+  keep=$(newest_whole)
+  if [ -z "$keep" ]; then echo "backup: WARNING: no whole backup here, so none is removed" >&2; return 0; fi
+  keep_minutes=$(( ${BACKUP_KEEP_DAYS:-14} * 1440 - 720 ))
+  find "${BACKUPS:-/backups}" -mindepth 1 -maxdepth 1 -type d \( -name '20*Z' ! -name "$keep" -mmin +"$keep_minutes" -o -name '.partial-*' -mmin +1440 \) \
+    -exec sh -c 'echo "backup: removing old $1"; rm -rf "${1:?}"' _ {} \;
+}
+
+# urgent <text>: an urgent alert to Leroy's phone, through our own ntfy (UMS_NTFY_*, as UMS itself uses).
+urgent() {
+  if [ -z "${UMS_NTFY_URL:-}" ] || [ -z "${UMS_NTFY_TOPIC:-}" ] || [ -z "${UMS_NTFY_TOKEN:-}" ]; then
+    echo "backup: WARNING: no phone alert sent: UMS_NTFY_URL, UMS_NTFY_TOPIC and UMS_NTFY_TOKEN are not all set" >&2; return 0
+  fi
+  # The token goes in on standard input, so no list of running programs shows it. Never the public ntfy (rule 26).
+  case "$UMS_NTFY_URL" in *://ntfy.sh*|*.ntfy.sh*) echo "backup: WARNING: no phone alert sent: UMS_NTFY_URL is the public ntfy server" >&2; return 0 ;; esac
+  printf 'header = "Authorization: Bearer %s"\n' "$UMS_NTFY_TOKEN" | curl -sS -f -m 20 --retry 3 --retry-connrefused -o /dev/null -K - -H 'Content-Type: application/json' \
+    -d "{\"topic\":\"$UMS_NTFY_TOPIC\",\"title\":\"UMS backup FAILED\",\"priority\":5,\"tags\":[\"rotating_light\"],\"message\":\"$1\"}" "$UMS_NTFY_URL" \
+    && echo "backup: urgent phone alert sent" || echo "backup: WARNING: the phone alert could not be sent" >&2
 }

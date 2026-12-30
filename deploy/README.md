@@ -480,7 +480,9 @@ once a month and after changing keys.
 
 ### Keeping and copying
 
-No backup gets older than `BACKUP_KEEP_DAYS` (14): the nightly run deletes it on day 14. `docker compose ps`
+No backup gets older than `BACKUP_KEEP_DAYS` (14): the nightly run deletes it on day 14, also when
+that night's backup fails. The newest whole backup is the one exception: it stays, however old, until there is a new
+good one. Each failed run sends an urgent alert to the phone (ntfy, below). `docker compose ps`
 shows `backup` as unhealthy if the last good backup is more than 26 hours old.
 `docker compose logs backup` shows each run.
 
