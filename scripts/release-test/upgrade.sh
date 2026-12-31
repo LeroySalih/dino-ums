@@ -34,16 +34,16 @@ trap finish EXIT
   echo AUTH_DOMAIN=auth.release-test.invalid; echo UMS_DOMAIN=ums.release-test.invalid; echo CADDY_GLOBAL_OPTIONS=local_certs; } >"$work/.env"
 printf 'services:\n  caddy:\n    ports: !reset []\n' >"$work/caddy.yml"   # nothing published, and certificates of its own
 
-watch() { # longest time without Caddy, or nothing
-  docker run -d --name "$watcher" --init --network "${COMPOSE_PROJECT_NAME}_default" -e MAX_DOWN="$1" -v "$root/scripts/release-test/watch-sites.mjs:/watch.mjs:ro" dino-ums/ums:release-test node /watch.mjs >/dev/null
+watch() { # longest time without Caddy, or nothing; "still" if every page must be there all the time
+  docker run -d --name "$watcher" --init --network "${COMPOSE_PROJECT_NAME}_default" -e MAX_DOWN="$1" -e STILL="${2:-}" -v "$root/scripts/release-test/watch-sites.mjs:/watch.mjs:ro" dino-ums/ums:release-test node /watch.mjs >/dev/null
 }
-watched() { # what
+watched() { # what, and what visitors got
   local code
   # Keycloak counts as healthy a little before it is ready (its health check finds an "UP" in the answer "DOWN").
   for _ in $(seq 180); do docker logs "$watcher" 2>&1 | grep -q "everything is ready" && break; sleep 1; done
   sleep 3; docker stop -t 30 "$watcher" >/dev/null; docker logs "$watcher" 2>&1; code="$(docker inspect -f '{{.State.ExitCode}}' "$watcher")"; docker rm "$watcher" >/dev/null
   [[ "$code" == 0 ]] || fail "$1: what visitors got from Caddy (above)"
-  echo "OK  $1: errors only until UMS and sign-in are ready"
+  echo "OK  $1: ${2:-errors only until UMS and sign-in are ready}"
 }
 
 sql() { docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d ums -qtAc "$1" </dev/null; }
@@ -165,13 +165,16 @@ done
 
 # A backup that is stuck: the whole of scripts/restore.sh ends with 75, which the dashboard's tool reads, and UMS is open as it was.
 sql "update \"group\" set name = 'After the backup' where id = '$made_up'"
-printf 'services:\n  backup:\n    environment: {BACKUP_WAIT: "1"}\n' >"$work/wait.yml"
+printf 'services:\n  backup:\n    environment: {BACKUP_WAIT: "3"}\n' >"$work/wait.yml"
 holder="$(docker compose run -d --no-deps --entrypoint sh backup -c '. /usr/local/bin/common.sh; no_restore_now; sleep 600' 2>/dev/null)"
 sleep 3
+since() { docker inspect -f '{{.State.StartedAt}} {{.State.Running}}' $(docker compose ps -q caddy ums keycloak); }
+before="$(since)"
+watch 1 still
 rc=0; COMPOSE_FILE="$COMPOSE_FILE:$work/wait.yml" deploy/scripts/restore.sh "$ts" <<<restore >"$work/restore.log" 2>&1 || rc=$?
 docker rm -f "$holder" >/dev/null
 [[ $rc == 75 ]] && grep -q "restore: STOPPED: .*Nothing was changed" "$work/restore.log" || { cat "$work/restore.log"; fail "a restore behind a stuck backup ends with $rc, not 75"; }
 [[ "$(sql "select name from \"group\" where id = '$made_up'")" == "After the backup" ]] || fail "a restore that gave up changed the data"
-# shellcheck disable=SC2086
-docker compose up -d --wait --wait-timeout 600 $OPEN_SERVICES keycloak >"$work/up.log" 2>&1 || { cat "$work/up.log"; fail "UMS is not open again after a restore that gave up"; }
-echo "OK  a restore behind a stuck backup: exit code 75, nothing changed, UMS is open"
+[[ "$(since)" == "$before" ]] || { echo "$before"; since; fail "a restore that gave up stopped Caddy, UMS or Keycloak"; }
+watched "a restore behind a stuck backup" "every page, all the time"
+echo "OK  a restore behind a stuck backup: exit code 75, nothing changed, nothing stopped"

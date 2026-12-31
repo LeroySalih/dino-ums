@@ -2,6 +2,7 @@
 // scripts/release-test/upgrade.sh, and ends (SIGTERM) with what it saw. Until UMS and Keycloak are ready a visitor may
 // get an error only: an empty 502, or Keycloak's own "Bootstrap in progress". Keycloak's admin pages are never shown.
 //   MAX_DOWN: for how many seconds Caddy may not answer at all; without it, that is not counted.
+//   STILL: nothing is updated or restored yet, so every page must be there each time.
 import https from "node:https";
 
 const UMS = "ums.release-test.invalid", AUTH = "auth.release-test.invalid";
@@ -46,6 +47,7 @@ console.log(`    Caddy did not answer for at most ${(longest / 1000).toFixed(1)}
 if (!first) wrong.push("Caddy never answered");
 for (const p of PAGES) if (p.last !== "ready") wrong.push(`${p.host}${p.path} is not ready at the end`);
 if (process.env.MAX_DOWN && longest > Number(process.env.MAX_DOWN) * 1000) wrong.push("Caddy, and so every site on the server, was down for too long");
-if (process.env.MAX_DOWN && !PAGES[0].errors) wrong.push("the test itself: UMS was never asked for before it was ready");
+if (process.env.STILL) { for (const p of PAGES) if (p.errors || p.shown < 20) wrong.push(`${p.host}${p.path} was not there all the time`); }
+else if (process.env.MAX_DOWN && !PAGES[0].errors) wrong.push("the test itself: UMS was never asked for before it was ready");
 for (const w of new Set(wrong)) console.error(`FAILED  ${w}`);
 process.exit(wrong.length ? 1 : 0);

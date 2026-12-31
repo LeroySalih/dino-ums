@@ -567,8 +567,8 @@ scripts/restore.sh                     # lists backups
 scripts/restore.sh 20261203T233000Z    # asks you to type "restore", then for the key
 ```
 
-It checks the key can decrypt the backup before changing anything, then stops
-Caddy, Keycloak and UMS, checks the checksums, replaces both databases and the
+It first waits for a backup that is being made, and checks the checksums and that the key can decrypt the backup.
+Everything stays open until then. Then it stops Caddy, Keycloak and UMS, and replaces both databases and the
 signing key with the backup's. Before UMS opens again, it deletes again everyone
 who was deleted after that backup was made (GDPR rule 31): the backup folder's
 `deleted-people.csv` lists their ids, when and why, and is updated by every

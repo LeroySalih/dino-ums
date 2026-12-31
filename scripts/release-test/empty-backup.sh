@@ -75,10 +75,52 @@ rc=0; docker exec -e BACKUP_WAIT=0 $p-backup /usr/local/bin/restore.sh "/backups
 docker exec $p-backup /usr/local/bin/restore.sh "/backups/$ts" >"$log" 2>&1 || { cat "$log"; fail "the restore does not go on after the backup"; }
 [[ "$(sql ums "select count(*) from person")" == 30 && "$(grep -c "waiting for it" "$log")" == 1 ]] || { cat "$log"; fail "the restore after the wait"; }
 mkdir -p "$box/bin" "$box/deploy/scripts" "$box/deploy/backups/$ts"; cp deploy/scripts/restore.sh deploy/scripts/lib-key.sh "$box/deploy/scripts/"
-printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncase "$*" in *" run "*) exit $CODE ;; *" up "*) exit ${UP:-0} ;; esac\n' "$box" >"$box/bin/docker"; chmod +x "$box/bin/docker"
-for case in "75 0" "75 1" "1 0"; do   # also when UMS doesn't open again: the dashboard's tool puts a backup back on any other code
-  code=${case% *}; : >"$box/calls"; rc=0; PATH="$box/bin:$PATH" CODE=$code UP=${case#* } "$box/deploy/scripts/restore.sh" "$ts" <<<restore >"$log" 2>&1 || rc=$?
-  [[ $rc == "$code" && "$(grep -c "^compose up -d" "$box/calls" || true)" == $((code == 75)) ]] || { cat "$log" "$box/calls"; fail "scripts/restore.sh after exit $case: $rc"; }
+cat >"$box/bin/docker" <<'STUB'
+#!/bin/sh
+echo "$*" >>"$BOX/calls"
+case "$*" in
+  *"ls /backups"*) exit 1 ;;   # not encrypted
+  *" run "*) [ "$READY" = yes ] || exit "$CODE"
+    while read -r l && [ "$l" != . ]; do :; done; echo "restore: ready"; read -r l; echo "told $l" >>"$BOX/calls"; [ "$l" = go ] || exit 75; exit "$CODE" ;;
+  *" stop "*) exit "${STOP:-0}" ;;
+  *" up "*) exit "${UP:-0}" ;;
+esac
+STUB
+printf '#!/bin/sh\necho opened >>"$BOX/calls"\n' >"$box/deploy/scripts/delete-again.sh"; chmod +x "$box/bin/docker" "$box/deploy/scripts/delete-again.sh"
+outer() { # what, the code it must end with, what it must have done after asking for the restore; then the stand-in's settings
+  local what="$1" want="$2" did="$3" rc=0; shift 3; : >"$box/calls"
+  env "$@" BOX="$box" PATH="$box/bin:$PATH" timeout 20 "$box/deploy/scripts/restore.sh" "$ts" <<<restore >"$log" 2>&1 || rc=$?
+  [[ $rc == "$want" && "$(sed 1,2d "$box/calls" | cut -d' ' -f1-2 | paste -sd,)" == "$did" ]] || { cat "$log" "$box/calls"; fail "scripts/restore.sh, $what: $rc"; }
+}
+# The dashboard's tool puts a backup back on any code but 75.
+outer "gave up waiting" 75 "" READY=no CODE=75
+outer "a wrong key" 1 "" READY=no CODE=1
+outer "a restore" 0 "compose stop,told go,opened" READY=yes CODE=0
+outer "a restore that fails half way" 1 "compose stop,told go" READY=yes CODE=1
+outer "the sites can't be stopped" 75 "compose stop,told no,compose up" READY=yes CODE=0 STOP=1
+outer "nor opened again" 75 "compose stop,told no,compose up" READY=yes CODE=0 STOP=1 UP=1
+
+# From "ready" on, while the sites are being stopped, no backup can start; without "go" nothing is changed.
+sql ums "delete from person"
+docker exec -i $p-backup sh -c '{ echo .; sleep 8; echo go; } | /usr/local/bin/restore.sh ask "$1"' sh "/backups/$ts" >"$log.r" 2>&1 & asked=$!
+for _ in $(seq 20); do grep -q "^restore: ready" "$log.r" && break; sleep 0.3; done
+if docker exec -e RESTORE_WAIT=0 $p-backup /usr/local/bin/backup.sh >"$log" 2>&1; then fail "a backup starts while the sites are being stopped"; fi
+[[ "$(sql ums "select count(*) from person")" == 0 ]] || fail "the restore does not wait for go"
+wait $asked || { cat "$log.r"; fail "the restore after go"; }
+[[ "$(sql ums "select count(*) from person")" == 30 ]] || fail "the restore after go: the people"
+sql ums "delete from person"
+for said in "" "no"; do
+  rc=0; printf '.\n%s' "${said:+$said
+}" | docker exec -i $p-backup /usr/local/bin/restore.sh ask "/backups/$ts" >"$log" 2>&1 || rc=$?
+  [[ $rc == 75 && "$(sql ums "select count(*) from person")" == 0 ]] || { cat "$log"; fail "a restore that is not told to go on: $rc"; }
 done
+rm -f "$log.r"
+# The same with an encrypted backup: "ready" only with the right key, and nothing is changed with a wrong one.
+docker exec $p-backup sh -ec 'cd /dev/shm; age-keygen -o right 2>/dev/null; age-keygen -o wrong 2>/dev/null; mkdir "/backups/$1"; cd "/backups/$1"
+  for f in keycloak.dump ums.dump ums-data.tgz; do age -r "$(age-keygen -y /dev/shm/right)" -o "$f.age" "../$2/$f"; done; sha256sum -- * >SHA256SUMS' sh 20260101T000000Z "$ts" || fail "the test itself: an encrypted backup"
+with() { rc=0; docker exec $p-backup sh -c '{ grep ^AGE "/dev/shm/$1"; echo .; echo go; } | /usr/local/bin/restore.sh ask /backups/20260101T000000Z' sh "$1" >"$log" 2>&1 || rc=$?; }
+with wrong; [[ $rc != 0 && "$(sql ums "select count(*) from person")" == 0 ]] && ! grep -q "restore: ready" "$log" || { cat "$log"; fail "a restore with the wrong key: $rc"; }
+with right; [[ $rc == 0 && "$(sql ums "select count(*) from person")" == 30 ]] || { cat "$log"; fail "a restore with the right key: $rc"; }
+[[ -z "$(docker exec $p-backup sh -c 'ls /dev/shm | grep identity')" ]] || fail "a restore leaves the key behind"
 echo "   a backup and a restore wait for each other and say so; a stuck backup doesn't hold a restore for ever"
 echo "OK  no backup of an empty or half-restored UMS"

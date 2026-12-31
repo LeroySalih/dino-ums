@@ -1,24 +1,34 @@
 #!/bin/sh
-# Restores one backup folder over the live databases. Called by
-# scripts/restore.sh, which stops Keycloak and UMS first.
-#   restore.sh /backups/<timestamp>    (encrypted backups: private key on stdin)
+# Restores one backup folder over the live databases. Called by scripts/restore.sh.
+#   restore.sh ask /backups/<timestamp>    On stdin: the private key, if any, and a line ".". Says "restore: ready" when it
+#      has the lock and the backup and key are good, and goes on only when it then reads "go": Keycloak and UMS are stopped.
+#   restore.sh /backups/<timestamp>        without asking (encrypted backups: private key on stdin)
 set -eu
 set -o pipefail
 . /usr/local/bin/common.sh
+ask=""; [ "${1:-}" != ask ] || { ask=yes; shift; }
 dir="${1:?usage: restore.sh /backups/<timestamp>}"
 in_use   # not deleted for its age half way
-# One that is being made is finished first. 75: nothing was changed, so scripts/restore.sh opens UMS again.
+# One that is being made is finished first. 75: gave up, and nothing was changed.
 no_backups_now || { echo "restore: STOPPED: a backup has been running for 20 minutes. Nothing was changed. If it is stuck: docker compose restart backup, then restore again." >&2; exit 75; }
 [ -f "$dir/SHA256SUMS" ] || { echo "restore: $dir has no SHA256SUMS"; exit 1; }
 (cd "$dir" && sha256sum -c SHA256SUMS)
 
-identity=""
+identity="" key=""
+if [ -n "$ask" ]; then while IFS= read -r line && [ "$line" != . ]; do key="$key$line
+"; done; fi
 if ls "$dir"/*.age >/dev/null 2>&1; then
-  identity=$(read_identity)
+  if [ -n "$ask" ]; then identity=$(printf '%s' "$key" | read_identity); else identity=$(read_identity); fi
   trap 'rm -f "${identity:?}"' EXIT
   # Fail before touching anything if the key is wrong.
   open_file "$dir" ums-data.tgz "$identity" | tar -tzf - >/dev/null \
     || { echo "restore: could not decrypt with that key; nothing was changed."; exit 1; }
+fi
+
+if [ -n "$ask" ]; then
+  echo "restore: ready"
+  answer=""; IFS= read -r answer || true
+  [ "$answer" = go ] || { echo "restore: STOPPED: UMS and sign-in could not be closed. Nothing was changed." >&2; exit 75; }
 fi
 
 # Who has been deleted until now: the backup brings them back (GDPR rule 31).
