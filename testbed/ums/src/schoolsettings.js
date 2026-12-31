@@ -20,8 +20,8 @@ export const PARENT_AVERAGE_MIN_GROUP = 10;
  * The switches, in the order the school page shows them. `default` is the
  * most private value the rule allows (and the column default in 027), except
  * the items a parent sees (item: its name for apps): scores, practice and topics start on
- * and schools can turn them off; working out and averages start off (Leroy, Dec 30 2026).
- * Their columns (064) are null until a school changes one, so the value here is the only place they start from.
+ * and schools can turn them off; working out, written answers and averages start off (Leroy, Dec 30 and 31 2026).
+ * Their columns (064, 067) are null until a school changes one, so the value here is the only place they start from.
  */
 export const SETTINGS = [
   { key: "leaderboards", column: "pupil_leaderboards", default: false, part: "pupils",
@@ -40,6 +40,8 @@ export const SETTINGS = [
     label: "Progress by topic", help: "Parents see how their child is getting on in each topic." },
   { key: "parent_working_out", column: "parent_working_out", default: false, part: "parents", item: "working_out",
     label: "Working out", help: "Parents see what their child writes or draws to work out an answer, in tests and in extra practice a teacher set, once the child has handed them in, never in practice they chose themselves. This one tick covers both. The app tells the pupil so. A pupil may write something here that they meant only for their teacher." },
+  { key: "parent_written_answers", column: "parent_written_answers", default: false, part: "parents", item: "written_answers",
+    label: "Written answers", help: "Parents see the answers their child writes in Reading Ranger, in tests the child has handed in. The app tells the pupil so." },
   { key: "parent_averages", column: "parent_averages", default: false, part: "parents", item: "averages",
     label: "Class and school averages for parents", help: `Parents also see the class or school average, only for groups of ${PARENT_AVERAGE_MIN_GROUP} or more pupils, and only the average (no rankings, highest or lowest scores).` },
   { key: "anonymised_use", column: "anonymised_use", default: false, part: "data_use",

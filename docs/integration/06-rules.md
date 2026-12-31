@@ -103,14 +103,15 @@ Read `GET /v1/me/school-settings` ([04-api.md](04-api.md)).
   are named in them.
 - DO show a parent only the items in `parents.sees` of the school the work belongs to: `scores` (tests handed in,
   with scores), `practice` (recent practice), `topics` (progress by topic), `working_out` (what the pupil writes or draws
-  to work out an answer, in tests and in extra practice a teacher set, once handed in, never in practice the pupil chose) and `averages` (groups of 10 or more, average only). Each school chooses them (Leroy, 30 December
-  2026). Working out and averages start off. A name that is missing is **off**. Check it on your server.
+  to work out an answer, in tests and in extra practice a teacher set, once handed in, never in practice the pupil chose), `written_answers` (the
+  answers the pupil writes in Reading Ranger, in tests handed in) and `averages` (groups of 10 or more, average only). Each school chooses them (Leroy, 30 December
+  2026). Working out, written answers and averages start off. A name that is missing is **off**. Check it on your server.
 - DO show a parent nothing from a school whose `app_on` isn't `true` (your app is off there), whatever `parents.sees` says.
 - DO keep a small sign on the pupil's screen, on every page and screen size, while `pupil_notice.parent_can_see_progress` or
   `parent_can_see_details` is true: "Your parent can see your progress", "Your parent can see some details about you", or
   "Your parent can see your progress and some details about you" (rule 20). No sign when both are false.
 - DO tell a pupil, where they write their working out, that a parent can see it, while `pupil_notice.parent_sees.working_out` is
-  true (Leroy, 30 December 2026).
+  true (Leroy, 30 December 2026). DO the same where they write an answer, while `written_answers` is true, in an app that shows parents written answers.
 
 ## 7. Guests and shared computers
 

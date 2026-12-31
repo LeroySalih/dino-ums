@@ -1,0 +1,1 @@
+A school admin can let linked parents see the answers their child writes in Reading Ranger, in tests handed in. It starts off. See Privacy and parents on the school page.

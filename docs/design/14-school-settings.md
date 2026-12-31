@@ -28,6 +28,7 @@ Each starts at the most private value the rule allows.
 | Recent practice | `parent_practice` | on | 11 |
 | Progress by topic | `parent_topics` | on | 11 |
 | Working out | `parent_working_out` | off | 11, 20 |
+| Written answers | `parent_written_answers` | off | 11, 20 |
 | Class and school averages for parents | `parent_averages` | off (groups of 10+, average only) | 11 |
 | Share anonymous totals | `anonymised_use` | off (school opts in) | 11 |
 | Identifiable use (e.g. the school's learning-gains results) | `identifiable_use` | off (school opts in) | 11 |
@@ -44,13 +45,14 @@ pupils in them, is decided app by app and recorded in that app's GDPR supplement
 
 ### What parents see, item by item
 
-Leroy, Dec 30 2026: schools control which items parents see. The five rows above from tests and scores to averages each have a tick
-under Privacy and parents, and count only while parent access is on. Working out is one tick for tests and for extra practice a teacher set. It starts off, because settings start at the most private level (Leroy: "follow the gdpr docs"); scores, practice and topics start on, because the
-school agreement (14.1) and rule 11 give parents their child's progress by default. The columns (migration 064) are null until a school
+Leroy, Dec 30 2026: schools control which items parents see. The six rows above from tests and scores to averages each have a tick
+under Privacy and parents, and count only while parent access is on. Working out is one tick for tests and for extra practice a teacher set. Written answers (Leroy, Dec 31 2026) is a tick of its own, for what a pupil writes in
+Reading Ranger, in tests handed in. Both start off, because settings start at the most private level (Leroy: "follow the gdpr docs"); scores, practice and topics start on, because the
+school agreement (14.1) and rule 11 give parents their child's progress by default. The columns (migrations 064 and 067) are null until a school
 changes one, so the starting value is in one place, `SETTINGS` in the code.
 
 Apps get the final answers as `parents.sees`, and a pupil's own as `pupil_notice.parent_sees`. UMS holds no scores or
-working out itself, so each app must leave out what is off. While a parent can see working out, the pupil privacy notice says so and is shown again.
+working out itself, so each app must leave out what is off. While a parent can see working out or written answers, the pupil privacy notice says so, and is shown again when a school first opens either.
 A school's additional fields have their own choice of who sees them (`pupil_field_role`); the settings page lists those open to parents.
 
 ### Parent access off

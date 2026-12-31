@@ -132,6 +132,8 @@ const PARENT_TEXT = {
 // Only Maths Ranger keeps working out, and parents never see it from practice a pupil chose. Leroy agreed these words, Dec 30
 // 2026, without "and extra practice", added when Leroy said that the school's one switch covers both: those need Leroy's yes before live.
 const WORKING_OUT_TEXT = " They can also see your working out in Maths Ranger, in tests and extra practice you have handed in.";
+// Only Reading Ranger has written answers. Suggested by its project, Dec 31 2026: these words need Leroy's yes before live.
+const WRITTEN_ANSWERS_TEXT = " They can also see the answers you write in Reading Ranger, in tests you have handed in.";
 
 // A pupil in a class without a school (src/noschool.js) has a notice of their own,
 // whatever the class's year group: nobody knows their age (rule 25).
@@ -175,8 +177,8 @@ export const parentSign = ({ progress, details }) => (progress && details ? "You
  * The notice a signed-in account should see, or { applies: false } for anyone
  * who is not a pupil. needs_showing is true until the pupil has seen this
  * version with the same parent situation. The version ends in "+details" while a
- * parent can see details the school keeps, and "+working-out" while a parent can
- * see working out, so a school that opens either shows the notice again.
+ * parent can see details the school keeps, "+working-out" while a parent can
+ * see working out and "+written-answers" while they can see written answers, so a school that opens one shows the notice again.
  */
 export async function pupilNoticeStatus(db, accountId) {
   const r = (await db.query(
@@ -212,16 +214,16 @@ export async function pupilNoticeStatus(db, accountId) {
   const parentCanSee = progress || details;
   const sees = await parentSees(db, accountId);
   const n = notice(ks);
-  // Rule 20: a pupil hears that a parent can see their working out before they write any more of it.
-  const workingOut = progress && sees.items.working_out;
-  const version = n.version + (details ? "+details" : "") + (workingOut ? "+working-out" : "");
+  // Rule 20: a pupil hears that a parent can see their working out or written answers before they write any more.
+  const workingOut = progress && sees.items.working_out, writtenAnswers = progress && sees.items.written_answers;
+  const version = n.version + (details ? "+details" : "") + (workingOut ? "+working-out" : "") + (writtenAnswers ? "+written-answers" : "");
   const seen = (await db.query(
     `select seen_at from pupil_notice_seen where account_id = $1 and key_stage = $2 and version = $3 and parent_can_see = $4`,
     [accountId, ks, version, parentCanSee])).rows[0];
   return {
     applies: true, key_stage: ks, version, title: n.title,
     url: noticeUrl(ks), sheet_url: `${noticeUrl(ks)}/sheet`,
-    parent_can_see: parentCanSee, parent_can_see_progress: sees.progress, parent_can_see_details: sees.details, parent_sees: sees.items, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"] + (workingOut ? WORKING_OUT_TEXT : ""),
+    parent_can_see: parentCanSee, parent_can_see_progress: sees.progress, parent_can_see_details: sees.details, parent_sees: sees.items, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"] + (workingOut ? WORKING_OUT_TEXT : "") + (writtenAnswers ? WRITTEN_ANSWERS_TEXT : ""),
     needs_showing: !seen, seen_at: seen?.seen_at ?? null,
   };
 }

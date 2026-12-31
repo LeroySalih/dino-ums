@@ -23,7 +23,7 @@ const { createWebSession } = await import("../src/websession.js");
 const { capsFor } = await import("../src/caps.js");
 const { contextFor } = await import("../src/context.js");
 const { schoolFlowsOn } = await import("./flows.mjs");
-const { parentSees, parentSign } = await import("../src/pupilnotice.js");
+const { parentSees, parentSign, markPupilNoticeSeen } = await import("../src/pupilnotice.js");
 const ex = await import("../src/exports.js");
 const { waitingThroughRules } = await import("../src/access.js");
 const { appsForExport } = await import("../src/appexports.js");
@@ -364,7 +364,7 @@ test("a parent's list: school ids, a username only without a name, and no child 
   const enter = () => contextFor(pool, { account: mine.people.parent.account, appCode: APP });
   assert.equal((await enter()).person.id, mine.parent);
   const { account } = mine.people.pupil;
-  const none = { scores: false, practice: false, topics: false, working_out: false, averages: false };
+  const none = { scores: false, practice: false, topics: false, working_out: false, written_answers: false, averages: false };
   assert.deepEqual(await parentSees(pool, account.id), { progress: true, details: false, items: { ...none, scores: true, practice: true, topics: true } });
   await pool.query(`update membership set status = 'left' where person_id = $1`, [mine.pupil]);
   assert.deepEqual(await children(), []);
@@ -406,11 +406,30 @@ test("the sign on a pupil's pages says what a parent can see, and goes when they
 
   // The school chooses item by item; with every item off there is no progress to speak of.
   await pool.query(`update school set parent_working_out = true, parent_practice = false where id = $1`, [mine.school]);
-  assert.deepEqual(JSON.parse((await call(pupil, "GET", "/v1/me", {}, "kc")).text).pupil_notice.parent_sees, { scores: true, practice: false, topics: true, working_out: true, averages: false });
+  assert.deepEqual(JSON.parse((await call(pupil, "GET", "/v1/me", {}, "kc")).text).pupil_notice.parent_sees, { scores: true, practice: false, topics: true, working_out: true, written_answers: false, averages: false });
   const told = JSON.parse((await call(pupil, "GET", "/v1/me", {}, "kc")).text).pupil_notice;
   assert.match(told.parent_text, /They can also see your working out in Maths Ranger, in tests and extra practice you have handed in\.$/);
   assert.match(told.version, /\+working-out$/, "so the notice is shown again");
   assert.equal(told.needs_showing, true);
+  // Written answers in Reading Ranger: a tick of their own, and the notice says so before the pupil writes more.
+  const notice = async () => JSON.parse((await call(pupil, "GET", "/v1/me", {}, "kc")).text).pupil_notice;
+  await markPupilNoticeSeen(pool, pupil.account.id, told);
+  assert.equal((await notice()).needs_showing, false);
+  await pool.query(`update school set parent_written_answers = true where id = $1`, [mine.school]);
+  const both = await notice();
+  assert.equal(both.parent_sees.written_answers, true);
+  assert.match(both.parent_text, /in tests and extra practice you have handed in\. They can also see the answers you write in Reading Ranger, in tests you have handed in\.$/);
+  assert.match(both.version, /\+working-out\+written-answers$/);
+  assert.equal(both.needs_showing, true, "shown again");
+  await pool.query(`update school set parent_access = false where id = $1`, [mine.school]);
+  const off = await notice();
+  assert.equal(off.parent_sees.written_answers, false, "nothing while parent access is off");
+  assert.doesNotMatch(off.parent_text + off.version, /Reading Ranger|written/);
+  await pool.query(`update school set parent_access = true, parent_working_out = false where id = $1`, [mine.school]);
+  const written = await notice();
+  assert.match(written.version, /\+written-answers$/);
+  assert.doesNotMatch(written.parent_text + written.version, /working.out/);
+  await pool.query(`update school set parent_written_answers = null, parent_working_out = true where id = $1`, [mine.school]);
   await pool.query(`update school set parent_scores = false, parent_topics = false, parent_working_out = false where id = $1`, [mine.school]);
   assert.deepEqual(await flags(pupil), [true, false, true]);
   assert.equal(await sign(pupil), "Your parent can see some details about you");

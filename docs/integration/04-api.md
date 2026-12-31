@@ -174,7 +174,7 @@ children's schools). Only the school changes them, in UMS.
 { "schools": [ { "school_id": "…", "app_on": true,
   "pupils": { "leaderboards": false, "rankings": false, "sharing": false },
   "parents": { "access": true, "averages": { "on": false, "min_group": 10, "average_only": true },
-    "sees": { "scores": true, "practice": true, "topics": true, "working_out": false, "averages": false } },
+    "sees": { "scores": true, "practice": true, "topics": true, "working_out": false, "written_answers": false, "averages": false } },
   "data_use": { "anonymised": false, "identifiable": false, "min_pupils": 10 },
   "join": { "names": false, "email": false } } ],
   "home": null,
@@ -189,7 +189,7 @@ children's schools). Only the school changes them, in UMS.
   `false`. Don't offer a feature that is `false`, and don't give pupils a switch for it.
 - `parents.access: false`: show parents nothing from that school (UMS already leaves those
   children out of `/v1/me/children` and the token).
-- `parents.sees` (added Dec 30 2026): the items this school lets a linked parent see, as **final answers**: all `false` while
+- `parents.sees` (added Dec 30 2026; `written_answers` Dec 31): the items this school lets a linked parent see, as **final answers**: all `false` while
   parent access is off. What each means is in [06-rules.md](06-rules.md) section 6a. A missing name is off. For a
   pupil at two schools, go by the school the work belongs to. A parent whose child is at no school (a home account) sees scores, practice
   and topics only.

@@ -163,7 +163,7 @@ For pupils, the `POST /v1/context` answer (and `GET /v1/me`) also has `pupil_not
   "title": "How we look after your data",
   "url": "https://ums.mr-salih.org/legal/pupils/ks2", "sheet_url": "https://ums.mr-salih.org/legal/pupils/ks2/sheet",
   "parent_can_see": false, "parent_can_see_progress": false, "parent_can_see_details": false,
-  "parent_sees": { "scores": false, "practice": false, "topics": false, "working_out": false, "averages": false },
+  "parent_sees": { "scores": false, "practice": false, "topics": false, "working_out": false, "written_answers": false, "averages": false },
   "parent_text": "No parent or carer can see your work yet. If your school links one, we will tell you.",
   "needs_showing": true, "seen_at": null,
   "show_url": "https://ums.mr-salih.org/pupil-notice/<token>"
