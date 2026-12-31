@@ -50,7 +50,7 @@ export async function connectKeycloak(apps, { url, password, realm = "mrsalih", 
 }
 
 /** Previews whose functions start on, so that guests and school sign-in can be tried there (rule 38 has them all off). */
-const FUNCTIONS_ON = ["maths-ranger"];
+const FUNCTIONS_ON = ["maths-ranger", "reading-ranger"];
 
 /**
  * Switches an app's functions on for Guest and School in the preview's database, each only where the app lists

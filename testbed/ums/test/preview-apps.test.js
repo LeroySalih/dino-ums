@@ -107,13 +107,34 @@ test("Maths Ranger's functions are on for Guest and School, where it lists them,
   assert.deepEqual(await on("maths-ranger"), { ...both, unticked: [] });
 });
 
+test("Reading Ranger's functions are on for Guest and School too, where it lists them, whichever comes first; a later choice is kept", async () => {
+  const connect = () => byOwner((db) => connectUms(db, [app(), app({ client: "reading-ranger", name: "Reading Ranger", origin: "https://reading-ranger-preview.example.org" })]));
+  const code = (await connect(), (await pool.query(`select code from app where keycloak_client_id = 'reading-ranger'`)).rows[0].code);
+  assert.equal(code, "reading-ranger");
+  // Its project's own list for version 1.1 (Dec 31 2026), and one for home accounts only.
+  const taught = ["school", "teacher_no_school"];
+  const list = [FN("reading_tests", ["guest", "pupil", "pupil_parent", ...taught]), FN("set_tests", taught), FN("class_results", taught), FN("ai_marking", ["pupil", "pupil_parent", ...taught]),
+    FN("parent_view", ["school", "pupil_parent"]), FN("home_only", ["pupil"])];
+  const wanted = { reading_tests: ["guest", "school"], set_tests: ["school"], class_results: ["school"], ai_marking: ["school"], parent_view: ["school"], home_only: [] };
+  const clean = async () => { await owner.query(`drop trigger if exists preview_guest_school_on_reading_ranger on app_function`); await pool.query(`delete from app_function`); };
+  await clean(); await send(code, "a1", ...list);
+  assert.deepEqual(await on(code), Object.fromEntries(list.map((f) => [f.code, []])), "off without the preview's own data, as on live");
+  await connect();
+  assert.deepEqual(await on(code), wanted);
+  await clean(); await connect(); await send(code, "a1", ...list);
+  assert.deepEqual(await on(code), wanted);
+  await tx((db) => saveSwitches(db, { apps: { [code]: { reading_tests: [] } } }));
+  await connect();
+  assert.deepEqual((await on(code)).reading_tests, []);
+});
+
 test("nothing of this runs on live: the script and the switch both refuse there, and no migration makes the trigger", async () => {
   const r = spawnSync(process.execPath, ["scripts/preview-apps.js"], { cwd: new URL("..", import.meta.url), env: { ...process.env, NODE_ENV: "production" }, input: "p\n", encoding: "utf8" });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /will not run when NODE_ENV=production/);
   const was = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";
-  try { await assert.rejects(previewFunctionsOn(pool, "maths-ranger"), /by hand on live/); } finally { if (was === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = was; }
+  try { for (const a of ["maths-ranger", "reading-ranger"]) await assert.rejects(previewFunctionsOn(pool, a), /by hand on live/); } finally { if (was === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = was; }
   const holds = (dir) => readdirSync(new URL(`../${dir}/`, import.meta.url)).filter((f) => /preview_function|previewapps\.js"/.test(readFileSync(new URL(`../${dir}/${f}`, import.meta.url), "utf8")));
   assert.deepEqual([holds("migrations"), holds("src"), holds("scripts")], [[], ["previewapps.js"], ["preview-apps.js"]]);
 });
