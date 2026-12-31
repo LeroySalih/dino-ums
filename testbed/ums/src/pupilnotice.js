@@ -134,6 +134,8 @@ const PARENT_TEXT = {
 const WORKING_OUT_TEXT = " They can also see your working out in Maths Ranger, in tests and extra practice you have handed in.";
 // Only Reading Ranger has written answers. Suggested by its project, Dec 31 2026: these words need Leroy's yes before live.
 const WRITTEN_ANSWERS_TEXT = " They can also see the answers you write in Reading Ranger, in tests you have handed in.";
+/** What the notice and the sign both add, in the same words (rule 20). */
+const alsoSees = (items) => (items?.working_out ? WORKING_OUT_TEXT : "") + (items?.written_answers ? WRITTEN_ANSWERS_TEXT : "");
 
 // A pupil in a class without a school (src/noschool.js) has a notice of their own,
 // whatever the class's year group: nobody knows their age (rule 25).
@@ -170,8 +172,12 @@ export async function parentSees(db, accountId) {
 }
 
 /** The small sign that stays on a pupil's screen while a parent can see something (rule 20), or null. */
-export const parentSign = ({ progress, details }) => (progress && details ? "Your parent can see your progress and some details about you"
-  : progress ? "Your parent can see your progress" : details ? "Your parent can see some details about you" : null);
+export const parentSign = ({ progress, details, items }) => {
+  const sign = progress && details ? "Your parent can see your progress and some details about you"
+    : progress ? "Your parent can see your progress" : details ? "Your parent can see some details about you" : null;
+  const also = alsoSees(items);
+  return sign && also ? `${sign}.${also}` : sign;
+};
 
 /**
  * The notice a signed-in account should see, or { applies: false } for anyone
@@ -223,7 +229,7 @@ export async function pupilNoticeStatus(db, accountId) {
   return {
     applies: true, key_stage: ks, version, title: n.title,
     url: noticeUrl(ks), sheet_url: `${noticeUrl(ks)}/sheet`,
-    parent_can_see: parentCanSee, parent_can_see_progress: sees.progress, parent_can_see_details: sees.details, parent_sees: sees.items, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"] + (workingOut ? WORKING_OUT_TEXT : "") + (writtenAnswers ? WRITTEN_ANSWERS_TEXT : ""),
+    parent_can_see: parentCanSee, parent_can_see_progress: sees.progress, parent_can_see_details: sees.details, parent_sees: sees.items, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"] + (progress ? alsoSees(sees.items) : ""),
     needs_showing: !seen, seen_at: seen?.seen_at ?? null,
   };
 }

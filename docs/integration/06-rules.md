@@ -110,6 +110,8 @@ Read `GET /v1/me/school-settings` ([04-api.md](04-api.md)).
 - DO keep a small sign on the pupil's screen, on every page and screen size, while `pupil_notice.parent_can_see_progress` or
   `parent_can_see_details` is true: "Your parent can see your progress", "Your parent can see some details about you", or
   "Your parent can see your progress and some details about you" (rule 20). No sign when both are false.
+  While `parent_sees.working_out` or `parent_sees.written_answers` is true and your app keeps that work, the sign says so too, in the same words as the
+  pupil notice (the last sentences of `parent_text`).
 - DO tell a pupil, where they write their working out, that a parent can see it, while `pupil_notice.parent_sees.working_out` is
   true (Leroy, 30 December 2026). DO the same where they write an answer, while `written_answers` is true, in an app that shows parents written answers.
 
