@@ -2,10 +2,10 @@
 // Schools only (Leroy, Dec 5, 2026): there is no public teacher sign-up, so
 // the teacher comes from a verified school's invitation: invite link ->
 // Keycloak registration -> email check (read from Mailpit) -> teacher at the
-// school. Then the teacher makes a class in DINO-lite, a pupil makes an
+// school and has the class from the invitation, a pupil makes an
 // account from the class link and waits for the teacher.
 // Needs the testbed running (docker compose up) with Mailpit, and an invitation
-// to a verified school (e.g. the invite_to_school admin tool):
+// to teach a class at a verified school (made at UMS, /school/<id>):
 //   INVITE_URL=... INVITE_EMAIL=... node e2e/signup.cjs [screenshot dir]
 // Env: DINO_LITE_URL (default http://localhost:3000), UMS_URL (http://localhost:4000),
 //      MAILPIT_URL (http://localhost:8025). Without INVITE_URL only the first checks run.
@@ -106,7 +106,7 @@ const teacherEmail = process.env.INVITE_EMAIL ?? `t${stamp}@signup.test`;
   });
 
   if (!process.env.INVITE_URL) {
-    console.log("skip the rest: set INVITE_URL and INVITE_EMAIL (an invitation to a verified school)");
+    console.log("skip the rest: set INVITE_URL and INVITE_EMAIL (a teacher's invitation to a verified school, with a class)");
   } else {
   await check("invited teacher signs up from the email link and joins the school", async (p) => {
     await p.goto(process.env.INVITE_URL);
@@ -118,25 +118,26 @@ const teacherEmail = process.env.INVITE_EMAIL ?? `t${stamp}@signup.test`;
     await shot(p, "invite-2-joined");
   });
 
-  await check("teacher makes a class and gets a join code", async (p) => {
+  let className;
+  await check("teacher signs in and has the class from the invitation, with its join code", async (p) => {
     await p.goto(`${DINO}/login`);
     await p.fill("#username", teacherEmail);
     await p.fill("#password", PW);
     await p.click("#kc-login");
     await expectText(p, "Hello Ivy");
-    await p.fill("input[name=name]", "Year 9 Design");
-    await p.click("button:has-text('Make class')");
-    await expectText(p, "Year 9 Design");
-    joinCode = (await p.locator("tr:has-text('Year 9 Design') td:nth-child(4) code").innerText()).trim();
+    if (await p.locator("button:has-text('Make class')").count()) throw new Error("a teacher is offered Make class");
+    const row = p.locator("tr:has(a:has-text('roster'))").first();
+    className = (await row.locator("td:nth-child(2)").innerText()).trim();
+    joinCode = (await row.locator("td:nth-child(4) code").innerText()).trim();
     if (!/^[A-Z2-9]{6}$/.test(joinCode)) throw new Error(`join code ${joinCode}`);
-    joinLink = await p.locator("tr:has-text('Year 9 Design') td:nth-child(5) a").getAttribute("href");
+    joinLink = await row.locator("td:nth-child(5) a").getAttribute("href");
     await shot(p, "teacher-4-class-with-join-code");
   });
 
   const pupilLogin = `pat${stamp % 100000}`;
   await check("pupil opens the class link, makes a username account, waits, teacher lets them in", async (p) => {
     await p.goto(joinLink);
-    await expectText(p, "You're joining Year 9 Design");
+    await expectText(p, `You're joining ${className}`);
     await p.fill("#given", "Pat");
     await p.fill("#family", "Pupil");
     await p.fill("#login", pupilLogin);
@@ -159,7 +160,7 @@ const teacherEmail = process.env.INVITE_EMAIL ?? `t${stamp}@signup.test`;
     await tp.fill("#username", teacherEmail);
     await tp.fill("#password", PW);
     await tp.click("#kc-login");
-    await tp.click("tr:has-text('Year 9 Design') >> text=roster");
+    await tp.click(`tr:has-text('${className}') >> text=roster`);
     await expectText(tp, "Waiting to join");
     await shot(tp, "teacher-5-waiting-to-join");
     await tp.click("button:has-text('Let in')");

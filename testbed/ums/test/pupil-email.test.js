@@ -40,6 +40,7 @@ function fakeKeycloak() {
     createUser: async (u) => { const i = randomUUID(); users.set(i, { id: i, ...u }); return i; },
     deleteUser: async (i) => { users.delete(i); },
     setEmail: async (i, email) => { users.get(i).email = email ?? undefined; },
+    setContactEmailOnly: async (i, only) => { users.get(i).contactOnly = only; },
     setPassword: async (i, v) => { passwords.set(i, v); } };
 }
 const kc = fakeKeycloak();
@@ -113,11 +114,14 @@ test("a school admin adds, changes and removes a pupil's email on the school pag
   assert.equal((await save(email)).status, 303);
   assert.ok((await find()).includes(email));
   assert.equal(kc.users.get(p.account.keycloak_sub).email, email);
+  assert.equal(kc.users.get(p.account.keycloak_sub).contactOnly, true, "for contact, never to sign in with (Leroy, Dec 30 2026)");
+  assert.match(await find(), /Pupils sign in with their username, never with this address/);
   assert.equal((await save("not-an-email")).status, 400);
   assert.equal((await save(s.admin.email)).status, 409, "someone else's address");
   assert.equal((await save("")).status, 303);
   assert.equal((await one(`select email from account where id = $1`, [p.account_id])).email, null);
   assert.equal(kc.users.get(p.account.keycloak_sub).email, undefined);
+  assert.equal(kc.users.get(p.account.keycloak_sub).contactOnly, false);
   const log = (await pool.query(`select before, after from audit_log where action = 'person.email' and target_id = $1 order by id`, [p.person_id])).rows;
   assert.deepEqual(log, [{ before: { email: false }, after: { email: true } }, { before: { email: true }, after: { email: false } }]);
 
@@ -148,6 +152,29 @@ test("a Keycloak failure leaves the old address in UMS", async () => {
   const broken = { ...kc, setEmail: async () => { throw new Error("down"); } };
   await assert.rejects(tx((db) => pe.setPupilEmail(db, { schoolId: s.id, personId: p.person_id, email: `${id("f")}@example.test`, actor: s.actor, kc: broken })), /down/);
   assert.equal((await one(`select email from account where id = $1`, [p.account_id])).email, null);
+});
+
+test("an address that can't be marked as contact only is taken off again", async () => {
+  const s = await school(), p = await s.pupil();
+  const broken = { ...kc, setContactEmailOnly: async () => { throw new Error("down"); } };
+  await assert.rejects(tx((db) => pe.setPupilEmail(db, { schoolId: s.id, personId: p.person_id, email: `${id("m")}@example.test`, actor: s.actor, kc: broken })), /down/);
+  assert.equal((await one(`select email from account where id = $1`, [p.account_id])).email, null);
+  assert.equal(kc.users.get(p.account.keycloak_sub).email, undefined);
+});
+
+test("markContactEmails marks the addresses schools recorded before, and no login that is an email address or that a pupil made alone", async () => {
+  const s = await school(), add = (p, email) => tx((db) => pe.setPupilEmail(db, { schoolId: s.id, personId: p.person_id, email, actor: s.actor, kc }));
+  const kcOf = (p) => kc.users.get(p.account.keycloak_sub);
+  const recorded = await s.pupil(), removed = await s.pupil(), byEmail = await s.pupil(), alone = await s.pupil();
+  await add(recorded, `${id("r")}@example.test`);
+  await add(removed, `${id("r")}@example.test`);
+  await add(removed, "");
+  for (const p of [byEmail, alone]) await add(p, `${id("r")}@example.test`);
+  await pool.query(`update account set username = null where id = $1`, [byEmail.account_id]);
+  await pool.query(`update account set self_signed_up_at = now(), age_check_method = 'self_declared', age_check_min_age = 13, age_check_at = now() where id = $1`, [alone.account_id]);
+  for (const p of [recorded, removed, byEmail, alone]) delete kcOf(p).contactOnly;
+  await pe.markContactEmails(pool, { kc });
+  assert.deepEqual([recorded, removed, byEmail, alone].map((p) => kcOf(p).contactOnly), [true, undefined, undefined, undefined]);
 });
 
 test("a username with an email beside it still counts as a username or pupil card", () => {

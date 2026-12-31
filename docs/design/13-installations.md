@@ -20,6 +20,18 @@ for **All apps**, and a column for each app. Pupil's youngest age and the **scho
   until then off stopped new people only). `POST /v1/context` refuses them: `school_flow_off`,
   `app_not_for_self_signup` or `app_not_for_no_school`. A context token already given out works until it
   expires (15 minutes at most). UMS's own pages stay open to them: their account, export and closing it.
+- **A sign-up that arrives from an app where its flow is off is refused, and no account is made** (Leroy, Dec 30
+  2026: "it should be refused by UMS"). The person came from an app if the page has `?app=`, or the request is an
+  app's own. The page says "<App> isn't open for sign-up yet" (`appRefuses()` in `src/installation.js`,
+  `signupRefused()` in `src/signup.js`), and shows the app's other ways in if it has any.
+  - It is checked on every page and form, and once more in the transaction that makes the account, class or
+    place (`requireAppFlow()`), so switching a flow off stops a sign-up that is half way. A login Keycloak has
+    already made for it is deleted (`dropNewLogin()` after Keycloak's own registration page).
+  - It holds for every flow: a teacher sent by such an app makes no account, class or pupils, but can still look
+    after the classes they have.
+  - It also holds for an app that is switched off, not approved, or keeps no personal data.
+  - Signing in to an account they already have still works, and so do UMS's own pages opened with no app in the
+    address, such as a class link: those follow All apps only.
 - UMS is the only place these are set. Apps have no switches of their own for them; each reads its answer from
   `GET /v1/installation?app=<app code>`, and treats no answer as every flow off (both Leroy, Dec 29 2026).
 - An app that keeps no personal data signs nobody in, so it has only Guest.
@@ -43,7 +55,9 @@ for **All apps**, and a column for each app. Pupil's youngest age and the **scho
   `testbed/ums/src/installation.js`) until someone saves the page. `.env` has no
   say: `UMS_SELF_SIGNUP`, `UMS_SELF_SIGNUP_MIN_AGE`, `UMS_PARENT_HOME_ACCOUNTS`
   and `UMS_SCHOOL_PICK_LIST` are no longer read.
-- A new parent account (`/signup/parent`) needs School, Teacher or Pupil + Parent on.
+- A new parent account (`/signup/parent`) needs School or Pupil + Parent on, for all apps and for the app the parent came from. Parents
+  of a school's pupils come under School and have no switch of their own (rule 37, Dec 30 2026); a parent code needs no flow, because
+  the parent already has an account.
 - The values for all apps are the one row of `installation_settings` (migrations 042, 043
   and 044), so they and the apps' ticks are in the database backup.
 - `scripts/preview.sh` switches them all on for the preview, unless the page was

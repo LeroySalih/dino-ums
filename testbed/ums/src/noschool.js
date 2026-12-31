@@ -27,13 +27,15 @@ import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
 import { removePerson } from "./removal.js";
 import { send } from "./mailer.js";
+import { requireOnlyHere, usedElsewhere } from "./usedelsewhere.js";
 import { audit, ensureClassMember, ensureMembership, ensurePerson, newPin } from "./people.js";
-import { NO_SCHOOL_LIMITS, appFlows, installation, requireFlow } from "./installation.js";
+import { NO_SCHOOL_LIMITS, appFlows, installation, requireAppFlow } from "./installation.js";
 import { parseFrontMatter, renderMarkdown } from "./legal.js";
 import { isPupilAccount } from "./parents.js";
 import { madeUpNames, nameKey } from "./madeupnames.js";
 import { notice } from "./pupilnotice.js";
 import { seal, unseal } from "./wizard.js";
+import { why } from "./why.js";
 
 const fail = (status, code, message, details) => Object.assign(new Error(message), { status, code }, details ? { details } : {});
 const sha = (s) => createHash("sha256").update(s).digest("hex");
@@ -120,8 +122,9 @@ export const WHY_NOT = {
   school: "Your account belongs to a school, so your classes are made by your school. To teach a class of your own outside the school, make another account with a different email address.",
 };
 
-async function requireTeacher(db, account) {
-  requireFlow("teacherNoSchool");
+/** `via`: the app they came from, or "ums". No new classes or pupils from an app that doesn't take them. */
+async function requireTeacher(db, account, via) {
+  await requireAppFlow(db, "teacherNoSchool", via);
   const may = await mayRunClasses(db, account);
   if (!may.ok) throw fail(403, `not_allowed_${may.reason}`, WHY_NOT[may.reason]);
 }
@@ -164,7 +167,7 @@ async function placeOf(db, accountId) {
 
 /** The teacher accepts the agreement (recorded, never changed) and gets a group for their classes. */
 export async function acceptAgreement(db, { account, name, version, ip = null, via = "ums" }) {
-  await requireTeacher(db, account);
+  await requireTeacher(db, account, via);
   const signer = String(name ?? "").trim().replace(/\s+/g, " ");
   if (signer.length < 2 || signer.length > 120) throw fail(400, "bad_request", "Type your full name.");
   if (version !== classAgreement.version) throw fail(409, "not_current_version", "The agreement has changed. Read it again, then accept it.");
@@ -241,7 +244,7 @@ async function each(items, fn) {
   if (failed) throw failed.reason;
 }
 
-const dropLogins = (subs, kc) => each(subs, (sub) => kc.deleteUser(sub).catch((e) => console.error("[noschool] delete login:", e.message)));
+const dropLogins = (subs, kc) => each(subs, (sub) => kc.deleteUser(sub).catch((e) => console.error("[noschool] delete login:", why(e))));
 
 /**
  * Makes the Keycloak logins first, then runs work(logins) in one transaction.
@@ -284,7 +287,7 @@ export function classNameProblem(name) {
 
 /** Makes a class with its pupils. Returns { class_id, sheet }: the sheet's token shows the PINs, once. */
 export async function createNoSchoolClass({ account, name, pupils, yearGroup = null, ip = null, via = "ums", kc = kcClient }) {
-  await requireTeacher(pool, account);
+  await requireTeacher(pool, account, via);
   const title = String(name ?? "").trim().replace(/\s+/g, " ");
   const problem = classNameProblem(title);
   if (problem) throw fail(400, "bad_request", problem);
@@ -315,7 +318,7 @@ export async function createNoSchoolClass({ account, name, pupils, yearGroup = n
 
 /** Adds pupils to a class. Returns { class_id, sheet } with the new pupils' PINs only. */
 export async function addPupils({ account, classId, pupils, ip = null, via = "ums", kc = kcClient }) {
-  await requireTeacher(pool, account);
+  await requireTeacher(pool, account, via);
   if (!(await agreed(pool, account.id))) throw fail(403, "agreement_required", "Accept the class agreement first.");
   const cls = await ownClass(pool, account.id, classId);
   const mustBeOpen = (c) => { if (c.code_closed_at) throw fail(409, "class_code_closed", "Open the class code first. Then you can add pupils."); };
@@ -337,13 +340,18 @@ export async function addPupils({ account, classId, pupils, ip = null, via = "um
 /**
  * New PINs, for one pupil (personId) or the whole class. The old PIN stops
  * working and the pupil is signed out; a pupil who has signed in before is told
- * at the next sign-in. Works while the switch is off.
+ * at the next sign-in. Works while the switch is off. A pupil whose login is also
+ * used elsewhere (src/usedelsewhere.js) keeps their PIN: `kept` on the sheet counts them.
  */
 export async function newPins({ account, classId, personId = null, ip = null, via = "ums", kc = kcClient }) {
   const cls = await ownClass(pool, account.id, classId);
   const all = await classPupils(pool, cls.id);
-  const who = personId ? all.filter((p) => p.person_id === personId) : all;
-  if (!who.length) throw fail(404, "not_found", "No such pupil");
+  const asked = personId ? all.filter((p) => p.person_id === personId) : all;
+  if (!asked.length) throw fail(404, "not_found", "No such pupil");
+  const who = [];
+  for (const p of asked) if (!(await usedElsewhere(pool, p.person_id))) who.push(p);
+  if (!who.length) await requireOnlyHere(pool, asked[0].person_id, "PIN");
+  const kept = asked.length - who.length;
   const logins = [];
   await each(who, async (p) => {
     const pin = newPin();
@@ -357,9 +365,9 @@ export async function newPins({ account, classId, personId = null, ip = null, vi
       await db.query(`insert into account_notice (account_id, person_id, kind, actor_person_id, actor_role) values ($1,$2,'pin_reset',$3,'teacher')`, [p.account_id, p.person_id, cls.teacher_person_id]);
     }
     await audit(db, { actorAccount: account.id, actorPerson: cls.teacher_person_id, capacity: `teacher:class:${cls.id}`, via, groupId: cls.group_id, ip,
-      action: "noschool.pins_reset", targetType: personId ? "person" : "class", targetId: personId ?? cls.id, after: { pupils: who.length } });
+      action: "noschool.pins_reset", targetType: personId ? "person" : "class", targetId: personId ?? cls.id, after: { pupils: who.length, ...(kept ? { kept } : {}) } });
   });
-  return { class_id: cls.id, sheet: await newSheet({ classId: cls.id, accountId: account.id, logins, whole: !personId }) };
+  return { class_id: cls.id, sheet: await newSheet({ classId: cls.id, accountId: account.id, logins, whole: !personId && !kept, kept }) };
 }
 
 // --- the class code ------------------------------------------------------------------------
@@ -391,11 +399,11 @@ export async function setCodeOpen({ account, classId, open, ip = null, via = "um
 // --- the PIN sheet -------------------------------------------------------------------------
 
 /** Keeps new PINs for an hour, readable only with the token returned (it is only in the page's address). */
-async function newSheet({ classId, accountId, logins, whole }) {
+async function newSheet({ classId, accountId, logins, whole, kept = 0 }) {
   const token = randomBytes(32).toString("base64url");
   const rows = logins.map(({ name, pin }) => ({ name, pin })).sort((a, b) => a.name.localeCompare(b.name));
   await pool.query(`insert into class_pin_sheet (id_hash, class_id, account_id, sealed, expires_at) values ($1,$2,$3,$4, now() + make_interval(mins => $5))`,
-    [sha(token), classId, accountId, seal(token, { rows, whole }), SHEET_MINUTES]);
+    [sha(token), classId, accountId, seal(token, { rows, whole, kept }), SHEET_MINUTES]);
   return token;
 }
 
@@ -563,7 +571,7 @@ export async function closeOwnAccount({ account, ip = null, via = "ums", now = n
         await kc.endUserSessions(p.keycloak_sub);
       });
     } catch (e) {
-      await each(off, (sub) => kc.setEnabled(sub, true).catch((x) => console.error("[noschool] switch a login back on:", x.message)));
+      await each(off, (sub) => kc.setEnabled(sub, true).catch((x) => console.error("[noschool] switch a login back on:", why(x))));
       throw e;
     }
   });
@@ -573,7 +581,7 @@ export async function closeOwnAccount({ account, ip = null, via = "ums", now = n
         + `We delete the account on ${deleteAfter.toISOString().slice(0, 10)}. Each class, with its pupils' work, is deleted ${UNUSED_DAYS} days after it was last used, so it may go sooner.\n\n`
         + `If you change your mind, or you did not do this, tell us before then at ${config.privacyEmail}. We can't bring back a class that is already deleted.\n\n`
         + `This is a service email about your account.\n` }))
-      .catch((e) => console.error("[noschool] email:", e.message));
+      .catch((e) => console.error("[noschool] email:", why(e)));
   }
   return { delete_after: deleteAfter };
 }
@@ -617,7 +625,7 @@ export async function runClosedAccounts({ now = new Date(), deleteLogin = (sub) 
       deleted.push(id);
       log(`account ${id}: deleted ${CLOSE_DAYS} days after its teacher closed it`);
     } catch (e) {
-      console.error(`[noschool] delete account ${id}:`, e.message);   // tried again at the next sweep
+      console.error(`[noschool] delete account ${id}:`, why(e));   // tried again at the next sweep
     }
   }
   return { deleted };
@@ -654,8 +662,8 @@ export async function runUnusedClasses({ now = new Date(), deleteLogin = (sub) =
 /** Runs runUnusedClasses, then runClosedAccounts, with the retention sweep's timing, and drops old PIN sheets every 10 minutes. */
 export function startClassSweep({ deleteLogin }) {
   const how = { deleteLogin, log: (m) => console.log(`[noschool] ${m}`) };
-  const go = () => runUnusedClasses(how).then(() => runClosedAccounts(how)).catch((e) => console.error("[noschool] sweep failed:", e.message));
+  const go = () => runUnusedClasses(how).then(() => runClosedAccounts(how)).catch((e) => console.error("[noschool] sweep failed:", why(e)));
   setTimeout(go, 50_000).unref();
   setInterval(go, config.retention.sweepHours * 3600_000).unref();
-  setInterval(() => sweepSheets(pool).catch((e) => console.error("[noschool] sheets:", e.message)), 600_000).unref();
+  setInterval(() => sweepSheets(pool).catch((e) => console.error("[noschool] sheets:", why(e))), 600_000).unref();
 }

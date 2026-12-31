@@ -34,6 +34,7 @@ export async function rightsSummary(db, personId) {
             (select count(*) from guardianship where $1 in (guardian_person_id, pupil_person_id))::int as guardian_links,
             (select count(*) from activity_event where person_id = $1)::int as activity_events,
             (select count(*) from pupil_detail where person_id = $1)::int as pupil_fields,
+            (select count(*) from parent_contact where pupil_person_id = $1)::int as parent_emails,
             (select count(*) from account_notice where person_id = $1)::int as notices,
             (select count(*) from legal_acceptance where account_id = $2)::int as accepted_terms,
             (select count(*) from audit_log where target_id = $1 or actor_person_id = $1)::int as audit_rows`,

@@ -24,6 +24,7 @@ import { signingKey } from "./keys.js";
 import { installation } from "./installation.js";
 import { legalText, renderMarkdown, shell, LEGAL_CSS, DINO_CSS_V, pageHeaders } from "./legal.js";
 import { audit } from "./people.js";
+import { PARENT_ITEMS, PARENT_ITEMS_SQL } from "./schoolsettings.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -128,22 +129,70 @@ const PARENT_TEXT = {
     no: "No parent or carer can see your progress now. If your school links one, we will tell you here first." },
 };
 
+// Only Maths Ranger keeps working out, and parents never see it from practice a pupil chose. Leroy agreed these words, Dec 30
+// 2026, without "and extra practice", added when Leroy said that the school's one switch covers both: those need Leroy's yes before live.
+const WORKING_OUT_TEXT = " They can also see your working out in Maths Ranger, in tests and extra practice you have handed in.";
+// Only Reading Ranger has written answers. Suggested by its project, Dec 31 2026: these words need Leroy's yes before live.
+const WRITTEN_ANSWERS_TEXT = " They can also see the answers you write in Reading Ranger, in tests you have handed in.";
+/** What the notice and the sign both add, in the same words (rule 20). */
+const alsoSees = (items) => (items?.working_out ? WORKING_OUT_TEXT : "") + (items?.written_answers ? WRITTEN_ANSWERS_TEXT : "");
+
 // A pupil in a class without a school (src/noschool.js) has a notice of their own,
 // whatever the class's year group: nobody knows their age (rule 25).
 const NO_SCHOOL_TEXT = "Work in this class is deleted 90 days after the class was last used.";
+
+/** Parents of a home account (no school, so nobody chose) see these. */
+const HOME_ITEMS = ["scores", "practice", "topics"];
+/** Items about the pupil's own progress: averages are about others. */
+const OWN_ITEMS = PARENT_ITEMS.filter((i) => i !== "averages");
+
+/**
+ * What a parent or carer who can sign in now sees of this pupil: { progress, details, items }.
+ * Rule 20: the sign on the pupil's screen says this, so it must be true. A link that has
+ * ended, a school with parent access off, a child who has left and a parent whose
+ * account is closed or suspended don't count. items follows what the pupil's schools
+ * let parents see (src/schoolsettings.js): true if any of them does.
+ */
+export async function parentSees(db, accountId) {
+  const r = (await db.query(
+    `with link as (select p.id as pupil, g.can_view_progress, pg.kind = 'home' as home from person p join "group" pg on pg.id = p.group_id
+         join guardianship g on g.pupil_person_id = p.id and g.status = 'active'
+         join person gp on gp.id = g.guardian_person_id and gp.status = 'active'
+         join account ga on ga.id = gp.account_id and ga.status = 'active'
+        where p.account_id = $1 and p.status = 'active' and child_visible(p.id))
+     select coalesce((select bool_or(home) from link where can_view_progress), false) as home,
+            (select json_agg(${PARENT_ITEMS_SQL}) from school s where s.status = 'active' and exists (select 1 from link l join membership m
+               on m.person_id = l.pupil and m.role = 'pupil' and m.status = 'active' where l.can_view_progress and m.school_id = s.id)) as schools,
+            exists (select 1 from link l join membership m on m.person_id = l.pupil and m.role = 'pupil' and m.status = 'active'
+                      join school s on s.id = m.school_id and s.access_rules = 'on' and s.parent_access
+                      join pupil_field f on f.school_id = s.id
+                      join pupil_field_role fr on fr.field_key = f.key and fr.role = 'guardian') as details`, [accountId])).rows[0];
+  const items = Object.fromEntries(PARENT_ITEMS.map((i) => [i, Boolean((r.home && HOME_ITEMS.includes(i)) || r.schools?.some((s) => s[i]))]));
+  return { progress: OWN_ITEMS.some((i) => items[i]), details: r.details, items };
+}
+
+/** The small sign that stays on a pupil's screen while a parent can see something (rule 20), or null. */
+export const parentSign = ({ progress, details, items }) => {
+  const sign = progress && details ? "Your parent can see your progress and some details about you"
+    : progress ? "Your parent can see your progress" : details ? "Your parent can see some details about you" : null;
+  const also = alsoSees(items);
+  return sign && also ? `${sign}.${also}` : sign;
+};
 
 /**
  * The notice a signed-in account should see, or { applies: false } for anyone
  * who is not a pupil. needs_showing is true until the pupil has seen this
  * version with the same parent situation. The version ends in "+details" while a
- * parent can see details the school keeps, so opening one to parents shows the
- * notice again.
+ * parent can see details the school keeps, "+working-out" while a parent can
+ * see working out and "+written-answers" while they can see written answers, so a school that opens one shows the notice again.
  */
 export async function pupilNoticeStatus(db, accountId) {
   const r = (await db.query(
     `select max(m.year_group)::int as year_group,
             max(c.year_group)::int as class_year,
-            bool_or(g.id is not null) as parent,
+            -- A school that lets parents see none of the items shows them no progress.
+            bool_or(g.id is not null and exists (select 1 from membership pm join school s on s.id = pm.school_id, json_each_text(${PARENT_ITEMS_SQL}) i
+                      where pm.person_id = p.id and pm.role = 'pupil' and pm.status in ('active','pending') and i.key <> 'averages' and i.value = 'true')) as parent,
             bool_or(gr.kind = 'no_school') as no_school
        from person p join "group" gr on gr.id = p.group_id
        join membership m on m.person_id = p.id and m.role = 'pupil' and m.status in ('active','pending')
@@ -169,15 +218,18 @@ export async function pupilNoticeStatus(db, accountId) {
        join pupil_field_role fr on fr.field_key = f.key and fr.role = 'guardian'
       where p.account_id = $1 and p.status = 'active' limit 1`, [accountId])).rowCount > 0;
   const parentCanSee = progress || details;
+  const sees = await parentSees(db, accountId);
   const n = notice(ks);
-  const version = details ? `${n.version}+details` : n.version;
+  // Rule 20: a pupil hears that a parent can see their working out or written answers before they write any more.
+  const workingOut = progress && sees.items.working_out, writtenAnswers = progress && sees.items.written_answers;
+  const version = n.version + (details ? "+details" : "") + (workingOut ? "+working-out" : "") + (writtenAnswers ? "+written-answers" : "");
   const seen = (await db.query(
     `select seen_at from pupil_notice_seen where account_id = $1 and key_stage = $2 and version = $3 and parent_can_see = $4`,
     [accountId, ks, version, parentCanSee])).rows[0];
   return {
     applies: true, key_stage: ks, version, title: n.title,
     url: noticeUrl(ks), sheet_url: `${noticeUrl(ks)}/sheet`,
-    parent_can_see: parentCanSee, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"],
+    parent_can_see: parentCanSee, parent_can_see_progress: sees.progress, parent_can_see_details: sees.details, parent_sees: sees.items, parent_text: r.no_school ? NO_SCHOOL_TEXT : PARENT_TEXT[ks][progress && details ? "both" : details ? "details" : progress ? "yes" : "no"] + (progress ? alsoSees(sees.items) : ""),
     needs_showing: !seen, seen_at: seen?.seen_at ?? null,
   };
 }

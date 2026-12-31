@@ -3,6 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { schoolFlowsOn } from "./flows.mjs";
 
 process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/ums_test";
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
@@ -16,7 +17,7 @@ const inv = await import("../src/invitations.js");
 let n = 0;
 const user = () => ({ sub: randomUUID(), email: `lg${++n}-${Date.now()}@example.test`, email_verified: true, given_name: "Sam", family_name: "Lee" });
 
-before(async () => { await migrate({ log: () => {} }); });
+before(async () => { await migrate({ log: () => {} }); await schoolFlowsOn(pool); });
 
 /** A new teacher's sign-up from a verified school's invitation (the only way in since Dec 5). */
 async function invitedSignup(extra = {}) {

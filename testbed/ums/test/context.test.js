@@ -60,6 +60,7 @@ test("the licensed-classes choice never blocks sign-in: staff and pupils of unco
   await setLicensedClasses(pool, { schoolId: t.school.id, appCode: t.code, classIds: [t.classes[0], t.classes[1]], actor });
   for (const who of [t.staff, t.pupilIn, t.pupilOut]) {
     const r = await contextFor(pool, { account: { id: who.accountId }, appCode: t.code });
+    assert.equal(r.flow, "school", "the flow the function switches go by");
     assert.equal(r.person.id, who.personId);
     assert.equal(r.groupId, t.groupId);
   }

@@ -17,19 +17,21 @@ const ag = await import("../src/agreements.js");
 
 let n = 0;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
+const { asAdmin } = await import("./asadmin.js");
 const account = async () => one(`insert into account (keycloak_sub, email) values ($1,$2) returning *`, [randomUUID(), `pl${++n}-${Date.now()}@example.test`]);
 
 async function pilotSchool({ agreement = true, until = null, verification = "verified" } = {}) {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school',$1,'SA') returning id`, [`Pl ${++n}`])).id;
   const s = await one(`insert into school (group_id, name, short_code, country_code, verification) values ($1,$2,$3,'SA',$4) returning *`, [g, `Pl ${n}`, `pl-${n}-${Date.now()}`, verification]);
   if (agreement) await pool.query(`insert into school_agreement (group_id, version, method, signer_name, signer_role) values ($1,'t','recorded','X','Principal')`, [g]);
+  await pool.query(`insert into school_app (school_id, app_code) values ($1,'dino')`, [s.id]);
   const acc = await account();
   const t = (await one(`insert into person (account_id, group_id, given_name) values ($1,$2,'Tess') returning id`, [acc.id, g])).id;
   await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'teacher','active')`, [t, s.id]);
   const ctx = { sub: t, acct: acc.id, grp: g, aud: "dino", caps: await capsFor(pool, t) };
   await tx((db) => pl.setSchoolRollout(db, { schoolId: s.id, rollout: "pilot", pilotUntil: until, actor: { via: "test" } }));
-  const classA = await tx((db) => cl.createClass(db, { ctx, name: "7A" }));
-  const classB = await tx((db) => cl.createClass(db, { ctx, name: "7B" }));
+  const classA = await tx((db) => cl.createClass(db, { ctx: asAdmin(ctx), name: "7A" }));
+  const classB = await tx((db) => cl.createClass(db, { ctx: asAdmin(ctx), name: "7B" }));
   return { groupId: g, school: s, teacherPerson: t, ctx: { ...ctx, caps: await capsFor(pool, t) }, classA, classB };
 }
 
@@ -40,7 +42,7 @@ test("pilot school: every class works as normal, with no agreement and before ve
   const t = await pilotSchool({ agreement: false, verification: "unverified", until: "2027-06-30" });
   assert.equal((await ag.agreementState(pool, t.groupId)).state, "pilot");
   for (const c of [t.classA, t.classB]) {
-    const j = await tx(async (db) => cl.joinClass(db, { account: await account(), joinCode: c.join_code, via: "dino" }));
+    const j = await tx(async (db) => cl.joinClass(db, { account: await account(), joinCode: c.join_code, via: "dino", isNew: true }));
     const ok = await tx((db) => cl.decideJoin(db, { ctx: t.ctx, classId: c.id, personId: j.person_id, approve: true }));
     assert.equal(ok.status, "active");
   }
@@ -49,16 +51,16 @@ test("pilot school: every class works as normal, with no agreement and before ve
 
 test("after the pilot's last day, the school needs verification and an agreement; then it carries on", async () => {
   const t = await pilotSchool({ agreement: false, verification: "unverified", until: "2027-06-30" });
-  const before = await tx(async (db) => cl.joinClass(db, { account: await account(), joinCode: t.classA.join_code, via: "dino" }));
+  const before = await tx(async (db) => cl.joinClass(db, { account: await account(), joinCode: t.classA.join_code, via: "dino", isNew: true }));
   await pool.query(`update school set pilot_until = current_date - 1 where id = $1`, [t.school.id]);
   assert.equal((await ag.agreementState(pool, t.groupId)).state, "none");
-  await assert.rejects(tx(async (db) => cl.joinClass(db, { account: await account(), joinCode: t.classB.join_code, via: "dino" })));
+  await assert.rejects(tx(async (db) => cl.joinClass(db, { account: await account(), joinCode: t.classB.join_code, via: "dino", isNew: true })));
 
   // Verified + agreement signed: the same classes carry on, nothing to move.
   await pool.query(`update school set verification = 'verified' where id = $1`, [t.school.id]);
   await pool.query(`insert into school_agreement (group_id, version, method, signer_name, signer_role) values ($1,'t','recorded','X','Principal')`, [t.groupId]);
   assert.equal((await ag.agreementState(pool, t.groupId)).state, "active");
-  await tx(async (db) => cl.joinClass(db, { account: await account(), joinCode: t.classB.join_code, via: "dino" }));
+  await tx(async (db) => cl.joinClass(db, { account: await account(), joinCode: t.classB.join_code, via: "dino", isNew: true }));
   const kept = await one(`select status from class_member where person_id = $1`, [before.person_id]);
   assert.ok(kept, "pupils from the pilot are still in their class");
 });

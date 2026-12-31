@@ -27,6 +27,10 @@ text for another's. The UK's terms, privacy statement and pupil notices came wor
 the UK legal text Leroy sent on Dec 27 2026: don't reword them here. The UK also has its own home page (`ukHomePage`),
 which names each way to sign up only while it is switched on, and gives `UMS_PRIVACY_EMAIL` as the contact.
 
+**Drafts.** `legal/drafts/uk/` holds UK texts still being agreed (since Dec 30 2026: the words about parents' email
+addresses). A preview shows them at `/legal/drafts`, beside the texts in force and never in their place. No other server
+shows them, and nobody can accept one. The final version goes into `legal/uk/` with its own number; then delete the draft.
+
 The rest of this page describes the Saudi documents, unless it says otherwise.
 
 ## Who agrees, and when

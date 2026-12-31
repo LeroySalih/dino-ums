@@ -9,6 +9,7 @@
 // ignored, so they never reset a password or bring back an admin who was removed.
 import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
+import { why } from "./why.js";
 
 const inSchool = async (db, accountId) => (await db.query(
   `select 1 from person p join membership m on m.person_id = p.id
@@ -76,8 +77,8 @@ export async function bootstrapSiteAdmin(db, { email: rawEmail, password, kc = k
 }
 
 /** An error's own words, without the address or password (Keycloak's errors name the URL). */
-const why = (e, { email, password }) => [password, email?.trim(), email?.trim().toLowerCase(), encodeURIComponent(email?.trim().toLowerCase() ?? "")]
-  .filter(Boolean).reduce((text, secret) => text.replaceAll(secret, "..."), String(e.message ?? e));
+const whyHere = (e, { email, password }) => [password, email?.trim(), email?.trim().toLowerCase(), encodeURIComponent(email?.trim().toLowerCase() ?? "")]
+  .filter(Boolean).reduce((text, secret) => text.replaceAll(secret, "..."), why(e));
 
 /**
  * Runs bootstrapSiteAdmin as UMS starts. Keycloak may still be importing its realm, so it tries
@@ -95,7 +96,7 @@ export async function runBootstrap(db, settings, { attempts = 60, waitMs = 5000,
     } catch (e) {
       if (e.refused) { log.error(`[bootstrap] no site admin made: ${e.message}.`); return "refused"; }
       if (n === 1) log.warn("[bootstrap] can't make the first site admin yet (is Keycloak still starting?); trying again.");
-      if (n >= attempts) { log.error(`[bootstrap] gave up making the first site admin (${why(e, settings)}). Restart UMS to try again.`); return "failed"; }
+      if (n >= attempts) { log.error(`[bootstrap] gave up making the first site admin (${whyHere(e, settings)}). Restart UMS to try again.`); return "failed"; }
       await new Promise((r) => setTimeout(r, waitMs));
     }
   }

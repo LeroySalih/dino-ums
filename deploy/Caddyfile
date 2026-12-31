@@ -2,9 +2,36 @@
 {
 	email {$ACME_EMAIL}
 	{$CADDY_GLOBAL_OPTIONS}
+
+	# Everything Caddy logs, errors too, for every site on this server, without what could open or point to a
+	# person's page. From the address go: whatever comes after a "?"; every part with a digit, a capital, an @ or
+	# a % in it, as ids and codes have (but not /v1/); and all that follows the words here, whose codes can be
+	# typed in small letters. A new address with a code in its path goes there too. No cookies, sign-in tokens or
+	# other headers. The DPIA lists the fields left. Tests: testbed/ums/test/access-log.test.js.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "(?i:(/(?:export|confirm|pupil-notice|parent-email|school-check|invite|invitations|join|pins|install|sessions|games)/).*)|(/v[0-9]\b)|\?.*|[^/?]*[0-9A-Z@%][^/?]*" "$1$2"
+				request>headers delete
+				request>tls delete
+				request>remote_ip delete
+				request>remote_port delete
+				request>proto delete
+				resp_headers delete
+				user_id delete
+				bytes_read delete
+				duration delete
+				err_id delete
+			}
+		}
+	}
 }
 
 (common) {
+	# "log" writes one line per visit, with the visitor's IP address, for the daily security scan (design rule
+	# 15). Off unless set, and only for a server that deletes its logs within 30 days (deploy/uk/limit-logs.sh).
+	{$CADDY_ACCESS_LOG}
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"

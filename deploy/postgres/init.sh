@@ -8,6 +8,9 @@ create role keycloak login password :'kc_pw';
 create role ums login password :'ums_pw';
 create database keycloak owner keycloak;
 create database ums owner ums;
+-- Their failed queries are in their own logs, without values; Postgres's log would hold some (deploy/README.md, "Postgres's log").
+alter role keycloak set log_min_messages = 'log';
+alter role ums set log_min_messages = 'log';
 revoke all on database keycloak from public;
 revoke all on database ums from public;
 SQL

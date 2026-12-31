@@ -1,0 +1,1 @@
+UMS's log now has a line whenever Keycloak gives an answer UMS didn't expect, with the action and the status code only. No names or addresses.

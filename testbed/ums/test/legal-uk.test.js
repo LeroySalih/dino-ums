@@ -178,3 +178,30 @@ test("the UK pages give ages with \"years old\", not school years, and the Saudi
   _setInstallation(sa);
   assert.match(await plain("/legal/pupils"), /Key Stage 2[\s\S]*Years 3 to 6/);
 });
+
+test("the UK drafts show on a preview only, say they are drafts, and nobody can accept one", async () => {
+  const names = ["school-agreement", "privacy", "pupils-ks3-5", "pupils-ks2"], env = process.env.NODE_ENV;
+  _setInstallation(uk);
+  const inForce = [lg.currentVersions(), currentAgreementVersion(), pn.pupilNoticeVersions()];
+  try {
+    for (const other of ["production", "test", undefined]) {
+      if (other) process.env.NODE_ENV = other; else delete process.env.NODE_ENV;
+      for (const p of ["", ...names.map((n) => `/${n}`)]) assert.equal((await fetch(`${base}/legal/drafts${p}`)).status, 404, `${other} ${p}`);
+    }
+    process.env.NODE_ENV = "preview";
+    const list = await page("/legal/drafts");
+    for (const n of names) {
+      assert.ok(list.includes(`href="/legal/drafts/${n}"`), n);
+      const html = await page(`/legal/drafts/${n}`);
+      assert.match(html, /Preview draft, not in force/, n);
+      assert.match(html, /Version preview-draft-2026-12-30/, n);
+      assert.match(html, /email/, n);
+      assert.doesNotMatch(html, /\{icon=|&lt;!--|name="agree"|uk-\d/, n);
+    }
+    assert.match(await page("/legal/drafts/school-agreement"), /<p>14\.7 A parent can confirm an address without making an account\./);
+    assert.equal((await fetch(`${base}/legal/drafts/terms`)).status, 404);
+    // The texts in force are the same on a preview, so a draft's version is never recorded.
+    assert.deepEqual([lg.currentVersions(), currentAgreementVersion(), pn.pupilNoticeVersions()], inForce);
+    assert.doesNotMatch(JSON.stringify(inForce), /draft/);
+  } finally { if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env; }
+});

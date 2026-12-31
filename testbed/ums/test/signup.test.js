@@ -32,12 +32,14 @@ test("return_to must sit under one of the app's URLs", () => {
 // --- schools only (Leroy, Dec 5, 2026) --------------------------------------------
 
 const inv = await import("../src/invitations.js");
+const { asAdmin } = await import("./asadmin.js");
 
 async function schoolWithAdmin({ verified = true } = {}) {
   const g = (await pool.query(`insert into "group" (kind, name, country_code) values ('school', $1, 'SA') returning id`, [`Inv school ${++n}`])).rows[0].id;
   const s = (await pool.query(`insert into school (group_id, name, short_code, country_code, verification) values ($1,$2,$3,'SA',$4) returning *`,
     [g, `Inv School ${n}`, `inv-${n}-${Date.now()}`, verified ? "verified" : "unverified"])).rows[0];
   await pool.query(`insert into subscription (group_id, plan_code, status, source) values ($1,'free','active','default')`, [g]);
+  await pool.query(`insert into school_app (school_id, app_code) values ($1,'dino'),($1,'material-shop')`, [s.id]);
   const acc = (await pool.query(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `adm${n}-${Date.now()}@example.test`])).rows[0].id;
   const pe = (await pool.query(`insert into person (account_id, group_id, given_name) values ($1,$2,'Adm') returning id`, [acc, g])).rows[0].id;
   await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'school_admin','active')`, [pe, s.id]);
@@ -111,7 +113,7 @@ test("unverified email is refused", async () => {
 });
 
 test("an app that needs approval starts pending", async () => {
-  await pool.query(`insert into app (code, name, keycloak_client_id, access_policy) values ('gated-test', 'Gated', 'gated-test', 'approval') on conflict do nothing`);
+  await pool.query(`insert into app (code, name, keycloak_client_id, access_policy, approved, school_flow) values ('gated-test', 'Gated', 'gated-test', 'approval', true, true) on conflict do nothing`);
   const { r } = await invitedTeacher({ app_code: "gated-test" });
   assert.equal(r.app_access, "pending");
 });
@@ -134,9 +136,10 @@ test("staff can only be invited to a verified school, and a link stops working i
     { code: "invitation_gone" });
 });
 
-test("a school teacher makes a class in their school, with a join code", async () => {
+test("a school admin makes a class in their school, with a join code; a teacher can't (Leroy, Dec 16)", async () => {
   const ctx = await teacherCtx();
-  const c = await tx((db) => cl.createClass(db, { ctx, name: "Year 8 DT", joinPolicy: "open" }));
+  await assert.rejects(tx((db) => cl.createClass(db, { ctx, name: "Year 8 DT" })), { status: 403, code: "school_admins_only" });
+  const c = await tx((db) => cl.createClass(db, { ctx: asAdmin(ctx), name: "Year 8 DT", joinPolicy: "open" }));
   assert.match(c.join_code, /^[A-Z2-9]{6}$/);
   assert.equal(c.group_id, ctx.grp);
   const caps = await capsFor(pool, ctx.sub);
@@ -168,11 +171,11 @@ test("a leftover solo teacher can't make classes, and their old class links don'
 
 test("a signed-in pupil joins a second class by code: waits, then the teacher says yes", async () => {
   const t1 = await teacherCtx();
-  const first = await tx((db) => cl.createClass(db, { ctx: t1, name: "First class" }));
+  const first = await tx((db) => cl.createClass(db, { ctx: asAdmin(t1), name: "First class" }));
   const p = await su.createJoiningPupil({ code: first.join_code, login: `kid${++n}`, password: "pupil-pass-1", given: "Kid", family: "K", kc: fakeKeycloak() });
   const account = (await pool.query(`select * from account where id = $1`, [p.account_id])).rows[0];
-  const t2 = await teacherCtx();
-  const c = await tx((db) => cl.createClass(db, { ctx: t2, name: "Second class", joinPolicy: "open" }));
+  const t2 = t1; // the same school: another school group needs a separate account (Leroy, Dec 30 2026)
+  const c = await tx((db) => cl.createClass(db, { ctx: asAdmin(t2), name: "Second class", joinPolicy: "open" }));
   const j = await tx((db) => cl.joinClass(db, { account, joinCode: c.join_code, via: "material-shop" }));
   assert.equal(j.status, "pending");                // even an 'open' class waits (Leroy, Dec 4)
   assert.deepEqual(await capsFor(pool, j.person_id), []);
@@ -181,8 +184,8 @@ test("a signed-in pupil joins a second class by code: waits, then the teacher sa
   assert.ok((await capsFor(pool, j.person_id)).find((x) => x.r === "pupil").classes.includes(c.id));
   await assert.rejects(tx((db) => cl.joinClass(db, { account, joinCode: "NOPE99", via: "material-shop" })), { code: "no_such_class" });
   // "Sign in and join" from a join page does the same through sign-up's callback.
-  const t3 = await teacherCtx();
-  const third = await tx((db) => cl.createClass(db, { ctx: t3, name: "Third class" }));
+  const t3 = t1;
+  const third = await tx((db) => cl.createClass(db, { ctx: asAdmin(t3), name: "Third class" }));
   const r = await tx((db) => su.completeSignup(db, { session: session("existing", { join_code: third.join_code }), user: { sub: account.keycloak_sub } }));
   assert.equal(r.classJoin.status, "pending");
   assert.equal(r.classJoin.group_id, t3.grp);
@@ -250,7 +253,7 @@ test("pupil form checks: names, username or email, password", () => {
 
 test("a pupil makes an account from the class link, waits for the teacher, then is in the class; no email check", async () => {
   const ctx = await teacherCtx();
-  const c = await tx((db) => cl.createClass(db, { ctx, name: "Link class", joinPolicy: "open" }));
+  const c = await tx((db) => cl.createClass(db, { ctx: asAdmin(ctx), name: "Link class", joinPolicy: "open" }));
   const kc = fakeKeycloak();
   const login = `pupil${++n}`;
   const r = await su.createJoiningPupil({ code: c.join_code, login, password: "pupil-pass-1", given: "Pat", family: "P", appCode: "dino", kc });
@@ -271,7 +274,7 @@ test("a pupil makes an account from the class link, waits for the teacher, then 
 
 test("an email address can't be a pupil login", async () => {
   const ctx = await teacherCtx();
-  const c = await tx((db) => cl.createClass(db, { ctx, name: "Email class", joinPolicy: "open" }));
+  const c = await tx((db) => cl.createClass(db, { ctx: asAdmin(ctx), name: "Email class", joinPolicy: "open" }));
   const teacherEmail = (await pool.query(`select email from account where id = $1`, [ctx.acct])).rows[0].email;
   await assert.rejects(su.createJoiningPupil({ code: c.join_code, login: teacherEmail, password: "pupil-pass-1", kc: fakeKeycloak() }), { code: "email_not_offered" });
 });

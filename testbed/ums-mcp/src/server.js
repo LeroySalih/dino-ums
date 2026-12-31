@@ -99,12 +99,20 @@ app.post(mcpPath, requireToken, async (req, res) => {
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
   } catch (e) {
-    console.error(e);
+    console.error("[mcp] error:", e.name, e.code ?? "");   // never its message: it can quote what was sent
     if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: null });
   }
 });
 app.all(mcpPath, requireToken, (_req, res) => {
   res.set("Allow", "POST").status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
+});
+
+// Express prints an error nobody handled, and a broken request's holds a piece of the request.
+app.use((e, _req, res, next) => {
+  const status = e.status ?? 500;
+  if (status >= 500) console.error("[mcp] error:", e.name, e.code ?? "");
+  if (res.headersSent) return next();
+  res.status(status).json({ jsonrpc: "2.0", error: { code: status < 500 ? -32700 : -32603, message: status < 500 ? "The request could not be read" : "Internal error" }, id: null });
 });
 
 app.listen(config.port, () => console.log(`UMS admin MCP on ${config.port}, public ${config.mcpUrl}, issuer ${issuer}`));

@@ -30,7 +30,9 @@ import { RECORD_TABLES, RECORD_YEARS } from "./records.js";
 import { HOME_END_DAYS, endedHomes, planHomeLapses } from "./homeaccounts.js";
 import { closedHomeAccounts } from "./closeaccount.js";
 import { CLOSE_DAYS, UNUSED_DAYS, closedAccounts, unusedClasses } from "./noschool.js";
+import { KEEP_DAYS, asking } from "./parentverify.js";
 import { send as sendMail } from "./mailer.js";
+import { why } from "./why.js";
 
 const R = () => config.retention;
 const ago = (now, unit, n) => {
@@ -110,6 +112,10 @@ export async function planJobs(db, now = new Date()) {
         due: (await closedHomeAccounts(db, now)).length, note: "Always on (src/closeaccount.js)." },
       { key: "home_ended", label: "Children's home accounts after a parent ended permission", rule: `${HOME_END_DAYS} days after permission ended`,
         due: (await endedHomes(db, now)).length, note: "Always on (src/homeaccounts.js)." },
+      { key: "parent_emails", label: "Parents' email addresses nobody confirmed", rule: `${KEEP_DAYS} days after they were typed or last written to`,
+        due: !asking.on ? 0 : await n(db, `select count(*)::int n from parent_contact c where verified_at is null and greatest(entered_at, (select max(m.sent_at) from parent_contact_mail m where m.contact_id = c.id)) < $1`, [ago(now, "days", KEEP_DAYS)]),
+        // Nobody can confirm an address while the emails that ask are off, so none is deleted for it.
+        note: asking.on ? "Always on (src/parentverify.js)." : "Off: these addresses are kept until the emails that ask parents to confirm are switched on (src/parentverify.js)." },
       { key: "no_school_classes", label: "Classes without a school, with their pupils", rule: `${UNUSED_DAYS} days after the class was last used`,
         due: await unusedClasses(db, now), note: "Always on (src/noschool.js)." },
       { key: "no_school_teachers", label: "Closed accounts of teachers without a school", rule: `${CLOSE_DAYS} days after the teacher closed it`,
@@ -157,7 +163,7 @@ export async function runJobs({ tx, now = new Date(), mode = R().jobs, deleteLog
         if (!p.can_remove) return p.blockers;
         await removePerson(db, id, { deleteLogin, pupilLogins: true, reason });
         return null;
-      }).catch((e) => [e.message]);
+      }).catch((e) => [why(e)]);
       if (blocked) { out.blocked++; (out.blockers ??= []).push({ person_id: id, blockers: blocked }); }
       else out.deleted++;
     }
@@ -288,7 +294,7 @@ export function startRetentionJobs({ tx, deleteLogin }) {
   console.log(`[retention] jobs mode: ${R().jobs}${R().jobs === "preview" ? " (nothing is deleted; UMS_RETENTION_JOBS=delete turns it on)" : ""}`);
   const run = () => runJobs({ tx, deleteLogin, log: (m) => console.log(`[retention] ${m}`) })
     .then((r) => { if (r.mode === "preview") console.log(`[retention] preview: ${r.plan.jobs.filter((j) => j.due).map((j) => `${j.key} ${j.due}`).join(", ") || "nothing due"}`); })
-    .catch((e) => console.error("[retention] jobs failed:", e.message));
+    .catch((e) => console.error("[retention] jobs failed:", why(e)));
   setTimeout(run, 60_000).unref();
   setInterval(run, R().sweepHours * 3600_000).unref();
 }

@@ -4,7 +4,8 @@
 //   Site admin    Schools, Apps, People, Emails to parents, Audit log, Retention,
 //                 Installation, What's new   (site admins only)
 //   My schools    each school the person is a school admin of
-//   Me            My account, My classes (a teacher without a school), Pupils waiting to join (staff)
+//   Me            My account, My classes (a teacher without a school), Pupils waiting to join and
+//                 Parents' email addresses (staff)
 //
 // The page that is open is marked aria-current="page". A page with parts of its
 // own (a school's sections) passes them as `sub`; they show under its menu item.
@@ -12,6 +13,7 @@
 // (a checkbox and its label). Public pages (home, legal) keep shell() in legal.js.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { parentSees, parentSign } from "./pupilnotice.js";
 import { DINO_CSS_V, LEGAL_CSS, footer, pageHeaders, pageScripts } from "./legal.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -22,6 +24,7 @@ const NAV_ICONS = {
   schools: '<path d="M14 22v-4a2 2 0 1 0-4 0v4"/><path d="m18 10 4 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8l4-2"/><path d="M18 5v17"/><path d="m4 6 8-4 8 4"/><path d="M6 5v17"/><circle cx="12" cy="9" r="2"/>',
   apps: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
   people: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   audit: '<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>',
   school: '<path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>',
   account: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
@@ -29,6 +32,7 @@ const NAV_ICONS = {
   signout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
   retention: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   flows: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/>',
+  functions: '<rect width="20" height="12" x="2" y="6" rx="6"/><circle cx="16" cy="12" r="2"/>',
   installation: '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
   whatsnew: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-10 6L2 7"/>',
@@ -55,6 +59,8 @@ export async function menuFor(db, account) {
     adminOf: rows.filter((r) => r.admin).map((r) => ({ id: r.id, name: r.name })),
     staff: rows.some((r) => r.staff),
     ownClasses,
+    // Rule 20: stays on a pupil's screen while a parent can see something of theirs.
+    parentSign: parentSign(await parentSees(db, account.id)),
   };
 }
 
@@ -67,12 +73,14 @@ export function activeItem(path) {
   if (p.startsWith("/admin/parent-emails")) return "admin:parentemails";
   if (p.startsWith("/admin/audit")) return "admin:audit";
   if (p.startsWith("/admin/sign-in-flows")) return "admin:flows";
+  if (p.startsWith("/admin/functions")) return "admin:functions";
   if (p.startsWith("/admin/installation")) return "admin:installation";
   if (p.startsWith("/admin/retention")) return "admin:retention";
   if (p.startsWith("/admin/whats-new")) return "admin:whatsnew";
   const school = /^\/school\/([0-9a-f-]{36})/i.exec(p);
   if (school) return `school:${school[1].toLowerCase()}`;
   if (p.startsWith("/account/join-requests")) return "me:join";
+  if (p.startsWith("/account/parent-emails")) return "me:parents";
   if (p.startsWith("/account/classes")) return "me:classes";
   if (p.startsWith("/account")) return "me:account";
   return "";
@@ -93,6 +101,7 @@ export function sideMenu(menu, { path, sub = null, subLabel = "Sections", subTit
   if (menu?.isSiteAdmin) {
     groups.push(["Site admin", [item("admin:schools", "/admin", "schools", "Schools"), item("admin:apps", "/admin/apps", "apps", "Apps"),
       item("admin:flows", "/admin/sign-in-flows", "flows", "Sign In Flows"),
+      item("admin:functions", "/admin/functions", "functions", "Functions"),
       item("admin:people", "/admin/people", "people", "People"),
       item("admin:parentemails", "/admin/parent-emails", "mail", "Emails to parents"), item("admin:audit", "/admin/audit", "audit", "Audit log"),
       item("admin:retention", "/admin/retention", "retention", "Retention"),
@@ -102,7 +111,7 @@ export function sideMenu(menu, { path, sub = null, subLabel = "Sections", subTit
   if (menu?.adminOf?.length) {
     groups.push(["My schools", menu.adminOf.map((s) => item(`school:${String(s.id).toLowerCase()}`, `/school/${s.id}`, "school", s.name))]);
   }
-  groups.push(["Me", [item("me:account", "/account", "account", "My account"), ...(menu?.ownClasses ? [item("me:classes", "/account/classes", "people", "My classes")] : []), ...(menu?.staff ? [item("me:join", "/account/join-requests", "join", "Pupils waiting to join")] : [])]]);
+  groups.push(["Me", [item("me:account", "/account", "account", "My account"), ...(menu?.ownClasses ? [item("me:classes", "/account/classes", "people", "My classes")] : []), ...(menu?.staff ? [item("me:join", "/account/join-requests", "join", "Pupils waiting to join"), item("me:parents", "/account/parent-emails", "mail", "Parents' email addresses")] : [])]]);
   return `<nav class="adm-nav" aria-label="Main">${groups.map(([h, items]) => `<p class="adm-nav-h">${esc(h)}</p><ul class="adm-list">${items.join("")}</ul>`).join("")}</nav>`;
 }
 
@@ -132,7 +141,7 @@ ${sideMenu(menu, { path, sub, subLabel, subTitle })}
 <a class="adm-item" href="/account/sign-out">${navIcon("signout")}<span>Sign out</span></a></div>
 </div>
 </aside>
-<div class="adm-main">
+<div class="adm-main">${menu?.parentSign ? `\n<p class="adm-parent-sign" role="note">${navIcon("eye")}<span>${esc(menu.parentSign)}</span></p>` : ""}
 <main class="adm-content" id="main">${body}</main>
 ${footer()}
 </div>

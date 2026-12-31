@@ -43,6 +43,10 @@ body.dino-body.adm-body { background: var(--alt); background-image: none; font-s
 
 /* ---------- the page ---------- */
 .adm-main { display: flex; flex-direction: column; min-width: 0; }
+/* A pupil's page while a parent can see their progress or details (rule 20): always in sight, on every screen size. */
+.adm-parent-sign { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px clamp(16px, 3vw, 40px);
+  background: var(--alt); border-bottom: 1px solid var(--border); font-size: 14px; font-weight: 600; }
+.adm-parent-sign svg { flex: none; }
 .adm-content { flex: 1; width: 100%; max-width: 1240px; padding: 28px clamp(16px, 3vw, 40px) 40px; }
 .adm-main .dino-foot-inner { max-width: 1240px; margin: 0; padding: 12px clamp(16px, 3vw, 40px); font-size: 13px; }
 .adm-main .dino-foot { background: transparent; }
@@ -152,6 +156,7 @@ a.adm-card:hover { border-color: var(--green); }
   .adm-menu { display: none; padding-top: 0; }
   .adm-menu-toggle:checked + .adm .adm-menu { display: flex; }
   .adm-content { padding: 16px 12px 32px; }
+  .adm-parent-sign { top: 57px; } /* under the menu bar, which stays in sight too */
 }
 @media print {
   .adm { display: block; }
@@ -186,3 +191,39 @@ a.adm-card:hover { border-color: var(--green); }
   .adm-body .sf-hint { display: none; }
   .adm-body .lg-doc .sf-swipe { display: block; }
 }
+
+/* Choosing classes or teachers from a long list: the list scrolls, the form stays short. */
+.adm-body .sp-pick { max-height: 340px; overflow-y: auto; }
+.adm-body .sp-pick .kp-check { margin: 0; }
+.adm-body .sp-link { overflow-wrap: anywhere; }
+/* Functions (/admin/functions): the first way in is a switch too, not an "all" column. */
+.adm-body .fn-off { display: block; font-size: 12px; color: var(--muted); }
+/* Staff and classes: on a narrow screen the table slides sideways under its buttons, which stay in view. */
+@media (max-width: 900px) {
+  .adm-body .sp-acts tr > :last-child { position: sticky; right: 0; z-index: 1; background: var(--card); border-left: 1px solid var(--border); }
+  .adm-body .sp-acts thead tr > :last-child { z-index: 2; background: var(--alt); }
+}
+
+/* Parents' email addresses (/account/parent-emails): red for an address its parent has not confirmed. */
+.adm-body .pe-table td { min-width: 250px; vertical-align: top; }
+.adm-body .pe-table .kp-input { width: 100%; }
+.adm-body .pe-table .adm-badge, .adm-body .pe-table .kp-error { margin-top: 6px; }
+.adm-body .pe-table .kp-error { display: block; font-size: 13px; }
+.adm-body .pe-table .is-unverified { color: #7a1712; border-color: var(--danger); background: var(--danger-soft); }
+.adm-body .pe-all { margin: 0 0 12px; }
+.adm-body .pe-table .pe-send { min-width: 0; width: 56px; }
+.adm-body .pe-check { list-style: none; margin: 0 0 14px; padding: 0; }
+.adm-body .pe-check li { border-bottom: 1px solid var(--border); padding: 10px 0; }
+.adm-body .pe-check label { display: flex; gap: 12px; align-items: flex-start; }
+.adm-body .pe-check input { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+.adm-body .pe-address { font-size: 17px; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .adm-body .pe-table, .adm-body .pe-table tbody, .adm-body .pe-table tr, .adm-body .pe-table th, .adm-body .pe-table td { display: block; min-width: 0; width: auto; }
+  .adm-body .pe-table thead { display: none; }
+  .adm-body .pe-table td, .adm-body .pe-table tbody th { border: 0; padding: 6px 12px; }
+  .adm-body .pe-table tr { border-bottom: 1px solid var(--border); padding: 8px 0; }
+  .adm-body .pe-table td[data-head]::before { content: attr(data-head); display: block; font-size: 13px; margin-bottom: 4px; }
+}
+.adm-body .pe-relation { margin-top: 6px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: inherit; font: inherit; font-size: 13px; }
+.adm-body .pe-codes { margin: 8px 0 0; padding-left: 20px; }
+.adm-body .pe-code { font-family: ui-monospace, monospace; white-space: nowrap; }

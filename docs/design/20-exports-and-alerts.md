@@ -22,7 +22,7 @@ is not a bulk export and is unchanged.)
    audience is `ums-export` and marks the session (`web_session.mfa_at`); the link opens only
    within 10 minutes of that sign-in (`UMS_EXPORT_MFA_MINUTES`). Other sign-ins are not changed.
 4. **Download.** The file is made at that moment and never stored on the server. A school export
-   still needs its asker to be a school admin; a teacher's leaves out classes they no longer teach.
+   still needs its asker to be a school admin, and in a trust holds only that school's people, classes and records (Dec 30 2026); a teacher's leaves out classes they no longer teach.
    - **Apps' work (29 Dec 2026).** First UMS asks each app with an export address (`app.export_url`, Site
      admin > Apps) for its part, with a signed request for that app only (`src/appexports.js`; the contract is in
      `docs/integration/04-api.md`). Answers go to a temporary file that has no name and is gone when
@@ -72,9 +72,9 @@ be flagged `warn` (listed in site admin) or `high` (also alerted at once):
 | Keycloak's events not copied for 24 hours | high |
 
 - **Alerts.** Every 30 seconds the server sends any high flags not yet sent to every channel that
-  is set up: ntfy (rule 26, below), one email to `UMS_ALERT_EMAIL` and/or one JSON POST to
+  is set up: ntfy (rule 26, below), an email to `UMS_ALERT_EMAIL` (several addresses get one each) and/or one JSON POST to
   `UMS_ALERT_WEBHOOK`: ids, times, actions and reasons only, never names or emails. With none set
-  they go to the server log. If every channel that is set fails, they are kept and tried again;
+  they wait unsent, are written to the server log once, and Site admin > Installation says so. If every channel that is set fails, they are kept and tried again;
   if one works, the others' failures are only logged.
 - **ntfy (rule 26, 22 Dec 2026).** `UMS_NTFY_URL`, `UMS_NTFY_TOPIC` and `UMS_NTFY_TOKEN` point at our
   own ntfy on the dashboard server. UMS refuses the public ntfy.sh, a server without a token, and

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Schedules backup.sh with busybox crond. Runs one backup at start if there
-# has been none in the last 24 hours.
+# Schedules backup.sh with busybox crond. If there has been none in the last 24 hours, it runs one as soon as there is
+# something to back up: on a new or rebuilt server not before the databases have been made or restored.
 set -eu
 . /usr/local/bin/common.sh
 if [ -d /root/.ssh-mounted ]; then
@@ -14,10 +14,18 @@ elif [ -z "${BACKUP_AGE_RECIPIENTS:-}" ] && [ "${BACKUP_ALLOW_UNENCRYPTED:-}" = 
 else
   enc="NOT RUNNING: BACKUP_AGE_RECIPIENTS is missing or wrong"
 fi
+# On a server set up before December 2026, the same as postgres/init.sh does on a new one: no failed query of Keycloak or
+# UMS in Postgres's log, which could hold a value. Here because this container is Postgres's own login and starts with every
+# release, before Keycloak and UMS connect. Safe every time; if it fails, backups go on.
+for _ in $(seq 30); do pg_isready -q && break; sleep 2; done
+psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "alter role keycloak set log_min_messages = 'log'" -c "alter role ums set log_min_messages = 'log'" \
+  || echo "backup: WARNING: Postgres's log may still hold values from failed queries" >&2
 echo "${BACKUP_SCHEDULE} /usr/local/bin/backup.sh > /proc/1/fd/1 2>&1" > /etc/crontabs/root
+echo "7 * * * * /usr/local/bin/prune.sh > /proc/1/fd/1 2>&1" >> /etc/crontabs/root
+/usr/local/bin/prune.sh || echo "backup: WARNING: old backups were not removed" >&2   # this container may have been off for days
 echo "backup: schedule '${BACKUP_SCHEDULE}' (${TZ:-UTC}), keep ${BACKUP_KEEP_DAYS} days, target ${BACKUP_RSYNC_TARGET:-this server only}, $enc"
 if [ -z "$(find /backups/.last-success -mmin -1440 2>/dev/null)" ]; then
-  until pg_isready -q; do sleep 2; done
-  /usr/local/bin/backup.sh || echo "backup: first backup failed; will retry on schedule"
+  ( until contents >/dev/null; do sleep "${FIRST_WAIT:-15}"; done
+    /usr/local/bin/backup.sh || echo "backup: first backup failed; will retry on schedule" ) &
 fi
 exec crond -f -l 6

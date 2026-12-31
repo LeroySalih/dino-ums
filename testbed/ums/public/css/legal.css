@@ -145,3 +145,4 @@ form.sa-rename .kp-btn { flex: none; margin: 0; }
   .pn-ks3-5.pn-sheet .pn-section { margin-bottom: 7px; }
   .pn-ks3-5.pn-sheet .pn-box { font-size: 9.5px; padding: 4px 6px; }
 }
+.lg-doc .kp-form + .kp-form { margin-top: 12px; }

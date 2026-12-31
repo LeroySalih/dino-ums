@@ -15,6 +15,7 @@ import { removePerson } from "./removal.js";
 import { HOME_END_DAYS, cancelPaddlePlan, homeChildren, markHomeEnded } from "./homeaccounts.js";
 import { isHomeUser } from "./legal.js";
 import { send } from "./mailer.js";
+import { why } from "./why.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -71,14 +72,14 @@ export async function closeAccount({ accountId, ip = null, now = new Date(), kc 
       }
     } catch (e) {
       // Nothing is closed: the logins already switched off go back on.
-      for (const sub of off) await kc.setEnabled(sub, true).catch((x) => console.error("[close] switch a login back on:", x.message));
+      for (const sub of off) await kc.setEnabled(sub, true).catch((x) => console.error("[close] switch a login back on:", why(x)));
       throw e;
     }
     return { email: a.email, deleteAfter, children: children.length, paused: children.some((c) => c.paused_at), paid: [...children.flatMap((c) => c.paid), ...own] };
   });
   let plan = r.paid.length ? "cancelled" : "none";
   for (const id of r.paid) {
-    try { await cancelPlan(id); } catch (e) { plan = "not_cancelled"; console.error(`[close] cancel plan ${id}:`, e.message); }
+    try { await cancelPlan(id); } catch (e) { plan = "not_cancelled"; console.error(`[close] cancel plan ${id}:`, why(e)); }
   }
   if (r.email) {
     await Promise.resolve(sendMail({ to: r.email, subject: "You closed your mr-salih.org account",
@@ -86,7 +87,7 @@ export async function closeAccount({ accountId, ip = null, now = new Date(), kc 
         + (r.children ? `The home accounts you set up for your children are closed too.\n\n` : "")
         + `We delete ${r.children ? "the accounts and everything in them" : "the account and everything in it"} on ${r.deleteAfter.toISOString().slice(0, 10)}${r.paused ? ", or later if a child's account is still paused then" : ""}. Until then you can ask us for a copy.\n\n`
         + `If you did not do this, tell us at ${config.privacyEmail}.\n\nThis is a service email about your account.\n` }))
-      .catch((e) => console.error("[close] email:", e.message));
+      .catch((e) => console.error("[close] email:", why(e)));
   }
   return { delete_after: r.deleteAfter, children: r.children, paused: r.paused, plan };
 }
@@ -124,11 +125,11 @@ export async function runClosedAccounts({ now = new Date(), deleteLogin = null, 
         return [a.keycloak_sub];
       });
       if (!subs) continue;
-      if (deleteLogin) for (const sub of subs) await deleteLogin(sub).catch((e) => console.error("[close] delete login:", e.message));
+      if (deleteLogin) for (const sub of subs) await deleteLogin(sub).catch((e) => console.error("[close] delete login:", why(e)));
       deleted.push(id);
       log(`account ${id}: deleted ${HOME_END_DAYS} days after it was closed or suspended`);
     } catch (e) {
-      console.error(`[close] delete account ${id}:`, e.message);
+      console.error(`[close] delete account ${id}:`, why(e));
     }
   }
   return { deleted };
@@ -142,7 +143,7 @@ export async function setLoginStatus(db, accountId, status) {
 
 /** Always on: the person was told it happens. Starts after the first runEndedHomes. */
 export function startClosedAccountSweep({ deleteLogin }) {
-  const go = () => runClosedAccounts({ deleteLogin, log: (m) => console.log(`[close] ${m}`) }).catch((e) => console.error("[close] sweep failed:", e.message));
+  const go = () => runClosedAccounts({ deleteLogin, log: (m) => console.log(`[close] ${m}`) }).catch((e) => console.error("[close] sweep failed:", why(e)));
   setTimeout(go, 60_000).unref();
   setInterval(go, config.retention.sweepHours * 3600_000).unref();
 }

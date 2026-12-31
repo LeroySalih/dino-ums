@@ -1,0 +1,1 @@
+An empty UMS is never backed up in place of a real one, for example on a rebuilt server. If a backup suddenly holds far fewer people, the phone gets an alert. Nothing to switch on.

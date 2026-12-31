@@ -97,6 +97,30 @@ test("feed: a removed person, and a school's whole group deleted, write 'removed
   assert.deepEqual(f.at(-1).apps, ["db-sim"], "the school's apps are read before they go");
 });
 
+test("feed: an app the school switched off, or that is no longer approved, still hears of people who never signed in to it", async () => {
+  const { appForClient } = await import("../src/apps.js");
+  const t = await school("db-sim");
+  const code = `gone-${randomUUID().slice(0, 8)}`;
+  await pool.query(`insert into app (code, name, keycloak_client_id, approved) values ($1,'Gone app',$1,true),($1 || 'x','Never on',$1 || 'x',true)`, [code]);
+  await pool.query(`insert into school_app (school_id, app_code) values ($1,$2)`, [t.schoolId, code]);
+  const p = await member({ groupId: t.groupId, schoolId: t.schoolId });
+  await pool.query(`update school_app set enabled = false where school_id = $1 and app_code = $2`, [t.schoolId, code]);
+  assert.deepEqual(await feedFor(p.personId), [], "switching an app off writes no row itself");
+  await pool.query(`update app set approved = false where code = $1`, [code]);
+
+  await pool.query(`update membership set status = 'left', ended_at = now() where id = $1`, [p.membershipId]);
+  await pool.query(`delete from membership where person_id = $1`, [p.personId]);
+  await pool.query(`delete from person where id = $1`, [p.personId]);
+  const f = await feedFor(p.personId);
+  assert.deepEqual(f.map((r) => [r.change, r.apps]), [["archived", ["db-sim", code]], ["removed", ["db-sim", code]]]);
+
+  assert.equal(await appForClient(pool, code), code, "its own token still opens the feed");
+  const rows = (await appChanges(pool, code, { after: 0 })).changes;
+  assert.deepEqual(rows.map((r) => [r.person_id, r.change]), [[p.personId, "archived"], [p.personId, "removed"]]);
+  assert.deepEqual(Object.keys(rows[1]).sort(), ["change", "class_id", "group_id", "id", "occurred_at", "person_id", "reason", "role", "school_id"], "no name, login or list of apps");
+  assert.deepEqual((await appChanges(pool, `${code}x`, { after: 0 })).changes, [], "an app that was never on hears nothing");
+});
+
 test("feed API: an app sees only its own people, pages with after, and needs an app (service account) token", async () => {
   const t = await school("db-sim");
   const other = await school("dino");

@@ -1,0 +1,1 @@
+UMS keeps trying to send an alert until one channel has taken it. Site admin > Installation says where alerts go, and warns when they have nowhere to go. Nothing to switch on.

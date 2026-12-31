@@ -1,0 +1,1 @@
+After UMS is restored from a backup, only UMS and Keycloak can open their own databases again. Nothing to switch on.

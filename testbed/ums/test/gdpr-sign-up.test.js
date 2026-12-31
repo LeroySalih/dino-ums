@@ -94,7 +94,7 @@ async function school({ names = false, email = false } = {}) {
   const code = `J${String(++n).padStart(5, "0")}`.slice(0, 8);
   const cls = await one(`insert into class (school_id, group_id, name, code, join_code, join_policy) values ($1,$2,'7A','7A',$3,'approval') returning *`, [s.id, g, code]);
   await pool.query(`insert into class_member (class_id, person_id, role, status) values ($1,$2,'teacher','active')`, [cls.id, teacher.personId]);
-  const ctx = async (who) => ({ sub: who.personId, acct: who.account.id, grp: g, aud: "dino", caps: await capsFor(pool, who.personId) });
+  const ctx = async (who) => ({ sub: who.personId, acct: who.account.id, grp: g, aud: "ums", caps: await capsFor(pool, who.personId) });
   return { groupId: g, school: s, admin, teacher, cls, ctx };
 }
 

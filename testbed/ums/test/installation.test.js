@@ -11,6 +11,7 @@ process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/um
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
 
 const { pool } = await import("../src/db.js");
+const { owner } = await import("./logins.js");
 const { migrate } = await import("../src/migrate.js");
 const { web } = await import("../src/web.js");
 const { siteAdmin } = await import("../src/siteadmin.js");
@@ -281,7 +282,7 @@ test("an app reads its own final answers; all other answers stay as they were", 
 
 test("migration 059: an app keeps School and Teacher only where a school uses it and the flow is on; the home tick covers both flows", async () => {
   const sql = (await import("node:fs")).readFileSync(new URL("../migrations/059_app_sign_in_flows.sql", import.meta.url), "utf8");
-  const db = await pool.connect();
+  const db = await owner.connect();
   const run = async (settings) => {
     await db.query("begin");
     try {

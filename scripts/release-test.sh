@@ -11,6 +11,7 @@
 #    the admin connector, the first site admin from .env, the lock after 5 wrong tries).
 # 4. The UK set-up steps (deploy/uk/lib-setup.sh) run twice on that stack and checked.
 #    Then deploy/uk/add-app.sh, twice, for two made-up apps.
+#    Then a backup and a restore, version 1.0's server upgraded to this commit, and an app's own database with its logins (deploy/preview/app-database.sh).
 # 5. Our ntfy server (deploy/ntfy/install.sh) set up twice behind a throwaway Caddy and checked.
 # 6. The Caddy and ntfy update script for prod-uk (deploy/uk/update-images.sh): a good update, and bad ones undone.
 # 7. The 30-day limit on prod-uk's logs (deploy/uk/limit-logs.sh), on a real container's log and made-up system logs.
@@ -68,19 +69,24 @@ UMS_BACKEND_CLIENT_SECRET=$(rnd)
 DINO_CLIENT_SECRET=$(rnd)
 CLAUDE_MCP_CLIENT_SECRET=$(rnd)
 UMS_SIGNUP_CLIENT_SECRET=$(rnd)
+UMS_FIELD_KEYS=k1:$(head -c 32 /dev/urandom | base64)
 UMS_BOOTSTRAP_ADMIN_EMAIL=first-admin@release-test.invalid
 UMS_BOOTSTRAP_ADMIN_PASSWORD=$(rnd)
 BACKUP_DIR=$work/backups
+APPS_DB_NETWORK=$project-apps-db
 ${KEYCLOAK_IMAGE:+KEYCLOAK_IMAGE=$KEYCLOAK_IMAGE}
 EOF
 
 # ---------------------------------------------------------------- 1. unit tests
 step "Server scripts (deploy/uk, deploy/scripts) parse"
-for f in deploy/uk/*.sh deploy/scripts/*.sh deploy/preview/*.sh; do bash -n "$f" || fail "$f"; done
+for f in deploy/uk/*.sh deploy/scripts/*.sh deploy/preview/*.sh deploy/postgres/*.sh; do bash -n "$f" || fail "$f"; done
 ok "$(ls deploy/uk/*.sh | wc -l) scripts"
 
 step "The off-server copy's 14 days, and the practice restore's block (deploy/uk/restore-test.sh)"
 bash deploy/uk/restore-test.sh || fail "deploy/uk/restore-test.sh"
+
+step "A deploy that starts slowly, fails or goes back (scripts/deploy.sh)"
+bash scripts/release-test/deploy-script.sh || fail "scripts/release-test/deploy-script.sh"
 
 step "UMS tests (testbed/ums) on a throwaway PostgreSQL"
 docker rm -f "$project-pg" >/dev/null 2>&1 || true
@@ -102,6 +108,7 @@ compose config -q && ok "deploy/docker-compose.yml (+ release-test.compose.yml)"
 cat >"$work/.env.preview" <<EOF
 PREVIEW_URL=https://ums-preview.release-test.invalid
 PREVIEW_DB_PASSWORD=x
+PREVIEW_UMS_DB_PASSWORD=x
 PREVIEW_KC_ADMIN_PASSWORD=x
 PREVIEW_UMS_BACKEND_SECRET=x
 PREVIEW_DINO_SECRET=x
@@ -109,6 +116,7 @@ PREVIEW_MCP_SECRET=x
 PREVIEW_SIGNUP_SECRET=x
 EOF
 docker compose -p ums-preview-check --env-file "$work/.env.preview" -f deploy/preview.compose.yml config -q && ok "deploy/preview.compose.yml"
+CADDY_IMAGE="$CADDY_IMAGE" bash scripts/release-test/access-log.sh || fail "scripts/release-test/access-log.sh"
 # The preview must never be given a live address or live data.
 if grep -Eq '(ums|auth)\.mr-salih\.org' deploy/preview.compose.yml deploy/preview/Caddyfile; then fail "the preview names a live address"; fi
 if grep -Eq 'image: dino-ums/[a-z-]+:local' deploy/preview.compose.yml; then fail "the preview uses the live image tags (:local)"; fi
@@ -151,7 +159,7 @@ expect() { # url status [text in the body or location]
 # inside it is UP), so "healthy" can come before the realm import ends. Wait for the realm itself.
 kc_discovery=http://keycloak:8080/realms/mrsalih/.well-known/openid-configuration
 for _ in $(seq 100); do out="$(http "$kc_discovery")"; [[ "$(head -1 <<<"$out" | cut -d' ' -f1)" == 200 ]] && break; sleep 3; done
-newest="$(ls testbed/ums/migrations | sort | tail -1)"
+newest="$((cd testbed/ums/migrations && ls -- *.sql) | sort | tail -1)"
 expect http://127.0.0.1:4000/health 200 "\"schema\":\"$newest\""
 expect http://127.0.0.1:4000/.well-known/jwks.json 200 '"keys"'
 expect http://127.0.0.1:4000/v1/me 401
@@ -205,6 +213,11 @@ ok "5 wrong tries lock a pupil card, a class code, a username and an email sign-
 compose exec -T ums sh -c 'cat >/tmp/suspended-account.mjs && node /tmp/suspended-account.mjs "$1" http://keycloak:8080' _ "$login" <scripts/release-test/suspended-account.mjs \
   || fail "a suspended under-13 account doesn't sign in, or doesn't answer, as it should"
 ok "a suspended under-13 account shows why after the right password, and to nobody else"
+
+# An email address the school recorded for a pupil is for contact, not for signing in.
+compose exec -T ums sh -c 'cat >/tmp/contact-email.mjs && node /tmp/contact-email.mjs "$1" http://keycloak:8080' _ "$login" <scripts/release-test/contact-email.mjs \
+  || fail "a pupil's recorded email address doesn't behave as contact only"
+ok "a pupil's recorded email address doesn't sign in; the username, and a login that is an address, do"
 
 # ---------------------------------------------------------------- 4. the UK set-up scripts
 # deploy/uk/2-install.sh's Keycloak and UMS steps (deploy/uk/lib-setup.sh), run twice on this
@@ -351,6 +364,12 @@ JS
 fi
 
 # ---------------------------------------------------------------- 5a. a restore
+step "The second copy of the backups (deploy/backup/common.sh), with the backup image's own rsync"
+compose run --rm -T --no-deps --entrypoint sh -v "$PWD/scripts/release-test/second-copy.sh:/second-copy.sh:ro" backup /second-copy.sh </dev/null || fail "scripts/release-test/second-copy.sh"
+
+step "No backup of an empty or half-restored UMS (deploy/backup/backup.sh)"
+bash scripts/release-test/empty-backup.sh || fail "scripts/release-test/empty-backup.sh"
+
 # A real backup, someone deleted after it, and a real restore: they must be gone again before UMS opens
 # (GDPR rule 31, deploy/scripts/delete-again.sh). Unencrypted, because it holds only made-up data.
 step "Restoring a backup (deploy/scripts/restore.sh): people deleted since then are deleted again"
@@ -363,6 +382,8 @@ set +e # so that the first thing to fail in ( ) stops it: "( ) || ..." would car
   gone=5eed0000-0000-4000-8000-000000000001 stays=5eed0000-0000-4000-8000-000000000002 family=5eed0000-0000-4000-8000-000000000003
   sql "insert into \"group\" (id, kind, name, country_code) values ('$family', 'school', 'Restore test', 'GB')"
   for p in "$gone" "$stays"; do sql "insert into account (id, keycloak_sub, username) values ('$p', '$p', 'restore-$p'); insert into person (id, account_id, group_id) values ('$p', '$p', '$family')"; done
+  sealed="$(docker compose exec -T -e P="$stays" ums node --input-type=module -e 'const { seal } = await import("/app/src/fieldcrypt.js"); console.log(seal("true", { personId: process.env.P, field: "learning_support_plan" }))' </dev/null)"
+  sql "insert into pupil_detail (person_id, field_key, value) values ('$stays', 'learning_support_plan', '$sealed')"
   docker compose run --rm -T --no-deps --entrypoint /usr/local/bin/backup.sh backup </dev/null
   sql "delete from person where id = '$gone'; delete from account where id = '$gone'"
   ts="$(ls "$work/backups" | grep -E '^20.*Z$' | tail -1)"
@@ -372,12 +393,38 @@ set +e # so that the first thing to fail in ( ) stops it: "( ) || ..." would car
   [[ "$(sql "select count(*) from account where id = '$gone'")" == 0 ]] || { echo "the deleted person's login is back"; exit 1; }
   [[ "$(sql "select max(id) > 1000000 from account_change where person_id = '$gone' and change = 'removed'")" == t ]] || { echo "apps would not be told about the deletion again"; exit 1; }
   [[ "$(sql "select after->>'deleted' from audit_log where action = 'restore.deleted_again'")" == 1 ]] || { echo "the audit log does not say it"; exit 1; }
+  # The test restore opens the encrypted field with the server's key, and fails with a wrong key or none.
+  docker compose up -d --no-deps backup
+  deploy/scripts/verify-backup.sh "$ts" </dev/null | tee "$work/verify.log"
+  grep -q "UMS_FIELD_KEYS opens all 1" "$work/verify.log" || { echo "the test restore did not try the key"; exit 1; }
+  for keys in "k1:$(head -c 32 /dev/urandom | base64)" ""; do
+    if UMS_FIELD_KEYS="$keys" deploy/scripts/verify-backup.sh "$ts" </dev/null >"$work/verify.log" 2>&1; then echo "the test restore passes with a wrong or missing key"; exit 1; fi
+    grep -q "^NOT OK" "$work/verify.log" || { cat "$work/verify.log"; echo "the test restore failed for another reason"; exit 1; }
+  done
+  docker compose rm -sf backup
+  # Another login on this Postgres can't open UMS's or Keycloak's database, also after a restore.
+  sql "create role restore_test_other login"
+  for db in ums keycloak; do
+    [[ "$(sql "select has_database_privilege('restore_test_other', '$db', 'connect')")" == f ]] || { echo "after the restore any login can open the $db database"; exit 1; }
+  done
+  [[ "$(sql "select has_database_privilege('ums', 'ums', 'connect') and has_database_privilege('keycloak', 'keycloak', 'connect')")" == t ]] || { echo "UMS or Keycloak can't open its own database"; exit 1; }
+  sql "drop role restore_test_other"
   docker compose run --rm -T --no-deps --entrypoint sh backup -c 'find /backups -mindepth 1 -delete' </dev/null
 ) >"$work/restore.log" 2>&1
 rc=$?; set -e
 [[ $rc -eq 0 ]] || { cat "$work/restore.log"; fail "the restore"; }
 grep -q "Deleted again: 1" "$work/restore.log" || { cat "$work/restore.log"; fail "the restore does not say who it deleted again"; }
 ok "someone deleted after the backup is deleted again, and nobody else"
+ok "the test restore says whether the server's key opens the encrypted fields"
+ok "after a restore only UMS and Keycloak can open their own databases"
+
+# ---------------------------------------------------------------- 5c. the upgrade of the live server
+step "Version 1.0's server upgraded to this commit, then restored on a new server"
+bash scripts/release-test/upgrade.sh "$work/upgrade" || fail "scripts/release-test/upgrade.sh"
+
+# ---------------------------------------------------------------- 5b. an app's own database
+step "An app's own database on UMS's Postgres, on the preview and live, each on a throwaway one"
+bash scripts/release-test/app-database.sh || fail "scripts/release-test/app-database.sh"
 
 # ---------------------------------------------------------------- 5. our ntfy server
 step "ntfy (deploy/ntfy/install.sh), twice, behind a throwaway Caddy"
@@ -409,8 +456,12 @@ else
     printf '{ "client": "%s", "name": "%s", "origin": "https://%s-preview.release-test.invalid", "callback": "/auth/callback", "secret": "%s" }\n' "$app" "$app" "$app" "$pv_secret" >"$work/sign-in/$app.json"
   done
   export PREVIEW_SIGNIN_DIR="$work/sign-in" PREVIEW_KC_MEMORY=1400m PREVIEW_KC_HEAP_PERCENT=45
+  export APP_DATABASES_DIR="$work/app-databases"
   PREVIEW_URL=https://ums-preview.release-test.invalid scripts/preview.sh >"$work/preview.log" 2>&1 || { tail -60 "$work/preview.log"; $pv logs --tail 60 keycloak ums; fail "scripts/preview.sh"; }
   deploy/preview/connect-apps.sh >>"$work/preview.log" 2>&1 || { tail -20 "$work/preview.log"; fail "connect-apps.sh, second run"; }
+  # An app's database on the whole preview: UMS still works beside it, and a restart keeps it.
+  printf 'owner=%s\napp=%s\njobs=%s\n' "$pv_secret" "$pv_secret" "$pv_secret" | deploy/preview/app-database.sh maths-ranger >>"$work/preview.log" 2>&1 \
+    && deploy/preview/app-database.sh --again >>"$work/preview.log" 2>&1 || { tail -20 "$work/preview.log"; fail "app-database.sh on the preview"; }
   if grep -qF -- "$pv_secret" "$work/preview.log"; then fail "the preview's log shows an app's secret"; fi
   for app in maths-ranger made-up; do
     out="$($pv exec -T -e APP="$app" -e SECRET="$pv_secret" ums node --input-type=module - <<'JS'
@@ -427,6 +478,7 @@ JS
     [[ "$out" == "true 401 200" ]] || fail "$app on the preview: sign-in page, wrong secret, feed of deleted people = '$out', not 'true 401 200'"
   done
   [[ "$($pv exec -T postgres psql -U postgres -d ums -tAc "select count(*) from class_member where class_id = '3da7ae1c-0ad0-4817-867a-0e3877cdcdab'" | tr -d '[:space:]')" == 2 ]] || fail "the made-up school for Maths Ranger's preview is not there"
+  [[ "$($pv exec -T postgres psql -U postgres -d ums -tAc "select string_agg(distinct usename, ',') || (select ':' || count(*) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and relowner <> 'ums'::regrole) from pg_stat_activity where datname = 'ums' and usename <> 'postgres'" | tr -d '[:space:]')" == ums_app:0 ]] || fail "UMS on the preview doesn't run with its own login, or a table isn't owned by the other one"
   $pv down -v --remove-orphans >/dev/null 2>&1; rm -f .env.preview
   ok "the preview starts in a small server's memory; both apps sign in, and no secret is printed"
 fi

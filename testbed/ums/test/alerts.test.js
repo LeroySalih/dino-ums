@@ -10,6 +10,7 @@ if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Er
 
 import { changeAuditLog } from "./unlocked.js";
 const { pool, tx } = await import("../src/db.js");
+const { owner } = await import("./logins.js");
 const { migrate } = await import("../src/migrate.js");
 const al = await import("../src/alerts.js");
 const { audit } = await import("../src/people.js");
@@ -21,6 +22,9 @@ const account = async ({ days = 30, admin = false } = {}) => (await one(
   [randomUUID(), `al${++n}-${Date.now()}@example.test`, days, admin])).id;
 const group = async () => (await one(`insert into "group" (kind, name, country_code) values ('school',$1,'SA') returning id`, [`Al ${++n}`])).id;
 const last = (action) => one(`select flag, flag_reason, alerted_at from audit_log where action = $1 order by id desc limit 1`, [action]);
+
+/** Clears what earlier tests left: every alert waiting is taken by a channel. */
+const clear = async () => { while (await al.sendAlerts(pool, { to: "", url: "", ntfyOn: true, ntfy: async () => true })); };
 
 before(async () => { await migrate({ log: () => {} }); });
 after(async () => { await pool.end(); });
@@ -44,7 +48,7 @@ test("a second bulk export from one school in 24 hours is high, whoever asks (de
   assert.deepEqual(await ex(a, "export.school_request"), { flag: "high", reason: "bulk export asked for: 2 bulk exports from one school in 24 hours" });
   assert.deepEqual(await ex(a, "export.download"), { flag: "high", reason: "bulk export downloaded: 2 bulk exports from one school in 24 hours" });
   assert.equal((await ex(b)).flag, "warn", "another school in the same group has its own count");
-  await changeAuditLog(pool, `update audit_log set occurred_at = now() - interval '25 hours' where group_id = $1`, [g]);
+  await changeAuditLog(`update audit_log set occurred_at = now() - interval '25 hours' where group_id = $1`, [g]);
   assert.equal((await ex(a)).flag, "warn", "older ones don't count");
 
   // Rows from before the school was kept count for the whole group.
@@ -89,7 +93,7 @@ test("people read across several schools in an hour; refused site admin; mass ch
   assert.equal((await audit(pool, { action: "canary.tripped", outcome: "refused" })).flag, "high");
   assert.ok((await last("canary.tripped")).alerted_at === null, "sent by the alert sender");
   await audit(pool, { action: "canary.tripped", outcome: "refused", alerted: true });
-  assert.ok((await last("canary.tripped")).alerted_at, "already emailed by the canary itself: not sent twice");
+  assert.ok((await last("canary.tripped")).alerted_at, "one the canary marked as quiet (src/canary.js) isn't sent");
   assert.equal(await audit(pool, { action: "class.create", after: { classes: true } }), null, "a yes/no is not a count");
 });
 
@@ -106,7 +110,7 @@ test("a UMS sign-in from a new address is flagged (high for a site admin); the f
 });
 
 test("high flags are sent at once, by email and webhook, ids only, and only once", async () => {
-  await al.sendAlerts(pool, { to: "", url: "" }); // clear what earlier tests left
+  await clear();
   const g = await group();
   const me = await account({ days: 1 });
   await audit(pool, { actorAccount: me, groupId: g, action: "export.download", targetType: "data_export", targetId: randomUUID() });
@@ -164,7 +168,7 @@ test("ntfy: off unless server, topic and token are all set; never the public ser
 });
 
 test("high flags and the heartbeat gap reach ntfy with the token, ids only, and fit in one message", async (t) => {
-  await al.sendAlerts(pool, NONE);
+  await clear();
   const { got, settings } = await fakeNtfy(t);
   const ntfy = (m) => al.postNtfy(m, settings);
   const g = await group(), me = await account({ days: 1 });
@@ -199,6 +203,23 @@ test("ntfy failing: another channel still sends; alone, the alert is kept for th
   assert.equal((await last("cleanup.schools_only")).alerted_at, null);
   assert.equal(got.length, 0);
   assert.equal(await al.sendAlerts(pool, { ...NONE, to: "alerts@example.test", sendMail: async () => true, ntfyOn: true, ntfy: bad }), 1);
+});
+
+test("no channel set up: alerts wait, are in the server log once, and go when there is one", async () => {
+  await clear();
+  await audit(pool, { action: "cleanup.schools_only" });
+  const logged = [], was = console.error;
+  console.error = (...a) => logged.push(a.join(" "));
+  try {
+    assert.equal(await al.sendAlerts(pool, NONE), 0);
+    assert.equal(await al.sendAlerts(pool, NONE), 0);
+    assert.equal(await al.sendAlerts(pool, { ...NONE, to: "alerts@example.test" }), 0, "an email address without a mail server is no channel");
+  } finally { console.error = was; }
+  assert.equal(logged.filter((l) => /nowhere to send it: .*cleanup\.schools_only/.test(l)).length, 1, logged.join("\n"));
+  assert.equal((await last("cleanup.schools_only")).alerted_at, null, "not counted as sent");
+  assert.equal((await al.alertChannels(pool)).waiting, 1);
+  assert.equal(await al.sendAlerts(pool, { ...NONE, ntfyOn: true, ntfy: async () => true }), 1);
+  assert.equal((await al.alertChannels(pool)).waiting, 0);
 });
 
 test("a new school signing up is sent at normal priority with its id and page, not flagged; high ones lead", async () => {
@@ -243,7 +264,7 @@ test("heartbeat: /health-style status, and 30 minutes without one is a high aler
   assert.equal((await last("system.heartbeat")).flag, null);
 
   // Pretend the last heartbeat was some minutes ago (in a transaction that is rolled back).
-  const c = await pool.connect();
+  const c = await owner.connect();
   const ago = async (minutes) => {
     await c.query("rollback");
     await c.query("begin");

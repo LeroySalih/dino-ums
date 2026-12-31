@@ -1,0 +1,1 @@
+UMS's web server log no longer holds single-use link codes, ids or anything after a question mark, and can keep a visit log for the daily security scan. Off until switched on.

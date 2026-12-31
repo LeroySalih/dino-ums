@@ -14,6 +14,7 @@
 import * as keycloak from "./keycloak.js";
 import { closeCheck, setLoginStatus } from "./closeaccount.js";
 import { HOME_END_DAYS } from "./homeaccounts.js";
+import { why } from "./why.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -44,8 +45,8 @@ export async function suspendUnderThirteen(db, personId, { now = new Date(), kc 
     await kc.setEnabled(a.keycloak_sub, false);
     await kc.endUserSessions(a.keycloak_sub);
   } catch (e) {
-    if (a.status === "active") await kc.setEnabled(a.keycloak_sub, true).catch((x) => console.error("[under-13] switch a login back on:", x.message));
-    await kc.setSuspendedUnderThirteen(a.keycloak_sub, false).catch((x) => console.error("[under-13] take the message back:", x.message));
+    if (a.status === "active") await kc.setEnabled(a.keycloak_sub, true).catch((x) => console.error("[under-13] switch a login back on:", why(x)));
+    await kc.setSuspendedUnderThirteen(a.keycloak_sub, false).catch((x) => console.error("[under-13] take the message back:", why(x)));
     throw e;
   }
   return { account_id: a.id, group_id: a.group_id, delete_after: deleteAfter };

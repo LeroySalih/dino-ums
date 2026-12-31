@@ -386,7 +386,10 @@ It stops at the first error. It pulls first, then takes a backup before rebuildi
 skips it), and only after `https://UMS_DOMAIN/health` answers does it remove
 Docker's build cache and dangling images (`--no-prune` skips that). It never
 prunes volumes, so the databases, the signing key and the certificates are
-safe. If the health check fails it prints how to roll back.
+safe. If UMS or Keycloak is not healthy in time it starts Caddy anyway, so
+the other sites on the server open, and tries again for about 5 minutes. If that
+does not help, or the health check fails, it prints the exact commands to look,
+start again or go back.
 
 The same steps by hand:
 
@@ -399,7 +402,9 @@ docker compose up -d
 docker compose ps                     # all healthy again
 ```
 
-UMS applies its own database migrations on start. Keycloak upgrades its
+`ums-migrate` applies UMS's database migrations before UMS starts. If it won't start and its log says that a migration "was edited" or
+"comes too late", nothing in the database was changed: the release itself is wrong, so go back to the version before (the
+commands `scripts/deploy.sh` prints, without restoring a backup) and correct the file in the repo. Keycloak upgrades its
 database on start too, but the extension uses Keycloak internals that can
 change between versions: test a new Keycloak version on the testbed before
 changing the version in `../testbed/keycloak/Dockerfile`.
@@ -408,9 +413,10 @@ Migration 040 (pupils' additional fields) saves every additional value encrypted
 `deploy/.env` first (see `.env.example`) and keep a copy outside the server. Without it everything else works,
 but saving an additional field answers `503 field_key_missing`.
 
-To go back after a bad upgrade: `git checkout <previous commit>`,
-`docker compose build && docker compose up -d`, and if the database was
-changed, restore the backup taken before the upgrade.
+To go back after a bad upgrade (on the UK server put `sudo -u deploy` before each `git` and `docker`):
+`git checkout <previous commit>`, then `docker compose up -d --build`. Restore the backup taken before the
+upgrade only if that version can't work with the changed database: everything saved since is lost.
+Before the next release, return the server to main (`git checkout main`), or `scripts/deploy.sh` stops.
 
 ## 4. Backups
 
@@ -476,13 +482,29 @@ It asks you to paste the private key (the `AGE-SECRET-KEY-...` line), checks
 the checksums, decrypts the backup into two scratch databases, counts tables
 and Keycloak users, and drops them. Live data is not touched and nothing stops.
 The key is held in memory only, never written to the server's disk. Do this
-once a month and after changing keys.
+once a month and after changing keys, `UMS_FIELD_KEYS` too.
+
+It then tries this server's `UMS_FIELD_KEYS` on every encrypted field in the
+backup (pupils' additional fields, parents' email addresses) and says how many
+opened, never what is in them. If one can't be opened it ends with `NOT OK` and
+says which key is missing or wrong: put the right one back in `.env` from your
+copy (after a change of key keep the old one too, after a comma, until every
+backup made with it is gone), run `docker compose up -d ums`, and check again.
+A backup without encrypted fields passes, and it says that no key could be
+checked.
 
 ### Keeping and copying
 
-No backup gets older than `BACKUP_KEEP_DAYS` (14): the nightly run deletes it on day 14. `docker compose ps`
+No backup gets older than `BACKUP_KEEP_DAYS` (14), whatever time of day it was made: an hourly check deletes it in
+the last three hours before that, also while backups fail, and from the second copy too. The newest whole backup is the one exception: it stays, however old, until there is a new
+good one. Each failed run sends an urgent alert to the phone (ntfy, below). `docker compose ps`
 shows `backup` as unhealthy if the last good backup is more than 26 hours old.
 `docker compose logs backup` shows each run.
+
+An empty UMS is never backed up: with no tables, or with 0 people where the last backup had some, the run fails, sends
+the alert and keeps the last good backup. With less than half of the people or logins of last time (from 20 on) the backup is
+made and the alert says so, once: the older ones still go within 14 days, so look at once. While a restore runs, a backup waits
+(an hour at most, then it fails); a restore waits for a running backup 20 minutes at most, then stops with nothing changed.
 
 The folder is readable only by root. Copies on the same server do not survive
 a lost server. For a second copy (it holds only encrypted files), either:
@@ -497,6 +519,44 @@ a lost server. For a second copy (it holds only encrypted files), either:
 
 Take a backup by hand at any time: `scripts/backup-now.sh`.
 
+### Room on the server
+
+Every hour UMS checks the server's disk (80% full), Postgres's connections (80% in use) and the size of each
+database (5 GB), and sends an alert, at most once a day for each (`testbed/ums/src/serverlimits.js`).
+
+### Apps' own databases
+
+An app can have a database of its own on UMS's Postgres. The server dashboard makes it, with the passwords, by
+running `deploy/preview/app-database.sh <app>` on the preview and `deploy/scripts/app-database.sh <app>` on a live
+server. `deploy/postgres/apps.conf` lists the apps and their roles, and the top of `deploy/postgres/app-database.sh`
+says what each login is for. The app's server joins the Docker network `apps-db` (made by UMS's compose file) and
+connects to `ums-postgres:5432`.
+
+- **Backups:** the dashboard makes them, not the job above, as `<database>_backup`, from inside the Postgres container.
+- **A UMS restore or update** leaves these databases, logins and connection rules alone. The apps can't reach
+  Postgres for the seconds it restarts, which it does only when its settings or image change.
+- **Once an app uses its database, don't go back** to a UMS version without the network `apps-db`: the app would stop.
+- **Preview:** `scripts/preview.sh --reset` empties them. The logins come back by themselves; press **Redeploy now**
+  for each app it names, so the app makes its tables again.
+
+### UMS's two database logins
+
+UMS runs as `ums_app`, which can read and change rows and nothing else. The tables belong to `ums`, which only
+`ums-migrate` uses: it changes the tables before UMS starts, on every `docker compose up -d`, and ends ("Exited (0)" is right).
+If it fails, UMS doesn't start: `docker compose logs ums-migrate` says why. The password of `ums_app` is made on the
+server by Postgres's health check (`postgres/ums-logins.sh`) and kept in the volume `ums-login`. It is not in `.env` and not in
+the backups: a new server, or one that lost it, makes a new one. For a new password, delete the file and start UMS again:
+`docker compose exec postgres rm /ums-login/password`, wait 15 seconds, `docker compose restart ums`.
+
+### Postgres's log
+
+It holds no statements, no parameters and only the first line of an error (`command` in `docker-compose.yml`), so
+"Key (email)=(...) already exists" and the failing row stay out. The first line can hold a value too, so failed queries
+of UMS, Keycloak and the apps aren't there at all: look in their own logs. UMS's says the error's code, table, constraint and
+place in the code (`src/why.js`), Keycloak's has no values either. Still in Postgres's log: refused sign-ins, crashes,
+damaged tables, and errors of Postgres's own login. The logins get this from `postgres/init.sh` on a new server, and from the backup
+container each time it starts on an older one. To see it: `docker compose exec postgres psql -U postgres -c '\drds'`.
+
 ## 5. Restore
 
 Have the private key ready (password manager). On the same server:
@@ -507,8 +567,8 @@ scripts/restore.sh                     # lists backups
 scripts/restore.sh 20261203T233000Z    # asks you to type "restore", then for the key
 ```
 
-It checks the key can decrypt the backup before changing anything, then stops
-Caddy, Keycloak and UMS, checks the checksums, replaces both databases and the
+It first waits for a backup that is being made, and checks the checksums and that the key can decrypt the backup.
+Everything stays open until then. Then it stops Caddy, Keycloak and UMS, and replaces both databases and the
 signing key with the backup's. Before UMS opens again, it deletes again everyone
 who was deleted after that backup was made (GDPR rule 31): the backup folder's
 `deleted-people.csv` lists their ids, when and why, and is updated by every
@@ -518,6 +578,9 @@ stays closed: sort it out and run `scripts/delete-again.sh`. Anything else chang
 after that backup is lost. To read the key from a file instead of pasting:
 `scripts/restore.sh -k /path/to/ums-backup-key.txt <timestamp>` (and delete
 the file afterwards).
+
+This also works when UMS's or Keycloak's database is empty or gone, as long as Postgres runs. "Back up now" is refused
+then, and the dashboard's own restore stops when only Keycloak is empty: use `scripts/restore.sh`.
 
 On a new server (the old one is gone):
 

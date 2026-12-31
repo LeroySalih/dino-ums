@@ -13,6 +13,7 @@
 import { config } from "./config.js";
 import { pool } from "./db.js";
 import { mailConfigured, send } from "./mailer.js";
+import { why } from "./why.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -121,7 +122,7 @@ let running = null;
 /** Starts sending in the background, unless it is running already. */
 export function sendSoon() {
   running ??= sendWaiting().then((r) => { if (r.sent || r.failed) console.log(`[parent-emails] sent ${r.sent}, not sent ${r.failed}`); })
-    .catch((e) => console.error("[parent-emails]", e.message)).finally(() => { running = null; });
+    .catch((e) => console.error("[parent-emails]", why(e))).finally(() => { running = null; });
   return running;
 }
 

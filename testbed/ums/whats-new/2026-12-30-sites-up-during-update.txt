@@ -1,0 +1,1 @@
+While UMS is updated, the other sites on its server now stay up, also if UMS starts slowly or not at all. UMS and sign-in show an error until they are ready. Nothing to switch on.

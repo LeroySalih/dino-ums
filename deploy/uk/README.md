@@ -136,6 +136,12 @@ sudo /opt/dino-ums/deploy/uk/limit-logs.sh
 sudo /opt/dino-ums/deploy/uk/limit-logs.sh check     # any time: how old each log is
 ```
 
+With `CADDY_ACCESS_LOG=log`, Caddy writes one line per visit to UMS, Keycloak, the dashboard and every app, with the
+visitor's IP address, for the daily security scan. A line holds the time, the IP address, GET or POST, the site, the
+page's address, the size and the result code, and nothing else about the visitor. From the page's address it leaves
+out codes, everything after a `?` and every part with a digit, a capital, an `@` or a `%`, as ids have
+(`deploy/Caddyfile`). It is a container's log, so the clean-up covers it. Leave it off until the DPIA names it.
+
 If a run fails, `systemctl --failed` lists `dino-trim-logs`. No backup holds any of these logs. Docker has
 no age limit of its own, so the script shortens its files in place: a line written in the same instant
 could be lost. Records in the databases (UMS's audit log, Keycloak's sign-in events) have their own limits.
@@ -162,7 +168,9 @@ Set it up once:
    sudoedit /etc/dino-server/offsite.env
    sudo /opt/dino-ums/deploy/uk/3-offsite.sh
    ```
-   It sends the first copy. From then on look at the dashboard's Backups page.
+   It sends the first copy. From then on look at the dashboard's Backups page. It also writes
+   `OFFSITE_DELETED_AFTER_DAYS=18`: after that many days a copy is surely gone from Amazon, which apps need to know
+   before they forget who was deleted. On a server set up earlier, run the script once more to add it.
 
 ## Restoring a lost server
 
@@ -191,12 +199,25 @@ Ranger) is on the server, also make a fine-grained GitHub token that can only re
    sudo /var/lib/dino-restore/restore-server.sh
    ```
    (That is a copy of the script: the code goes back to the version that was running.)
+   An app with its own database on UMS's Postgres gets it back here too: empty, with the passwords from its own
+   `.env`, before the app starts, and then its data. If a password is missing, only that app is left stopped.
 5. Do what it lists at the end. If the old server may have been broken into, also change every
    secret in `/etc/dino-server/secrets.env` and choose a copy from before the break-in in step 3.
 
 The GitHub webhooks, deploy keys and the agent's token all come back. The dashboard's GitHub
 connection does not (its key is left out of the copy): connect it again under Add repo.
 Practise this once before real schools rely on it (below).
+
+### If it can't be restored within a week
+
+Amazon goes on deleting while no new copies arrive: a copy disappears from the list after about 10 days and is
+gone for good on day 13, so with the server lost, the last one is gone about 12 days after it was sent. If
+prod-uk is lost and can't be restored within a week, pause that:
+
+1. AWS console, signed in as the account's admin, region **Europe (London)**: **S3**, the bucket `prod-uk-copies-...`.
+2. **Management**, lifecycle rule **remove-old-copies**, **Actions**, **Disable**.
+3. After the restore, once a new copy has arrived, **Enable** the same rule. Don't leave it off: the copies hold
+   people who have been deleted since, and must be gone within 14 days.
 
 ### Practising it
 

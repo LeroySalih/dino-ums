@@ -1,0 +1,1 @@
+A failed backup now sends an urgent alert to the phone every time, and the last good backup is kept until a new one works. Needs the ntfy settings.

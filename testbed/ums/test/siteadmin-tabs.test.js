@@ -615,3 +615,30 @@ test("a pupil can be made with no name; their objection to totals is saved; the 
     assert.doesNotMatch(uk, /Pilot or school-wide/);
   } finally { _setInstallation(was); }
 });
+
+test("a login used outside the school group: Claude can only email a link; the site admin pages need a tick, and work for someone with no other way", async () => {
+  const t = await school();
+  const me = await account({ admin: true }), web = await session(me);
+  const acc = (await one(`select account_id as id from person where id = $1`, [t.pupil])).id;
+  const other = (await one(`insert into "group" (kind, name, country_code) values ('school','Elsewhere','GB') returning id`)).id;
+  await pool.query(`insert into person (account_id, group_id) values ($1,$2)`, [acc, other]);
+  const claude = (body) => adminOp("admin.person.reset_password", { accountId: me.id, via: "ums-admin", params: { id: t.pupil }, body });
+  const url = `/admin/schools/${t.school.id}/users/${t.pupil}`;
+
+  for (const [email, says] of [[`own${n}@tab.example.sa`, /Forgot your password/], [null, /no other way to reset it/]]) {
+    await pool.query(`update account set email = $2, username = $3 where id = $1`, [acc, email, `else${n}`]);
+    const calls = kc.calls.length;
+    await assert.rejects(claude({ method: "set", password: "long-pass-77", checked: true }), (e) => e.code === "used_elsewhere" && says.test(e.message) && /site admin pages/.test(e.message));
+    const html = await (await get(url, web)).text();
+    assert.match(html, /also used outside this school or class/);
+    assert.match(html, /name="checked" value="yes" required/);
+    assert.equal((await post(`${url}/password`, web, { method: "set", password: "long-pass-77" })).status, 409, "no tick");
+    assert.equal((await post(`${url}/password`, web, { method: "pin", confirm: "yes" })).status, 409, "no tick");
+    assert.equal(kc.calls.length, calls, "nothing changed");
+    if (email) assert.equal((await claude({ method: "email" })).ok, true);
+    assert.equal((await post(`${url}/password`, web, { method: "set", password: "long-pass-77", checked: "yes" })).status, 303);
+    assert.equal(kc.calls.at(-1)[2], "long-pass-77");
+    assert.equal((await one(`select after->>'checked' as c from audit_log where action = 'admin.person.password' and outcome = 'ok' order by id desc limit 1`)).c, "true");
+  }
+  assert.doesNotMatch(await (await get(`/admin/schools/${t.school.id}/users/${t.teacher}`, web)).text(), /name="checked"/, "a login used only here has no box");
+});

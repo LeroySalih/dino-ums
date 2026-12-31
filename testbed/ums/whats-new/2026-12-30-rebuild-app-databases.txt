@@ -1,0 +1,1 @@
+A rebuilt UK server also brings back apps' own databases. deploy/uk/3-offsite.sh tells the dashboard when Amazon has surely deleted a copy: run it once more on each server.

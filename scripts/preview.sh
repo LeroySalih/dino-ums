@@ -3,7 +3,8 @@
 # ums-preview) after it has checked out the pushed claude/* branch in this folder.
 #   scripts/preview.sh           rebuild and restart (the preview's data is kept)
 #   scripts/preview.sh --reset   also wipe the preview's databases (this project's own volumes only)
-#                                and fill them again with the made-up data
+#                                and fill them again with the made-up data. Other apps' databases on
+#                                it (deploy/preview/app-database.sh) come back empty
 # Its own compose project (deploy/preview.compose.yml, project ums-preview), so it never touches
 # live UMS, live Keycloak or their data. Made-up data only: the testbed's fake DINO school
 # (import:dino --activate-guardians) and seed:extra, with the testbed's test logins (testbed/README.md),
@@ -33,6 +34,10 @@ fi
 if ! grep -q '^PREVIEW_FIELD_KEYS=' "$envf"; then
   ( umask 077; echo "PREVIEW_FIELD_KEYS=p1:$(head -c 32 /dev/urandom | base64 | tr -d '\n')" >>"$envf" )
 fi
+# Added in December 2026: the login that owns UMS's tables, as on live (deploy/postgres/ums-logins.sh).
+if ! grep -q '^PREVIEW_UMS_DB_PASSWORD=' "$envf"; then
+  ( umask 077; echo "PREVIEW_UMS_DB_PASSWORD=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40 || true)" >>"$envf" )
+fi
 set -a; . "./$envf"; set +a
 case "$PREVIEW_URL" in
   https://ums.mr-salih.org*|https://auth.mr-salih.org*) echo "ERROR: PREVIEW_URL in $envf is the live address" >&2; exit 1 ;;
@@ -46,6 +51,8 @@ fi
 compose() { docker compose -p ums-preview --env-file "$envf" -f deploy/preview.compose.yml "$@"; }
 
 docker network inspect dino-app >/dev/null 2>&1 || docker network create dino-app >/dev/null
+# Between Postgres and the servers of apps with their own database on it; --internal: no way out.
+docker network inspect apps-db >/dev/null 2>&1 || docker network create --internal apps-db >/dev/null
 compose build
 if [[ "${1:-}" == "--reset" ]]; then
   echo "== Reset: wiping the preview's databases"
@@ -53,6 +60,8 @@ if [[ "${1:-}" == "--reset" ]]; then
 fi
 echo "== Starting (Keycloak takes a few minutes on its first start)"
 compose up -d --remove-orphans --wait --wait-timeout 600
+# The apps' own databases and logins (after a reset: empty ones, with the same passwords as before).
+bash deploy/preview/app-database.sh --again
 
 # Every way in (Guest, Pupil, Pupil + Parent, Teacher, School, Teacher without a school) starts off everywhere; the preview starts
 # with them all on, to try them. Only until someone saves Site admin > Sign In Flows here: that choice is kept.
@@ -90,7 +99,8 @@ accounts() { compose exec -T postgres psql -U postgres -d ums -tAc "select count
 site_admin=leroy@mr-salih-test.org
 if [[ "$(accounts)" == 0 ]]; then
   echo "== Empty database: adding the made-up schools and logins"
-  compose exec -T -e IMPORT_PLATFORM_ADMIN_EMAILS="$site_admin" ums npm run --silent import:dino -- --activate-guardians
+  DINO_DATABASE_URL="postgres://postgres:$PREVIEW_DB_PASSWORD@postgres:5432/dino" \
+    compose exec -T -e DINO_DATABASE_URL -e IMPORT_PLATFORM_ADMIN_EMAILS="$site_admin" ums npm run --silent import:dino -- --activate-guardians
 fi
 compose exec -T ums node scripts/preview-logins.js
 compose exec -T ums npm run --silent seed:extra
@@ -113,4 +123,5 @@ check /dino/ 'DINO-lite'
 
 # Old preview images pile up with every push: drop the ones no container uses (never volumes).
 docker image prune -f >/dev/null 2>&1 || true
+[[ "${1:-}" != "--reset" ]] || bash deploy/preview/app-database.sh --after-reset
 echo "OK: preview is up at commit $(git rev-parse --short HEAD) ($(get /health))"

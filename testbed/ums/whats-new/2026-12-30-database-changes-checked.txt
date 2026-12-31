@@ -1,0 +1,1 @@
+UMS now checks its list of database changes each time it starts, and stops before changing anything if one was edited or comes out of order. Nothing to switch on.

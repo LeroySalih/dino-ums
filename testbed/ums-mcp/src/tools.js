@@ -339,6 +339,7 @@ export function registerTools(server, ums) {
     + "their old password works until they do. method set: sets the password you give (8 to 128 characters, not the login itself); "
     + "temporary (default true) makes them choose their own at their next sign-in. Pupil-card PINs can't be reset here (site admin pages only). "
     + "Refuses the caller's own login, a login that is not active, and setting a site admin's password. "
+    + "Also refuses set for a login used outside one school group too (a home account, a parent's link, another school): the refusal says how they can reset it themselves. "
     + "The result names the person as id and short name only; it never shows the login or the password. Confirm the person with the user first.",
     { person_id: id("Person"), method: z.enum(["email", "set"]),
       password: z.string().min(8).max(128).optional().describe("The new password, for method set"),

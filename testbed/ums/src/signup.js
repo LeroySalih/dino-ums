@@ -24,8 +24,8 @@ import { config } from "./config.js";
 import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
-import { acceptInvitation, findInvitation } from "./invitations.js";
-import { joinClass } from "./classes.js";
+import { acceptInvitation, findInvitation, invitationClasses } from "./invitations.js";
+import { joinClass, mayJoinAsPupil } from "./classes.js";
 import { agreeBox, footer, homeTermsDue, parseAgree, recordAcceptance, DINO_CSS_V, SIGNUP_CSS_V } from "./legal.js";
 import { createWebSession, landingAfterSignIn, readWebSession, safeNext } from "./websession.js";
 import { requirePupilData } from "./agreements.js";
@@ -34,12 +34,14 @@ import { appForClient } from "./apps.js";
 import { withArticle } from "./schoolroles.js";
 import { checkLogin } from "./canary.js";
 import { usedTwoStep } from "./adminlogin.js";
-import { appFlows, installation, requireAppFlow, requireFlow } from "./installation.js";
+import { SIGN_IN_FLOWS, appFlows, appRefuses, installation, requireAppFlow, requireFlow } from "./installation.js";
 import { checkSchoolForm, createSignedUpSchool } from "./schoolsignup.js";
 import { currentAgreementVersion } from "./agreements.js";
 import { isPupilAccount } from "./parents.js";
 import { askParentForPassword } from "./pupilemail.js";
 import { continueParentWizard } from "./wizard.js";
+import { codesStopped } from "./parentway.js";
+import { why } from "./why.js";
 
 const kc = config.keycloak;
 const kcIssuer = `${kc.publicUrl}/realms/${kc.realm}`;
@@ -58,6 +60,16 @@ export async function findApp(db, appParam) {
     `select code, name, access_policy, return_urls from app
       where code = $1 and status = 'active' and data_mode = 'school_agreement' and code not in ('ums','ums-admin')`,
     [code])).rows[0] ?? null;
+}
+
+/**
+ * The app a page was opened from, also one that is switched off or not approved,
+ * so that its sign-ups are refused (signupRefused) and don't carry on without it.
+ */
+export async function cameFrom(db, appParam) {
+  if (!appParam || typeof appParam !== "string") return null;
+  const code = (await appForClient(db, appParam)) ?? appParam;
+  return (await db.query(`select code, name, access_policy, return_urls from app where code = $1 and code not in ('ums','ums-admin')`, [code])).rows[0] ?? null;
 }
 
 /** return_to if it starts with one of the app's allowed URL prefixes, else null. */
@@ -155,11 +167,13 @@ async function completeAdultSignup(db, { session, user, found }) {
   if (found && found.status !== "active") throw fail(403, "account_not_active", `This account is ${found.status}`);
   if (!user.email && !found?.email) throw fail(400, "no_email", "Sign up with an email address");
   if (user.email_verified !== true) throw fail(403, "email_not_verified", "Check your email first: open the link we sent, then sign in");
-  if (session.kind === "school") requireFlow("school");
+  if (session.kind === "school") await requireAppFlow(db, "school", session.app_code);
   let account = found;
   if (!account) {
-    if (session.kind === "class_teacher") requireFlow("teacherNoSchool");
+    if (session.kind === "class_teacher") await requireAppFlow(db, "teacherNoSchool", session.app_code);
     if (session.kind === "parent" && !parentsWelcome()) throw fail(403, "school_flow_off", "New parent accounts are switched off for now.");
+    const refused = session.kind === "parent" ? await appRefuses(db, PARENT_FLOWS, session.app_code) : null;
+    if (refused) throw Object.assign(fail(403, "school_flow_off", `${refused.text}.`), { refused });
     const taken = (await db.query(`select 1 from account where email = $1`, [user.email])).rowCount;
     if (taken) throw fail(409, "email_in_use", "An account with this email already exists");
     account = (await db.query(
@@ -234,16 +248,31 @@ export const qs = (app, returnTo, extra = {}) => {
 };
 
 /** Parents link to a child at school or set one up at home, so a new parent account needs one of those ways in. */
-const parentsWelcome = () => { const on = installation(); return on.school || on.teacher || on.parentHomeAccounts; };
+// Parents of a school's pupils come under School, with no switch of their own (rule 37, Leroy, Dec 30 2026).
+const PARENT_FLOWS = ["school", "parentHomeAccounts"];
+export const parentsWelcome = () => PARENT_FLOWS.some((f) => installation()[f]);
+/** No home accounts here, and no codes any more: a parent makes an account only through the school's email. */
+const onlyByEmail = () => codesStopped() && !installation().parentHomeAccounts;
+
+/**
+ * The page for a sign-up that came from an app where its flow is off: UMS makes no
+ * account (Leroy, Dec 30 2026). `refused` is from appRefuses() (src/installation.js).
+ */
+export function signupRefused(res, refused, { app = null, returnTo = null, text = "No account was made. If you already have an account, you can still sign in to it here." } = {}) {
+  messagePage(res, { status: 403, title: refused.text, text,
+    link: refused.other ? { href: `/signup${qs(app, returnTo)}`, label: "Other ways to sign up" } : { href: "/account", label: "Sign in to my account" } });
+}
 
 // No public teacher sign-up (Leroy, Dec 5, 2026): accounts come from schools.
 // Where home accounts are on, /signup opens the wizard instead (src/wizard.js)
 // and only someone who signed in with no school lands here.
 // Shows only the ways in that are switched on (src/installation.js).
 async function startPage(res, { app, returnTo, via, note }) {
-  const guest = app ? (await appFlows(pool, app.code))?.guest : installation().guest;
+  const inst = installation(), its = app ? await appFlows(pool, app.code) : null;
+  const on = Object.fromEntries(SIGN_IN_FLOWS.map((f) => [f.key, its ? its[f.api] : inst[f.key]]));
   const signedIn = via === "signin";
-  const on = installation();
+  const refused = app && !signedIn ? await appRefuses(pool, SIGN_IN_FLOWS.filter((f) => f.key !== "guest").map((f) => f.key), app.code) : null;
+  if (refused) return signupRefused(res, refused, { app, returnTo });
   page({ title: signedIn ? "Not part of a school yet" : on.school || on.teacher || on.teacherNoSchool ? "Accounts come from your school" : "New accounts are switched off", app, body: `
 ${note ? `<p class="kp-alert kp-alert-warning" role="status">${esc(note)}</p>` : ""}
 ${on.school || on.teacher || on.teacherNoSchool ? "" : `<p class="kp-lead">Nobody can make a new account here for now. If you already have one, you can still sign in to it here.</p>`}
@@ -251,11 +280,12 @@ ${on.school ? `<p class="kp-lead"><strong>Teachers:</strong> your school invites
 ${on.teacherNoSchool ? `<p class="kp-lead"><strong>Teachers without a school here:</strong> make a class of your own. Your pupils get made-up names and PINs.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="${signedIn ? "/account/classes" : "/signup/class"}${esc(qs(app, returnTo))}">Make a class of my own</a>` : ""}
 ${on.teacher ? `<p class="kp-lead"><strong>Pupils:</strong> your teacher gives you a class link or a class code.</p>
-<a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/join">I have a class code</a>` : ""}
-${guest ? `<p class="kp-hint">Without an account you can still use the apps as a guest. Nothing about you is kept.</p>` : ""}
-${parentsWelcome() ? `<p class="kp-lead"><strong>Parents:</strong> make your own parent account, then link to your child with the code from their school.</p>
+<a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/join${esc(qs(app, null))}">I have a class code</a>` : ""}
+${on.guest ? `<p class="kp-hint">Without an account you can still use the apps as a guest. Nothing about you is kept.</p>` : ""}
+${on.school && codesStopped() ? `<p class="kp-lead"><strong>Parents:</strong> your child's school sends you an email. Use the link in it to see your child's progress. If you didn't get one, ask the school.</p>`
+    : PARENT_FLOWS.some((f) => on[f]) ? `<p class="kp-lead"><strong>Parents:</strong> make your own parent account, then link to your child with the code from their school.</p>
 <a class="kp-btn kp-secondary kp-linkbtn-alt" href="/signup/parent${qs(app, returnTo)}">Make a parent account</a>` : ""}
-${on.school ? `<p class="kp-hint">Is your school new to mr-salih.org? A teacher who may sign for the school can <a class="kp-textlink" href="/signup/school">sign up the school</a>. We check every school by hand before it can invite teachers or take pupils.</p>` : ""}
+${on.school ? `<p class="kp-hint">Is your school new to mr-salih.org? A teacher who may sign for the school can <a class="kp-textlink" href="/signup/school${esc(qs(app, null))}">sign up the school</a>. We check every school by hand before it can invite teachers or take pupils.</p>` : ""}
 ${signedIn ? "" : `<a class="kp-btn kp-primary kp-linkbtn" href="/signup/existing${qs(app, returnTo)}">Sign in</a>`}` }, res);
 }
 
@@ -276,6 +306,24 @@ export async function signedInProblem(req, res, payload, page) {
   const acc = (await pool.query(`select id from account where keycloak_sub = $1 and status = 'active'`, [payload.sub])).rows[0];
   if (acc && payload.sid) await createWebSession(pool, res, { accountId: acc.id, ip: req.ip, kcSid: payload.sid });
   return messagePage(res, { ...page, signOut: Boolean(acc && payload.sid) });
+}
+
+/**
+ * A sign-up refused after Keycloak's registration page: Keycloak made the login
+ * already, so it goes again. Only one made since this sign-up started that has no UMS
+ * account. Returns true if the person has no account left.
+ */
+export async function dropNewLogin(sub, since, k = keycloak) {
+  if ((await pool.query(`select 1 from account where keycloak_sub = $1`, [sub])).rowCount) return false;
+  try {
+    const user = await k.getUser(sub);
+    if (user && !(user.createdTimestamp >= new Date(since).getTime())) return false;
+    if (user) await k.deleteUser(sub);
+    return true;
+  } catch (e) {
+    console.error("[signup] login of a refused sign-up:", why(e));
+    return false;
+  }
 }
 
 // --- Keycloak hand-off ------------------------------------------------------
@@ -342,24 +390,34 @@ signup.use(express.urlencoded({ extended: false, limit: "8kb" }));
 
 async function ctx(req) {
   const src = req.method === "POST" ? req.body ?? {} : req.query;
-  const app = await findApp(pool, src.app);
+  const app = await cameFrom(pool, src.app);
   const found = src.invite ? await findInvitation(pool, String(src.invite)) : null;
   return { app, returnTo: safeReturnTo(app, src.return_to), via: src.via === "signin" ? "signin" : null,
     invite: found?.invitation && !found.error ? { token: String(src.invite), invitation: found.invitation } : null };
 }
 
 // A way in that is switched off (src/installation.js): say so before anyone types
-// anything. The same check runs again where the account is made.
-const flowOn = (flow, title) => (_req, res, go) => {
+// anything, also where only the app they came from has it off. The same check runs
+// again where the account is made.
+const flowOn = (flow, title) => async (req, res, go) => {
   try { requireFlow(flow); } catch (e) { return messagePage(res, { status: 403, title, text: e.message, link: { href: "/signup/existing", label: "Sign in" } }); }
+  const c = await ctx(req);
+  const refused = await appRefuses(pool, flow, c.app?.code);
+  if (refused) return signupRefused(res, refused, c);
   go();
 };
 signup.use("/join", flowOn("teacher", "Class links are switched off"));
 signup.use("/invite", flowOn("school", "Invitations are switched off"));
 signup.use("/school", flowOn("school", "School sign-up is switched off"));
 signup.use("/class", flowOn("teacherNoSchool", "Classes without a school are switched off"));
-signup.use("/parent", (_req, res, go) => (parentsWelcome() ? go()
-  : messagePage(res, { status: 403, title: "Parent accounts are switched off", text: "New parent accounts are switched off for now. If you already have one, you can still sign in to it here.", link: { href: "/signup/existing", label: "Sign in" } })));
+signup.use("/parent", async (req, res, go) => {
+  if (!parentsWelcome()) return messagePage(res, { status: 403, title: "Parent accounts are switched off", text: "New parent accounts are switched off for now. If you already have one, you can still sign in to it here.", link: { href: "/signup/existing", label: "Sign in" } });
+  if (onlyByEmail()) return messagePage(res, { status: 403, title: "Your child's school sends you an email", text: "Use the link in that email to make your account. If you didn't get one, ask the school. If you already have an account, you can sign in to it here.", link: { href: "/signup/existing", label: "Sign in" } });
+  const c = await ctx(req);
+  const refused = await appRefuses(pool, PARENT_FLOWS, c.app?.code);
+  if (refused) return signupRefused(res, refused, c);
+  go();
+});
 
 signup.get("/", async (req, res) => startPage(res, await ctx(req)));
 // The old teacher sign-up page: there is none now.
@@ -369,8 +427,11 @@ signup.get("/existing", async (req, res) => {
   // School staff tick the Terms box on the invitation page first.
   if (invite) return res.redirect(303, `/signup/invite/${encodeURIComponent(invite.token)}`);
   if (req.query.join && !installation().teacher) return res.redirect(303, "/signup/join");
+  const refused = req.query.join ? await appRefuses(pool, "teacher", app?.code) : null;
+  if (refused) return signupRefused(res, refused, { app, returnTo });
   const cls = req.query.join ? await classForCode(pool, req.query.join) : null;
-  await startKeycloak(res, { kind: "existing", app, returnTo, joinCode: cls?.join_code ?? null });
+  // Signing in is not signing up: nobody is refused here. Only an app that is in use is remembered.
+  await startKeycloak(res, { kind: "existing", app: app && await findApp(pool, app.code), returnTo, joinCode: cls?.join_code ?? null });
 });
 
 // The link in a school invitation email.
@@ -384,9 +445,11 @@ signup.get("/invite/:token", async (req, res) => {
   }
   const inv = found.invitation;
   const role = withArticle(inv.role_name ?? inv.role);
+  const classes = await invitationClasses(pool, inv.id);
   page({ title: `Join ${inv.school_name}`, body: `
 ${req.query.agree === "missing" ? `<p class="kp-alert kp-alert-error" role="alert">Tick the box to agree to the Terms and Conditions and the Privacy Statement.</p>` : ""}
 <p class="kp-lead">You're invited to join <strong>${esc(inv.school_name)}</strong> as ${esc(role)}. Use <strong>${esc(inv.email)}</strong>, the address the invitation went to.</p>
+${classes.length ? `<p class="kp-hint">You will teach: ${esc(classes.map((c) => c.label).join(", "))}.</p>` : ""}
 <form class="kp-form" method="post" action="/signup">${hidden(null, null, { invite: req.params.token })}
 ${agreeBox()}
 <button class="kp-btn kp-primary" type="submit" name="kind" value="teacher">Create my account</button>
@@ -403,20 +466,20 @@ function parentPage(res, { app, returnTo, error }) {
 ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
 <p class="kp-lead">A parent account is for a parent or carer. With it you can:</p>
 <ul class="kp-list"><li>link to your child with the code their school gives you (one code for each child)</li></ul>
-<p class="kp-hint">We check your email address before the account works. Your school never gives us your email: you give it to us here.</p>
+<p class="kp-hint">We check your email address before the account works.</p>
 <form class="kp-form" method="post" action="/signup">${hidden(app, returnTo)}
 ${agreeBox()}
 <button class="kp-btn kp-primary" type="submit" name="kind" value="parent">Create my parent account</button>
 <button class="kp-btn kp-secondary" type="submit" name="kind" value="parent_existing">I already have an account</button></form>` }, res);
 }
 
-function schoolPage(res, { error, form = {} }) {
+function schoolPage(res, { app = null, error, form = {} }) {
   const v = currentAgreementVersion();
   page({ title: "Sign up your school", status: error ? 400 : 200, body: `
 ${error ? `<p class="kp-alert kp-alert-error" role="alert">${esc(error)}</p>` : ""}
 <p class="kp-lead">Sign up a school that is new to mr-salih.org. You become its first school admin.</p>
 <p class="kp-hint">Use your school email address. We check every school by hand (its website and its own email domain) before it can invite teachers or take pupils.</p>
-<form class="kp-form" method="post" action="/signup/school">
+<form class="kp-form" method="post" action="/signup/school">${hidden(app, null)}
 <div class="kp-field"><label class="kp-label" for="school_name">School's full name</label><input class="kp-input" id="school_name" name="school_name" required maxlength="120" value="${esc(form.school_name)}"></div>
 <div class="kp-field"><label class="kp-label" for="website">School's website</label><input class="kp-input" id="website" name="website" required maxlength="200" inputmode="url" value="${esc(form.website)}"></div>
 <div class="kp-field"><label class="kp-label" for="town">Town or city</label><input class="kp-input" id="town" name="town" maxlength="80" value="${esc(form.town)}"></div>
@@ -445,21 +508,26 @@ ${agreeBox()}
 }
 signup.get("/class", async (req, res) => classTeacherPage(res, await ctx(req)));
 signup.get("/parent", async (req, res) => parentPage(res, await ctx(req)));
-signup.get("/school", async (_req, res) => schoolPage(res, {}));
+signup.get("/school", async (req, res) => schoolPage(res, { app: (await ctx(req)).app }));
 signup.post("/school", async (req, res) => {
   const b = req.body ?? {};
+  const { app } = await ctx(req);
   const { form, error } = checkSchoolForm(b);
-  if (error) return schoolPage(res, { error, form });
+  if (error) return schoolPage(res, { app, error, form });
   const legalVersions = parseAgree(b.agree);
-  if (!legalVersions) return schoolPage(res, { error: "Tick the box to agree to the Terms and Conditions and the Privacy Statement.", form });
-  return startKeycloak(res, { kind: "school", via: b.account === "existing" ? "signin" : null, legalVersions, ip: req.ip, schoolForm: form });
+  if (!legalVersions) return schoolPage(res, { app, error: "Tick the box to agree to the Terms and Conditions and the Privacy Statement.", form });
+  return startKeycloak(res, { kind: "school", app, via: b.account === "existing" ? "signin" : null, legalVersions, ip: req.ip, schoolForm: form });
 });
 
 signup.post("/", async (req, res) => {
   const c = await ctx(req);
   const b = req.body ?? {};
   const kind = b.kind;
-  if ((kind === "parent" || kind === "parent_existing") && !parentsWelcome()) return res.redirect(303, "/signup/parent");
+  if ((kind === "parent" || kind === "parent_existing") && (!parentsWelcome() || onlyByEmail())) return res.redirect(303, "/signup/parent");
+  // The app they came from: refused on the pages above, and again when the form is sent.
+  const flows = { parent: PARENT_FLOWS, parent_existing: PARENT_FLOWS, class_teacher: "teacherNoSchool", teacher: "school", existing: "school" }[kind];
+  const refused = flows ? await appRefuses(pool, flows, c.app?.code) : null;
+  if (refused) return signupRefused(res, refused, c);
   if (kind === "parent" || kind === "parent_existing") {
     const versions = parseAgree(b.agree);
     if (!versions) return parentPage(res, { ...c, error: "Tick the box to agree to the Terms and Conditions and the Privacy Statement." });
@@ -487,7 +555,7 @@ signup.get("/callback", async (req, res) => {
   const state = typeof req.query.state === "string" ? req.query.state : "";
   const session = /^[0-9a-f-]{36}$/.test(state)
     ? (await pool.query(`select * from signup_session where id = $1`, [state])).rows[0] : null;
-  const app = session?.app_code ? await findApp(pool, session.app_code) : null;
+  const app = session?.app_code ? await cameFrom(pool, session.app_code) : null;
   const startAgain = { href: `/signup${qs(app, session?.return_to)}`, label: "Start again" };
   if (!session || session.completed_at || new Date(session.expires_at) < new Date() || cookieOf(req, COOKIE) !== session.id) {
     return messagePage(res, { app, status: 400, title: "That link has expired", text: "Sign-up links only work once, in the browser that started them.", link: startAgain });
@@ -537,9 +605,12 @@ signup.get("/callback", async (req, res) => {
     if (e.code === "email_in_use") return messagePage(res, { app, status: 409, title: "You already have an account",
       text: "That email already has an mr-salih.org account. Sign in with it instead.", link: { href: `/signup/existing${qs(app, session.return_to)}`, label: "Sign in" } });
     // Switched off while they were at Keycloak.
-    if (["teacher_flow_off", "school_flow_off", "teacher_no_school_flow_off"].includes(e.code)) return signedInProblem(req, res, payload, { app, status: 403, title: "Switched off for now", text: e.message });
+    if (/_flow_off$/.test(e.code)) {
+      const text = await dropNewLogin(payload.sub, session.created_at) ? "No account was made." : "Nothing was changed.";
+      return signedInProblem(req, res, payload, { status: 403, title: e.refused?.text ?? "Switched off for now", text: e.refused ? text : `${e.message} ${text}` });
+    }
     if (e.code === "invitation_required") return startPage(res, { app, returnTo: session.return_to });
-    if (e.code === "no_such_class" || e.code === "staff_cannot_join" || e.code === "school_agreement_required" || e.code === "school_read_only") return signedInProblem(req, res, payload, { app, status: 409, title: "Couldn't join the class", text: e.message });
+    if (e.code === "no_such_class" || e.code === "staff_cannot_join" || e.code === "separate_account_needed" || e.code === "school_agreement_required" || e.code === "school_read_only") return signedInProblem(req, res, payload, { app, status: 409, title: "Couldn't join the class", text: e.message });
     if (e.code === "invitation_email_mismatch") return signedInProblem(req, res, payload, { app, status: 403, title: "Different email",
       text: "This invitation is for another email address. Sign up or sign in with the address the invitation was sent to." });
     if (e.code === "invitation_gone") return messagePage(res, { app, status: 410, title: "Invitation can't be used",
@@ -600,7 +671,7 @@ signup.post("/child-password", async (req, res) => {
   if (!(await homeChildrenHere())) return res.redirect(303, "/signup/child-password");
   if (!tooMany(`child-password ${req.ip}`, 30)) {
     // Not awaited, so the answer takes the same time whether or not the username exists.
-    tx((db) => askParentForPassword(db, { username: req.body?.login, ip: req.ip })).catch((e) => console.error("[signup] child password:", e.message));
+    tx((db) => askParentForPassword(db, { username: req.body?.login, ip: req.ip })).catch((e) => console.error("[signup] child password:", why(e)));
   }
   messagePage(res, { title: "Ask your parent to check their email", text: "If a parent or carer made that account, we have sent them an email. It tells them how to choose a new password for you." });
 });
@@ -692,7 +763,7 @@ export async function createJoiningPupil({ code, login, password, given, family,
       await db.query(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,$4)`,
         [account.id, cls.group_id, given, family]);
       if (appCode) await grantAppAccess(db, account.id, appCode, "signup");
-      const joined = await joinClass(db, { account, joinCode: cls.join_code, via: appCode ?? "ums" });
+      const joined = await joinClass(db, { account, joinCode: cls.join_code, via: appCode ?? "ums", isNew: true });
       if (schoolId) {
         await db.query(`update membership set pupil_code = $3 where person_id = $1 and school_id = $2 and role = 'pupil' and status in ('pending','active')`,
           [joined.person_id, cls.school_id, normaliseLogin(schoolId)]);
@@ -730,13 +801,16 @@ function joinPage(res, { cls, app, returnTo, error, form = {}, me = null }) {
   const where = cls.school_name ? ` at ${cls.school_name}` : "";
   // Signed in already (Leroy, Dec 6 2026): join with that account first, so
   // a pupil in one class doesn't make a second account for the next.
-  const signedInBox = me ? `<div class="kp-joinme">
+  const newLead = `<p class="kp-lead">You're joining <strong>${esc(cls.name)}</strong>${esc(where)}.</p>`;
+  const signedInBox = me && !me.mayJoin ? `${newLead}
+<p class="kp-info">You're signed in as ${esc(shortName(me.account.display_name))}. That account can't join a class at this school. If you are a pupil, make a separate account for school here. Your other account stays as it is.</p>
+<h2 class="kp-h2">Make your school account</h2>` : me ? `<div class="kp-joinme">
 <p class="kp-lead">You're joining <strong>${esc(cls.name)}</strong>${esc(where)}.</p>
 <form class="kp-form" method="post" action="/signup/join/${esc(cls.join_code)}/me">${hidden(app, returnTo)}<input type="hidden" name="csrf" value="${esc(me.csrf)}">
 <button class="kp-btn kp-primary" type="submit">Join as ${esc(shortName(me.account.display_name))}</button></form>
 <p class="kp-hint">Not you? <a class="kp-textlink" href="/account/sign-out">Sign out</a>, then open the class link again.</p></div>
-<h2 class="kp-h2">Or make a new account</h2>` : `<p class="kp-lead">You're joining <strong>${esc(cls.name)}</strong>${esc(where)}.</p>
-<p class="kp-info"><strong>Already in another class?</strong> Use the account you have: <a class="kp-textlink" href="/signup/existing${qs(app, returnTo, { join: cls.join_code })}">Sign in and join</a></p>
+<h2 class="kp-h2">Or make a new account</h2>` : `${newLead}
+<p class="kp-info"><strong>Already in another class at this school?</strong> Use the account you have: <a class="kp-textlink" href="/signup/existing${qs(app, returnTo, { join: cls.join_code })}">Sign in and join</a></p>
 <h2 class="kp-h2">New here? Make your account</h2>`;
   page({ title: "Join your class", app, status: error ? 400 : 200, body: `
 ${signedInBox}
@@ -752,8 +826,14 @@ ${cls.join_ask_names ? `<div class="kp-field"><label class="kp-label" for="given
 <div class="kp-field"><label class="kp-label" for="pw">Password</label><input class="kp-input" id="pw" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
 <div class="kp-field"><label class="kp-label" for="pw2">Type it again</label><input class="kp-input" id="pw2" name="password2" type="password" required minlength="8" autocomplete="new-password"></div>
 <p class="kp-hint">Your teacher agreed to our <a href="/legal/terms" target="_blank" rel="noopener">Terms</a> for this class. <a href="/legal/pupils" target="_blank" rel="noopener">How we look after your data</a> tells you what we keep about you, in simple words.</p>
-<button class="kp-btn ${me ? "kp-secondary" : "kp-primary"}" type="submit">Create account and join</button></form>
-${me ? "" : `<p class="kp-info">Already have an account? <a class="kp-textlink" href="/signup/existing${qs(app, returnTo, { join: cls.join_code })}">Sign in and join</a></p>`}` }, res);
+<button class="kp-btn ${me?.mayJoin ? "kp-secondary" : "kp-primary"}" type="submit">Create account and join</button></form>
+${me ? "" : `<p class="kp-info">Already have a school account? <a class="kp-textlink" href="/signup/existing${qs(app, returnTo, { join: cls.join_code })}">Sign in and join</a></p>`}` }, res);
+}
+
+/** Who is signed in on this browser, and whether that account may join this class; or null. */
+async function joiner(req, cls) {
+  const me = await readWebSession(pool, req);
+  return me && { ...me, mayJoin: await mayJoinAsPupil(pool, me.account.id, cls.group_id) };
 }
 
 /** Why a class's school can't take pupils now (no data agreement, or read-only), or null. */
@@ -779,11 +859,11 @@ function classJoinedPage(res, { app, returnTo, joined, login }) {
 signup.get("/join", async (req, res) => {
   const cls = await classForCode(pool, req.query.code);
   if (!req.query.code) return page({ title: "Join your class", body: `
-<form class="kp-form" method="get" action="/signup/join"><div class="kp-field"><label class="kp-label" for="code">Class code from your teacher</label>
+<form class="kp-form" method="get" action="/signup/join">${hidden((await ctx(req)).app, null)}<div class="kp-field"><label class="kp-label" for="code">Class code from your teacher</label>
 <input class="kp-input kp-code" id="code" name="code" required maxlength="12" autocapitalize="characters" spellcheck="false"></div>
 <button class="kp-btn kp-primary" type="submit">Continue</button></form>` }, res);
-  if (!cls) return messagePage(res, { status: 404, title: "Class not found", text: "No class has that code. Check it with your teacher.", link: { href: "/signup/join", label: "Try again" } });
-  res.redirect(303, `/signup/join/${cls.join_code}${qs(await findApp(pool, req.query.app), null)}`);
+  if (!cls) return messagePage(res, { status: 404, title: "Class not found", text: "No class has that code. Check it with your teacher.", link: { href: `/signup/join${qs((await ctx(req)).app, null)}`, label: "Try again" } });
+  res.redirect(303, `/signup/join/${cls.join_code}${qs((await ctx(req)).app, null)}`);
 });
 
 signup.get("/join/:code", async (req, res) => {
@@ -792,7 +872,7 @@ signup.get("/join/:code", async (req, res) => {
   if (!cls) return messagePage(res, { app: c.app, status: 404, title: "Class not found", text: "This class link doesn't work any more. Ask your teacher for a new one." });
   const closed = await notTakingPupils(cls);
   if (closed) return messagePage(res, { app: c.app, status: 403, title: "Not open yet", text: closed });
-  joinPage(res, { cls, ...c, me: await readWebSession(pool, req) });
+  joinPage(res, { cls, ...c, me: await joiner(req, cls) });
 });
 
 /** Join with the account already signed in on this browser (UMS's own sign-in). */
@@ -809,7 +889,8 @@ signup.post("/join/:code/me", async (req, res) => {
     const joined = await tx((db) => joinClass(db, { account: me.account, joinCode: cls.join_code, via: c.app?.code ?? "ums" }));
     classJoinedPage(res, { app: c.app, returnTo: c.returnTo ?? c.app?.return_urls?.[0] ?? null, joined });
   } catch (e) {
-    if (["no_such_class", "teacher_flow_off", "staff_cannot_join", "school_agreement_required", "school_read_only"].includes(e.code)) {
+    if (e.refused) return signupRefused(res, e.refused, { ...c, text: "You have not joined the class." });
+    if (["no_such_class", "teacher_flow_off", "staff_cannot_join", "separate_account_needed", "school_agreement_required", "school_read_only"].includes(e.code)) {
       return messagePage(res, { app: c.app, status: 409, title: "Couldn't join the class", text: e.message, signOut: true });
     }
     throw e;
@@ -828,15 +909,16 @@ signup.post("/join/:code", async (req, res) => {
   const schoolId = form.login_type === "school_id" ? form.login : null;
   const problem = checkPupilForm({ login: form.login, password: b.password, password2: b.password2, given: form.given_name, family: form.family_name, schoolId,
     askNames: cls.join_ask_names });
-  if (problem) return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: problem, form });
-  if (tooMany(req.ip)) return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: "Too many new accounts from here just now. Try again in a while.", form });
+  if (problem) return joinPage(res, { cls, ...c, me: await joiner(req, cls), error: problem, form });
+  if (tooMany(req.ip)) return joinPage(res, { cls, ...c, me: await joiner(req, cls), error: "Too many new accounts from here just now. Try again in a while.", form });
   try {
     const joined = await createJoiningPupil({ code: cls.join_code, login: form.login, password: b.password,
       given: form.given_name, family: form.family_name, appCode: c.app?.code ?? null, schoolId });
     classJoinedPage(res, { app: c.app, returnTo: c.returnTo ?? c.app?.return_urls?.[0] ?? null, joined, login: joined.login });
   } catch (e) {
-    if (e.code === "login_taken" || e.code === "no_such_class" || e.code === "email_not_offered" || e.code === "password_refused") return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: e.message, form });
-    if (/keycloak create user .*: 400/.test(e.message)) return joinPage(res, { cls, ...c, me: await readWebSession(pool, req), error: "That password isn't allowed. Try a longer one.", form });
+    if (e.refused) return signupRefused(res, e.refused, c);
+    if (e.code === "login_taken" || e.code === "no_such_class" || e.code === "email_not_offered" || e.code === "password_refused") return joinPage(res, { cls, ...c, me: await joiner(req, cls), error: e.message, form });
+    if (/keycloak create user .*: 400/.test(e.message)) return joinPage(res, { cls, ...c, me: await joiner(req, cls), error: "That password isn't allowed. Try a longer one.", form });
     throw e;
   }
 });

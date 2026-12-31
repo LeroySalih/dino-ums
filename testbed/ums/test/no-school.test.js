@@ -16,6 +16,7 @@ process.env.UMS_DATABASE_URL ??= "postgres://postgres:postgres@localhost:5432/um
 if (!/_test$/.test(new URL(process.env.UMS_DATABASE_URL).pathname)) throw new Error("UMS_DATABASE_URL must name a *_test database");
 
 const { pool, tx } = await import("../src/db.js");
+const { owner } = await import("./logins.js");
 const { migrate } = await import("../src/migrate.js");
 const inst = await import("../src/installation.js");
 const ns = await import("../src/noschool.js");
@@ -64,6 +65,7 @@ async function keycloakServer(req, res) {
   }
   if (req.method === "PUT" && id && users.has(id)) { await kcFake.setEnabled(id, JSON.parse(body).enabled); return res.writeHead(204).end(); }
   if (url.pathname.endsWith("/logout")) { await kcFake.endUserSessions(id); return res.writeHead(204).end(); }
+  if (req.method === "GET" && url.pathname.endsWith(`/users/${id}`)) return users.has(id) ? json({ id, ...users.get(id) }) : json({}, 404);
   if (req.method === "DELETE") { await kcFake.deleteUser(id); return res.writeHead(204).end(); }
   return json([]);
 }
@@ -333,6 +335,7 @@ test("the teacher in an app: group, token, classes, members, settings; the app c
   assert.equal(c.status, 200, JSON.stringify(c.body));
   const claims = decodeJwt(c.token);
   assert.equal(claims.data, "no_school");
+  assert.equal(claims.flow, "teacher_no_school", "the flow the app's function switches go by");
   assert.equal(claims.sub, place.id);
   assert.deepEqual(claims.caps, [{ r: "teacher", school: null, classes: [cls.id] }]);
 
@@ -395,6 +398,54 @@ test("an app that isn't ticked for these classes doesn't get them", async () => 
   assert.deepEqual((await api("/v1/me/groups", await signedIn(t.keycloak_sub, OTHER))).body.groups, []);
   const c = await context(t.keycloak_sub, OTHER);
   assert.deepEqual([c.status, c.body.error], [403, "app_not_for_no_school"]);
+});
+
+// Leroy, Dec 30 2026: "it should be refused by UMS".
+test("a teacher from an app that doesn't take these classes: no account, no class, no pupils; their classes stay, and UMS's own pages work", async () => {
+  const from = `?app=${OTHER}`, title = new RegExp(`${OTHER} isn&#39;t open for sign-up yet`);
+  const isRefused = async (r) => { assert.equal(r.status, 403); assert.match(await r.text(), title); };
+  await isRefused(await get(`/signup${from}`));
+  await isRefused(await get(`/signup/class${from}`));
+  const v = currentVersions();
+  await isRefused(await post("/signup", null, { kind: "class_teacher", app: OTHER, agree: `terms:${v.terms};privacy:${v.privacy}` }));
+  const t = await newTeacher();
+  const first = await get(`/account/classes${from}`, t);
+  assert.equal(first.status, 403);
+  assert.match(await first.text(), /isn&#39;t open for sign-up yet, so you can't make a class from there/);
+  assert.equal((await post("/account/classes/agree", t, { app: OTHER, signer: "Test Teacher", agree: "yes", version: ns.classAgreement.version })).status, 403);
+  assert.equal((await one(`select count(*)::int as n from class_agreement where account_id = $1`, [t.id])).n, 0);
+
+  const made = await classOf(2), logins = users.size;
+  assert.equal((await post("/account/classes", made.t, { app: OTHER, name: "Friday maths", pupils: "3" })).status, 403);
+  assert.equal((await post(`/account/classes/${made.cls.id}/pupils`, made.t, { app: OTHER, pupils: "1" })).status, 403);
+  assert.deepEqual([(await ns.myNoSchoolClasses(pool, made.t.id)).length, (await ns.classPupils(pool, made.cls.id)).length, users.size], [1, 2, logins]);
+  const page = await (await get(`/account/classes${from}`, made.t)).text();
+  assert.ok(page.includes(made.cls.code), "their class is still there to look after");
+  assert.equal((await post(`/account/classes/${made.cls.id}/pupils`, made.t, { pupils: "1" })).status, 303, "from UMS itself");
+});
+
+test("switched off in the app while the teacher is at Keycloak: no UMS account, and the new login goes again; an older login stays", async () => {
+  const v = currentVersions();
+  const signUp = async (createdTimestamp) => {
+    const off = await post("/signup", null, { kind: "class_teacher", app: APP, agree: `terms:${v.terms};privacy:${v.privacy}` });
+    const kc = new URL(off.headers.get("location")), sub = randomUUID();
+    users.set(sub, { createdTimestamp: createdTimestamp ?? Date.now() });
+    await pool.query(`update app set no_school_classes = false where code = $1`, [APP]);
+    const idToken = await kcToken({ sub, email: `late${++n}${tag}@example.test`, email_verified: true, nonce: kc.searchParams.get("nonce"), aud: kc.searchParams.get("client_id") });
+    const r = await fetch(`${base}/signup/callback?state=${kc.searchParams.get("state")}&code=${Buffer.from(idToken).toString("base64url")}`,
+      { redirect: "manual", headers: { cookie: off.headers.get("set-cookie").split(";")[0] } });
+    await pool.query(`update app set no_school_classes = true where code = $1`, [APP]);
+    assert.equal((await one(`select count(*)::int as n from account where keycloak_sub = $1`, [sub])).n, 0);
+    return { status: r.status, html: await r.text(), sub };
+  };
+  const late = await signUp();
+  assert.equal(late.status, 403);
+  assert.match(late.html, new RegExp(`${APP} isn&#39;t open for sign-up yet`));
+  assert.match(late.html, /No account was made\./);
+  assert.equal(users.has(late.sub), false);
+  const older = await signUp(Date.now() - 86_400_000);
+  assert.equal(older.status, 403);
+  assert.ok(users.has(older.sub));
 });
 
 // --- 90 days --------------------------------------------------------------------------------------------
@@ -683,9 +734,9 @@ test("a closed class takes no new pupils, another teacher can't open it, and it 
 test("a teacher who accepted an older version accepts the new one before another class or more pupils; their class keeps working", async () => {
   const { t, cls, pupils } = await classOf(1);
   // As if they had accepted the version before this one. The record itself can't be changed.
-  await pool.query(`alter table class_agreement disable trigger class_agreement_locked`);
+  await owner.query(`alter table class_agreement disable trigger class_agreement_locked`);
   await pool.query(`update class_agreement set version = '1' where account_id = $1`, [t.id]);
-  await pool.query(`alter table class_agreement enable trigger class_agreement_locked`);
+  await owner.query(`alter table class_agreement enable trigger class_agreement_locked`);
   assert.match(await (await get("/account/classes", t)).text(), /The class agreement has changed\. Read and accept it/);
   await assert.rejects(ns.createNoSchoolClass({ account: t, name: "Next", pupils: 1 }), { code: "agreement_required" });
   await assert.rejects(ns.addPupils({ account: t, classId: cls.id, pupils: 1 }), { code: "agreement_required" });
@@ -753,9 +804,9 @@ test("product emails: a separate, empty box at sign-up; the choice and its date 
 
   // A new version of the agreement doesn't ask again, or change the choice.
   await post("/account/classes/product-emails", t, { product_emails: "yes" });
-  await pool.query(`alter table class_agreement disable trigger class_agreement_locked`);
+  await owner.query(`alter table class_agreement disable trigger class_agreement_locked`);
   await pool.query(`update class_agreement set version = '1' where account_id = $1`, [t.id]);
-  await pool.query(`alter table class_agreement enable trigger class_agreement_locked`);
+  await owner.query(`alter table class_agreement enable trigger class_agreement_locked`);
   assert.equal(box(await (await get("/account/classes/agree", t)).text()), null);
   await post("/account/classes/agree", t, accept);
   assert.equal((await ns.productEmails(pool, t.id)).agreed, true);
@@ -825,4 +876,20 @@ test("switched off: no new teachers, classes or pupils; classes that exist stay,
     off.child.kill();
     await setSwitch(true);
   }
+});
+
+test("new PINs leave out a pupil whose login is also used at a school, and say so", async () => {
+  const { t, cls, pupils } = await classOf(2);
+  const url = `/account/classes/${cls.id}`, [p, q] = pupils;
+  const g = (await one(`insert into "group" (kind, name, country_code) values ('school','Elsewhere','GB') returning id`)).id;
+  await pool.query(`insert into person (account_id, group_id) select account_id, $2 from person where id = $1`, [p.person_id, g]);
+  const old = [users.get(p.keycloak_sub).pin, users.get(q.keycloak_sub).pin];
+  const no = await post(`${url}/pupils/${p.person_id}/pin`, t, { sure: "yes" });
+  assert.equal(no.status, 409);
+  assert.match(await no.text(), /also used outside your school or class.*Write to privacy@mr-salih\.org/s);
+  const all = await post(`${url}/pins`, t, { sure: "yes" });
+  const html = await (await get(all.headers.get("location"), t)).text();
+  assert.match(html, /1 pupil kept their old PIN/);
+  assert.equal(users.get(p.keycloak_sub).pin, old[0]);
+  assert.notEqual(users.get(q.keycloak_sub).pin, old[1]);
 });

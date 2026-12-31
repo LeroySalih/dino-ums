@@ -24,13 +24,15 @@
 // Changes that are hard to undo, or that send email, ask to confirm first.
 // Making logins, changing names and passwords (Users tab) use actions that only
 // these pages have; the Claude connector can't (see webOnly in src/admin.js).
+import { howToReset } from "./usedelsewhere.js";
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { pool } from "./db.js";
-import { appsNotSyncing, heartbeatStatus, ntfyStatus } from "./alerts.js";
+import { appsNotSyncing, heartbeatStatus, alertChannels } from "./alerts.js";
 import { config } from "./config.js";
+import { FUNCTION_FLOWS, functionWorks, openFlows } from "./functions.js";
 import { SIGN_IN_FLOWS, describe, flowFits, flowWorks, installation, loadInstallation, localToday } from "./installation.js";
-import { list as listCanaries } from "./canary.js";
+import { list as listCanaries, uses as canaryUses } from "./canary.js";
 import { adminLoginProblem } from "./adminlogin.js";
 import { pickReport } from "./selfsignup.js";
 import { HOME_END_DAYS } from "./homeaccounts.js";
@@ -189,7 +191,7 @@ const handle = (fn) => async (req, res, next) => {
         : m ? (/^users\/[0-9a-f-]{36}\//i.test(m[2] ?? "") ? `/admin/schools/${m[1]}/${m[2].split("/").slice(0, 2).join("/")}`
           : /^classes\/[0-9a-f-]{36}/i.test(m[2] ?? "") ? `/admin/schools/${m[1]}/${m[2].split("/").slice(0, 2).join("/")}`
           : `/admin/schools/${m[1]}?tab=${tabForPath(m[2])}`)
-        : /^\/admin\/(apps|installation|sign-in-flows)/.exec(req.originalUrl)?.[0] ?? "/admin";
+        : /^\/admin\/(apps|installation|sign-in-flows|functions)/.exec(req.originalUrl)?.[0] ?? "/admin";
       return problem(res, { status: e.status, text: e.message, back });
     }
     next(e);
@@ -789,6 +791,8 @@ siteAdmin.get("/admin/schools/:id/users/:pid", handle(async (req, res) => {
   const p = r.person;
   const { login } = await op(req, "admin.read.person_login", { params: { id: req.params.pid } });
   const help = passwordHelp(login);
+  const checked = (id) => (login.used_elsewhere ? `<label class="kp-check"><input class="kp-checkbox" type="checkbox" id="${id}" name="checked" value="yes" required><span>I have checked that this is the right person, and they can't reset it another way</span></label>
+` : "");
   const sid = req.params.id;
   const here = r.memberships.filter((m) => m.school_id === sid);
   const usedHere = (await op(req, "admin.read.school_roles", { params: { id: sid } })).roles.filter((x) => x.used);
@@ -816,16 +820,17 @@ ${!here.length ? `<p class="kp-alert kp-alert-warning">This person has no role a
 <button class="kp-btn kp-secondary" type="submit">Save the name</button></form>
 
 <h2>Password</h2>
+${login.used_elsewhere && !own ? `<p class="kp-alert kp-alert-warning">This login is also used outside this school or class: a home account, a parent's link or another school, say. A new password or PIN opens that too. ${login.used_elsewhere === "mr_salih" ? "They have no other way to reset it, so check who is asking first." : `${esc(howToReset(login.used_elsewhere))} Set one here only if that doesn't work for them.`}</p>` : ""}
 ${own ? `<p>This is your own login. Change your password from your account.</p>` : p.account_status !== "active" ? `<p>The login is ${esc(p.account_status)}. Switch it on first.</p>` : `
 ${help.email ? `<form method="post" action="${me}/password">${csrf}${hidden("method", "email")}
 <p>Email them a link to choose a new password (works for 24 hours).</p>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Email a password link</button></form>` : ""}${help.pin ? `<form method="post" action="${me}/password">${csrf}${hidden("method", "pin")}
 <p>Pupils who sign in with a pupil card: make a new PIN. It is shown to you once.</p>
-<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Make a new PIN</button></form>` : ""}
+${checked("c_pin")}<button class="kp-btn kp-secondary lg-inline-btn" type="submit">Make a new PIN</button></form>` : ""}
 <form class="kp-form" method="post" action="${me}/password" autocomplete="off">${csrf}${hidden("method", "set")}
 <div class="kp-field"><label class="kp-label" for="p_new">Or set a new password (at least 8 characters)</label><input class="kp-input" id="p_new" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
 <label class="kp-check"><input class="kp-checkbox" type="checkbox" name="temporary" value="yes" checked><span>They choose their own password at their next sign-in</span></label>
-<button class="kp-btn kp-secondary" type="submit">Set the password</button></form>`}
+${checked("c_set")}<button class="kp-btn kp-secondary" type="submit">Set the password</button></form>`}
 
 <h2>Login</h2>
 ${own ? `<p>This is your own login.</p>` : ["active", "suspended"].includes(p.account_status) ? `<p>${p.account_status === "active" ? "Switching the login off stops them signing in to every app and every school." : "The login is switched off everywhere."}</p>
@@ -862,7 +867,7 @@ siteAdmin.post("/admin/schools/:id/users/:pid/password", handle(async (req, res)
   if (method === "pin" && confirmFirst(req, res, { title: "Make a new PIN?", back: userPage(req, ""), button: "Make it",
     lines: ["Their old PIN stops working straight away. The new one is shown to you once."] })) return;
   const r = await op(req, "admin.person.password", { params: { id: req.params.pid },
-    body: { method, password: req.body.password, temporary: req.body.temporary === "yes" } });
+    body: { method, password: req.body.password, temporary: req.body.temporary === "yes", checked: req.body.checked === "yes" } });
   if (method === "pin") {
     return page(res, { title: "New PIN", body: `<h1 class="lg-h1">New PIN</h1>
 <p class="kp-alert kp-alert-warning" role="status">Give this to the pupil. It is not shown again.</p>
@@ -1486,6 +1491,7 @@ ${[13, 14, 15, 16, 17, 18].map((n) => `<option value="${n}"${n === inst.minSignu
 <ul><li>An app opens only the flows it has built, whatever is ticked here.</li>
 <li>UMS refuses sign-ins itself. Guests never reach UMS, so each app has to follow the Guest tick.</li>
 <li>Every flow except Guest also needs the app to be approved at <a href="/admin/apps">Apps</a>. For School, each school also switches the app on.</li>
+<li>What people can do once they are in is set at <a href="/admin/functions">Functions</a>.</li>
 <li>Site admins can always sign in to UMS.</li></ul>` });
 }));
 
@@ -1521,13 +1527,97 @@ siteAdmin.post("/admin/sign-in-flows", handle(async (req, res) => {
   res.redirect(303, "/admin/sign-in-flows?done=saved");
 }));
 
+// --- functions --------------------------------------------------------------------
+
+// What people can do once they are in an app (company design rule 38; src/functions.js):
+// each app's own list, from its latest release, with a switch for each flow.
+const FN_FLOWS = FUNCTION_FLOWS.map((api) => ({ api, name: FLOW_TEXT[api][0] }));
+const fnField = (fn, flow) => `fn:${fn}:${flow}`;
+
+siteAdmin.get("/admin/functions", handle(async (req, res) => {
+  const { apps, shared, all_off: allOff } = await op(req, "admin.read.functions");
+  const box = (name, on, label) => `<label class="sf-cell"><input type="checkbox" name="${esc(name)}" value="yes"${on ? " checked" : ""} aria-label="${esc(label)}"></label>`;
+  const never = `<span title="This way in can never have it">–</span>`;
+  const table = (first, open, rows) => `<p class="sf-swipe">Swipe the table sideways to see every way in.</p>
+<div class="lg-tablewrap"><table class="sf-matrix fn-matrix"><thead><tr><th scope="col">${first}</th>${FN_FLOWS.map((f) =>
+    `<th scope="col">${esc(f.name)}${open && !open.includes(f.api) ? `<br><span class="adm-badge">Closed</span>` : ""}</th>`).join("")}</tr></thead><tbody>${rows.join("\n")}</tbody></table></div>`;
+  // A form for each app: a tick changed in one app's table can't be lost or saved with another's.
+  const form = (app, name, body) => `<form method="post" action="/admin/functions">${csrfField(req)}${hidden("app", app)}
+${body}<button class="kp-btn kp-primary lg-inline-btn" type="submit" aria-label="Save ${esc(name)}">Save</button></form>`;
+  const nameOf = (code) => apps.find((a) => a.code === code)?.name ?? code;
+  const section = (a) => {
+    const listed = a.functions.filter((f) => f.listed), old = a.functions.filter((f) => !f.listed);
+    return `<h2 id="app-${esc(a.code)}">${esc(a.name)}</h2>
+${a.functions_sent_at ? `<p class="lg-small">List from version <code>${esc(a.functions_release)}</code>, sent ${when(a.functions_sent_at)}.</p>` : `<p>This app has not sent its list of functions yet. It does that by itself with its next release.</p>`}
+${listed.length ? form(a.code, a.name, table("Function", openFlows(a), listed.map((f) => `<tr><th scope="row">${esc(f.name)}<span class="sf-hint">${esc(f.description)}</span>${hidden(`has:${f.code}`, "yes")}</th>${FN_FLOWS.map((fl) =>
+      `<td>${f.flows.includes(fl.api) ? box(fnField(f.code, fl.api), f.on_flows.includes(fl.api), `${f.name} in ${a.name}: ${fl.name}`)
+        + ((allOff[f.code] ?? []).includes(fl.api) ? `<span class="fn-off">Off in all apps</span>` : "") : never}</td>`).join("")}</tr>`))) : ""}
+${old.length ? `<p class="lg-small">No longer in the app, so off: ${esc(old.map((f) => f.name).join(", "))}. The switches are kept in case the app goes back to an earlier version.</p>` : ""}`;
+  };
+  page(res, { title: "Functions", body: `<h1 class="lg-h1">Functions</h1>
+${notice(req.query.done === "saved" ? "Saved. The apps follow within 30 seconds." : "")}
+<p>Choose what people can do once they are in an app, for each way in. Every function starts off, and each app sends its own list.</p>
+<p><strong>Closed</strong> means that nobody can come into the app that way now. Its ticks here do nothing until you open it at <a href="/admin/sign-in-flows">Sign In Flows</a>.</p>
+${shared.length ? `<h2 id="all-apps">All apps</h2>
+<p>These functions are in more than one app. Untick one here to switch it off in all of them. A tick here only allows it: each app's own tick below decides.</p>
+${form("", "All apps", table("Function", null, shared.map((s) => `<tr><th scope="row">${esc(s.name)}<span class="sf-hint">${esc(nameList(s.apps.map(nameOf)))}</span>${hidden(`has:${s.code}`, "yes")}</th>${FN_FLOWS.map((fl) =>
+    `<td>${s.flows.includes(fl.api) ? box(fnField(s.code, fl.api), !s.off_flows.includes(fl.api), `${s.name} in all apps: ${fl.name}`) : never}</td>`).join("")}</tr>`)))}` : ""}
+${apps.map(section).join("\n")}
+<h2>Good to know</h2>
+<ul><li>A dash means that this way in can never have the function, because a design rule or the app itself rules it out.</li>
+<li>Pupils who join a school's class with a link, code or card then use the app with School. So do the parents of school pupils.</li>
+<li>Where a school has its own setting, such as leaderboards, the school must switch it on too.</li>
+<li>If UMS stops answering, an app keeps its last switches for up to 10 minutes, and then everything is off. To stop a function at once while UMS is down, stop that app's own server.</li>
+<li>Protections have no switch: the Childline notice, Report a concern, the sign that a parent can see progress, and the links to the privacy notices.</li></ul>` });
+}));
+
+siteAdmin.post("/admin/functions", handle(async (req, res) => {
+  const b = req.body;
+  const { apps, shared, all_off: allOff } = await op(req, "admin.read.functions");
+  // Only what the page showed: a function that a release added since then isn't unticked.
+  const want = { apps: {}, all_off: {} };
+  const app = String(b.app ?? ""); // "" = the All apps table
+  for (const s of shared) if (!app && b[`has:${s.code}`] === "yes") {
+    want.all_off[s.code] = FUNCTION_FLOWS.filter((fl) => (s.flows.includes(fl) ? b[fnField(s.code, fl)] !== "yes" : s.off_flows.includes(fl)));
+  }
+  const lines = [];
+  for (const a of apps) for (const f of a.functions.filter((x) => x.listed)) {
+    const shown = app === a.code && b[`has:${f.code}`] === "yes";
+    const next = shown ? FUNCTION_FLOWS.filter((fl) => (f.flows.includes(fl) ? b[fnField(f.code, fl)] === "yes" : f.on_flows.includes(fl))) : f.on_flows;
+    if (shown) (want.apps[a.code] ??= {})[f.code] = next;
+    const open = openFlows(a), offNow = allOff[f.code] ?? [], offNext = want.all_off[f.code] ?? offNow;
+    const goes = { on: [], off: [], waits: [], blocked: [] };
+    for (const fl of FN_FLOWS) {
+      const was = functionWorks(f, fl.api, open, offNow), will = functionWorks({ ...f, on_flows: next }, fl.api, open, offNext);
+      if (was !== will) goes[will ? "on" : "off"].push(fl.name);
+      else if (!will && next.includes(fl.api) && !f.on_flows.includes(fl.api)) goes[offNext.includes(fl.api) ? "blocked" : "waits"].push(fl.name);
+    }
+    if (goes.on.length) lines.push(`${f.name} goes on in ${a.name} for ${nameList(goes.on)}.`);
+    if (goes.off.length) lines.push(`${f.name} goes off in ${a.name} for ${nameList(goes.off)}, also for people using it now.`);
+    if (goes.waits.length) lines.push(`${f.name} is ticked in ${a.name} for ${nameList(goes.waits)}, but does nothing until that way in is open.`);
+    if (goes.blocked.length) lines.push(`${f.name} is ticked in ${a.name} for ${nameList(goes.blocked)}, but stays off while it is off in all apps.`);
+  }
+  if (lines.length && confirmFirst(req, res, { title: "Change the functions?", lines: [...lines, "The apps follow within 30 seconds."], back: "/admin/functions", button: "Yes, change it" })) return;
+  await op(req, "admin.functions.update", { body: want });
+  res.redirect(303, "/admin/functions?done=saved");
+}));
+
+/** Where alerts go, or that they have nowhere to go. */
+function alertsLine({ on, problems, waiting }) {
+  const n = waiting === 1 ? "1 alert is" : `${waiting} alerts are`;
+  const wrong = problems.length ? ` ${problems.map((p) => `${esc(p[0].toUpperCase() + p.slice(1))}.`).join(" ")}` : "";
+  return on.length ? `<p>Alerts go to: <strong>${on.join(", ")}</strong>.${waiting ? ` ${n} waiting to be sent; UMS tries every ${config.alerts.sendSeconds} seconds.` : ""}${wrong}</p>`
+    : `<p class="kp-alert kp-alert-warning" role="status"><strong>Alerts have nowhere to go.</strong> Nobody is told when something is wrong. Set up ntfy (<code>UMS_NTFY_URL</code>, <code>UMS_NTFY_TOPIC</code>, <code>UMS_NTFY_TOKEN</code>) or <code>UMS_ALERT_EMAIL</code> on the server. ${waiting ? `${n} waiting and will be sent then.` : "None are waiting."}${wrong}</p>`;
+}
+
 // --- installation ---------------------------------------------------------------
 
 // What this installation is (src/installation.js). The switches that protect
 // the data itself are shown, but set only in the server's deploy/.env.
 siteAdmin.get("/admin/installation", handle(async (req, res) => {
   const inst = installation();
-  const canaries = await listCanaries(pool);
+  const alerts = await alertChannels(pool);
+  const canaries = await listCanaries(pool), used = await canaryUses(pool);
   const report = inst.schoolPickList ? await pickReport(pool) : null;
   page(res, { title: "Installation", body: `<h1 class="lg-h1">Installation</h1>
 <p>UMS runs once per country. These settings are for the whole installation, never for one school.</p>
@@ -1546,12 +1636,19 @@ ${report.schools.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.town ?? "")}
 <h2 id="admin-login">Site admin sign-in</h2>
 ${facts([["One-time code needed", config.admin.twoStep ? "On" : "Off (UMS_ADMIN_TWO_STEP)"], ["Separate admin login needed", config.admin.separateLogin ? "On" : "Off (UMS_ADMIN_SEPARATE_LOGIN)"],
   ["This sign-in", esc(req.web?.twoStep ? "With a one-time code" : "Password only")]])}
+<h2 id="alerts">Alerts</h2>
+${alertsLine(alerts)}
 <h2 id="canaries">Canaries</h2>
 <p>Made-up keys and logins planted where a thief would look. Nothing legitimate uses them, so any use is refused and raises an alert
-(audit log action <code>canary.tripped</code>${config.alertEmail ? ", and an email" : ""}). Plant them with <code>scripts/plant-canaries.js</code>.</p>
+(audit log action <code>canary.tripped</code>). Plant them with <code>scripts/plant-canaries.js</code>.</p>
 ${canaries.length ? `<div class="lg-tablewrap"><table><thead><tr><th scope="col">Kind</th><th scope="col">Label</th><th scope="col">Planted</th><th scope="col">Used</th></tr></thead><tbody>
 ${canaries.map((c) => `<tr><td>${esc(c.kind)}</td><td>${esc(c.label)}</td><td>${when(c.created_at)}</td><td>${c.seen_count ? `<strong>${c.seen_count} times, last ${when(c.last_seen_at)}</strong>` : "Never"}</td></tr>`).join("")}
-</tbody></table></div>` : `<p><strong>None planted yet.</strong></p>`}` });
+</tbody></table></div>` : `<p><strong>None planted yet.</strong></p>`}
+${used.length ? `<h3 id="canary-uses">Latest uses</h3>
+<p>Alerts leave out the address, so it is only here. Follow the breach plan.</p>
+<div class="lg-tablewrap"><table><thead><tr><th scope="col">When</th><th scope="col">Kind</th><th scope="col">Label</th><th scope="col">Asked for</th><th scope="col">From address</th></tr></thead><tbody>
+${used.map((u) => `<tr><td>${when(u.occurred_at)}</td><td>${esc(u.kind ?? "")}</td><td>${esc(u.label ?? "")}</td><td>${esc(u.where ?? "")}</td><td>${esc(u.ip ?? "Not known")}</td></tr>`).join("")}
+</tbody></table></div>` : ""}` });
 }));
 
 // --- what's new -----------------------------------------------------------------
@@ -1573,16 +1670,16 @@ siteAdmin.get("/admin/audit", handle(async (req, res) => {
   const { entries } = await op(req, "admin.read.audit", { query: { action, outcome, flag, limit: 100 } });
   const hb = await heartbeatStatus(pool);
   const stale = await appsNotSyncing(pool);
-  const FLAG = { warn: "Warning", high: "High: alerted" };
-  const ntfy = ntfyStatus();
-  const channels = [ntfy.on && "ntfy", config.alerts.email && "email", config.alerts.webhook && "webhook"].filter(Boolean);
+  const flagWord = (e) => (e.flag === "warn" ? "Warning" : e.alerted_at ? "High: alerted" : "High: not sent yet");
+  const alerts = await alertChannels(pool);
   page(res, { title: "Audit log", body: `<h1 class="lg-h1">Audit log</h1>
 <p>The latest 100 changes (page views and app sign-ins are logged too, but not listed here unless flagged; for sign-ins, filter by keycloak.). Details stay in UMS.</p>
 <p class="kp-alert ${hb.ok ? "kp-alert-success" : "kp-alert-warning"}" role="status">${hb.ok
     ? `The log is writing: newest entry ${when(hb.last_event_at)}. UMS adds a heartbeat entry every 15 minutes.`
     : `There has been no heartbeat${hb.last_heartbeat_at ? ` since ${when(hb.last_heartbeat_at)}` : " yet"}. A gap of 30 minutes is a high alert.`}</p>
 ${stale.length ? `<p class="kp-alert kp-alert-warning" role="status">Apps that have not read the archived accounts for 24 hours: <strong>${stale.map((a) => esc(a.name)).join(", ")}</strong>.</p>
-` : ""}<p>Warning signs are flagged as they are written: bulk exports (high from the second one from a school in 24 hours), people read across schools, refused site admin sign-ins, sign-ins from a new address, many failed sign-ins from one address, locked accounts, apps that stop reading the archived accounts, changes made straight in Keycloak, mass changes and deletions. High ones, and new schools signing up, are sent at once. ${channels.length ? `Alerts go to: <strong>${channels.join(", ")}</strong>.` : "<strong>No alert channel is set up</strong>, so they only go to the server log."}${ntfy.problem ? ` ntfy is off: ${esc(ntfy.problem)}.` : ""}</p>
+` : ""}<p>Warning signs are flagged as they are written: bulk exports (high from the second one from a school in 24 hours), people read across schools, refused site admin sign-ins, sign-ins from a new address, many failed sign-ins from one address, locked accounts, apps that stop reading the archived accounts, changes made straight in Keycloak, mass changes and deletions. High ones, and new schools signing up, are sent at once.</p>
+${alertsLine(alerts)}
 <form class="sa-filter" method="get" action="/admin/audit">
 <label class="kp-label" for="action">Action starts with</label><input class="kp-input" id="action" name="action" value="${esc(action)}" maxlength="60" placeholder="admin.school">
 <label class="kp-label" for="outcome">Outcome</label><select class="kp-input" id="outcome" name="outcome">
@@ -1591,7 +1688,7 @@ ${["", "ok", "refused", "error"].map((v) => `<option value="${v}"${v === outcome
 ${[["", "All entries"], ["any", "Warning signs only"], ["high", "High only"]].map(([v, l]) => `<option value="${v}"${v === flag ? " selected" : ""}>${l}</option>`).join("")}</select>
 <button class="kp-btn kp-secondary lg-inline-btn" type="submit">Show</button></form>
 <div class="lg-tablewrap"><table><thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Outcome</th><th scope="col">Warning sign</th><th scope="col">By (account)</th><th scope="col">How</th><th scope="col">Target</th></tr></thead><tbody>
-${entries.map((e) => `<tr><td>${when(e.occurred_at)}</td><td>${esc(e.action)}</td><td>${esc(e.outcome)}</td><td>${e.flag ? `<strong>${esc(FLAG[e.flag])}</strong>: ${esc(e.flag_reason ?? "")}` : ""}</td><td><code>${esc(String(e.actor_account_id ?? "").slice(0, 8))}</code></td>
+${entries.map((e) => `<tr><td>${when(e.occurred_at)}</td><td>${esc(e.action)}</td><td>${esc(e.outcome)}</td><td>${e.flag ? `<strong>${flagWord(e)}</strong>: ${esc(e.flag_reason ?? "")}` : ""}</td><td><code>${esc(String(e.actor_account_id ?? "").slice(0, 8))}</code></td>
 <td>${esc(e.via_app ?? "")}${e.capacity ? `, ${esc(e.capacity)}` : ""}</td><td>${esc(e.target_type ?? "")} ${e.target_type === "person" ? `<a href="/admin/people/${e.target_id}"><code>${esc(String(e.target_id).slice(0, 8))}</code></a>`
   : e.target_type === "school" ? `<a href="/admin/schools/${e.target_id}"><code>${esc(String(e.target_id).slice(0, 8))}</code></a>` : `<code>${esc(String(e.target_id ?? "").slice(0, 8))}</code>`}</td></tr>`).join("")}
 </tbody></table></div>` });

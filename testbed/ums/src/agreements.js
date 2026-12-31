@@ -241,15 +241,22 @@ export async function setSchoolApp(db, { schoolId, appCode, enabled, actor }) {
   return { school_id: schoolId, app: app.code, enabled: !!enabled };
 }
 
-/** Is the app on at a school of the group where the person belongs? (Guardians: any school of the group.) */
+/**
+ * Is the app on at a school where the person belongs? Their own schools, and for a
+ * parent their children's (one school of a trust can have it on and another off).
+ * Someone with neither, such as a trust's own staff: any school of the group.
+ */
 export async function appEnabledFor(db, personId, appCode) {
   return (await db.query(
-    `select 1 from person p join school s on s.group_id = p.group_id and not s.is_personal and s.status = 'active'
+    `with mine as (
+       select m.school_id from membership m where m.person_id = $1 and m.status = 'active'
+       union select m.school_id from guardianship g join membership m on m.person_id = g.pupil_person_id and m.role = 'pupil' and m.status = 'active'
+              where g.guardian_person_id = $1 and g.status = 'active' and child_visible(g.pupil_person_id))
+     select 1 from person p join school s on s.group_id = p.group_id and not s.is_personal and s.status = 'active'
        join school_app sa on sa.school_id = s.id and sa.app_code = $2 and sa.enabled
        join app a on a.code = sa.app_code and a.approved
       where p.id = $1
-        and (exists (select 1 from membership m where m.person_id = p.id and m.school_id = s.id and m.status = 'active')
-             or not exists (select 1 from membership m where m.person_id = p.id and m.status = 'active'))
+        and (s.id in (select school_id from mine) or not exists (select 1 from mine))
       limit 1`, [personId, appCode])).rowCount > 0;
 }
 

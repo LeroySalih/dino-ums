@@ -1,0 +1,1 @@
+Apps can have their own database on a live UMS server's Postgres, made from the server dashboard. Nothing changes until an app moves. This update stops sign-in for a few minutes.

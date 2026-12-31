@@ -1,0 +1,1 @@
+UMS now reads and changes its data with a login that can't change the database's tables. A separate step does that before UMS starts. Nothing to switch on.

@@ -22,6 +22,7 @@ own data on the UMS ids in that token. Your app stores no copies of UMS data.
 | 5 | [05-errors.md](05-errors.md) | Every error code, what it means, and what to tell the person |
 | 6 | [06-rules.md](06-rules.md) | Do and don't: data, sign-up, guests, names, logs, hosting |
 | 7 | [07-testing.md](07-testing.md) | The fake UMS your tests need, the test list, and the testbed |
+| 8 | [08-functions.md](08-functions.md) | Function switches: how your app sends its list of functions, and reads which are on |
 
 ## Fixed values
 
@@ -35,7 +36,10 @@ own data on the UMS ids in that token. Your app stores no copies of UMS data.
 | Context token keys | `https://ums.mr-salih.org/.well-known/jwks.json` |
 | Context token life | 900 seconds (15 minutes) |
 | Context token audience (`aud`) | your **app code**, e.g. `db-sim` |
-| Where data lives | Saudi Arabia. Your app's database, files and backups must be hosted there too. |
+| Where data lives | In the country of that UMS: the UK for UK schools, Saudi Arabia for Saudi schools. Your app's database, files and backups for those schools stay there too ([06-rules.md](06-rules.md) section 9). |
+
+These are the addresses of the Saudi installation. Each country has its own UMS and Keycloak at its own addresses, so read them from
+your settings (checklist B) and never write them into your code.
 
 App codes in UMS today: `dino`, `material-shop` (the Materials Shop), `db-sim`, `kerf-sabre`.
 Each app's Keycloak client id is normally the same as its app code.
@@ -54,6 +58,6 @@ Each app's Keycloak client id is normally the same as its app code.
 6. **Honour `licensed` on classes.** A class with `licensed: false` is not covered by your app.
 7. **Show sign-in notices**, then mark them seen.
 8. **Map every UMS refusal to a clear message** ([05-errors.md](05-errors.md)).
-9. **Guests keep nothing.** Pupils may use the app signed out, but nothing goes into the
-   browser's storage (shared school computers).
+9. **Guests keep nothing.** Pupils may use the app signed out. Their work goes when they close the page,
+   and never moves into an account (shared school computers).
 10. **Names never in logs, tokens never in logs or the browser.** Logs carry ids and error codes only.

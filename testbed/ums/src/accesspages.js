@@ -79,7 +79,7 @@ export function fieldsSection(school, a, { fields, roles, subjects }, csrf, ICON
   return `<h2 id="pupil-fields">Additional fields</h2>
 ${offNote(a.mode)}
 <p>Details ${esc(school.name)} wants to keep about its pupils as well as the standard ones, such as house points or a target grade. Only school admins can add them. Every value is encrypted.</p>
-<p>Keep to what the school really needs. Don't use a field for health, religion, ethnic background or safeguarding notes.</p>
+<p>Keep to what the school really needs. Don't use a field for health, religion, ethnic background, learning support or safeguarding notes.</p>
 <p>Points and detentions are for each pupil alone. Apps must not turn them into a ranking or leaderboard unless the school has switched those on under Privacy and parents.</p>
 ${fields.length ? `<h3>Who can see and change each field</h3>
 <p class="lg-small">${roles.map((r) => `${esc(r.label)}: ${esc(REACH_TEXT[fieldReach(r.role)])}`).join(". ")}. Pupils and parents can only see. When you open a field to parents, UMS tells the pupils whose parents are linked.</p>

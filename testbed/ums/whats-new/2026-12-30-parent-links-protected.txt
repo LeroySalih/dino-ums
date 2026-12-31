@@ -1,0 +1,1 @@
+Parent links and the codes schools give to parents have an extra check in the database: a parent can only ever reach their own children, and a school only its own codes.

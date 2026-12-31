@@ -3,7 +3,8 @@
 UMS is the school account service behind every mr-salih.org app: accounts, schools, classes,
 pupils, parents, subscriptions and sign-in (Keycloak). See `README.md`.
 
-- `testbed/ums/`: the UMS service (Node, PostgreSQL); migrations in `testbed/ums/migrations/`.
+- `testbed/ums/`: the UMS service (Node, PostgreSQL); migrations in `testbed/ums/migrations/`
+  (never edit one that is on the preview or in `main`: add the next number, and its line in `fingerprints.txt`).
 - `testbed/keycloak/`: Keycloak with the UMS extension and the "dino" theme. `testbed/ums-mcp/`: the
   Claude admin connector. The rest of `testbed/` is a local stand-in with made-up data.
 - `deploy/`: the live stack on the UMS server (`/opt/dino-ums`, ums.mr-salih.org and
@@ -26,8 +27,10 @@ that way (the release test checks it names no live address).
    started from a fresh `origin/main`, and push. **Every push to a `claude/*` branch shows on the
    preview, ums-preview.mr-salih.org, within a few minutes** (the most recently pushed `claude/*`
    branch; its own Keycloak under `/auth`, emails in Mailpit at `/mail`, the stand-in app DINO-lite at `/dino`; site admin `leroy@mr-salih-test.org`, school
-   admin of the made-up school BISAK `leroy@bisak-test.org`, both password `Ums-test-1`
+   admin of the made-up school BISAK `leroy@bisak-test.org`, school admin of BISAK (Test) `a01@bisak-test.org` (of its second school `a02@bisak-test.org`; `t02@bisak-test.org` teaches in two groups), all password `Ums-test-1`
    (`testbed/ums/scripts/preview-logins.js`); the other test logins in `testbed/README.md`). Tell Leroy: "On the preview: `<branch>` at `<short sha>`".
+   **Push first, test after** (Leroy, 29-12-2026): push a change as soon as it is written and say that its tests
+   are still to run, then run them, and push again if one fails. They must pass before any merge.
 2. **Open a pull request into `main`.** The "Tests" check (`.github/workflows/tests.yml`) runs
    `scripts/release-test.sh` on it. Fix it until it is green.
 3. **Merge only on Leroy's word.** When Leroy says "merge the PR" (or the same in other words) in your

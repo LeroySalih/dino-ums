@@ -1,7 +1,9 @@
-// Classes that teachers make from inside an app, and pupils joining them with
+// Classes that school admins make from inside an app, and pupils joining them with
 // a join code (docs/design/03-api.md, "Classes and pupils"; 08-sign-up.md).
+// Only school admins make classes (Leroy, Dec 16 2026), mostly on UMS's own
+// page (src/schoolpeople.js); a teacher who tries gets 403 school_admins_only.
 //
-//   POST /v1/classes                         context token: a teacher makes a class
+//   POST /v1/classes                         context token: a school admin makes a class
 //   POST /v1/classes/join                    Keycloak token: a signed-in pupil types a join code
 //   GET  /v1/classes/:id/join-requests       context token: teacher sees who is waiting
 //   POST /v1/classes/:id/join-requests/:person_id/approve | reject
@@ -11,8 +13,10 @@
 // no personal data outside schools), so pupils only ever join a school.
 import express from "express";
 import { randomInt } from "node:crypto";
-import { query, tx } from "./db.js";
+import { requireAppOn } from "./appschools.js";
+import { asViewer, pool, query, tx } from "./db.js";
 import { capacityForClass } from "./caps.js";
+import { waitingThroughRules } from "./access.js";
 import { audit, ensurePerson } from "./people.js";
 import { config } from "./config.js";
 import { requirePupilData, requireWritable } from "./agreements.js";
@@ -27,12 +31,13 @@ export const joinUrl = (code) => `${config.publicUrl}/join/${code}`;
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const newJoinCode = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
 
-/** Which school a teacher's new class goes in, and the capacity that allows it. */
+/** Which school a new class goes in, and the capacity that allows it. */
 export async function classTarget(db, ctx, schoolId) {
   const caps = ctx.caps ?? [];
   if (!schoolId) {
-    // A teacher at exactly one school needn't say which.
-    const mine = [...new Set(caps.filter((c) => ["teacher", "school_admin"].includes(c.r) && c.school).map((c) => c.school))];
+    // An admin of exactly one school needn't say which. Nor need a teacher, who is told why not below.
+    const at = (roles) => [...new Set(caps.filter((c) => roles.includes(c.r) && c.school).map((c) => c.school))];
+    const mine = at(["school_admin"]).length ? at(["school_admin"]) : at(["teacher"]);
     if (mine.length !== 1) throw Object.assign(new Error("school_id is required"), { status: 400, code: "bad_request" });
     schoolId = mine[0];
   }
@@ -41,13 +46,14 @@ export async function classTarget(db, ctx, schoolId) {
   if (!isSchoolOpen(school)) {
     throw Object.assign(new Error("Classes can only be made in a verified school"), { status: 403, code: "school_not_verified" });
   }
-  if (caps.some((c) => c.r === "teacher" && c.school === school.id)) return { school, capacity: `teacher:school:${school.id}` };
   if (caps.some((c) => c.r === "school_admin" && c.school === school.id)) return { school, capacity: `school_admin:school:${school.id}` };
-  throw Object.assign(new Error("Only a teacher or school admin of that school can make classes there"), { status: 403, code: "forbidden" });
+  throw Object.assign(new Error("Only a school admin can make classes. Ask your school admin"), { status: 403, code: "school_admins_only" });
 }
 
+/** A school admin makes a class from an app, and is its first teacher until the school changes that. */
 export async function createClass(db, { ctx, schoolId, name, subject, yearGroup, academicYear, code, joinPolicy }) {
   const { school, capacity } = await classTarget(db, ctx, schoolId);
+  await requireAppOn(db, { ctx, schoolId: school.id, capacity });
   if (!name?.trim()) throw Object.assign(new Error("name is required"), { status: 400, code: "bad_request" });
   await requireWritable(db, school.group_id);
   if (joinPolicy && !["open", "approval", "closed"].includes(joinPolicy)) throw Object.assign(new Error("join_policy must be open, approval or closed"), { status: 400, code: "bad_request" });
@@ -75,11 +81,25 @@ export async function createClass(db, { ctx, schoolId, name, subject, yearGroup,
 }
 
 /**
- * A signed-in account joins a class by its join code. Makes (or reuses) a
+ * May this account join classes in this school group as a pupil? Only one that is, or was, a pupil there
+ * (Leroy, Dec 30 2026): a pupil who signed up alone or whose parent made their account gets a separate account
+ * for school, and an adult's account can't be a pupil's. Someone who only asked and isn't in may ask again,
+ * unless the account came from home or has an email address (an adult's).
+ */
+export async function mayJoinAsPupil(db, accountId, groupId) {
+  return (await db.query(
+    `select 1 from account a join person p on p.account_id = a.id and p.group_id = $2 join membership m on m.person_id = p.id and m.role = 'pupil'
+      where a.id = $1 and (m.status in ('active','suspended','left') or m.started_at is not null
+        or (a.email is null and a.self_signed_up_at is null and a.parent_signed_up_at is null and a.home_parent_account_id is null)) limit 1`, [accountId, groupId])).rowCount > 0;
+}
+export const SEPARATE_ACCOUNT = "This account can't join a class at this school. If you are a pupil, make a separate account for school: open the class link again and choose a new username and password. Your other account stays as it is. Adults can't join a class as a pupil.";
+
+/**
+ * A signed-in account joins a class by its join code. isNew: made just now on the class's own page. Makes (or reuses) a
  * person in the class's group, a pupil membership at the school and a place
  * in the class: active for an open class, pending for one that needs a yes.
  */
-export async function joinClass(db, { account, joinCode, via }) {
+export async function joinClass(db, { account, joinCode, via, isNew = false }) {
   await requireAppFlow(db, "teacher", via);
   const code = String(joinCode ?? "").trim().toUpperCase();
   if (!/^[A-Z0-9]{4,12}$/.test(code)) throw Object.assign(new Error("Type the code your teacher gave you"), { status: 400, code: "bad_join_code" });
@@ -99,6 +119,7 @@ export async function joinClass(db, { account, joinCode, via }) {
     `select 1 from person p join membership m on m.person_id = p.id
       where p.account_id = $1 and p.group_id = $2 and m.role <> 'pupil' and m.status in ('active','pending')`, [account.id, c.group_id])).rowCount;
   if (staff) throw Object.assign(new Error("Staff are added to classes by the school, not with a join code"), { status: 409, code: "staff_cannot_join" });
+  if (!isNew && !(await mayJoinAsPupil(db, account.id, c.group_id))) throw Object.assign(new Error(SEPARATE_ACCOUNT), { status: 409, code: "separate_account_needed" });
 
   // Names: from the account's own default name (the pupil's personal group).
   const own = (await db.query(
@@ -134,6 +155,7 @@ export async function decideJoin(db, { ctx, classId, personId, approve }) {
   const cls = (await db.query(`select * from class where id = $1`, [classId])).rows[0];
   if (!cls || cls.group_id !== ctx.grp) throw Object.assign(new Error("No such class"), { status: 404, code: "not_found" });
   const capacity = capacityForClass(ctx.caps ?? [], cls);
+  await requireAppOn(db, { ctx, schoolId: cls.school_id, capacity });
   if (!capacity) throw Object.assign(new Error("Only the class's teachers or a school admin can decide"), { status: 403, code: "forbidden" });
   const r = await settleJoin(db, { cls, personId, approve, by: ctx.sub });
   await audit(db, { actorAccount: ctx.acct, actorPerson: ctx.sub, capacity, via: ctx.aud, groupId: cls.group_id,
@@ -186,12 +208,14 @@ export function classRoutes({ keycloakAuth, contextAuth }) {
   r.get("/v1/classes/:id/join-requests", contextAuth, async (req, res) => {
     const cls = (await query(`select * from class where id = $1`, [req.params.id])).rows[0];
     if (!cls || cls.group_id !== req.ctx.grp) throw Object.assign(new Error("No such class"), { status: 404, code: "not_found" });
+    await requireAppOn(pool, { ctx: req.ctx, schoolId: cls.school_id, capacity: capacityForClass(req.ctx.caps ?? [], cls) });
     if (!capacityForClass(req.ctx.caps ?? [], cls)) throw Object.assign(new Error("Only the class's teachers or a school admin can see this"), { status: 403, code: "forbidden" });
-    const rows = (await query(
+    // As the person asking (row level security), then through the school's access rules (rule 3).
+    const r = await asViewer(req.ctx.sub, async (db) => waitingThroughRules(db, { ctx: req.ctx, cls, rows: (await db.query(
       `select p.id as person_id, p.given_name, p.family_name, cm.joined_at as asked_at
          from class_member cm join person p on p.id = cm.person_id
-        where cm.class_id = $1 and cm.role = 'pupil' and cm.status = 'pending' order by cm.joined_at`, [cls.id])).rows;
-    res.json({ requests: rows });
+        where cm.class_id = $1 and cm.role = 'pupil' and cm.status = 'pending' order by cm.joined_at`, [cls.id])).rows }));
+    res.set("Cache-Control", "no-store").json({ access_rules: r.mode, requests: r.rows });
   });
 
   for (const [verb, approve] of [["approve", true], ["reject", false]]) {

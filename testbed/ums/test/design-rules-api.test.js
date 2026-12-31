@@ -29,6 +29,7 @@ async function school() {
   const g = (await one(`insert into "group" (kind, name, country_code) values ('school','API','GB') returning id`)).id;
   const s = (await one(`insert into school (group_id, name, short_code, country_code, verification, access_rules) values ($1,'API school',$2,'GB','verified','off') returning id`, [g, `api-${++n}-${Date.now().toString(36)}`])).id;
   await pool.query(`insert into school_agreement (group_id, version, method, signer_name, signer_role) values ($1,'t','recorded','X','Principal')`, [g]);
+  await pool.query(`insert into school_app (school_id, app_code) values ($1,'dino')`, [s]);
   const c = (await one(`insert into class (school_id, group_id, name) values ($1,$2,'7A') returning id`, [s, g])).id;
   const acct = (await one(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `api-${n}-${Date.now()}@example.test`])).id;
   const p = (await one(`insert into person (account_id, group_id, given_name) values ($1,$2,'Tess') returning id`, [acct, g])).id;
@@ -84,6 +85,37 @@ test("asking for another school's class is refused and written down as an alert;
   assert.equal((await call(mine, "GET", `/v1/schools/${mine.s}/export`)).status !== 200, true, "refused at their own school");
   const rows = (await pool.query(`select flag, target_id, via_app from audit_log where action = 'access.cross_school' and actor_account_id = $1`, [mine.acct])).rows;
   assert.deepEqual(rows, [{ flag: "high", target_id: other.c, via_app: "dino" }]);
+});
+
+test("school settings say, for each school, whether the app that asks is on there (a trust, as a parent)", async () => {
+  const t = await school();
+  const s2 = (await one(`insert into school (group_id, name, short_code, country_code, verification) values ($1,'Other school',$2,'GB','verified') returning id`, [t.g, `api-${++n}-${Date.now().toString(36)}`])).id;
+  const someone = async () => {
+    const acct = (await one(`insert into account (keycloak_sub, email) values ($1,$2) returning id`, [randomUUID(), `api-${++n}-${Date.now()}@example.test`])).id;
+    return { g: t.g, acct, p: (await one(`insert into person (account_id, group_id, given_name) values ($1,$2,'Kim') returning id`, [acct, t.g])).id };
+  };
+  const [child, parent] = [await someone(), await someone()];
+  for (const s of [t.s, s2]) await pool.query(`insert into membership (person_id, school_id, role, status) values ($1,$2,'pupil','active')`, [child.p, s]);
+  await pool.query(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status, confirmed_at) values ($1,$2,'mother','active',now())`, [parent.p, child.p]);
+  const approved = (await one(`select approved from app where code = 'dino'`)).approved;
+  await pool.query(`update app set approved = true where code = 'dino'`);
+  const set = (s, on) => pool.query(`insert into school_app (school_id, app_code, enabled) values ($1,'dino',$2) on conflict (school_id, app_code) do update set enabled = $2`, [s, on]);
+  const on = async (who = parent) => { const x = new Map((await call(who, "GET", "/v1/me/school-settings")).body.schools.map((y) => [y.school_id, y.app_on])); return [x.get(t.s), x.get(s2)]; };
+  try {
+    await pool.query(`insert into school_app (school_id, app_code) values ($1,'db-sim')`, [s2]);
+    await set(t.s, true);
+    assert.deepEqual(await on(), [true, false], "never chosen at the second school, where only another app is on");
+    assert.deepEqual(await on(child), [true, false], "the same for a pupil");
+    await set(s2, true);
+    assert.deepEqual(await on(), [true, true]);
+    await set(s2, false);
+    assert.deepEqual(await on(), [true, false], "off at the next request, with no new sign-in");
+    await pool.query(`update app set approved = false where code = 'dino'`);
+    assert.deepEqual(await on(), [false, false], "not approved by the site admin: off everywhere");
+    await pool.query(`update app set approved = true where code = 'dino'`);
+    await pool.query(`update school set status = 'archived' where id = $1`, [t.s]);
+    assert.deepEqual(await on(), [undefined, false], "an archived school isn't listed");
+  } finally { await pool.query(`update app set approved = $1 where code = 'dino'`, [approved]); }
 });
 
 test("apps read the opt-in for totals, and that no country is set", async () => {

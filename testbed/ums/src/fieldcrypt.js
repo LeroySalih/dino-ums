@@ -8,7 +8,7 @@
 // key, old ones still open with theirs until a migration re-seals them.
 // The pupil id and field key are bound in as associated data, so a sealed
 // value copied to another pupil or field does not open.
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
 import { config } from "./config.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -31,6 +31,8 @@ export function parseKeys(spec) {
 
 let keys;
 const loaded = () => (keys ??= parseKeys(config.fieldKeys));
+/** Is there a key to seal with? */
+export const hasFieldKey = () => loaded().length > 0;
 /** Tests swap keys in; null goes back to UMS_FIELD_KEYS. */
 export const _setFieldKeys = (spec) => { keys = spec == null ? undefined : parseKeys(spec); };
 
@@ -70,3 +72,16 @@ export const needsReseal = (sealed) => sealed != null && String(sealed).split(":
 
 /** A new random key line for UMS_FIELD_KEYS. */
 export const newKey = (kid) => `${kid}:${randomBytes(32).toString("base64")}`;
+
+/**
+ * Keyed fingerprints of a value, "<kid>:<hmac>", newest key first: the same value always gives the
+ * same ones, so a sealed value can be found without opening every row. Save the first, and look for
+ * any of them. Without the key they can't be made, so nobody can try out guesses on a copied database.
+ */
+export function fingerprints(value, purpose) {
+  if (!loaded().length) throw fail(503, "field_key_missing", "No key for encrypted fields is set, so UMS can't save this field");
+  return loaded().map(({ kid, key }) => {
+    const own = Buffer.from(hkdfSync("sha256", key, "", `ums-fingerprint:${purpose}`, 32));
+    return `${kid}:${createHmac("sha256", own).update(String(value), "utf8").digest("base64url")}`;
+  });
+}

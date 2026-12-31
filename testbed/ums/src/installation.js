@@ -147,10 +147,10 @@ export async function appFlows(db, appCode) {
   return app ? Object.fromEntries(SIGN_IN_FLOWS.map((f) => [f.api, flowWorks(app, f)])) : null;
 }
 
-/** publicView() for one app: the same answers, with what is off in the app off. */
-export function appView(inst, appCode, flows) {
+/** publicView() for one app: the same answers, with what is off in the app off, and its function switches (src/functions.js). */
+export function appView(inst, appCode, flows, functions = {}) {
   const v = publicView(inst);
-  return { ...v, app: appCode, flows, self_signup: { ...v.self_signup, enabled: flows.pupil }, parent_home_accounts: flows.pupil_parent,
+  return { ...v, app: appCode, flows, functions, self_signup: { ...v.self_signup, enabled: flows.pupil }, parent_home_accounts: flows.pupil_parent,
     school_pick_list: v.school_pick_list && flows.pupil, teacher_no_school: { ...v.teacher_no_school, enabled: flows.teacher_no_school } };
 }
 
@@ -205,19 +205,36 @@ const FLOW_OFF = {
   teacher: "Joining with a class link, class code or pupil card is switched off for now.",
   school: "School accounts are switched off for now.",
   teacherNoSchool: "Classes without a school are switched off for now.",
+  selfSignup: "Pupils can't sign up on their own for now.",
+  parentHomeAccounts: "Parents can't set up home accounts for now.",
 };
-const FLOW_CODE = { teacherNoSchool: "teacher_no_school" };
-/** Refuses a person where their way in (teacher, school or teacherNoSchool) is switched off. */
+const FLOW_CODE = { teacherNoSchool: "teacher_no_school", selfSignup: "pupil", parentHomeAccounts: "pupil_parent" };
+/** Refuses a person where their way in (any flow but Guest) is switched off for all apps. */
 export function requireFlow(flow) {
   if (!current[flow]) throw Object.assign(new Error(FLOW_OFF[flow]), { status: 403, code: `${FLOW_CODE[flow] ?? flow}_flow_off` });
 }
 
-/** requireFlow(), and also refused where the app they came through has it off. `via` "ums" is UMS's own pages. */
+/**
+ * Does the app a person came from refuse this sign-up (Leroy, Dec 30 2026)? `flows`
+ * is a flow's key, or a list where any one of them will do. Null = it doesn't, or
+ * they came from no app: `via` null or "ums" is UMS's own pages. `other`: the app
+ * takes sign-ups by another flow.
+ */
+export async function appRefuses(db, flows, via) {
+  if (!via) return null;
+  const app = (await db.query(`select * from app where code = $1 and code not in ('ums','ums-admin')`, [via])).rows[0];
+  if (!app) return null;
+  const works = (key) => flowWorks(app, SIGN_IN_FLOWS.find((f) => f.key === key));
+  if ([flows].flat().some(works)) return null;
+  const other = SIGN_IN_FLOWS.some((f) => f.key !== "guest" && works(f.key));
+  return { code: app.code, name: app.name, other, text: `${app.name} isn't open for ${other ? "this kind of sign-up" : "sign-up"} yet` };
+}
+
+/** requireFlow(), and also refused where the app they came through has it off. The check where an account or a place is made. */
 export async function requireAppFlow(db, flow, via) {
   requireFlow(flow);
-  const app = (await db.query(`select * from app where code = $1 and code not in ('ums','ums-admin')`, [via ?? null])).rows[0];
-  if (app && !flowWorks(app, SIGN_IN_FLOWS.find((f) => f.key === flow)))
-    throw Object.assign(new Error(`That is switched off in ${app.name} for now.`), { status: 403, code: `${FLOW_CODE[flow] ?? flow}_flow_off` });
+  const refused = await appRefuses(db, flow, via);
+  if (refused) throw Object.assign(new Error(`${refused.text}.`), { status: 403, code: `${FLOW_CODE[flow] ?? flow}_flow_off`, refused });
 }
 
 /** What a site admin saved on the Sign In Flows page, or null if nobody has yet. */

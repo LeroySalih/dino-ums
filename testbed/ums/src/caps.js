@@ -1,8 +1,11 @@
 // A person's capacities in their group, as they go into the context token.
 // One entry per capacity, never merged (docs/design/02-auth-and-tokens.md).
+import { schoolShownSql } from "./appschools.js";
 import { config } from "./config.js";
+import { asViewer } from "./db.js";
 
-export async function capsFor(db, personId) {
+/** app: the app they are for. Schools that have it switched off, and children only at such schools, are left out. */
+export async function capsFor(db, personId, { app = null } = {}) {
   const caps = [];
 
   // A pupil who signed up alone (src/selfsignup.js): one capacity, nothing
@@ -30,8 +33,9 @@ export async function capsFor(db, personId) {
       where m.person_id = $1 and m.status = 'active'
         -- A school that has switched parent access off (GDPR rule 11) gives its parents nothing.
         and (m.role <> 'guardian' or s.parent_access)
+        and ($2::text is null or ${schoolShownSql("s", "$2")})
       order by m.role`,
-    [personId])).rows;
+    [personId, app])).rows;
 
   for (const m of memberships) {
     if (m.role === "teacher" || m.role === "pupil") {
@@ -52,9 +56,13 @@ export async function capsFor(db, personId) {
     }
   }
 
-  const pupils = (await db.query(
+  // Apps show a parent the children in their token, so the database checks this list too: it is
+  // read as the person themselves (row level security, migrations 040 and 063), on a connection
+  // of its own. Call capsFor outside a transaction that has just changed their links.
+  const pupils = (await asViewer(personId, (own) => own.query(
     `select g.pupil_person_id from guardianship g join person p on p.id = g.pupil_person_id
-      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and parent_access_allowed(p.id)`, [personId])).rows.map((r) => r.pupil_person_id);
+      where g.guardian_person_id = $1 and g.status = 'active' and p.status = 'active' and child_visible(p.id)
+        and ($2::text is null or ${childShownSql("p", "$2")})`, [personId, app]))).rows.map((r) => r.pupil_person_id);
   if (pupils.length) caps.push({ r: "guardian", pupils });
 
   const groupRoles = (await db.query(`select role from group_role where person_id = $1`, [personId])).rows;
@@ -62,6 +70,12 @@ export async function capsFor(db, personId) {
 
   return caps;
 }
+
+/** SQL: is the child (person row `p`) at a school that has the app on? A home child is at none, and always counts. */
+export const childShownSql = (p, app) => `(not exists (select 1 from membership cm join school cs on cs.id = cm.school_id
+    where cm.person_id = ${p}.id and cm.role = 'pupil' and cm.status = 'active' and cs.status = 'active' and not cs.is_personal)
+  or exists (select 1 from membership cm join school cs on cs.id = cm.school_id
+    where cm.person_id = ${p}.id and cm.role = 'pupil' and cm.status = 'active' and cs.status = 'active' and ${schoolShownSql("cs", app)}))`;
 
 /** The first capacity that lets this caller act for a class, or null. */
 export function capacityForClass(caps, cls, { teacherOnly = false } = {}) {

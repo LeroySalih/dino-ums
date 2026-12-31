@@ -61,7 +61,8 @@ DINO-lite's home page links to UMS's teacher sign-up (**Create a teacher
 account**) and to **Join your class** for pupils with a code
 ([design](../docs/design/08-sign-up.md)). Keycloak emails teachers a link to
 confirm the address; open it from Mailpit (http://localhost:8025). In
-DINO-lite a teacher makes a class and gets a join code and link; a pupil opens
+UMS a school admin makes a class and invites its teacher (`/school/<id>`); the teacher sees
+its join code and link in DINO-lite; a pupil opens
 the link, makes a username (or email) account, and waits until the teacher
 lets them in from the class roster. Run `npm run seed:extra` first so UMS may
 send people back to DINO-lite.
@@ -120,7 +121,10 @@ docker compose exec ums npm run compare:dino   # no differences
 To regenerate the seed: `cd dino-lite && npm run seed:generate`.
 
 UMS's own schema changes are numbered files in `ums/migrations/`, applied in
-order on start (and by `npm run migrate`).
+order on start (and by `npm run migrate`; on a server by `ums-migrate`, before UMS starts, because UMS's own login there
+can't change tables. `npm test` runs with such a login too, `test/setup.mjs`). A new one gets the next number and a line at the end of
+`ums/migrations/fingerprints.txt` (`sha256sum <file>`). Never edit one that a server or the preview has applied: UMS
+keeps each file's fingerprint and won't start if one was edited, or if a missing one has a lower number than one it has.
 
 ## The Keycloak extension (`keycloak/extension`)
 

@@ -22,7 +22,7 @@
 import { pool, tx } from "./db.js";
 import * as keycloak from "./keycloak.js";
 import { audit } from "./people.js";
-import { appFlows, installation } from "./installation.js";
+import { appFlows, installation, requireAppFlow } from "./installation.js";
 import { recordAcceptance } from "./legal.js";
 import { EMAIL, findApp, grantAppAccess, loginFree, normaliseLogin, USERNAME } from "./signup.js";
 
@@ -82,6 +82,7 @@ export const _setKeycloak = (k) => { kcClient = k ?? keycloak; };
 export async function createSelfSignedUpPupil({ email, login, password, legalVersions, appCode = null, ip = null, kc = kcClient }) {
   const inst = installation();
   if (!inst.selfSignup) throw fail(404, "self_signup_off", "Pupils can't sign up on their own here");
+  await requireAppFlow(pool, "selfSignup", appCode);
   if (!legalVersions) throw fail(400, "agree_required", "Tick the box to agree to the Terms");
   if (!(await loginFree(pool, login, kc))) throw fail(409, "login_taken", "That username is already used. Pick another, or sign in if it's yours.");
   email = normaliseLogin(email);
@@ -93,6 +94,7 @@ export async function createSelfSignedUpPupil({ email, login, password, legalVer
   try {
     await kc.withoutAccountPages(kcId); // no page may let them add a name
     return await tx(async (db) => {
+      await requireAppFlow(db, "selfSignup", appCode); // switched off since
       const account = (await db.query(
         `insert into account (keycloak_sub, username, email, country_code, self_signed_up_at, age_check_method, age_check_min_age, age_check_at)
          values ($1,$2,$3,$4, now(), $5, $6, now()) returning *`,

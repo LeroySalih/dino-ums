@@ -8,6 +8,8 @@ closed() { echo "$1 UMS stays closed. When it is sorted out, run: scripts/delete
 
 docker compose stop caddy ums >/dev/null 2>&1 || true
 docker compose up -d --wait postgres keycloak || closed "Keycloak or the database did not start."
+# The backup can be of an older version: first its tables, and what UMS's own login may do with them.
+docker compose run --rm -T --no-deps ums-migrate </dev/null || closed "The tables could not be brought up to date; see above."
 list="$(docker compose run --rm -T --no-deps --entrypoint sh backup -c 'f=/backups/deleted-people.csv; [ ! -f "$f" ] || cat "$f"' </dev/null)" \
   || closed "The list of deleted people could not be read."
 again() { docker compose run --rm -T --no-deps ums node scripts/delete-again.js "$@" <<<"$list"; }

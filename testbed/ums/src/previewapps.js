@@ -49,6 +49,35 @@ export async function connectKeycloak(apps, { url, password, realm = "mrsalih", 
   }
 }
 
+/** Previews whose functions start on, so that guests and school sign-in can be tried there (rule 38 has them all off). */
+const FUNCTIONS_ON = ["maths-ranger", "reading-ranger"];
+
+/**
+ * Switches an app's functions on for Guest and School in the preview's database, each only where the app lists
+ * the function for it (no list of flows = every flow, docs/integration/08-functions.md): the ones it has
+ * sent already, and, by a trigger that only this makes, each one it sends later. So it works whether the app or
+ * the preview's reset comes first. Done once per database: a choice made later at Site admin > Functions is
+ * kept. Live has no such trigger, and nothing there runs this.
+ */
+export async function previewFunctionsOn(db, code) {
+  if (process.env.NODE_ENV === "production") throw bad("functions are switched on by hand on live");
+  if (!FUNCTIONS_ON.includes(code)) return;
+  const id = code.replaceAll("-", "_"), name = `preview_guest_school_on_${id}`, schoolOnly = `preview_functions_on_${id}`;
+  const has = async (t) => (await db.query(`select 1 from pg_trigger where tgname = $1 and tgrelid = 'app_function'::regclass`, [t])).rowCount > 0;
+  if (await has(name)) return;
+  const wanted = (flows) => `array(select f from unnest(array['guest','school']) f where f = any(${flows}))`;
+  await db.query(`create or replace function preview_function_on() returns trigger language plpgsql as $$
+    begin
+      new.on_flows := ${wanted("new.flows")};
+      return new;
+    end $$`);
+  // A preview from Dec 30 2026 had School only: what is still as that left it gets Guest too.
+  const before = (await has(schoolOnly)) ? `array(select f from unnest(array['school']) f where f = any(flows))` : `'{}'::text[]`;
+  await db.query(`drop trigger if exists ${schoolOnly} on app_function`);
+  await db.query(`create trigger ${name} before insert on app_function for each row when (new.app_code = '${code}') execute function preview_function_on()`);
+  await db.query(`update app_function set on_flows = ${wanted("flows")} where app_code = $1 and on_flows = ${before}`, [code]);
+}
+
 /** UMS's side: approved, and on at every made-up school that is checked. */
 export async function connectUms(db, apps) {
   const scopes = ["basic", "sign_in"].map((field_group) => ({ field_group, actions: ["read"] }));
@@ -61,6 +90,7 @@ export async function connectUms(db, apps) {
     // An app the migrations made has its live address: the preview's own replaces it here.
     await db.query(`update app set approved = true, keycloak_client_id = $2, return_urls = $3 where code = $1`, [code, a.client, [`${a.origin}/`]]);
     if (!a.schools) continue;
+    await previewFunctionsOn(db, code);
     // Every sign-in flow, to try them; only the first time, so a choice made at Site admin > Sign In Flows is kept.
     if (!(await db.query(`select 1 from school_app where app_code = $1`, [code])).rowCount)
       await saveAppFlows(db, { [code]: Object.fromEntries(SIGN_IN_FLOWS.map((f) => [f.api, true])) });

@@ -1,0 +1,1 @@
+When something goes wrong, UMS's own log and Postgres's log no longer show people's details such as an email address, only what failed and where. Nothing to switch on.

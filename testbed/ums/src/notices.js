@@ -3,6 +3,7 @@
 import { randomInt } from "node:crypto";
 import { audit, resetPin } from "./people.js";
 import * as keycloak from "./keycloak.js";
+import { requireOnlyHere } from "./usedelsewhere.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -22,6 +23,7 @@ export async function resetPupilPassword(db, { personId, actor, kc = keycloak })
   const staff = (await db.query(`select 1 from membership m join person p on p.id = m.person_id
                                    where p.account_id = $1 and m.role <> 'pupil' and m.status in ('active','pending','invited')`, [row.account_id])).rowCount;
   if (staff) throw fail(409, "not_a_pupil", "Staff reset their own password from the sign-in page");
+  await requireOnlyHere(db, personId, "password");
   const password = tempPassword();
   await kc.setPassword(row.keycloak_sub, password, { temporary: true });
   await notify(db, { accountId: row.account_id, personId, kind: "password_reset", actor });
@@ -29,8 +31,9 @@ export async function resetPupilPassword(db, { personId, actor, kc = keycloak })
 }
 
 /** PIN pupils: new PIN (people.js), now also logged as a notice. */
-export async function resetPupilPin(db, { personId, actor }) {
-  const r = await resetPin(db, personId);
+export async function resetPupilPin(db, { personId, actor, kc = keycloak }) {
+  await requireOnlyHere(db, personId, "PIN");
+  const r = await resetPin(db, personId, kc);
   const acc = (await db.query(`select account_id from person where id = $1`, [personId])).rows[0];
   await notify(db, { accountId: acc.account_id, personId, kind: "pin_reset", actor });
   return r;

@@ -1,7 +1,9 @@
 package org.mrsalih.keycloak;
 
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.core.MediaType;
@@ -21,6 +23,11 @@ import org.keycloak.services.managers.AuthenticationManager;
  * Lets UMS set or reset a pupil's PIN. The caller needs a bearer token from
  * this realm carrying realm-management/manage-users (UMS's service account).
  * The standard admin API cannot set a custom credential type, hence this.
+ *
+ * PUT and DELETE /realms/{realm}/pupil-pin/users/{userId}/contact-email
+ *
+ * UMS says that the pupil's email address is for contact only, or takes that
+ * back (see {@link SuspendedAccountSignIn}).
  */
 public class PupilPinAdminResource {
 
@@ -52,6 +59,28 @@ public class PupilPinAdminResource {
         provider.setPin(realm, user, pin);
         // A new PIN starts afresh: a pupil locked out by wrong tries can sign in with it at once.
         session.loginFailures().removeUserLoginFailure(realm, userId);
+        return Response.noContent().build();
+    }
+
+    @PUT
+    @Path("users/{userId}/contact-email")
+    public Response contactEmailOnly(@PathParam("userId") String userId) {
+        return contactEmail(userId, true);
+    }
+
+    @DELETE
+    @Path("users/{userId}/contact-email")
+    public Response noContactEmail(@PathParam("userId") String userId) {
+        return contactEmail(userId, false);
+    }
+
+    private Response contactEmail(String userId, boolean only) {
+        Response refused = refusal(session);
+        if (refused != null) return refused;
+        UserModel user = session.users().getUserById(session.getContext().getRealm(), userId);
+        if (user == null) return Response.status(Response.Status.NOT_FOUND).build();
+        if (only) user.setSingleAttribute(SuspendedAccountSignIn.CONTACT_EMAIL, "true");
+        else user.removeAttribute(SuspendedAccountSignIn.CONTACT_EMAIL);
         return Response.noContent().build();
     }
 

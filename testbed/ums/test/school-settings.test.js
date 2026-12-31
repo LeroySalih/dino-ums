@@ -58,10 +58,10 @@ const actor = { capacity: "test", via: "test" };
 test("a new school starts at the most private settings: pupil features off, parent access on, averages off, anonymous totals off, identifiable off", async () => {
   const t = await school();
   const s = await ss.schoolSettings(pool, t.school.id);
-  assert.deepEqual(s.values, { leaderboards: false, rankings: false, sharing: false, parent_access: true, parent_averages: false, anonymised_use: false, identifiable_use: false,
+  assert.deepEqual(s.values, { leaderboards: false, rankings: false, sharing: false, parent_access: true, parent_scores: true, parent_practice: true, parent_topics: true, parent_working_out: false, parent_written_answers: false, parent_averages: false, anonymised_use: false, identifiable_use: false,
     join_ask_names: false, pupil_emails: false });
   assert.deepEqual(s.pupils, { leaderboards: false, rankings: false, sharing: false });
-  assert.deepEqual(s.parents, { access: true, averages: { on: false, min_group: 10, average_only: true } });
+  assert.deepEqual(s.parents, { access: true, averages: { on: false, min_group: 10, average_only: true }, sees: { scores: true, practice: true, topics: true, working_out: false, written_answers: false, averages: false } });
   assert.deepEqual(s.data_use, { anonymised: false, identifiable: false, min_pupils: 10 });
   assert.deepEqual(s.join, { names: false, email: false });
   for (const x of ss.SETTINGS) assert.equal(s.values[x.key], x.default, `${x.key} starts at its default`);
@@ -212,4 +212,68 @@ test("site admin sees the settings, and the breach contact with addresses only o
   const full = await adminOp("admin.read.breach_contact", { accountId: site.id, params: { id: t.school.id } });
   assert.equal(full.breach_contact.extra_email, "dpo@westfield-high.test");
   assert.equal(full.breach_contact.recipients.length, 2);
+});
+
+test("a school chooses item by item what parents see; parent access off takes everything away; each change is recorded", async () => {
+  const t = await school();
+  const actor = { accountId: t.admin.account?.id ?? null, capacity: "test", via: "test" };
+  const sees = async () => (await ss.schoolSettings(pool, t.school.id)).parents.sees;
+  await tx((db) => ss.setSchoolSettings(db, { schoolId: t.school.id, values: { parent_working_out: true, parent_topics: false }, actor }));
+  assert.deepEqual(await sees(), { scores: true, practice: true, topics: false, working_out: true, written_answers: false, averages: false });
+  const log = (await pool.query(`select before, after from audit_log where target_id = $1 and action = 'school.settings' order by id desc limit 1`, [t.school.id])).rows[0];
+  assert.deepEqual(log, { before: { parent_topics: true, parent_working_out: false }, after: { parent_topics: false, parent_working_out: true } });
+  await tx((db) => ss.setSchoolSettings(db, { schoolId: t.school.id, values: { parent_access: false }, actor }));
+  assert.deepEqual(await sees(), { scores: false, practice: false, topics: false, working_out: false, written_answers: false, averages: false });
+  await tx((db) => ss.setSchoolSettings(db, { schoolId: t.school.id, values: { parent_access: true }, actor }));
+  assert.equal((await sees()).scores, true, "back to what the school chose");
+  assert.equal((await sees()).written_answers, false, "working out on doesn't open written answers");
+  await tx((db) => ss.setSchoolSettings(db, { schoolId: t.school.id, values: { parent_working_out: false, parent_written_answers: true }, actor }));
+  const s = await sees();
+  assert.deepEqual([s.working_out, s.written_answers], [false, true]);
+});
+
+test("the pages say how long apps can go on showing a parent what the school took away, before and after", async () => {
+  // Apps renew their token, and what they hold from UMS, within this time (docs/integration/02-sign-in.md 7).
+  const { config } = await import("../src/config.js");
+  assert.equal(config.contextTokenSeconds, 15 * 60, "the pages say 15 minutes");
+  const t = await school(), who = await session(t.admin.account);
+  const page = async (path) => (await (await get(path, who)).text());
+  const settings = `/school/${t.school.id}?section=settings`, parents = `/school/${t.school.id}?section=parents`;
+
+  let html = await page(settings);
+  const line = html.indexOf("If you switch something off here, parents may still see it in the apps for up to 15 minutes.");
+  assert.ok(line > 0 && line < html.indexOf('value="parent_access"'), "above the switches");
+  assert.doesNotMatch(html, /next call/);
+  const saved = await post(`/school/${t.school.id}/settings`, who, [["on", "parent_access"]]);
+  html = await page(saved.headers.get("location"));
+  assert.match(html, /Saved\. The change can take up to 15 minutes to reach the apps\./);
+  assert.match(html, /parents may still see it in the apps for up to 15 minutes/);
+
+  const LINE = /After you remove a link, the parent may still see the child's work in the apps for up to 15 minutes\./;
+  assert.doesNotMatch(await page(parents), LINE, "nobody is linked yet");
+  const pupil = await t.mk("pupil", "Pia"), links = [];
+  for (const name of ["Gail", "Gus"]) {
+    const g = { personId: (await one(`insert into person (account_id, group_id, given_name, family_name) values ($1,$2,$3,'Example') returning id`, [(await account()).id, t.groupId, name])).id };
+    links.push((await one(`insert into guardianship (guardian_person_id, pupil_person_id, relationship, status) values ($1,$2,'mother','active') returning id`, [g.personId, pupil.personId])).id);
+  }
+  assert.match(await page(parents), LINE);
+  const gone = await post(`/school/${t.school.id}/parent-links/${links[0]}/remove`, who, []);
+  html = await page(gone.headers.get("location"));
+  assert.match(html, /Link removed\. The parent may still see the child(?:'|&#39;)s work in the apps for up to 15 minutes\./);
+  assert.match(html, LINE);
+});
+
+test("no school page says that apps follow a change at once", async () => {
+  const t = await school(), who = await session(t.admin.account);
+  const page = async (path) => (await (await get(`/school/${t.school.id}${path}`, who)).text());
+  const LINE = /The change can take up to 15 minutes to reach the apps\./;
+  for (const done of ["apps", "classes", "access_mode", "access_rules", "field_matrix", "settings"]) assert.match(await page(`?done=${done}`), LINE, done);
+  assert.match(await page("?done=access_app"), /only what you approved\. This can take up to 15 minutes\./);
+
+  const STILL = /They may still be able to use your school in the apps for up to 15 minutes\./;
+  const staff = `/staff/${t.teacher.personId}`;
+  assert.match(await page(staff), /They lose your school in every app, which can take up to 15 minutes, and are deleted/);
+  assert.match(await (await post(`/school/${t.school.id}${staff}/archive`, who, [])).text(), STILL, "asked first");
+  const gone = await post(`/school/${t.school.id}${staff}/archive`, who, [["confirm", "yes"]]);
+  assert.match(await (await get(gone.headers.get("location"), who)).text(), STILL, "and afterwards");
 });

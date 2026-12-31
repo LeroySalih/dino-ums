@@ -20,6 +20,7 @@ are not trusted with more than that.
   and no app takes the classes there are (Leroy, Dec 29 2026). Their PINs can still be changed.
 - The same flow ticked for each app on that page (`app.no_school_classes`), also
   off to start. Any other app doesn't see these groups and answers `403 app_not_for_no_school`.
+  A teacher who comes from such an app can't make an account, a class or pupils there (Leroy, Dec 30 2026).
 
 ## The teacher
 
@@ -50,7 +51,7 @@ The teacher can also, at any time:
   classes" instead, which deletes them at once (`deleteAllClasses`).
 
 Anyone with a pupil's account, an unchecked email address or a staff place at a school is
-refused. A school's teacher makes classes at the school, under the school's agreement.
+refused. A school's classes are made by its school admins, under the school's agreement.
 
 ## In the data
 
@@ -104,7 +105,7 @@ An app that is unticked for these classes still gets the rows of every teacher w
 pupils, also those who never signed in: it may hold work set for them (migration 049, `app.had_no_school_classes`).
 An app that was never ticked gets nothing about these pupils unless one signed in to it.
 
-Deleted data leaves UMS's own backups within 14 days: the nightly run deletes a backup on day 14.
+Deleted data leaves UMS's own backups within 14 days: an hourly check deletes each backup shortly before it is 14 days old.
 
 ## Closing the account
 

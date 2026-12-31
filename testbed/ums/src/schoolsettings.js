@@ -5,6 +5,7 @@
 // Only the school changes these, from its school admin page. Apps read them
 // with GET /v1/me/school-settings and must not offer what is off. Site admin
 // and the admin connector can see them but not change them.
+import { appOnSql } from "./appschools.js";
 import { audit } from "./people.js";
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -17,7 +18,10 @@ export const PARENT_AVERAGE_MIN_GROUP = 10;
 
 /**
  * The switches, in the order the school page shows them. `default` is the
- * most private value the rule allows (and the column default in 027).
+ * most private value the rule allows (and the column default in 027), except
+ * the items a parent sees (item: its name for apps): scores, practice and topics start on
+ * and schools can turn them off; working out, written answers and averages start off (Leroy, Dec 30 and 31 2026).
+ * Their columns (064, 067) are null until a school changes one, so the value here is the only place they start from.
  */
 export const SETTINGS = [
   { key: "leaderboards", column: "pupil_leaderboards", default: false, part: "pupils",
@@ -27,8 +31,18 @@ export const SETTINGS = [
   { key: "sharing", column: "pupil_sharing", default: false, part: "pupils",
     label: "Showing work to other pupils", help: "Apps may show a pupil's work to other pupils (for example, a class gallery)." },
   { key: "parent_access", column: "parent_access", default: true, part: "parents",
-    label: "Parent access", help: "Parents linked to a pupil can see that pupil's work and progress in the apps." },
-  { key: "parent_averages", column: "parent_averages", default: false, part: "parents",
+    label: "Parent access", help: "Parents linked to a pupil can see what is ticked below, in the apps. Off: they see nothing at all." },
+  { key: "parent_scores", column: "parent_scores", default: true, part: "parents", item: "scores",
+    label: "Tests and scores", help: "Parents see the tests their child has handed in, with the scores." },
+  { key: "parent_practice", column: "parent_practice", default: true, part: "parents", item: "practice",
+    label: "Recent practice", help: "Parents see what their child has practised lately." },
+  { key: "parent_topics", column: "parent_topics", default: true, part: "parents", item: "topics",
+    label: "Progress by topic", help: "Parents see how their child is getting on in each topic." },
+  { key: "parent_working_out", column: "parent_working_out", default: false, part: "parents", item: "working_out",
+    label: "Working out", help: "Parents see what their child writes or draws to work out an answer, in tests and in extra practice a teacher set, once the child has handed them in, never in practice they chose themselves. This one tick covers both. The app tells the pupil so. A pupil may write something here that they meant only for their teacher." },
+  { key: "parent_written_answers", column: "parent_written_answers", default: false, part: "parents", item: "written_answers",
+    label: "Written answers", help: "Parents see the answers their child writes in Reading Ranger, in tests the child has handed in. The app tells the pupil so." },
+  { key: "parent_averages", column: "parent_averages", default: false, part: "parents", item: "averages",
     label: "Class and school averages for parents", help: `Parents also see the class or school average, only for groups of ${PARENT_AVERAGE_MIN_GROUP} or more pupils, and only the average (no rankings, highest or lowest scores).` },
   { key: "anonymised_use", column: "anonymised_use", default: false, part: "data_use",
     label: "Share anonymous totals", help: `mr-salih.org may make totals from the school's data, to compare results between schools and improve the apps. In return, your school gets the totals of the other schools that share theirs (we are still building this comparison). No school is named, and no total covers fewer than ${TOTALS_MIN_PUPILS} pupils.` },
@@ -40,16 +54,18 @@ export const SETTINGS = [
   { key: "join_ask_names", column: "join_ask_names", default: false, part: "join",
     label: "Ask for names", help: "Pupils type their first and last name when they join a class. Off: only a username and a password." },
   { key: "pupil_emails", column: "pupil_emails", default: false, part: "join",
-    label: "Record pupils' email addresses", help: "School admins can add an email address for a pupil. Pupils are never asked for one. It is used only for the pupil's account, for example to choose a new password." },
+    label: "Record pupils' email addresses", help: "School admins can add an email address for a pupil. Pupils are never asked for one, and can't sign in with it. It is used only for the pupil's account, for example to choose a new password." },
 ];
 const BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]));
+/** What a school may let its parents see, item by item. */
+const ITEMS = SETTINGS.filter((s) => s.item);
 const COLUMNS = SETTINGS.map((s) => s.column).join(", ");
 
 export const ALERT_METHODS = ["email", "email_and_phone"];
 
 /** The flat setting values for a school row: { leaderboards: false, ... }. */
 function flat(row) {
-  return Object.fromEntries(SETTINGS.map((s) => [s.key, row[s.column]]));
+  return Object.fromEntries(SETTINGS.map((s) => [s.key, row[s.column] ?? s.default]));
 }
 
 /** What apps get: the settings grouped by who they are about. */
@@ -58,12 +74,18 @@ export function settingsView(row) {
   return {
     pupils: { leaderboards: v.leaderboards, rankings: v.rankings, sharing: v.sharing },
     parents: { access: v.parent_access,
-      averages: { on: v.parent_averages, min_group: PARENT_AVERAGE_MIN_GROUP, average_only: true } },
+      averages: { on: v.parent_averages, min_group: PARENT_AVERAGE_MIN_GROUP, average_only: true },
+      // The final answer for each item: nothing while parent access is off.
+      sees: Object.fromEntries(ITEMS.map((s) => [s.item, v.parent_access && v[s.key]])) },
     data_use: { anonymised: v.anonymised_use, identifiable: v.identifiable_use, min_pupils: TOTALS_MIN_PUPILS },
     // Joining never asks for an email address (rule 2); `email` stays for apps that read it.
     join: { names: v.join_ask_names, email: false },
   };
 }
+
+/** SQL: which items school s lets its linked parents see, as a json object. */
+export const PARENT_ITEMS_SQL = `json_build_object(${ITEMS.map((x) => `'${x.item}', s.parent_access and coalesce(s.${x.column}, ${x.default})`).join(", ")})`;
+export const PARENT_ITEMS = ITEMS.map((x) => x.item);
 
 async function schoolRow(db, schoolId, lock = false) {
   const s = (await db.query(`select id, group_id, name, email_domain, ${COLUMNS}, breach_contact_person_id, breach_contact_email,
@@ -191,15 +213,19 @@ export function breachContactSummary(b) {
  * The settings of the schools a context token's person belongs to in its
  * group (active membership of any role), for apps.
  */
-export async function settingsForPerson(db, { personId, groupId }) {
+// `app_on`: is the asking app (appCode) approved and switched on at that school? The same rule as signing in to it
+// (appEnabledFor, src/agreements.js). Not about the licence. Apps take a missing value as off.
+export async function settingsForPerson(db, { personId, groupId, appCode = null }) {
   const rows = (await db.query(
-    `select s.id, ${COLUMNS} from school s
+    `select s.id, ${COLUMNS},
+            ${appOnSql("s.id", "$3")} as app_on
+       from school s
       where s.group_id = $2 and s.status = 'active'
         and (exists (select 1 from membership m where m.person_id = $1 and m.school_id = s.id and m.status = 'active')
           or exists (select 1 from guardianship g join membership m on m.person_id = g.pupil_person_id and m.role = 'pupil' and m.status = 'active'
                       where g.guardian_person_id = $1 and g.status = 'active' and m.school_id = s.id))
-      order by s.name`, [personId, groupId])).rows;
-  return rows.map((r) => ({ school_id: r.id, ...settingsView(r) }));
+      order by s.name`, [personId, groupId, appCode])).rows;
+  return rows.map((r) => ({ school_id: r.id, app_on: r.app_on, ...settingsView(r) }));
 }
 
 /**
@@ -232,14 +258,16 @@ export async function setTotalsObjection(db, { personId, objects, actor }) {
 export async function parentAccessBlocked(db, personId) {
   const p = (await db.query(
     `select exists (select 1 from membership where person_id = $1 and status = 'active' and role <> 'guardian') as other,
-            exists (select 1 from membership where person_id = $1 and status = 'active' and role = 'guardian')
-              or exists (select 1 from guardianship where guardian_person_id = $1 and status = 'active') as parent,
+            exists (select 1 from membership m join school s on s.id = m.school_id
+                     where m.person_id = $1 and m.status = 'active' and m.role = 'guardian' and not s.parent_access)
+              or exists (select 1 from guardianship g join person c on c.id = g.pupil_person_id
+                          where g.guardian_person_id = $1 and g.status = 'active' and c.status = 'active' and not parent_access_allowed(c.id)) as off,
             exists (select 1 from membership m join school s on s.id = m.school_id
                      where m.person_id = $1 and m.status = 'active' and m.role = 'guardian' and s.parent_access)
               or exists (select 1 from guardianship g join person c on c.id = g.pupil_person_id
-                          where g.guardian_person_id = $1 and g.status = 'active' and c.status = 'active' and parent_access_allowed(c.id)) as allowed`,
+                          where g.guardian_person_id = $1 and g.status = 'active' and c.status = 'active' and child_visible(c.id)) as allowed`,
     [personId])).rows[0];
-  return !p.other && p.parent && !p.allowed;
+  return !p.other && p.off && !p.allowed;
 }
 
 const auditActor = (a = {}) => ({ actorAccount: a.accountId ?? null, actorPerson: a.personId ?? null, capacity: a.capacity ?? null, via: a.via ?? null });

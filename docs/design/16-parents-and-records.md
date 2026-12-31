@@ -7,13 +7,19 @@ it clashes with the Saudi installation, so there is no switch.
 
 ## Parents link with a single-use code (rule 11)
 
+**Stopped where the emails to parents are open** (Leroy, Dec 30 2026; `codesStopped()` in `src/parentway.js`): the preview now, live with
+the same switch. Nobody can make or use a code there (`410 parent_codes_stopped`), and unused ones do nothing. Links made with one stay.
+A server whose emails can't go (no mail server, or no key for encrypted fields) keeps the codes, so there is always one way.
+What follows is how codes work until then. The emails: [24-parent-emails.md](24-parent-emails.md).
+
 - A **school admin**, or a **teacher of one of the pupil's classes**, makes a code
   for one pupil: school page, section **Parents** (find the pupil by name or pupil
   ID in a text box, press the key icon), or `POST /v1/persons/{pupil_id}/parent-code`
   from an app. The code (e.g. `DYJN-62J7-YZ88`, 12 characters with no 0/O/1/I/L)
   is shown once. UMS keeps only a hash of it.
-- The school gives the code to the parent **through its own channels**. UMS never
-  gets parents' email addresses from the school for this.
+- The school gives the code to the parent **through its own channels**. No email
+  address is needed for this. Since version 1.1 a school can also type parents' addresses, which are
+  separate: [24-parent-emails.md](24-parent-emails.md).
 - A code works **once**, for `UMS_PARENT_CODE_DAYS` (default 30) days. Making a
   new code for the same pupil cancels the old one.
 - The parent opens `/account/link-child` (or an app calls `POST /v1/me/parent-links`),

@@ -1,6 +1,7 @@
 // Year leaders (Leroy, Dec 22 2026; migration 040): staff with the
 // year_leader role and the years they lead. The school's rules decide what they
 // see for the pupils in those years (reach year_group, src/access.js).
+import { schoolShownSql } from "./appschools.js";
 import { audit } from "./people.js";
 import { requireSchoolRole } from "./schoolroles.js";
 
@@ -54,13 +55,13 @@ export async function setYearLeader(db, { schoolId, personId, years, actor = {} 
 }
 
 /** The active classes in the years a person leads, at schools whose rules are on. */
-export async function yearClasses(db, personId) {
+export async function yearClasses(db, personId, app = null) {
   return (await db.query(
     `select c.id, c.code, c.name, c.subject, c.year_group, c.academic_year, c.school_id, s.name as school_name
        from staff_year y join school s on s.id = y.school_id and s.status = 'active' and s.access_rules = 'on'
        join class c on c.school_id = y.school_id and c.year_group = y.year_group and c.status = 'active'
-      where y.person_id = $1 and exists (select 1 from membership m where m.school_id = y.school_id and m.person_id = $1 and m.role = 'year_leader' and m.status = 'active')
-      order by s.name, c.year_group, c.code, c.name`, [personId])).rows;
+      where y.person_id = $1 and ($2::text is null or ${schoolShownSql("s", "$2")}) and exists (select 1 from membership m where m.school_id = y.school_id and m.person_id = $1 and m.role = 'year_leader' and m.status = 'active')
+      order by s.name, c.year_group, c.code, c.name`, [personId, app])).rows;
 }
 
 /** The capacity that lets a year leader open a class roster (only where the rules are on), or null. */
