@@ -165,6 +165,18 @@ for p in "$owner" "$app" "$jobs" "$o2" "$a2" "$n1" "$n2" "$n3" SCRAM-SHA; do
 done
 if [[ $mode == live ]]; then [[ ! -e "$work/saved" ]] || fail "live keeps something about the passwords"
 else [[ "$(stat -c %a "$work/saved/maths-ranger")" == 600 ]] || fail "the saved logins can be read by others"; fi
+# The apps as they are listed for real (deploy/postgres/apps.conf), beside each other on this one server.
+listed() { ( unset APPS_CONF; "$@" ); }
+for a in maths-ranger reading-ranger; do
+  printf 'owner=%s\napp=%s\njobs=%s\n' "$n1" "$n2" "$n3" | listed $script $a >>"$work/log" 2>&1 || { cat "$work/log"; fail "$a as it is listed"; }
+done
+for r in rr_visitor rr_pupil rr_teacher rr_parent; do is $r "Reading Ranger's everyday login can switch to $r" as reading_ranger_app "$n2" reading_ranger "set role $r; select current_user"; done
+for r in rr_jobs reading_ranger_owner reading_ranger_backup mr_pupil mr_jobs; do is "*permission denied to set role*" "but not to $r" as reading_ranger_app "$n2" reading_ranger "set role $r"; done
+is "*permission denied to set role*" "nor Maths Ranger's to Reading Ranger's" as maths_ranger_app "$n2" maths_ranger "set role rr_pupil"
+is t "Reading Ranger's jobs login counts as rr_jobs" as reading_ranger_jobs "$n3" reading_ranger "select pg_has_role('rr_jobs', 'usage')"
+for l in "owner $n1" "app $n2" "jobs $n3"; do set -- $l; for d in "reading_ranger maths_ranger" "maths_ranger reading_ranger" "reading_ranger ums"; do set -- $1 $2 $d
+  is "*pg_hba.conf rejects connection*" "$3's $1 login can't open $4" as "$3_$1" "$2" "$4" "select 1"; done; done
+is 100 "Maths Ranger's rows are all still there" as maths_ranger_jobs "$n3" maths_ranger "select count(*) from work"
 printf 'a x_r\nb x_r\n' >"$APPS_CONF"
 if printf 'owner=%s\napp=%s\n' "$o2" "$a2" | $script a >>"$work/log" 2>&1; then fail "two apps may share a role"; fi
 grep -q "names the same role twice" "$work/log" || fail "two apps may not share a role, but it doesn't say so"
